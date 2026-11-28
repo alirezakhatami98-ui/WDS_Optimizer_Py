@@ -1074,3 +1074,446 @@ Priorities:
 Avoid unnecessary complexity, premature extensibility, and features that do not materially improve the v1.0.0 product.
 
 The system should remain extensible, but the initial release must be understandable, testable, and dependable.
+
+---
+
+## 17. Session-Based Development Workflow
+
+**Status: ACCEPTED**
+
+Development of Algorithm API v2 is organized into small, independently
+deliverable work packages. Each work package is intended to be completed
+within one focused ChatGPT conversation.
+
+The approximate target is one work package per conversation, typically
+around ten user-assistant messages. This is a planning guideline, not a
+hard limit. A work package must not be artificially enlarged or split
+solely to meet a message count.
+
+### 17.1 Source of Truth
+
+At the beginning of every new conversation, the assistant must:
+
+1. Open the repository:
+   `https://github.com/alirezakhatami98-ui/WDS_Optimizer_Py`
+2. Read this document from the current `main` branch.
+3. Identify the first pending work package.
+4. Read that work package's dedicated prompt.
+5. Inspect the relevant implementation and tests in the repository.
+6. Verify the actual Git state and relevant implementation status when
+   possible.
+
+This document is the development roadmap and decision record.
+The actual repository code, tests, and Git history are the evidence of
+implementation status.
+
+If the document and repository disagree, the discrepancy must be
+reported and resolved before proceeding.
+
+The assistant must not assume that an implementation is complete merely
+because the document says so. Likewise, old test results must not be
+presented as results of a more recent test run.
+
+### 17.2 Standard Conversation Workflow
+
+Each work-package conversation follows this sequence:
+
+1. **Orientation**
+   - Read this document.
+   - Identify the work-package ID and its prompt.
+   - Propose a descriptive conversation title containing that ID.
+
+2. **Repository inspection**
+   - Inspect relevant source files, tests, and call paths.
+   - Check existing implementation before proposing changes.
+   - Identify dependencies and compatibility constraints.
+
+3. **Design**
+   - Explain the problem and proposed solution.
+   - Discuss important alternatives and trade-offs.
+   - Obtain explicit approval for architectural or public-contract changes.
+   - Do not reopen accepted decisions without a concrete technical reason.
+
+4. **Implementation**
+   - Make the smallest coherent change.
+   - Add or update focused tests.
+   - Avoid unrelated refactoring and premature extensibility.
+
+5. **Verification**
+   - Run focused tests.
+   - Run broader tests when appropriate.
+   - Inspect the diff and check for regressions.
+
+6. **Delivery**
+   - The developer reviews, commits, and pushes the changes.
+   - The assistant must not claim that changes were committed or pushed
+     unless this has actually been verified.
+
+7. **Documentation**
+   - Update the implementation status and test evidence.
+   - Mark the work package complete only after verification.
+   - Record the commit SHA when available.
+   - Identify the next pending work package.
+
+### 17.3 Work-Package Completion Criteria
+
+A work package is complete only when:
+
+- Its stated objective has been achieved.
+- Its acceptance criteria have been checked.
+- Relevant tests pass.
+- No unresolved issue blocks the next package.
+- Changes have been committed and pushed by the developer.
+- This document has been updated to reflect the verified result.
+
+If a package cannot be completed within one conversation, its status
+must remain IN PROGRESS. Record completed substeps and the exact
+remaining work so the next conversation can continue without repeating
+completed work.
+
+### 17.4 Conversation Naming
+
+Use this naming convention:
+
+`WDS API v2 — [Work-Package ID]: [Short Description]`
+
+Examples:
+
+- `WDS API v2 — E1: Evaluator Runtime Boundary`
+- `WDS API v2 — E2: Hydraulic Backend Adapter`
+- `WDS API v2 — E3: Candidate Evaluation and Cache`
+
+The work-package ID must remain stable even if its title is refined.
+
+### 17.5 Documentation Update Rules
+
+After each completed work package:
+
+- Update its status.
+- Record the implementation files and tests involved.
+- Record actual test results, including the command used.
+- Distinguish focused test results from full-suite results.
+- Record the verified commit SHA.
+- Update the current position and next work package.
+- Add new decisions to the relevant contract section rather than
+  leaving them only in conversation history.
+
+Do not delete historical test evidence. Label it with its date or
+identify it as superseded when newer evidence becomes available.
+
+---
+
+## 18. Work-Package Roadmap
+
+The following packages define the current planned implementation sequence.
+Their scope may be refined after repository inspection, but accepted
+architectural decisions must be preserved.
+
+### Evaluator and Core Integration
+
+#### E1 — Evaluator Runtime Boundary and Construction
+
+**Status: IN PROGRESS**
+
+**Objective**
+
+Inspect the current public API and internal optimization architecture,
+then define how the public `OptimizationProblem` and the private
+evaluation runtime are constructed and connected to the Evaluator.
+
+**Expected work**
+
+- Inspect `api.py` and the current `algorithm_api` package.
+- Trace how the legacy optimization problem is built.
+- Identify the information required by hydraulic simulation and cost
+  calculation but intentionally excluded from the public problem model.
+- Define the private runtime boundary and Evaluator dependencies.
+- Define resource ownership and lifecycle for one independent Run.
+- Keep WNTR objects, solver instances, and internal caches outside the
+  public algorithm API.
+- Implement only the construction and boundary responsibilities that
+  can be completed coherently in this package.
+
+**Acceptance criteria**
+
+- The public problem model remains independent of WNTR and Core internals.
+- The private runtime contains the data required for evaluation.
+- Ownership and cleanup responsibilities are explicit.
+- The Evaluator construction contract is testable.
+- No cross-Run cache sharing is introduced.
+
+**Dedicated prompt**
+
+Read this document and inspect the complete relevant repository code.
+Start by examining the public `run_optimization` path, problem-building
+functions, and the `algorithm_api` package.
+
+Trace the real data flow from the public API to the legacy optimization
+problem and hydraulic simulation. Determine how the public
+`OptimizationProblem` can be connected to a private runtime without
+exposing WNTR, solver objects, internal arrays, or caches to algorithms.
+
+Do not assume the architecture from names alone. Inspect the actual
+source and tests. Present the proposed runtime boundary, Evaluator
+constructor, ownership model, and lifecycle before implementation.
+Preserve all accepted decisions in this document. Implement only the
+coherent scope of E1, add focused tests, and report exact verification
+results.
+
+#### E2 — Hydraulic Backend Adapter and Failure Classification
+
+**Status: PLANNED**
+
+**Objective**
+
+Connect the private runtime to the hydraulic backends through a clear
+internal adapter.
+
+**Expected work**
+
+- Integrate the structured WNTR simulation result path.
+- Define Fast Solver ownership and lifecycle for one Run.
+- Apply the accepted EPANET error classification.
+- Preserve hydraulic warnings.
+- Distinguish known hydraulic failures from unexpected exceptions.
+- Ensure startup validation simulations are excluded from candidate
+  evaluation counters.
+
+**Acceptance criteria**
+
+- Known hydraulic failures map to the approved failure outcome.
+- Unexpected exceptions propagate and are not cached.
+- Warning information is preserved.
+- Fast and WNTR paths follow the same internal result contract.
+- Resources are closed reliably.
+
+**Dedicated prompt**
+
+Read the API v2 contract and inspect the current hydraulic simulation,
+results, and fast-solver implementations and their tests. Implement the
+internal hydraulic adapter according to Sections 8 and 9. Do not use
+broad exception handling to disguise programming or infrastructure
+errors. Preserve the accepted EPANET classification and warning rules.
+Add focused tests for both successful and failed hydraulic outcomes.
+
+#### E3 — Single-Candidate Evaluation and Run-Scoped Cache
+
+**Status: PLANNED**
+
+**Objective**
+
+Implement `Evaluator.evaluate()` and the cache/counter behavior for
+one candidate.
+
+**Expected work**
+
+- Validate candidate input before starting work.
+- Increment `nfe` for each valid request, including cache hits.
+- Cache raw hydraulic results within the current Run only.
+- Compute cost independently from hydraulic simulation.
+- Recompute constraint violation and feasibility from raw hydraulic
+  results.
+- Implement `return_hydraulics` without changing cache identity.
+- Ensure unexpected exceptions are not cached.
+
+**Acceptance criteria**
+
+- All counter semantics in Section 7 are satisfied.
+- Independent Runs never share caches.
+- Cache hits do not execute the hydraulic solver.
+- Constraint results are not incorrectly reused from a different
+  constraint configuration.
+- Invalid candidates do not increment counters.
+
+**Dedicated prompt**
+
+Implement the single-candidate `Evaluator.evaluate()` method according
+to Sections 7, 8, and 9. Inspect the existing evaluator primitives,
+cost calculation, constraint checking, and hydraulic adapter first.
+Use a fresh cache owned by each Evaluator/Run. Cache raw hydraulic
+results only. Add tests for valid and invalid candidates, cache hits,
+counter behavior, return_hydraulics, constraint recomputation, and
+unexpected exceptions.
+
+#### E4 — Population Evaluation and Cancellation
+
+**Status: PLANNED**
+
+**Objective**
+
+Implement population evaluation and its all-or-nothing input validation
+and cancellation behavior.
+
+**Expected work**
+
+- Validate the entire population before evaluating any candidate.
+- Preserve the documented `[NVar, NPopulation]` orientation.
+- Return results in input order.
+- Check cancellation before starting and between candidates.
+- Preserve counters for work actually completed.
+- Never return partial population results after cancellation.
+
+**Acceptance criteria**
+
+- An invalid column rejects the entire population before solver work.
+- Cancellation raises `OptimizationCancelled`.
+- Completed work is reflected in counters.
+- No partial population result is returned.
+
+**Dedicated prompt**
+
+Implement `Evaluator.evaluate_population()` according to Section 7.
+Validate the entire population before performing any evaluation.
+Implement cancellation checks at the documented boundaries. Preserve
+input ordering and counter semantics. Add tests for shape, dtype,
+gene bounds, atomic validation, ordering, cache interactions, and
+cancellation before and during population evaluation.
+
+#### E5 — Core Construction and Public API Integration
+
+**Status: PLANNED**
+
+**Objective**
+
+Connect the public API and the legacy problem-building process to the
+new public models, private runtime, and Evaluator.
+
+**Expected work**
+
+- Build the public `OptimizationProblem`.
+- Build the private runtime from the same validated problem.
+- Keep public and private data boundaries explicit.
+- Preserve existing public API behavior where required.
+- Add integration tests from the public API to Evaluator construction.
+
+**Acceptance criteria**
+
+- The algorithm receives only public API objects.
+- Internal runtime data remains inaccessible through the public problem.
+- Existing API behavior does not regress.
+
+**Dedicated prompt**
+
+Inspect the actual public API and legacy problem builder. Integrate
+the public `OptimizationProblem`, private runtime, and Evaluator
+construction. Do not expose legacy dictionaries, WNTR models, solver
+objects, or internal caches to algorithms. Add integration tests and
+verify compatibility with existing public API behavior.
+
+#### E6 — Standard Runner Integration
+
+**Status: PLANNED**
+
+**Objective**
+
+Connect API v2 algorithms to a standard Runner that owns execution
+orchestration and final diagnostics.
+
+**Expected work**
+
+- Supply the algorithm RNG through `AlgorithmContext`.
+- Supply progress and cancellation interfaces.
+- Invoke the documented algorithm entrypoint.
+- Measure runtime in the Runner.
+- Finalize diagnostics using Evaluator counters.
+- Validate algorithm results at the Core boundary.
+
+**Acceptance criteria**
+
+- Algorithms do not own or modify Evaluator counters.
+- Runtime is measured by the Runner.
+- Cancellation and progress do not depend on GUI frameworks.
+- Final diagnostics follow the public contract.
+
+**Dedicated prompt**
+
+Design and implement the standard Runner according to the accepted
+API v2 contract. Inspect existing execution paths and tests first.
+Keep orchestration, runtime measurement, RNG creation, cancellation,
+and final diagnostics in their designated owners. Add focused tests
+for normal execution, progress, cancellation, and result validation.
+
+#### E7 — End-to-End Integration and Regression Verification
+
+**Status: PLANNED**
+
+**Objective**
+
+Verify the complete API v2 execution path and protect existing
+application workflows.
+
+**Expected work**
+
+- Add end-to-end tests using a real or controlled hydraulic problem.
+- Verify candidate and population evaluation.
+- Verify cache isolation across independent Runs.
+- Verify counters and final diagnostics.
+- Verify error propagation and cancellation.
+- Run the relevant existing regression tests.
+
+**Acceptance criteria**
+
+- A complete API v2 algorithm can execute through the standard Runner.
+- Independent Runs do not share caches.
+- Results and diagnostics satisfy the contract.
+- Existing legacy workflows remain functional.
+
+**Dedicated prompt**
+
+Review the complete API v2 path from public API to Runner and
+Evaluator. Add end-to-end tests for successful optimization,
+hydraulic failure, cache isolation, cancellation, and diagnostics.
+Run focused and broader regression suites. Do not migrate built-in
+algorithms or begin GUI work in this package unless required to fix
+a verified integration defect.
+
+### Plugin, Built-in Algorithm, and GUI Work
+
+The following packages are planned after the API v2 and Core/Runner
+integration has reached a stable, tested state:
+
+- **P1:** Plugin Registry, metadata registration, validation, and lifecycle.
+- **P2:** Sandbox architecture, process isolation, and enforceable resource
+  restrictions.
+- **P3:** Standard execution of custom plugins through the Runner.
+- **B1:** Migration of GA, PSO, DE, and SADE to the API v2 contract.
+- **G1:** Algorithm management dialog.
+- **G2:** Constraint Handling dialog.
+- **G3:** Code editor, source management, and validation experience.
+
+Each of these packages must receive a dedicated objective, acceptance
+criteria, and prompt before implementation begins. Their detailed
+design must not be guessed prematurely.
+
+---
+
+## 19. Current Development Position
+
+**Last reviewed:** 2026-11-28
+
+The API v2 data models, configuration, context, and metadata have been
+implemented and tested in the preceding development sessions.
+
+The Evaluator implementation is currently in progress. Its validation
+and policy primitives exist, but the complete runtime-backed Evaluator
+and integration path have not yet been verified.
+
+Latest reported focused test evidence:
+
+- Evaluator tests: 32 passed.
+- Models and Evaluator tests together: 142 passed.
+- API v2 test group: 258 passed.
+- Hydraulic result tests: 10 passed.
+
+The last reported full-suite result before the latest Evaluator work was:
+
+- Full test suite: 531 passed, 8 deselected.
+
+These results are historical evidence from their respective runs.
+They must not be interpreted as one combined test run. Refresh the
+full-suite result after the integration work.
+
+**Current work package:** E1 — Evaluator Runtime Boundary and Construction.
+
+**Next action:** Inspect the public API and `algorithm_api` package,
+then finalize the private runtime and Evaluator construction boundary.
