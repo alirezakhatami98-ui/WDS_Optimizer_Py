@@ -6,6 +6,8 @@ import numpy as np
 
 from .models import EvaluationResult, OptimizationProblem
 
+from .runtime import _EvaluationRuntime
+
 
 _FIXED_PENALTY = 1e9
 
@@ -171,3 +173,159 @@ def _prefers(
 
     # simple_cost_only_prefers
     return result_a.cost < result_b.cost
+
+
+class Evaluator:
+    """Per-run evaluation coordinator.
+
+    The Evaluator owns one private runtime after successful construction.
+    It also owns a cache and evaluation counters that are never shared
+    with another Evaluator or Run.
+    """
+
+    __slots__ = (
+        "_problem",
+        "_runtime",
+        "_constraint_policy",
+        "_cache",
+        "_nfe",
+        "_n_sim",
+        "_closed",
+    )
+
+    def __init__(
+        self,
+        problem: OptimizationProblem,
+        runtime: _EvaluationRuntime,
+        *,
+        constraint_policy: str = "deb_prefers",
+    ) -> None:
+        _validate_problem(problem)
+
+        if not isinstance(runtime, _EvaluationRuntime):
+            raise TypeError(
+                "runtime must be an _EvaluationRuntime."
+            )
+
+        runtime._ensure_open()
+        constraint_policy = _validate_constraint_policy(
+            constraint_policy
+        )
+
+        # Verify that the public problem and private runtime describe
+        # the same network in the same pipe order.
+        if problem.pipe_names != runtime.pipe_names:
+            raise ValueError(
+                "Problem and runtime pipe names or ordering do not match."
+            )
+
+        if problem.junction_names != runtime.junction_names:
+            raise ValueError(
+                "Problem and runtime junction names do not match."
+            )
+
+        if not np.array_equal(problem.diameters, runtime.diameters):
+            raise ValueError(
+                "Problem and runtime candidate diameters do not match."
+            )
+
+        expected_variable_indices = np.array(
+            [
+                index
+                for index, pipe in enumerate(problem.pipes)
+                if pipe.is_variable
+            ],
+            dtype=np.int64,
+        )
+        expected_fixed_indices = np.array(
+            [
+                index
+                for index, pipe in enumerate(problem.pipes)
+                if not pipe.is_variable
+            ],
+            dtype=np.int64,
+        )
+
+        if not np.array_equal(
+            expected_variable_indices,
+            runtime.variable_pipe_indices,
+        ):
+            raise ValueError(
+                "Problem and runtime variable-pipe definitions do not match."
+            )
+
+        if not np.array_equal(
+            expected_fixed_indices,
+            runtime.fixed_pipe_indices,
+        ):
+            raise ValueError(
+                "Problem and runtime fixed-pipe definitions do not match."
+            )
+
+        for index, pipe in enumerate(problem.pipes):
+            if pipe.initial_diameter is not None:
+                if not np.isclose(
+                    pipe.initial_diameter,
+                    runtime.initial_diameters[index],
+                    rtol=0.0,
+                    atol=0.0,
+                ):
+                    raise ValueError(
+                        "Problem and runtime initial diameters do not match."
+                    )
+
+        # Ownership is transferred only after all validation succeeds.
+        runtime._claim()
+        self._problem = problem
+        self._runtime = runtime
+        self._constraint_policy = constraint_policy
+        self._cache = {}
+        self._nfe = 0
+        self._n_sim = 0
+        self._closed = False
+
+    @property
+    def problem(self) -> OptimizationProblem:
+        """Return the public, immutable optimization problem."""
+        self._ensure_open()
+        return self._problem
+
+    @property
+    def constraint_policy(self) -> str:
+        self._ensure_open()
+        return self._constraint_policy
+
+    @property
+    def nfe(self) -> int:
+        """Number of candidate evaluations performed by this Evaluator."""
+        return self._nfe
+
+    @property
+    def n_sim(self) -> int:
+        """Number of hydraulic simulations performed by this Evaluator."""
+        return self._n_sim
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("Evaluator is closed.")
+
+    def close(self) -> None:
+        """Close this Evaluator and release its per-run resources."""
+        if self._closed:
+            return
+
+        self._cache.clear()
+        self._runtime.close()
+        self._closed = True
+
+    def __enter__(self):
+        self._ensure_open()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+        return False

@@ -13,6 +13,8 @@ from wds_optimizer.algorithm_api.models import (
     PipeInfo,
     INVALID_VIOLATION,
 )
+from wds_optimizer.algorithm_api.evaluator import Evaluator
+from wds_optimizer.algorithm_api.runtime import _EvaluationRuntime
 
 
 @pytest.fixture
@@ -230,3 +232,207 @@ def test_failed_evaluation_result_is_supported():
 
     assert _prefers(feasible, failed, "deb_prefers")
     assert not _prefers(failed, feasible, "deb_prefers")
+
+
+@pytest.fixture
+def legacy_problem():
+    return {
+        "wn": object(),
+        "pipe_names": ["P1", "P2", "P3"],
+        "junction_names": ["J1", "J2"],
+        "D": np.array([100.0, 200.0, 300.0]),
+        "Cost": np.array([10.0, 20.0, 30.0]),
+        "L": np.array([100.0, 200.0, 300.0]),
+        "InitialD": np.array([100.0, 150.0, 200.0]),
+        "VariablePipes": np.array([0, 2]),
+        "FixedPipes": np.array([1]),
+        "Constraints": {
+            "Pmin": {"enabled": True, "value": 30.0},
+            "Pmax": {"enabled": False, "value": 100.0},
+            "Vmin": {"enabled": False, "value": 0.0},
+            "Vmax": {"enabled": True, "value": 2.5},
+        },
+        "Units": {"pressure": "m", "velocity": "m/s"},
+    }
+
+
+def make_public_problem(legacy_problem):
+    return OptimizationProblem(
+        pipes=(
+            PipeInfo("P1", True, 100.0),
+            PipeInfo("P2", False, 150.0),
+            PipeInfo("P3", True, 200.0),
+        ),
+        diameters=legacy_problem["D"],
+        junction_names=("J1", "J2"),
+        units="m",
+    )
+
+
+def test_evaluator_initializes_with_independent_run_state(legacy_problem):
+    problem = make_public_problem(legacy_problem)
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    evaluator = Evaluator(problem, runtime)
+
+    assert evaluator.problem is problem
+    assert evaluator.constraint_policy == "deb_prefers"
+    assert evaluator.nfe == 0
+    assert evaluator.n_sim == 0
+    assert not evaluator.is_closed
+    assert not runtime.is_closed
+
+
+def test_evaluators_have_independent_caches_and_counters(legacy_problem):
+    problem = make_public_problem(legacy_problem)
+
+    runtime_a = _EvaluationRuntime(legacy_problem)
+    runtime_b = _EvaluationRuntime(legacy_problem)
+
+    evaluator_a = Evaluator(problem, runtime_a)
+    evaluator_b = Evaluator(problem, runtime_b)
+
+    assert evaluator_a._cache is not evaluator_b._cache
+    assert evaluator_a._cache == {}
+    assert evaluator_b._cache == {}
+
+    assert evaluator_a.nfe == evaluator_b.nfe == 0
+    assert evaluator_a.n_sim == evaluator_b.n_sim == 0
+
+
+def test_evaluator_close_closes_owned_runtime(legacy_problem):
+    problem = make_public_problem(legacy_problem)
+    runtime = _EvaluationRuntime(legacy_problem)
+    evaluator = Evaluator(problem, runtime)
+
+    evaluator.close()
+    evaluator.close()
+
+    assert evaluator.is_closed
+    assert runtime.is_closed
+
+    with pytest.raises(RuntimeError, match="closed"):
+        _ = evaluator.problem
+
+
+def test_evaluator_context_manager_closes_runtime(legacy_problem):
+    problem = make_public_problem(legacy_problem)
+    runtime = _EvaluationRuntime(legacy_problem)
+    evaluator = Evaluator(problem, runtime)
+
+    with evaluator as active:
+        assert active is evaluator
+        assert not runtime.is_closed
+
+    assert evaluator.is_closed
+    assert runtime.is_closed
+
+
+def test_evaluator_rejects_mismatched_pipe_order(legacy_problem):
+    problem = OptimizationProblem(
+        pipes=(
+            PipeInfo("P2", False, 150.0),
+            PipeInfo("P1", True, 100.0),
+            PipeInfo("P3", True, 200.0),
+        ),
+        diameters=legacy_problem["D"],
+        junction_names=("J1", "J2"),
+        units="m",
+    )
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    with pytest.raises(ValueError, match="pipe names or ordering"):
+        Evaluator(problem, runtime)
+
+    # Failed construction must not transfer ownership.
+    assert not runtime.is_closed
+
+
+def test_evaluator_rejects_mismatched_junctions(legacy_problem):
+    problem = OptimizationProblem(
+        pipes=(
+            PipeInfo("P1", True, 100.0),
+            PipeInfo("P2", False, 150.0),
+            PipeInfo("P3", True, 200.0),
+        ),
+        diameters=legacy_problem["D"],
+        junction_names=("J1", "J3"),
+        units="m",
+    )
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    with pytest.raises(ValueError, match="junction names"):
+        Evaluator(problem, runtime)
+
+    assert not runtime.is_closed
+
+
+def test_evaluator_rejects_mismatched_diameters(legacy_problem):
+    problem = OptimizationProblem(
+        pipes=(
+            PipeInfo("P1", True, 100.0),
+            PipeInfo("P2", False, 150.0),
+            PipeInfo("P3", True, 200.0),
+        ),
+        diameters=np.array([100.0, 250.0, 300.0]),
+        junction_names=("J1", "J2"),
+        units="m",
+    )
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    with pytest.raises(ValueError, match="candidate diameters"):
+        Evaluator(problem, runtime)
+
+    assert not runtime.is_closed
+
+
+def test_evaluator_rejects_mismatched_pipe_variable_definitions(
+    legacy_problem,
+):
+    problem = OptimizationProblem(
+        pipes=(
+            PipeInfo("P1", False, 100.0),
+            PipeInfo("P2", True, 150.0),
+            PipeInfo("P3", True, 200.0),
+        ),
+        diameters=legacy_problem["D"],
+        junction_names=("J1", "J2"),
+        units="m",
+    )
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    with pytest.raises(ValueError, match="variable-pipe"):
+        Evaluator(problem, runtime)
+
+    assert not runtime.is_closed
+
+
+def test_evaluator_rejects_invalid_constraint_policy(legacy_problem):
+    problem = make_public_problem(legacy_problem)
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    with pytest.raises(ValueError, match="Unknown constraint policy"):
+        Evaluator(
+            problem,
+            runtime,
+            constraint_policy="unknown_policy",
+        )
+
+    assert not runtime.is_closed
+
+
+def test_runtime_cannot_be_owned_by_two_evaluators(legacy_problem):
+    problem = make_public_problem(legacy_problem)
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    evaluator_a = Evaluator(problem, runtime)
+
+    with pytest.raises(RuntimeError, match="already owned"):
+        Evaluator(problem, runtime)
+
+    assert not evaluator_a.is_closed
+    assert not runtime.is_closed
+
+    evaluator_a.close()
+
+    assert runtime.is_closed

@@ -1213,7 +1213,7 @@ architectural decisions must be preserved.
 
 #### E1 — Evaluator Runtime Boundary and Construction
 
-**Status: IN PROGRESS**
+**Status: COMPLETED**
 
 **Objective**
 
@@ -1259,6 +1259,28 @@ constructor, ownership model, and lifecycle before implementation.
 Preserve all accepted decisions in this document. Implement only the
 coherent scope of E1, add focused tests, and report exact verification
 results.
+
+**Implementation outcome**
+
+E1 establishes the private runtime and Evaluator construction boundary.
+
+- `_EvaluationRuntime` is private to the optimization engine.
+- The runtime owns the WNTR network reference and independent copies
+  of internal numeric data, constraints, and unit mappings.
+- Runtime resources can be claimed by only one Evaluator.
+- `Evaluator` receives the public `OptimizationProblem` and private
+  runtime separately.
+- Evaluator construction validates consistency between public and
+  private problem representations.
+- After successful construction, Evaluator owns the runtime.
+- Each Evaluator initializes its own empty cache and independent
+  `nfe` and `n_sim` counters.
+- Closing an Evaluator clears its cache and closes its runtime.
+- Runtime and Evaluator support context-manager cleanup.
+
+Actual hydraulic execution, candidate evaluation, cache behavior,
+population evaluation, and public API integration remain assigned
+to E2, E3, E4, and E5 respectively.
 
 #### E2 — Hydraulic Backend Adapter and Failure Classification
 
@@ -1491,40 +1513,48 @@ design must not be guessed prematurely.
 
 **Last reviewed:** 2026-11-28
 
-The API v2 data models, configuration, context, and metadata have been
-implemented and tested in the preceding development sessions.
+The API v2 data models, configuration, context, metadata, validation
+primitives, comparison policies, private evaluation runtime, and
+Evaluator construction boundary have been implemented.
 
-The Evaluator implementation is currently in progress. Its validation
-and policy primitives exist, but the complete runtime-backed Evaluator
-and integration path have not yet been verified.
+E1 — Evaluator Runtime Boundary and Construction is completed.
 
-Latest reported focused test evidence:
+The private `_EvaluationRuntime` owns the internal network reference
+and copied evaluation data. A runtime can be claimed by only one
+Evaluator. The Evaluator owns its runtime after successful
+construction and maintains independent per-Run cache and counters.
 
-- Evaluator tests: 32 passed.
-- Models and Evaluator tests together: 142 passed.
-- API v2 test group: 258 passed.
-- Hydraulic result tests: 10 passed.
+Actual hydraulic backend integration and candidate evaluation have
+not yet been implemented. These remain assigned to E2 and E3.
+Population evaluation and cancellation remain assigned to E4.
+Public API and Core integration remain assigned to E5.
 
-The last reported full-suite result before the latest Evaluator work was:
+Latest reported focused test evidence for E1:
 
-- Full test suite: 531 passed, 8 deselected.
+- Runtime tests: 19 passed.
+- Evaluator tests: 42 passed.
+- Models, Runtime, and Evaluator tests together: 171 passed.
+- `git diff --check`: no errors.
 
-These results are historical evidence from their respective runs.
-They must not be interpreted as one combined test run. Refresh the
-full-suite result after the integration work.
+These are focused test results, not a full-suite verification.
+The full test suite must be run again after the subsequent integration
+work.
 
-**Current work package:** E1 — Evaluator Runtime Boundary and Construction.
+**Current work package:** E2 — Hydraulic Backend Adapter and Failure
+Classification.
 
-**Next action:** Inspect the public API and `algorithm_api` package,
-then finalize the private runtime and Evaluator construction boundary.
+**Next action:** Inspect the hydraulic simulation, structured result,
+and Fast Solver implementations. Define and implement the private
+hydraulic adapter, preserving the accepted failure classification,
+warning behavior, and per-Run resource ownership.
 
 ### Baseline Commits
 
-The following commits establish the current development baseline:
+The following commits establish the development baseline:
 
 - Evaluator validation primitives:
   `49661ef`
 - Session-based development roadmap:
   `b1f620b`
 
-Both commits have been pushed to `origin/main`.
+The E1 implementation is currently awaiting its local commit.
