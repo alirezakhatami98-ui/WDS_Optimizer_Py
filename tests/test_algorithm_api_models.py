@@ -1040,3 +1040,23 @@ def test_algorithm_result_preserves_infeasible_incumbent():
     assert result.best_evaluation.feasible is False
     assert result.best_evaluation.converged is True
     assert result.best_evaluation.violation == 5.0
+
+
+def test_infeasible_result_cannot_have_zero_violation():
+    with pytest.raises(ValueError, match="if and only if"):
+        EvaluationResult(
+            cost=100.0,
+            violation=0.0,
+            feasible=False,
+            converged=True,
+        )
+
+
+def test_feasible_result_must_have_zero_violation():
+    with pytest.raises(ValueError, match="if and only if"):
+        EvaluationResult(
+            cost=100.0,
+            violation=0.1,
+            feasible=True,
+            converged=True,
+        )

@@ -299,9 +299,9 @@ class EvaluationResult:
                 "A converged result must have a finite cost."
             )
 
-        if feasible and violation != 0:
+        if feasible != (violation == 0):
             raise ValueError(
-                "A feasible result must have zero violation."
+                "feasible must be True if and only if violation is zero."
             )
 
         pressures = (
