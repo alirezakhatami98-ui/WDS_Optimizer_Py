@@ -1517,3 +1517,14 @@ full-suite result after the integration work.
 
 **Next action:** Inspect the public API and `algorithm_api` package,
 then finalize the private runtime and Evaluator construction boundary.
+
+### Baseline Commits
+
+The following commits establish the current development baseline:
+
+- Evaluator validation primitives:
+  `49661ef`
+- Session-based development roadmap:
+  `b1f620b`
+
+Both commits have been pushed to `origin/main`.
