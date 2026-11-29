@@ -1398,7 +1398,7 @@ Local verification on 2026-11-29:
 
 #### E3 — Single-Candidate Evaluation and Run-Scoped Cache
 
-**Status: IMPLEMENTED — locally verified; pending commit**
+**Status: COMPLETED**
 
 **Objective**
 
@@ -1457,7 +1457,7 @@ unexpected exceptions.
 - Full test suite: 655 passed, 8 deselected.
 - `git diff --check`: no errors.
 
-The implementation is locally verified. Commit and push remain pending.
+The implementation is locally verified.
 
 #### E4 — Population Evaluation and Cancellation
 
@@ -1626,7 +1626,7 @@ E2 — Hydraulic Backend Adapter and Failure Classification is completed
 and committed.
 
 E3 — Single-Candidate Evaluation and Run-Scoped Cache has been
-implemented and locally verified. Final review and commit remain pending.
+implemented and locally verified.
 
 The Evaluator now performs single-candidate evaluation, caches raw
 hydraulic results within each Run, recomputes cost and constraints on
@@ -1644,7 +1644,6 @@ Latest verification evidence:
 **Current work package:** E3 — Single-Candidate Evaluation and Run-Scoped Cache.
 
 **Current position:** Implementation and local verification completed.
-Final review and commit remain.
 
 **Next work package:** E4 — Population Evaluation and Cancellation.
 
@@ -1660,3 +1659,6 @@ The following commits establish the development baseline:
   `625f89c57d1970e85076d8d092b7d7287e43b0b1`
 - E2 — add hydraulic backend adapter and failure classification
   `fe178e9a4c870d3103b7ad488a89890e2fd8b288`
+- E3 — implement single-candidate evaluation and run-scoped cache
+  `9204d9b61581c5cddf50f6cfa2c7762731405bb1`
+
