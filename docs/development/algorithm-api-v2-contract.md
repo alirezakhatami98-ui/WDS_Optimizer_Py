@@ -1639,3 +1639,5 @@ The following commits establish the development baseline:
   `b1f620b`
 - E1 — Evaluator Runtime Boundary:
   `625f89c57d1970e85076d8d092b7d7287e43b0b1`
+- E2 — add hydraulic backend adapter and failure classification
+  `fe178e9a4c870d3103b7ad488a89890e2fd8b288`
