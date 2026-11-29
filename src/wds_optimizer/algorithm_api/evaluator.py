@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from .models import EvaluationResult, OptimizationProblem
-
 from .runtime import _EvaluationRuntime
+
+from ..hydraulics.results import HydraulicResult
+from ..optimization.cost import calculate_cost_from_indices
+from ..optimization.constraints import check_constraints
+from .models import EvaluationResult, OptimizationProblem, INVALID_VIOLATION
 
 
 _FIXED_PENALTY = 1e9
@@ -312,6 +315,88 @@ class Evaluator:
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("Evaluator is closed.")
+
+    def evaluate(self, candidate, *, return_hydraulics=False):
+        """Evaluate one candidate and cache its raw hydraulic result."""
+        self._ensure_open()
+
+        if not isinstance(return_hydraulics, bool):
+            raise TypeError("return_hydraulics must be a bool.")
+
+        candidate = _validate_candidate(candidate, self._problem)
+        cache_key = tuple(int(index) for index in candidate)
+
+        # Every valid evaluation request counts, including cache hits.
+        self._nfe += 1
+
+        hydraulic_result = self._cache.get(cache_key)
+
+        if hydraulic_result is None:
+            full_diameters = self._runtime.initial_diameters.copy()
+            full_diameters[self._runtime.variable_pipe_indices] = (
+                self._runtime.diameters[candidate]
+            )
+
+            # Backend construction may perform startup validation.
+            # It must not count as a candidate hydraulic simulation.
+            backend = self._runtime.backend
+
+            self._n_sim += 1
+            hydraulic_result = backend.solve(full_diameters)
+
+            if not isinstance(hydraulic_result, HydraulicResult):
+                raise TypeError(
+                    "Hydraulic backend must return a HydraulicResult."
+                )
+
+        if hydraulic_result.converged:
+            cost = calculate_cost_from_indices(
+                candidate,
+                self._runtime.variable_pipe_indices,
+                self._runtime.unit_costs,
+                self._runtime.pipe_lengths,
+            )
+        else:
+            cost = float("inf")
+
+        violation, feasible = check_constraints(
+            hydraulic_result.pressures,
+            hydraulic_result.velocities,
+            self._runtime.constraints,
+            Converged=hydraulic_result.converged,
+        )
+
+        if not hydraulic_result.converged:
+            result = EvaluationResult(
+                cost=float("inf"),
+                violation=INVALID_VIOLATION,
+                feasible=False,
+                converged=False,
+            )
+        else:
+            result = EvaluationResult(
+                cost=cost,
+                violation=violation,
+                feasible=feasible,
+                converged=True,
+                pressures=(
+                    hydraulic_result.pressures
+                    if return_hydraulics
+                    else None
+                ),
+                velocities=(
+                    hydraulic_result.velocities
+                    if return_hydraulics
+                    else None
+                ),
+            )
+
+        # Cache only after the complete evaluation succeeds.
+        # Unexpected exceptions must not leave a cache entry.
+        if cache_key not in self._cache:
+            self._cache[cache_key] = hydraulic_result
+
+        return result
 
     def close(self) -> None:
         """Close this Evaluator and release its per-run resources."""

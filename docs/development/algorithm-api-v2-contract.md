@@ -469,7 +469,7 @@ Custom constraint policies are outside the v1.0.0 public plugin scope.
 
 ## 7. Evaluator API
 
-**Status: ACCEPTED — implementation pending verification**
+**Status: PARTIALLY IMPLEMENTED — single-candidate evaluation completed in E3; population evaluation remains assigned to E4**
 
 ### 7.1 Public Methods
 
@@ -583,7 +583,7 @@ Only Evaluator may update them.
 
 ## 8. Hydraulic Execution and Failure Classification
 
-**Status: ACCEPTED — E2 implementation locally verified; pending commit and push**
+**Status: IMPLEMENTED — E2 completed and committed**
 
 ### 8.1 Internal Hydraulic Result
 
@@ -751,7 +751,7 @@ Implementation notes:
 
 ## 9. Hydraulic Cache
 
-**Status: ACCEPTED — implementation pending verification**
+**Status: IMPLEMENTED — E3 locally verified**
 
 ### 9.1 Cache Scope
 
@@ -984,20 +984,20 @@ This section records implementation evidence separately from architectural decis
 | AlgorithmConfig | IMPLEMENTED | `tests/test_algorithm_api_config.py` |
 | AlgorithmContext | IMPLEMENTED | `tests/test_algorithm_api_context.py` |
 | Algorithm Metadata | IMPLEMENTED | `tests/test_algorithm_api_metadata.py` |
+| Single-candidate evaluation | IMPLEMENTED | `tests/test_algorithm_api_evaluator.py` |
+| Run-scoped hydraulic cache | IMPLEMENTED | Evaluator cache and isolation tests |
 
 Last reported test results:
 
 - `tests/test_algorithm_api_config.py`: 49 passed.
 - API model, context, metadata, and config test group: 224 passed.
-- Full test suite: 531 passed, 8 deselected.
+- `tests/test_algorithm_api_evaluator.py`: 56 passed.
+- Full test suite: 655 passed, 8 deselected.
 
 These results describe the last reported local test run and must be refreshed after subsequent changes.
 
 ### 13.2 Accepted but Implementation Not Yet Verified
 
-- Evaluator API v2.
-- Per-run hydraulic cache.
-- Hydraulic result classification and warning preservation.
 - Core integration.
 - Standard Runner integration.
 - Built-in algorithm migration.
@@ -1319,7 +1319,7 @@ to E2, E3, E4, and E5 respectively.
 
 #### E2 — Hydraulic Backend Adapter and Failure Classification
 
-**Status: IN PROGRESS**
+**Status: COMPLETED**
 
 **Objective**
 
@@ -1393,15 +1393,12 @@ Tests:
 Local verification on 2026-11-29:
 
 - E2 focused tests: 98 passed.
-- Full test suite: 641 passed, 8 deselected.
+- Full test suite: 640 passed, 8 deselected.
 - `git diff --check`: no errors.
-
-The package remains IN PROGRESS until the developer commits
-and pushes the implementation and documentation.
 
 #### E3 — Single-Candidate Evaluation and Run-Scoped Cache
 
-**Status: PLANNED**
+**Status: IMPLEMENTED — locally verified; pending commit**
 
 **Objective**
 
@@ -1437,6 +1434,30 @@ Use a fresh cache owned by each Evaluator/Run. Cache raw hydraulic
 results only. Add tests for valid and invalid candidates, cache hits,
 counter behavior, return_hydraulics, constraint recomputation, and
 unexpected exceptions.
+
+**Implementation**
+
+`Evaluator.evaluate()` has been implemented with:
+
+- Candidate validation before counter updates or solver execution.
+- `nfe` accounting for every valid evaluation request.
+- `n_sim` accounting for actual candidate solver executions.
+- Run-scoped caching of raw `HydraulicResult` objects only.
+- Independent cost calculation and constraint evaluation.
+- Constraint recomputation on cache hits.
+- `return_hydraulics` support without changing cache identity.
+- Read-only hydraulic arrays in returned evaluation results.
+- Caching of known hydraulic failure outcomes.
+- Propagation of unexpected exceptions without caching.
+- Independent cache ownership across Evaluators and Runs.
+
+**Tests**
+
+- `tests/test_algorithm_api_evaluator.py`: 56 passed.
+- Full test suite: 655 passed, 8 deselected.
+- `git diff --check`: no errors.
+
+The implementation is locally verified. Commit and push remain pending.
 
 #### E4 — Population Evaluation and Cancellation
 
@@ -1595,39 +1616,37 @@ design must not be guessed prematurely.
 **Last reviewed:** 2026-11-29
 
 The API v2 data models, configuration, context, metadata, validation
-primitives, comparison policies, private evaluation runtime, and
-Evaluator construction boundary have been implemented.
+primitives, comparison policies, private evaluation runtime, hydraulic
+backend adapter, and single-candidate Evaluator implementation have
+been implemented.
 
 E1 — Evaluator Runtime Boundary and Construction is completed.
 
-E2 — Hydraulic Backend Adapter and Failure Classification has
-been implemented and locally verified.
+E2 — Hydraulic Backend Adapter and Failure Classification is completed
+and committed.
 
-The runtime now owns a lazy hydraulic backend. Both WNTR and
-Fast Solver paths return structured hydraulic results, with
-the accepted failure classification and warning behavior.
+E3 — Single-Candidate Evaluation and Run-Scoped Cache has been
+implemented and locally verified. Final review and commit remain pending.
 
-The Fast Solver lifecycle, startup validation, fallback policy,
-and cleanup behavior have been implemented and tested.
+The Evaluator now performs single-candidate evaluation, caches raw
+hydraulic results within each Run, recomputes cost and constraints on
+every request, and maintains the specified evaluation counters.
 
-E2 is awaiting local commit and push.
-
-Candidate evaluation and Run-scoped cache remain assigned to E3.
 Population evaluation and cancellation remain assigned to E4.
 Public API and Core integration remain assigned to E5.
 
-Latest verification evidence for E2:
+Latest verification evidence:
 
-- E2 focused tests: 98 passed.
-- Full test suite: 641 passed, 8 deselected.
+- E3 focused tests: 56 passed.
+- Full test suite: 655 passed, 8 deselected.
 - `git diff --check`: no errors.
 
-**Current work package:** E2 — Hydraulic Backend Adapter and Failure Classification.
+**Current work package:** E3 — Single-Candidate Evaluation and Run-Scoped Cache.
 
 **Current position:** Implementation and local verification completed.
-Documentation update and commit/push remain.
+Final review and commit remain.
 
-**Next work package:** E3 — Single-Candidate Evaluation and Run-Scoped Cache.
+**Next work package:** E4 — Population Evaluation and Cancellation.
 
 ### Baseline Commits
 
