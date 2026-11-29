@@ -151,3 +151,35 @@ def test_runtime_rejects_non_integer_pipe_indices(
 
     with pytest.raises(TypeError, match="integers"):
         _EvaluationRuntime(legacy_problem)
+
+
+def test_runtime_closes_even_when_backend_cleanup_fails(
+    legacy_problem,
+):
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    class FailingBackend:
+        def __init__(self):
+            self.close_calls = 0
+
+        def close(self):
+            self.close_calls += 1
+            raise RuntimeError("backend cleanup failed")
+
+    backend = FailingBackend()
+    runtime._backend = backend
+
+    with pytest.raises(
+        RuntimeError,
+        match="backend cleanup failed",
+    ):
+        runtime.close()
+
+    assert runtime.is_closed
+    assert runtime._wn is None
+    assert backend.close_calls == 1
+
+    # A second close must not retry failed backend cleanup.
+    runtime.close()
+
+    assert backend.close_calls == 1

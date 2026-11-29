@@ -71,6 +71,7 @@ class _EvaluationRuntime:
         "units",
         "_closed",
         "_claimed",
+        "_backend",
     )
 
     def __init__(self, legacy_problem: Mapping):
@@ -211,12 +212,25 @@ class _EvaluationRuntime:
         self.units = copy.deepcopy(dict(units))
         self._closed = False
         self._claimed = False
+        self._backend = None
 
     @property
     def wn(self):
         """Return the owned WNTR network while this runtime is open."""
         self._ensure_open()
         return self._wn
+
+    @property
+    def backend(self):
+        """Return the lazily-created hydraulic backend for this Run."""
+        self._ensure_open()
+
+        if self._backend is None:
+            from ..hydraulics.backend import HydraulicBackend
+
+            self._backend = HydraulicBackend(self)
+
+        return self._backend
 
     @property
     def is_closed(self) -> bool:
@@ -227,16 +241,19 @@ class _EvaluationRuntime:
             raise RuntimeError("Evaluation runtime is closed.")
 
     def close(self) -> None:
-        """Release the runtime's owned network reference.
-
-        Idempotent so cleanup can safely run from normal and exceptional
-        exit paths.
-        """
+        """Close backend resources and release the owned network."""
         if self._closed:
             return
 
-        self._wn = None
-        self._closed = True
+        backend = self._backend
+        self._backend = None
+
+        try:
+            if backend is not None:
+                backend.close()
+        finally:
+            self._wn = None
+            self._closed = True
 
     def _claim(self) -> None:
         """Transfer runtime ownership to a single Evaluator."""

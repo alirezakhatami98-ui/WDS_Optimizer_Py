@@ -128,6 +128,21 @@ def test_incomplete_results_are_hydraulic_failure(setup_simulator):
     assert result.warnings == ("Incomplete simulation",)
 
 
+def test_epanet_error_1_is_hydraulic_failure(setup_simulator):
+    setup_simulator(
+        exception=EpanetException(1),
+        error_code=1,
+        warnings=["Hydraulic convergence warning"],
+    )
+
+    result = run_new(FakeNetwork())
+
+    assert result.converged is False
+    assert result.pressures is None
+    assert result.velocities is None
+    assert result.warnings == ("Hydraulic convergence warning",)
+
+
 def test_epanet_error_110_is_hydraulic_failure(setup_simulator):
     setup_simulator(
         exception=EpanetException(110),

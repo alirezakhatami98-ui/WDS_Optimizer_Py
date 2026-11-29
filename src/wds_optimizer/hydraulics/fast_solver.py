@@ -33,7 +33,11 @@ from wntr.epanet import util as _eu
 from wntr.epanet.exceptions import EpanetException
 from wntr.epanet.toolkit import ENepanet
 
-from .simulation import run_hydraulic_simulation
+from .simulation import (
+    _run_hydraulic_simulation_result,
+    run_hydraulic_simulation,
+)
+from .results import HydraulicResult
 
 # EPANET 2.2 toolkit parameter codes
 _EN_DIAMETER = 0
@@ -43,6 +47,10 @@ _EN_PRESSURE = 11
 # Agreement required with the slow path before the fast path is trusted
 _P_TOL_M = 1e-3       # metres of head
 _V_TOL_MS = 1e-4      # m/s
+
+
+class FastSolverUnavailable(RuntimeError):
+    """Raised when the fast hydraulic backend cannot be safely used."""
 
 
 class _Project:
@@ -89,62 +97,157 @@ class FastEpanetSolver:
         self._v_to_ms = _eu.to_si(flow, 1.0, _eu.HydParam.Velocity)
 
         tmpdir = tempfile.mkdtemp(prefix="wds_epanet_")
+        en = None
+
         try:
             inp = os.path.join(tmpdir, "model.inp")
-            wntr.network.write_inpfile(wn, inp)           # once
+            wntr.network.write_inpfile(wn, inp)
+
             en = ENepanet()
-            en.ENopen(inp, os.path.join(tmpdir, "m.rpt"),
-                      os.path.join(tmpdir, "m.bin"))
+            en.ENopen(
+                inp,
+                os.path.join(tmpdir, "m.rpt"),
+                os.path.join(tmpdir, "m.bin"),
+            )
             en.ENopenH()
-            self._link_idx = [en.ENgetlinkindex(n) for n in pipe_names]
-            self._node_idx = [en.ENgetnodeindex(n) for n in junction_names]
+
+            self._link_idx = [
+                en.ENgetlinkindex(n) for n in pipe_names
+            ]
+            self._node_idx = [
+                en.ENgetnodeindex(n) for n in junction_names
+            ]
+
         except BaseException:
+            if en is not None:
+                for method_name in ("ENcloseH", "ENclose"):
+                    try:
+                        getattr(en, method_name)()
+                    except BaseException:
+                        pass
+
             shutil.rmtree(tmpdir, ignore_errors=True)
             raise
 
         self._proj = _Project(en, tmpdir)
-        # runs on garbage collection and at interpreter exit
         self._finalizer = weakref.finalize(self, self._proj.close)
 
     # ------------------------------------------------------------------
-    def solve(self, full_diameters_m):
-        """Return (pressures_m, velocities_ms, converged) like the slow path."""
+    def solve_result(self, full_diameters_m):
+        """Return a structured hydraulic result."""
         proj = self._proj
+
         with proj.lock:
             if proj.closed:
                 raise RuntimeError("EPANET solver is closed")
-            en = proj.en
-            try:
-                for idx, d in zip(self._link_idx, full_diameters_m):
-                    en.ENsetlinkvalue(idx, _EN_DIAMETER,
-                                      float(d) * self._d_from_m)
-                en.ENinitH(10)      # re-initialise flows, do not save
-                en.ENrunH()         # first time step only (== iloc[0])
-                P = np.fromiter(
-                    (en.ENgetnodevalue(i, _EN_PRESSURE)
-                     for i in self._node_idx),
-                    dtype=float, count=len(self._node_idx),
-                ) * self._p_to_m
-                V = np.abs(np.fromiter(
-                    (en.ENgetlinkvalue(i, _EN_VELOCITY)
-                     for i in self._link_idx),
-                    dtype=float, count=len(self._link_idx),
-                )) * self._v_to_ms
-            except EpanetException:
-                self._recover()
-                return None, None, False
-            finally:
-                en.errcodelist.clear()  # WNTR appends every warning
 
-        ok = bool(np.all(np.isfinite(P)) and np.all(np.isfinite(V)))
-        return P, V, ok
+            en = proj.en
+            warning_start = len(en.errcodelist)
+
+            pressures = None
+            velocities = None
+            failed = False
+            warnings = ()
+
+            try:
+                try:
+                    # Set candidate pipe diameters.
+                    for idx, diameter in zip(
+                        self._link_idx, full_diameters_m
+                    ):
+                        en.ENsetlinkvalue(
+                            idx,
+                            _EN_DIAMETER,
+                            float(diameter) * self._d_from_m,
+                        )
+
+                        if en.errcode == 1:
+                            failed = True
+                            break
+
+                    # Initialize hydraulic analysis.
+                    if not failed:
+                        en.ENinitH(10)
+
+                        if en.errcode == 1:
+                            failed = True
+
+                    # Solve hydraulics.
+                    if not failed:
+                        en.ENrunH()
+
+                        if en.errcode == 1:
+                            failed = True
+
+                    # Read results only after a successful hydraulic solve.
+                    if not failed:
+                        pressures = np.fromiter(
+                            (
+                                en.ENgetnodevalue(i, _EN_PRESSURE)
+                                for i in self._node_idx
+                            ),
+                            dtype=float,
+                            count=len(self._node_idx),
+                        ) * self._p_to_m
+
+                        velocities = np.abs(
+                            np.fromiter(
+                                (
+                                    en.ENgetlinkvalue(i, _EN_VELOCITY)
+                                    for i in self._link_idx
+                                ),
+                                dtype=float,
+                                count=len(self._link_idx),
+                            )
+                        ) * self._v_to_ms
+
+                except EpanetException:
+                    if en.errcode == 110:
+                        failed = True
+                    else:
+                        raise
+
+                if failed:
+                    self._recover()
+
+            finally:
+                warnings = tuple(en.errcodelist[warning_start:])
+                en.errcodelist.clear()
+
+            if failed:
+                return HydraulicResult(
+                    pressures=None,
+                    velocities=None,
+                    converged=False,
+                    warnings=warnings,
+                )
+
+            converged = bool(
+                np.all(np.isfinite(pressures))
+                and np.all(np.isfinite(velocities))
+            )
+
+            return HydraulicResult(
+                pressures=pressures,
+                velocities=velocities,
+                converged=converged,
+                warnings=warnings,
+            )
+
+
+    def solve(self, full_diameters_m):
+        """Return the legacy (pressures, velocities, converged) tuple."""
+        result = self.solve_result(full_diameters_m)
+        return (
+            result.pressures,
+            result.velocities,
+            result.converged,
+        )
 
     def _recover(self):
-        try:
-            self._proj.en.ENcloseH()
-            self._proj.en.ENopenH()
-        except Exception:
-            pass
+        en = self._proj.en
+        en.ENcloseH()
+        en.ENopenH()
 
     def close(self):
         self._finalizer()       # idempotent; closes the project once
@@ -152,33 +255,63 @@ class FastEpanetSolver:
 
 # ----------------------------------------------------------------------
 def _validated_solver(problem):
-    """Build a solver and check it against the slow path; None if unsafe."""
+    """Build and validate the fast solver against the slow path."""
     wn = problem["wn"]
     pipes = problem["pipe_names"]
     juncs = problem["junction_names"]
+
     solver = FastEpanetSolver(wn, pipes, juncs)
 
-    initial = np.asarray(problem["InitialD"], dtype=float)
-    largest = initial.copy()
-    largest[problem["VariablePipes"]] = float(np.max(problem["D"]))
+    try:
+        initial = np.asarray(problem["InitialD"], dtype=float)
+        largest = initial.copy()
+        largest[problem["VariablePipes"]] = float(
+            np.max(problem["D"])
+        )
 
-    for design in (initial, largest):
-        P_ref, V_ref, ok_ref = run_hydraulic_simulation(
-            wn, design, pipes, juncs
+        for design in (initial, largest):
+            reference = _run_hydraulic_simulation_result(
+                wn, design, pipes, juncs
+            )
+            if not reference.converged:
+                continue
+
+            result = solver.solve_result(design)
+            if not result.converged:
+                raise FastSolverUnavailable(
+                    "Fast EPANET solver failed during startup validation."
+                )
+
+            if (
+                np.allclose(
+                    result.pressures,
+                    reference.pressures,
+                    atol=_P_TOL_M,
+                    rtol=0,
+                )
+                and np.allclose(
+                    result.velocities,
+                    reference.velocities,
+                    atol=_V_TOL_MS,
+                    rtol=0,
+                )
+            ):
+                return solver
+
+            raise FastSolverUnavailable(
+                "Fast EPANET solver does not match the WNTR reference."
+            )
+
+        raise FastSolverUnavailable(
+            "No solvable design available for fast solver validation."
         )
-        if not ok_ref:
-            continue                      # cannot compare on this design
-        P, V, ok = solver.solve(design)
-        if (ok and np.allclose(P, P_ref, atol=_P_TOL_M, rtol=0)
-                and np.allclose(V, V_ref, atol=_V_TOL_MS, rtol=0)):
-            return solver
-        solver.close()
-        raise RuntimeError(
-            "fast solver disagrees with the reference simulation "
-            f"(max |dP| = {np.max(np.abs(P - P_ref)):.3g} m)"
-        )
-    solver.close()
-    raise RuntimeError("no solvable design available for validation")
+
+    except BaseException:
+        try:
+            solver.close()
+        except BaseException:
+            pass
+        raise
 
 
 def get_solver(problem):

@@ -583,7 +583,7 @@ Only Evaluator may update them.
 
 ## 8. Hydraulic Execution and Failure Classification
 
-**Status: ACCEPTED — implementation pending verification**
+**Status: ACCEPTED — E2 implementation locally verified; pending commit and push**
 
 ### 8.1 Internal Hydraulic Result
 
@@ -672,6 +672,27 @@ Known hydraulic failures return an unsuccessful internal hydraulic result.
 
 Unexpected exceptions propagate after appropriate resource cleanup and recovery.
 
+Implementation notes:
+
+- `HydraulicBackend` is the internal adapter between the
+  evaluation runtime and the hydraulic implementations.
+- `_EvaluationRuntime` lazily creates and owns its backend.
+- The Fast EPANET solver is owned by the backend for the lifetime
+  of one Run.
+- `WDS_FAST_SOLVER=0` selects the WNTR backend without importing
+  the Fast Solver module.
+- `FastSolverUnavailable` triggers WNTR fallback during backend
+  initialization.
+- Unexpected initialization errors propagate; they are not
+  silently converted into fallback.
+- During candidate execution, known hydraulic failures return
+  an unsuccessful `HydraulicResult`. The same candidate is not
+  automatically retried through WNTR.
+- Warning messages are collected and cleared after each Fast
+  Solver execution, including executions that propagate an
+  unexpected EPANET exception.
+- Fast Solver resource cleanup is idempotent.
+
 ### 8.5 WNTR Simulator Classification
 
 The WNTR simulator path must use the following rules:
@@ -695,6 +716,20 @@ Therefore:
 - `ResultsStatus.error` must be used to identify incomplete binary results.
 - Numeric error classification must rely on the code captured while handling the relevant exception, not on a later potentially overwritten value.
 - Warning-message string matching must not be used as the primary error-classification mechanism.
+
+Implementation notes:
+
+- The API v2 backend uses `_run_hydraulic_simulation_result()`
+  to obtain a structured `HydraulicResult`.
+- The legacy `run_hydraulic_simulation()` interface remains
+  available for existing optimization paths.
+- EPANET error code 1 is checked immediately after each relevant
+  Toolkit operation because later Toolkit calls may overwrite
+  the numeric error code.
+- Warning messages are collected from `errcodelist` and cleared
+  after the simulation attempt.
+- Unexpected exceptions propagate without being converted into
+  hydraulic nonconvergence.
 
 ### 8.6 Pressure and Numerical Validity
 
@@ -1284,7 +1319,7 @@ to E2, E3, E4, and E5 respectively.
 
 #### E2 — Hydraulic Backend Adapter and Failure Classification
 
-**Status: PLANNED**
+**Status: IN PROGRESS**
 
 **Objective**
 
@@ -1300,6 +1335,13 @@ internal adapter.
 - Distinguish known hydraulic failures from unexpected exceptions.
 - Ensure startup validation simulations are excluded from candidate
   evaluation counters.
+- Introduce the internal `HydraulicBackend` adapter.
+- Implement lazy backend initialization through `_EvaluationRuntime`.
+- Preserve legacy Fast Solver compatibility.
+- Ensure Fast Solver and WNTR warning information is handled
+  without leaking warnings between evaluations.
+- Ensure backend and solver cleanup is reliable and idempotent.
+- Preserve lazy import behavior for the Fast Solver.
 
 **Acceptance criteria**
 
@@ -1308,6 +1350,9 @@ internal adapter.
 - Warning information is preserved.
 - Fast and WNTR paths follow the same internal result contract.
 - Resources are closed reliably.
+- Each independent runtime owns an independent hydraulic backend.
+- Backend initialization and cleanup do not introduce unintended
+  solver imports or resource leaks.
 
 **Dedicated prompt**
 
@@ -1317,6 +1362,42 @@ internal hydraulic adapter according to Sections 8 and 9. Do not use
 broad exception handling to disguise programming or infrastructure
 errors. Preserve the accepted EPANET classification and warning rules.
 Add focused tests for both successful and failed hydraulic outcomes.
+
+**Locally verified implementation**
+
+The E2 implementation currently includes:
+
+- `HydraulicBackend` with WNTR and Fast Solver implementations.
+- Lazy backend ownership through `_EvaluationRuntime`.
+- Fast Solver startup validation and WNTR fallback.
+- Structured hydraulic results for both backends.
+- EPANET error classification and warning preservation.
+- Reliable Fast Solver initialization, recovery, and cleanup.
+- Lazy import of the Fast Solver in legacy optimization code.
+
+Implementation files:
+
+- `src/wds_optimizer/algorithm_api/runtime.py`
+- `src/wds_optimizer/hydraulics/backend.py`
+- `src/wds_optimizer/hydraulics/fast_solver.py`
+- `src/wds_optimizer/hydraulics/simulation.py`
+- `src/wds_optimizer/optimization/evaluate.py`
+
+Tests:
+
+- `tests/test_algorithm_api_runtime.py`
+- `tests/test_hydraulic_backend.py`
+- `tests/test_fast_solver.py`
+- `tests/test_hydraulic_simulation.py`
+
+Local verification on 2026-11-29:
+
+- E2 focused tests: 98 passed.
+- Full test suite: 641 passed, 8 deselected.
+- `git diff --check`: no errors.
+
+The package remains IN PROGRESS until the developer commits
+and pushes the implementation and documentation.
 
 #### E3 — Single-Candidate Evaluation and Run-Scoped Cache
 
@@ -1511,7 +1592,7 @@ design must not be guessed prematurely.
 
 ## 19. Current Development Position
 
-**Last reviewed:** 2026-11-28
+**Last reviewed:** 2026-11-29
 
 The API v2 data models, configuration, context, metadata, validation
 primitives, comparison policies, private evaluation runtime, and
@@ -1519,34 +1600,34 @@ Evaluator construction boundary have been implemented.
 
 E1 — Evaluator Runtime Boundary and Construction is completed.
 
-The private `_EvaluationRuntime` owns the internal network reference
-and copied evaluation data. A runtime can be claimed by only one
-Evaluator. The Evaluator owns its runtime after successful
-construction and maintains independent per-Run cache and counters.
+E2 — Hydraulic Backend Adapter and Failure Classification has
+been implemented and locally verified.
 
-Actual hydraulic backend integration and candidate evaluation have
-not yet been implemented. These remain assigned to E2 and E3.
+The runtime now owns a lazy hydraulic backend. Both WNTR and
+Fast Solver paths return structured hydraulic results, with
+the accepted failure classification and warning behavior.
+
+The Fast Solver lifecycle, startup validation, fallback policy,
+and cleanup behavior have been implemented and tested.
+
+E2 is awaiting local commit and push.
+
+Candidate evaluation and Run-scoped cache remain assigned to E3.
 Population evaluation and cancellation remain assigned to E4.
 Public API and Core integration remain assigned to E5.
 
-Latest reported focused test evidence for E1:
+Latest verification evidence for E2:
 
-- Runtime tests: 19 passed.
-- Evaluator tests: 42 passed.
-- Models, Runtime, and Evaluator tests together: 171 passed.
+- E2 focused tests: 98 passed.
+- Full test suite: 641 passed, 8 deselected.
 - `git diff --check`: no errors.
 
-These are focused test results, not a full-suite verification.
-The full test suite must be run again after the subsequent integration
-work.
+**Current work package:** E2 — Hydraulic Backend Adapter and Failure Classification.
 
-**Current work package:** E2 — Hydraulic Backend Adapter and Failure
-Classification.
+**Current position:** Implementation and local verification completed.
+Documentation update and commit/push remain.
 
-**Next action:** Inspect the hydraulic simulation, structured result,
-and Fast Solver implementations. Define and implement the private
-hydraulic adapter, preserving the accepted failure classification,
-warning behavior, and per-Run resource ownership.
+**Next work package:** E3 — Single-Candidate Evaluation and Run-Scoped Cache.
 
 ### Baseline Commits
 
@@ -1556,5 +1637,5 @@ The following commits establish the development baseline:
   `49661ef`
 - Session-based development roadmap:
   `b1f620b`
-
-The E1 implementation is currently awaiting its local commit.
+- E1 — Evaluator Runtime Boundary:
+  `625f89c57d1970e85076d8d092b7d7287e43b0b1`

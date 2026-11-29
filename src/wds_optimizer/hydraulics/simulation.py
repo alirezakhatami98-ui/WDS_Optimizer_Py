@@ -46,8 +46,9 @@ def _run_hydraulic_simulation_result(
             )
             error_code = getattr(en_data, "errcode", None)
 
+            # EPANET error 1: hydraulic convergence failure.
             # EPANET error 110: hydraulic equations cannot be solved.
-            if error_code == 110:
+            if error_code in (1, 110):
                 return HydraulicResult(
                     pressures=None,
                     velocities=None,

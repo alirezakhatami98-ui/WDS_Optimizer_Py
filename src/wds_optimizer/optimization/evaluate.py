@@ -2,7 +2,6 @@
 
 import numpy as np
 
-from ..hydraulics.fast_solver import get_solver
 from ..hydraulics.simulation import run_hydraulic_simulation
 from .cost import calculate_cost_from_indices
 from .constraints import check_constraints
@@ -27,6 +26,7 @@ def evaluate_population(Pop, problem, cache):
     junction_names = problem["junction_names"]
     wn = problem["wn"]
     initial_D = problem["InitialD"]
+    from ..hydraulics.fast_solver import get_solver
     solver = get_solver(problem)          # None -> slow reference path
 
     for i in range(NS):
