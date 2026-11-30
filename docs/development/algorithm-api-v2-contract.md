@@ -1461,7 +1461,7 @@ The implementation is locally verified.
 
 #### E4 — Population Evaluation and Cancellation
 
-**Status: IN PROGRESS**
+**Status: COMPLETED**
 
 **Objective**
 
@@ -1522,6 +1522,13 @@ Tests:
 
 Implementation and local verification are complete.
 Commit and push are pending.
+
+**Completion record**
+
+- Commit: `8f18916`
+- Commit message: `feat(api): implement population evaluation and cancellation`
+- Branch: `main`
+- Remote push: completed
 
 #### E5 — Core Construction and Public API Integration
 
@@ -1657,8 +1664,7 @@ and committed.
 E3 — Single-Candidate Evaluation and Run-Scoped Cache is completed
 and committed.
 
-E4 — Population Evaluation and Cancellation has been implemented
-and locally verified. Commit and push are pending.
+E4 — Population Evaluation and Cancellation is completed and committed.
 
 The Evaluator supports both single-candidate and population evaluation.
 Population inputs are validated atomically, results preserve input
@@ -1674,8 +1680,7 @@ Latest verification evidence:
 
 **Current work package:** E4 — Population Evaluation and Cancellation.
 
-**Current position:** Implementation and local verification completed.
-Documentation update and commit/push are pending.
+**Current position:** Completed, committed, and pushed.
 
 **Next work package:** E5 — Core Construction and Public API Integration.
 
@@ -1693,4 +1698,6 @@ The following commits establish the development baseline:
   `fe178e9a4c870d3103b7ad488a89890e2fd8b288`
 - E3 — implement single-candidate evaluation and run-scoped cache
   `9204d9b61581c5cddf50f6cfa2c7762731405bb1`
+- E4 — implement population evaluation and cancellation
+  `8f18916867fbfb66ef873d8552670be4d9bbc05c`
 
