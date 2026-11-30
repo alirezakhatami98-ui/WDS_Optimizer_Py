@@ -278,10 +278,10 @@ The result contains:
 Rules:
 
 - `best_candidate` and `best_evaluation` must either both be present or both be `None`.
-- Candidate length and gene ranges are validated by Core.
+- Candidate length and gene ranges are validated by the Runner against the active OptimizationProblem.
 - Generic restart diagnostics are not part of the public contract.
 
-Core constructs the final diagnostics object:
+The Runner constructs the final diagnostics object:
 
 ```python
 {
@@ -299,7 +299,7 @@ Definitions:
 - `runtime_seconds`: Overall algorithm execution time, measured by the runner.
 - `algorithm_specific`: Optional diagnostics provided by the algorithm.
 
-The evaluator owns evaluation counters. The runner owns runtime measurement. Core finalizes the diagnostics.
+The evaluator owns evaluation counters. The runner owns runtime measurement and finalization of generic diagnostics. The algorithm supplies only algorithm-specific diagnostics.
 
 ### 4.8 AlgorithmConfig
 
@@ -986,6 +986,7 @@ This section records implementation evidence separately from architectural decis
 | Algorithm Metadata | IMPLEMENTED | `tests/test_algorithm_api_metadata.py` |
 | Single-candidate evaluation | IMPLEMENTED | `tests/test_algorithm_api_evaluator.py` |
 | Run-scoped hydraulic cache | IMPLEMENTED | Evaluator cache and isolation tests |
+| Standard Runner | IMPLEMENTED | `tests/test_algorithm_api_runner.py` |
 
 Last reported test results:
 
@@ -999,7 +1000,6 @@ These results describe the last reported local test run and must be refreshed af
 ### 13.2 Accepted but Implementation Not Yet Verified
 
 - Core integration.
-- Standard Runner integration.
 - Built-in algorithm migration.
 - Plugin Registry and lifecycle.
 - Isolated plugin execution.
@@ -1620,7 +1620,7 @@ Commit and push are pending.
 
 #### E6 — Standard Runner Integration
 
-**Status: PLANNED**
+**Status: COMPLETED**
 
 **Objective**
 
@@ -1650,6 +1650,59 @@ API v2 contract. Inspect existing execution paths and tests first.
 Keep orchestration, runtime measurement, RNG creation, cancellation,
 and final diagnostics in their designated owners. Add focused tests
 for normal execution, progress, cancellation, and result validation.
+
+**Implementation outcome**
+
+The standard API v2 Runner has been implemented in
+`src/wds_optimizer/algorithm_api/runner.py`.
+
+The `run_algorithm()` function:
+
+- Validates the algorithm entrypoint, configuration, callbacks,
+  and Evaluator interface.
+- Creates a run-scoped NumPy RNG using `config.seed`.
+- Constructs `AlgorithmContext` with progress and cancellation
+  callbacks.
+- Creates the Evaluator through the supplied factory and passes
+  `context.check_cancelled` as its cancellation callback.
+- Checks cancellation before algorithm execution.
+- Invokes the documented algorithm entrypoint.
+- Measures algorithm execution time.
+- Validates the returned `AlgorithmResult`, including candidate
+  and evaluation consistency, candidate length, and gene ranges.
+- Finalizes generic diagnostics using Evaluator counters and
+  measured runtime while preserving algorithm-specific diagnostics.
+- Closes the Evaluator in `finally`, including on execution,
+  cancellation, and result-validation failures.
+
+The legacy `experiments/runner.py` and `run_optimization()`
+execution path remain unchanged. Their end-to-end integration
+is assigned to E7.
+
+**Implementation files**
+
+- `src/wds_optimizer/algorithm_api/runner.py`
+- `tests/test_algorithm_api_runner.py`
+
+**Verification**
+
+- Runner tests:
+  `pytest tests/test_algorithm_api_runner.py -q`
+  — 13 passed.
+- API v2 tests:
+  `pytest tests -q -k "algorithm_api"`
+  — 320 passed, 369 deselected.
+- Full test suite:
+  `pytest tests -q`
+  — 681 passed, 8 deselected.
+- `git diff --check`: no errors.
+
+**Completion record**
+
+- Initial implementation commit: `3b199e3`
+- Validation fix commit: `0daee1a`
+- Branch: `work/e6-standard-runner`
+- Remote push: completed.
 
 #### E7 — End-to-End Integration and Regression Verification
 
@@ -1707,51 +1760,82 @@ design must not be guessed prematurely.
 
 ## 19. Current Development Position
 
-**Last reviewed:** 2026-11-30
+**Last reviewed:** 2026-12-01
 
-The API v2 data models, configuration, context, metadata,
-validation primitives, comparison policies, private evaluation
-runtime, hydraulic backend adapter, and Evaluator implementation
-have been implemented.
+The core components of Algorithm API v2 have been implemented and tested, including the public data models, configuration, algorithm context, metadata, evaluation runtime, hydraulic backend adapter, Evaluator, public API construction, and standard execution Runner.
 
-E1 — Evaluator Runtime Boundary and Construction is completed.
+### Completed Work Packages
 
-E2 — Hydraulic Backend Adapter and Failure Classification is
-completed and committed.
+**E1 — Evaluator Runtime Boundary and Construction**
 
-E3 — Single-Candidate Evaluation and Run-Scoped Cache is
-completed and committed.
+Completed. Established the private evaluation runtime, Evaluator construction boundary, and resource ownership model.
 
-E4 — Population Evaluation and Cancellation is completed,
-committed, and pushed.
-The Evaluator supports both single-candidate and population evaluation.
-Population inputs are validated atomically, results preserve input
-ordering, cancellation is checked at the documented boundaries, and
-completed work is reflected in the evaluation counters.
+**E2 — Hydraulic Backend Adapter and Failure Classification**
 
-E5 — Core Construction and Public API Integration is currently
-implemented and locally verified. Commit and push are pending.
+Completed, committed, and pushed. Implemented the hydraulic backend abstraction, Fast Solver and WNTR integration, hydraulic failure classification, warning preservation, and resource cleanup.
 
-The internal `_build_evaluator()` factory constructs the public
-OptimizationProblem, private evaluation runtime, and Evaluator
-while preserving the existing public API behavior.
+**E3 — Single-Candidate Evaluation and Run-Scoped Cache**
 
-The legacy `run_optimization()` execution path remains unchanged.
-Its migration to the API v2 Runner belongs to E6.
+Completed, committed, and pushed. Implemented candidate evaluation, evaluation counters, raw hydraulic result caching, and independent cache ownership for each Run.
 
-Latest E5 verification evidence:
+**E4 — Population Evaluation and Cancellation**
 
-- Factory tests: 8 passed.
-- Problem builder, Runtime, and Evaluator tests: 93 passed.
-- Legacy optimization API tests: 23 passed.
-- Full test suite: 668 passed, 8 deselected.
+Completed, committed, and pushed. Implemented atomic population validation, ordered evaluation results, cancellation checks, and preservation of counters for completed work.
+
+**E5 — Core Construction and Public API Integration**
+
+Completed, committed, and pushed. Implemented the internal `_build_evaluator()` factory in `src/wds_optimizer/api.py`.
+
+The factory constructs the public `OptimizationProblem`, private `_EvaluationRuntime`, and `Evaluator` while preserving the existing public API behavior. The legacy `run_optimization()` execution path remains unchanged.
+
+**E6 — Standard Runner Integration**
+
+Completed, committed, and pushed on branch `work/e6-standard-runner`.
+
+Implemented `src/wds_optimizer/algorithm_api/runner.py` with the public `run_algorithm()` entrypoint.
+
+The Standard Runner:
+
+- Creates a run-specific random number generator using `config.seed`.
+- Constructs and supplies `AlgorithmContext`.
+- Connects progress and cancellation callbacks.
+- Creates and manages the Evaluator lifecycle.
+- Invokes the documented algorithm entrypoint.
+- Measures algorithm execution time.
+- Validates the returned `AlgorithmResult`, including consistency between the best candidate and its evaluation.
+- Finalizes generic diagnostics using Evaluator counters and measured runtime.
+- Preserves algorithm-specific diagnostics.
+- Closes the Evaluator on success, failure, and cancellation.
+
+The legacy `experiments/runner.py` and `run_optimization()` execution path have not been migrated. Their integration with API v2 is part of E7.
+
+### Latest Verification Evidence
+
+The latest verification was performed after the E6 result-validation fix.
+
+- E6 Runner tests: 13 passed.
+- API v2 test group: 320 passed, 369 deselected.
+- Full test suite: 681 passed, 8 deselected.
 - `git diff --check`: no errors.
 
-**Current work package:** E5 — Core Construction and Public API Integration.
+E6 implementation commits:
 
-**Current position:** Implementation and local verification completed.
+- `3b199e3` — `feat(api): add standard algorithm runner`
+- `0daee1a` — `fix(api): validate result pair consistency`
 
-**Next work package:** E6 — Standard Runner Integration.
+Both commits were pushed to `work/e6-standard-runner`.
+
+### Current Development Position
+
+**Completed through:** E6 — Standard Runner Integration.
+
+**Current branch:** `work/e6-standard-runner`.
+
+**Next work package:** E7 — End-to-End Integration and Regression Verification.
+
+E7 will verify the complete API v2 execution path, including public API construction, Runner orchestration, Evaluator behavior, cache isolation, cancellation, final diagnostics, and compatibility with existing application workflows.
+
+Built-in algorithm migration, plugin infrastructure, sandbox execution, and GUI plugin management remain outside the scope of E7 and will be addressed in subsequent work packages.
 
 ### Baseline Commits
 
@@ -1771,4 +1855,3 @@ The following commits establish the development baseline:
   `8f18916867fbfb66ef873d8552670be4d9bbc05c`
 - E5 — integrate public problem and evaluator factory
   `85d154aa10e69ec2380435ab4528516cea9cd87d`
-
