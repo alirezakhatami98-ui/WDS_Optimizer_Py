@@ -1855,3 +1855,5 @@ The following commits establish the development baseline:
   `8f18916867fbfb66ef873d8552670be4d9bbc05c`
 - E5 — integrate public problem and evaluator factory
   `85d154aa10e69ec2380435ab4528516cea9cd87d`
+- E6 — complete standard runner integration
+  `11c4a18868ce96764b61c7b234b64cdf35d2bcaa`
