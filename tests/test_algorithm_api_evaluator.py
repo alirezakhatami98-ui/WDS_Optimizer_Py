@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from wds_optimizer.algorithm_api.context import OptimizationCancelled
 from wds_optimizer.algorithm_api.evaluator import (
     _validate_candidate,
     _validate_population,
@@ -740,3 +741,169 @@ def test_evaluator_cache_is_isolated_between_runs(legacy_problem):
     finally:
         evaluator_a.close()
         evaluator_b.close()
+
+
+# Population evaluation and cancellation
+
+
+def _make_population_evaluator(
+    legacy_problem,
+    cancellation_check=None,
+):
+    problem = make_public_problem(legacy_problem)
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    hydraulic_result = HydraulicResult(
+        pressures=np.array([40.0, 50.0]),
+        velocities=np.array([1.0, 1.0, 1.0]),
+        converged=True,
+    )
+    backend = FakeHydraulicBackend(result=hydraulic_result)
+    runtime._backend = backend
+
+    evaluator = Evaluator(
+        problem,
+        runtime,
+        cancellation_check=cancellation_check,
+    )
+
+    return evaluator, backend
+
+
+def test_evaluate_population_preserves_input_order(legacy_problem):
+    evaluator, backend = _make_population_evaluator(legacy_problem)
+
+    try:
+        population = np.array([
+            [0, 1],
+            [0, 0],
+        ])
+
+        results = evaluator.evaluate_population(population)
+
+        assert isinstance(results, tuple)
+        assert len(results) == 2
+
+        assert results[0].cost == pytest.approx(4000.0)
+        assert results[1].cost == pytest.approx(5000.0)
+
+        assert evaluator.nfe == 2
+        assert evaluator.n_sim == 2
+        assert len(backend.calls) == 2
+    finally:
+        evaluator.close()
+
+
+def test_evaluate_population_validates_entire_population_atomically(
+    legacy_problem,
+):
+    evaluator, backend = _make_population_evaluator(legacy_problem)
+
+    try:
+        # The second candidate contains an out-of-range gene.
+        population = np.array([
+            [0, 1],
+            [0, 3],
+        ])
+
+        with pytest.raises(ValueError):
+            evaluator.evaluate_population(population)
+
+        # No candidate may be evaluated before full validation succeeds.
+        assert evaluator.nfe == 0
+        assert evaluator.n_sim == 0
+        assert backend.calls == []
+        assert evaluator._cache == {}
+    finally:
+        evaluator.close()
+
+
+def test_evaluate_population_cache_hits_preserve_counter_semantics(
+    legacy_problem,
+):
+    evaluator, backend = _make_population_evaluator(legacy_problem)
+
+    try:
+        # First and second columns are identical.
+        population = np.array([
+            [1, 1, 0],
+            [0, 0, 1],
+        ])
+
+        results = evaluator.evaluate_population(population)
+
+        assert len(results) == 3
+        assert results[0].cost == pytest.approx(results[1].cost)
+
+        # Three valid evaluation requests, but only two unique simulations.
+        assert evaluator.nfe == 3
+        assert evaluator.n_sim == 2
+        assert len(backend.calls) == 2
+    finally:
+        evaluator.close()
+
+
+def test_evaluate_population_checks_cancellation_before_start(
+    legacy_problem,
+):
+    def cancel():
+        raise OptimizationCancelled()
+
+    evaluator, backend = _make_population_evaluator(
+        legacy_problem,
+        cancellation_check=cancel,
+    )
+
+    try:
+        population = np.array([
+            [0, 1],
+            [0, 0],
+        ])
+
+        with pytest.raises(OptimizationCancelled):
+            evaluator.evaluate_population(population)
+
+        assert evaluator.nfe == 0
+        assert evaluator.n_sim == 0
+        assert backend.calls == []
+        assert evaluator._cache == {}
+    finally:
+        evaluator.close()
+
+
+def test_evaluate_population_checks_cancellation_between_candidates(
+    legacy_problem,
+):
+    check_count = 0
+
+    def cancel_after_first_candidate():
+        nonlocal check_count
+        check_count += 1
+
+        # First check occurs before evaluation.
+        # Second check occurs after the first candidate.
+        if check_count == 2:
+            raise OptimizationCancelled()
+
+    evaluator, backend = _make_population_evaluator(
+        legacy_problem,
+        cancellation_check=cancel_after_first_candidate,
+    )
+
+    try:
+        population = np.array([
+            [0, 1, 0],
+            [0, 0, 1],
+        ])
+
+        with pytest.raises(OptimizationCancelled):
+            evaluator.evaluate_population(population)
+
+        # Only the first candidate was actually evaluated.
+        assert evaluator.nfe == 1
+        assert evaluator.n_sim == 1
+        assert len(backend.calls) == 1
+        assert (0, 0) in evaluator._cache
+        assert (1, 1) not in evaluator._cache
+    finally:
+        evaluator.close()

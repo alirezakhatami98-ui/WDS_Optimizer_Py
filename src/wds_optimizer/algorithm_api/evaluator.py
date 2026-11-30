@@ -190,6 +190,7 @@ class Evaluator:
         "_problem",
         "_runtime",
         "_constraint_policy",
+        "_cancellation_check",
         "_cache",
         "_nfe",
         "_n_sim",
@@ -202,6 +203,7 @@ class Evaluator:
         runtime: _EvaluationRuntime,
         *,
         constraint_policy: str = "deb_prefers",
+        cancellation_check=None,
     ) -> None:
         _validate_problem(problem)
 
@@ -282,6 +284,7 @@ class Evaluator:
         self._problem = problem
         self._runtime = runtime
         self._constraint_policy = constraint_policy
+        self._cancellation_check = cancellation_check
         self._cache = {}
         self._nfe = 0
         self._n_sim = 0
@@ -315,6 +318,10 @@ class Evaluator:
     def _ensure_open(self) -> None:
         if self._closed:
             raise RuntimeError("Evaluator is closed.")
+
+    def _check_cancelled(self) -> None:
+        if self._cancellation_check is not None:
+            self._cancellation_check()
 
     def evaluate(self, candidate, *, return_hydraulics=False):
         """Evaluate one candidate and cache its raw hydraulic result."""
@@ -397,6 +404,39 @@ class Evaluator:
             self._cache[cache_key] = hydraulic_result
 
         return result
+
+    def evaluate_population(self, population) -> tuple[EvaluationResult, ...]:
+        """Evaluate a complete population in input-column order.
+
+        Expected population shape: [NVar, NPopulation].
+
+        The entire population is validated before any candidate is
+        evaluated. Cancellation raises immediately and never returns
+        a partially evaluated population.
+        """
+        self._ensure_open()
+
+        population = _validate_population(
+            population,
+            self._problem,
+        )
+
+        # Check cancellation before starting the population.
+        self._check_cancelled()
+
+        results = []
+
+        for index in range(population.shape[1]):
+            results.append(
+                self.evaluate(population[:, index])
+            )
+
+            # Check cancellation between candidates, not after
+            # the final candidate.
+            if index < population.shape[1] - 1:
+                self._check_cancelled()
+
+        return tuple(results)
 
     def close(self) -> None:
         """Close this Evaluator and release its per-run resources."""

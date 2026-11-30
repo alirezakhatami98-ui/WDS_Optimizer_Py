@@ -469,7 +469,7 @@ Custom constraint policies are outside the v1.0.0 public plugin scope.
 
 ## 7. Evaluator API
 
-**Status: PARTIALLY IMPLEMENTED — single-candidate evaluation completed in E3; population evaluation remains assigned to E4**
+**Status: IMPLEMENTED — single-candidate evaluation completed in E3; population evaluation and cancellation implemented and locally verified in E4**
 
 ### 7.1 Public Methods
 
@@ -1461,7 +1461,7 @@ The implementation is locally verified.
 
 #### E4 — Population Evaluation and Cancellation
 
-**Status: PLANNED**
+**Status: IN PROGRESS**
 
 **Objective**
 
@@ -1492,6 +1492,36 @@ Implement cancellation checks at the documented boundaries. Preserve
 input ordering and counter semantics. Add tests for shape, dtype,
 gene bounds, atomic validation, ordering, cache interactions, and
 cancellation before and during population evaluation.
+
+**Local implementation and verification**
+
+The E4 implementation includes:
+
+- Full population validation before candidate evaluation.
+- Preservation of the documented `[NVar, NPopulation]` orientation.
+- Ordered tuple results.
+- Cancellation checks before population evaluation and between candidates.
+- No partial population result returned after cancellation.
+- Preservation of completed evaluation counters and cache entries.
+- Optional cancellation callback injection into Evaluator, without
+  introducing a direct dependency on AlgorithmContext.
+
+Implementation files:
+
+- `src/wds_optimizer/algorithm_api/evaluator.py`
+
+Tests:
+
+- `tests/test_algorithm_api_evaluator.py`: 61 passed.
+- Context and Evaluator combined:
+  `pytest tests/test_algorithm_api_context.py tests/test_algorithm_api_evaluator.py -q`
+  — 86 passed.
+- Full test suite:
+  `pytest -q` — 660 passed, 8 deselected.
+- `git diff --check`: no errors.
+
+Implementation and local verification are complete.
+Commit and push are pending.
 
 #### E5 — Core Construction and Public API Integration
 
@@ -1613,39 +1643,41 @@ design must not be guessed prematurely.
 
 ## 19. Current Development Position
 
-**Last reviewed:** 2026-11-29
+**Last reviewed:** 2026-11-30
 
 The API v2 data models, configuration, context, metadata, validation
 primitives, comparison policies, private evaluation runtime, hydraulic
-backend adapter, and single-candidate Evaluator implementation have
-been implemented.
+backend adapter, and Evaluator implementation have been implemented.
 
 E1 — Evaluator Runtime Boundary and Construction is completed.
 
 E2 — Hydraulic Backend Adapter and Failure Classification is completed
 and committed.
 
-E3 — Single-Candidate Evaluation and Run-Scoped Cache has been
-implemented and locally verified.
+E3 — Single-Candidate Evaluation and Run-Scoped Cache is completed
+and committed.
 
-The Evaluator now performs single-candidate evaluation, caches raw
-hydraulic results within each Run, recomputes cost and constraints on
-every request, and maintains the specified evaluation counters.
+E4 — Population Evaluation and Cancellation has been implemented
+and locally verified. Commit and push are pending.
 
-Population evaluation and cancellation remain assigned to E4.
-Public API and Core integration remain assigned to E5.
+The Evaluator supports both single-candidate and population evaluation.
+Population inputs are validated atomically, results preserve input
+ordering, cancellation is checked at the documented boundaries, and
+completed work is reflected in the evaluation counters.
 
 Latest verification evidence:
 
-- E3 focused tests: 56 passed.
-- Full test suite: 655 passed, 8 deselected.
+- E4 Evaluator tests: 61 passed.
+- Context and Evaluator combined tests: 86 passed.
+- Full test suite: 660 passed, 8 deselected.
 - `git diff --check`: no errors.
 
-**Current work package:** E3 — Single-Candidate Evaluation and Run-Scoped Cache.
+**Current work package:** E4 — Population Evaluation and Cancellation.
 
 **Current position:** Implementation and local verification completed.
+Documentation update and commit/push are pending.
 
-**Next work package:** E4 — Population Evaluation and Cancellation.
+**Next work package:** E5 — Core Construction and Public API Integration.
 
 ### Baseline Commits
 
