@@ -999,7 +999,7 @@ These results describe the last reported local test run and must be refreshed af
 
 ### 13.2 Accepted but Implementation Not Yet Verified
 
-- Core integration.
+- End-to-end Core/Runner integration.
 - Built-in algorithm migration.
 - Plugin Registry and lifecycle.
 - Isolated plugin execution.
@@ -1634,7 +1634,7 @@ orchestration and final diagnostics.
 - Invoke the documented algorithm entrypoint.
 - Measure runtime in the Runner.
 - Finalize diagnostics using Evaluator counters.
-- Validate algorithm results at the Core boundary.
+- Validate algorithm results at the Runner boundary.
 
 **Acceptance criteria**
 
