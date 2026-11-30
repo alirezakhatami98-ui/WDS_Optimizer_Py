@@ -1532,7 +1532,7 @@ Commit and push are pending.
 
 #### E5 — Core Construction and Public API Integration
 
-**Status: IN PROGRESS**
+**Status: COMPLETED**
 
 **Objective**
 
@@ -1610,6 +1610,13 @@ Verification:
 
 Local implementation and verification are complete.
 Commit and push are pending.
+
+**Completion record**
+
+- Commit: `85d154a`
+- Commit message: `feat(api): integrate public problem and evaluator factory`
+- Branch: `main`
+- Remote push: completed
 
 #### E6 — Standard Runner Integration
 
@@ -1742,8 +1749,7 @@ Latest E5 verification evidence:
 
 **Current work package:** E5 — Core Construction and Public API Integration.
 
-**Current position:** Implementation and local verification completed;
-commit and push pending.
+**Current position:** Implementation and local verification completed.
 
 **Next work package:** E6 — Standard Runner Integration.
 
@@ -1763,4 +1769,6 @@ The following commits establish the development baseline:
   `9204d9b61581c5cddf50f6cfa2c7762731405bb1`
 - E4 — implement population evaluation and cancellation
   `8f18916867fbfb66ef873d8552670be4d9bbc05c`
+- E5 — integrate public problem and evaluator factory
+  `85d154aa10e69ec2380435ab4528516cea9cd87d`
 
