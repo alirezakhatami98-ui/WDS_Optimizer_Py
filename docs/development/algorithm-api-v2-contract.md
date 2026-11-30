@@ -1532,7 +1532,7 @@ Commit and push are pending.
 
 #### E5 — Core Construction and Public API Integration
 
-**Status: PLANNED**
+**Status: IN PROGRESS**
 
 **Objective**
 
@@ -1560,6 +1560,56 @@ the public `OptimizationProblem`, private runtime, and Evaluator
 construction. Do not expose legacy dictionaries, WNTR models, solver
 objects, or internal caches to algorithms. Add integration tests and
 verify compatibility with existing public API behavior.
+
+**Implementation — locally verified**
+
+The E5 construction factory has been implemented internally
+in `src/wds_optimizer/api.py`.
+
+The internal `_build_evaluator()` factory:
+
+- Constructs the public `OptimizationProblem` from the legacy
+  optimization problem.
+- Maps pipe names, variable/fixed pipe classification, initial
+  diameters, junction names, available diameters, and system units.
+- Constructs a private `_EvaluationRuntime` from the same
+  legacy problem.
+- Constructs an `Evaluator` using the public problem and private
+  runtime.
+- Transfers runtime ownership to the Evaluator after successful
+  construction.
+- Closes the runtime if public model or Evaluator construction fails.
+
+The public `build_problem()` and `run_optimization()` behavior
+and signatures remain unchanged.
+
+The factory is intentionally internal. The legacy optimization
+execution path has not yet been migrated to API v2; standard
+Runner integration is assigned to E6.
+
+Implementation files:
+
+- `src/wds_optimizer/api.py`
+- `tests/test_api_v2_factory.py`
+
+Verification:
+
+- Factory tests:
+  `pytest tests/test_api_v2_factory.py -q`
+  — 8 passed.
+- Problem builder, Runtime, and Evaluator tests:
+  `pytest tests/test_api_build_problem.py tests/test_algorithm_api_runtime.py tests/test_algorithm_api_evaluator.py -q`
+  — 93 passed.
+- Legacy optimization API tests:
+  `pytest tests/test_api_run_optimization.py -q`
+  — 23 passed.
+- Full test suite:
+  `pytest -q`
+  — 668 passed, 8 deselected.
+- `git diff --check`: no errors.
+
+Local implementation and verification are complete.
+Commit and push are pending.
 
 #### E6 — Standard Runner Integration
 
@@ -1652,37 +1702,50 @@ design must not be guessed prematurely.
 
 **Last reviewed:** 2026-11-30
 
-The API v2 data models, configuration, context, metadata, validation
-primitives, comparison policies, private evaluation runtime, hydraulic
-backend adapter, and Evaluator implementation have been implemented.
+The API v2 data models, configuration, context, metadata,
+validation primitives, comparison policies, private evaluation
+runtime, hydraulic backend adapter, and Evaluator implementation
+have been implemented.
 
 E1 — Evaluator Runtime Boundary and Construction is completed.
 
-E2 — Hydraulic Backend Adapter and Failure Classification is completed
-and committed.
+E2 — Hydraulic Backend Adapter and Failure Classification is
+completed and committed.
 
-E3 — Single-Candidate Evaluation and Run-Scoped Cache is completed
-and committed.
+E3 — Single-Candidate Evaluation and Run-Scoped Cache is
+completed and committed.
 
-E4 — Population Evaluation and Cancellation is completed and committed.
-
+E4 — Population Evaluation and Cancellation is completed,
+committed, and pushed.
 The Evaluator supports both single-candidate and population evaluation.
 Population inputs are validated atomically, results preserve input
 ordering, cancellation is checked at the documented boundaries, and
 completed work is reflected in the evaluation counters.
 
-Latest verification evidence:
+E5 — Core Construction and Public API Integration is currently
+implemented and locally verified. Commit and push are pending.
 
-- E4 Evaluator tests: 61 passed.
-- Context and Evaluator combined tests: 86 passed.
-- Full test suite: 660 passed, 8 deselected.
+The internal `_build_evaluator()` factory constructs the public
+OptimizationProblem, private evaluation runtime, and Evaluator
+while preserving the existing public API behavior.
+
+The legacy `run_optimization()` execution path remains unchanged.
+Its migration to the API v2 Runner belongs to E6.
+
+Latest E5 verification evidence:
+
+- Factory tests: 8 passed.
+- Problem builder, Runtime, and Evaluator tests: 93 passed.
+- Legacy optimization API tests: 23 passed.
+- Full test suite: 668 passed, 8 deselected.
 - `git diff --check`: no errors.
 
-**Current work package:** E4 — Population Evaluation and Cancellation.
+**Current work package:** E5 — Core Construction and Public API Integration.
 
-**Current position:** Completed, committed, and pushed.
+**Current position:** Implementation and local verification completed;
+commit and push pending.
 
-**Next work package:** E5 — Core Construction and Public API Integration.
+**Next work package:** E6 — Standard Runner Integration.
 
 ### Baseline Commits
 

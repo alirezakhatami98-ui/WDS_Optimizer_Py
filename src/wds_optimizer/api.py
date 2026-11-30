@@ -54,6 +54,14 @@ from wds_optimizer.hydraulics.simulation import run_hydraulic_simulation
 from wds_optimizer.hydraulics.units import detect_network_units
 from wds_optimizer.optimization.problem import build_optimization_problem
 from wds_optimizer.persistence.snapshot import build_snapshot
+
+from wds_optimizer.algorithm_api.evaluator import Evaluator
+from wds_optimizer.algorithm_api.models import (
+    OptimizationProblem,
+    PipeInfo,
+)
+from wds_optimizer.algorithm_api.runtime import _EvaluationRuntime
+
 # NOTE: build_report_zip is imported lazily inside to_report_zip().
 # It pulls in matplotlib (via reporting.figures), which is an optional
 # dependency (`pip install wds-optimizer[report]`).  Importing it at
@@ -207,6 +215,52 @@ def build_problem(
         units=units,
     )
     return problem, units, wn
+
+
+def _build_evaluator(
+    legacy_problem: dict,
+    *,
+    constraint_policy: str = "deb_prefers",
+    cancellation_check: Callable[[], None] | None = None,
+) -> Evaluator:
+    """Build the public API v2 problem and its private Evaluator.
+
+    The legacy problem remains unchanged. The returned Evaluator owns
+    the runtime after successful construction.
+    """
+    runtime = _EvaluationRuntime(legacy_problem)
+
+    try:
+        variable_indices = set(
+            runtime.variable_pipe_indices.tolist()
+        )
+
+        public_problem = OptimizationProblem(
+            pipes=tuple(
+                PipeInfo(
+                    name=name,
+                    is_variable=index in variable_indices,
+                    initial_diameter=float(
+                        runtime.initial_diameters[index]
+                    ),
+                )
+                for index, name in enumerate(runtime.pipe_names)
+            ),
+            diameters=runtime.diameters,
+            junction_names=runtime.junction_names,
+            units=runtime.units["System"],
+        )
+
+        return Evaluator(
+            public_problem,
+            runtime,
+            constraint_policy=constraint_policy,
+            cancellation_check=cancellation_check,
+        )
+
+    except BaseException:
+        runtime.close()
+        raise
 
 
 # =====================================================================
