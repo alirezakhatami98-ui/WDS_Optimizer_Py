@@ -68,6 +68,14 @@ def _validate_result(
             "Algorithm entrypoint must return an AlgorithmResult."
         )
 
+    if (result.best_candidate is None) != (
+        result.best_evaluation is None
+    ):
+        raise ValueError(
+            "best_candidate and best_evaluation must either "
+            "both be present or both be None."
+        )
+
     if result.best_candidate is not None:
         candidate = result.best_candidate
 

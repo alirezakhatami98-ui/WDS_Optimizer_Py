@@ -14,6 +14,7 @@ from wds_optimizer.algorithm_api.models import (
     OptimizationProblem,
     PipeInfo,
 )
+from wds_optimizer.algorithm_api.runner import run_algorithm
 
 
 def make_problem():
@@ -357,3 +358,25 @@ def test_runner_rejects_invalid_best_evaluation():
         )
 
     assert factory.instances[0].is_closed
+
+
+def test_runner_rejects_missing_candidate_with_present_evaluation():
+    problem = make_problem()
+    evaluator = FakeEvaluator(problem)
+    result = make_result()
+    result.best_candidate = None
+
+    def algorithm(problem, config, *, evaluator, context):
+        return result
+
+    with pytest.raises(
+        ValueError,
+        match="both be present or both be None",
+    ):
+        run_algorithm(
+            algorithm,
+            make_config(),
+            evaluator_factory=lambda **kwargs: evaluator,
+        )
+
+    assert evaluator.is_closed
