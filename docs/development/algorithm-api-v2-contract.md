@@ -871,7 +871,7 @@ The sandbox design must evaluate and enforce appropriate restrictions for:
 
 The sandbox must fail safely when resource limits are exceeded or execution is cancelled.
 
-The exact sandbox technology and operating-system strategy remain OPEN.
+The accepted P2 sandbox architecture and platform strategy are specified in Section P2. Platform-specific implementation details and verified support remain subject to P2 implementation and testing.
 
 ### 10.4 Built-in Algorithms as Reference Templates
 
@@ -1809,8 +1809,7 @@ The following packages are planned after the API v2 and Core/Runner
 integration has reached a stable, tested state:
 
 - **P1:** Plugin Registry, metadata registration, validation, and lifecycle.
-- **P2:** Sandbox architecture, process isolation, and enforceable resource
-  restrictions.
+- **P2:** Implement the internal sandbox supervisor, isolated worker, IPC protocol, Windows AppContainer/Job Object backend, Linux Bubblewrap/Seccomp/cgroups v2 backend, and enforceable resource restrictions. No Runner or plugin lifecycle integration.
 - **P3:** Standard execution of custom plugins through the Runner.
 - **B1:** Migration of GA, PSO, DE, and SADE to the API v2 contract.
 - **G1:** Algorithm management dialog.
@@ -1825,7 +1824,7 @@ design must not be guessed prematurely.
 
 **Architectural status: ACCEPTED**
 
-**Implementation status: IMPLEMENTED — VERIFICATION PASSED; FINAL REVIEW PENDING**
+**Implementation status: IMPLEMENTED — VERIFIED AND MERGED**
 
 ### P1.1 Objective
 
@@ -2160,6 +2159,8 @@ Merge requires explicit user approval and must use Squash and merge.
 - `dd0e629` — `feat(api): add algorithm metadata registry`
 - `92e069c` — `test(api): cover algorithm registry lifecycle`
 
+**Final documentation commit:** `7b65a306f651e13e35f87c4f06ff5318753675ce`
+
 **Implemented files:**
 - `src/wds_optimizer/algorithm_api/registry.py`
 - `tests/test_algorithm_api_registry.py`
@@ -2173,7 +2174,15 @@ The implementation provides the instance-based in-memory Registry, the documente
 - `pytest tests -q` — 721 passed, 8 deselected.
 - `git diff --check` — no errors reported.
 
-The implementation and test suite are present on the branch, and the reported focused, API v2, and full-suite tests pass. Final code/documentation review and pull-request review remain pending. P1 must not be marked complete or merged until those steps are finished.
+**Pull Request:** #4 — [feat(api): implement Algorithm API v2 plugin registry](https://github.com/alirezakhatami98-ui/WDS_Optimizer_Py/pull/4)
+
+**Merge result:**
+- State: MERGED.
+- Merge method: Squash and merge.
+- Merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
+- Merged at: 2026-12-01T19:48:44Z.
+
+P1 is complete. Its implementation and verification evidence are retained above.
 
 ---
 
@@ -2182,23 +2191,399 @@ The implementation and test suite are present on the branch, and the reported fo
 **P1 — Plugin Registry and Lifecycle**
 
 - Architectural status: ACCEPTED.
-- Implementation status: IMPLEMENTED; local verification passed; final review pending.
-- Scope and Acceptance Criteria: Defined in Section P1.
+- Implementation status: IMPLEMENTED, locally verified, reviewed, and merged.
 - Implementation branch: `work/p1-plugin-registry`.
-- Implementation commits: `dd0e629`, `92e069c`.
-- Next action: Complete final code/documentation review, then prepare the P1 pull request.
+- Pull request: #4 — MERGED.
+- Squash merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
+- Verification evidence: Section P1.15.
 
-P1 must not include algorithm execution, sandboxing, process isolation, or GUI integration.
-
-P2 remains responsible for sandbox architecture and enforceable process/resource restrictions. P3 remains responsible for standard execution of custom plugins through the Runner.
+P1 is complete. P2 is responsible for sandbox architecture and enforceable process/resource restrictions. P3 remains responsible for standard execution of custom plugins through the Runner.
 
 ---
 
+## P2 — Sandbox Architecture and Process Isolation
+
+**Architectural status: ACCEPTED — USER APPROVED 2026-12-01**
+
+**Implementation status: NOT STARTED — CONTRACT REVIEW**
+
+### P2.1 Objective
+
+Implement the internal execution-isolation foundation required for untrusted custom algorithm code.
+
+P2 establishes a supervised, operating-system-enforced sandbox boundary around a dedicated worker process. It must provide process lifecycle management, bounded inter-process communication, enforceable resource restrictions, and platform-specific filesystem and network isolation.
+
+P2 does not integrate plugin execution with the public Algorithm API or the Standard Runner. That integration belongs to P3.
+
+### P2.2 Accepted Security Principles
+
+The following principles are mandatory:
+
+1. A separate process is necessary but is not, by itself, a security boundary.
+2. A restricted Python namespace, restricted `exec` environment, static analysis, or AI-based code review must never be treated as a substitute for OS-level isolation.
+3. The sandbox must apply restrictions before untrusted plugin code can execute.
+4. The sandbox must fail closed. If a mandatory security control cannot be established or verified, execution must be rejected.
+5. The main application process must not deserialize untrusted data into executable Python objects.
+6. The worker must not receive direct references to application objects, callbacks, Evaluator instances, WNTR/EPANET objects, internal caches, or GUI state.
+7. Only explicitly required resources may be exposed to the worker.
+8. The supervisor must remain responsible for timeout, cancellation, process termination, output limits, and cleanup.
+9. Security claims must be limited to controls that are actually enforced and tested on the current platform.
+10. No sandbox can be claimed to be immune to operating-system, kernel, interpreter, or dependency vulnerabilities.
+
+### P2.3 Supported Platform Strategy
+
+P2 targets Windows and Linux. macOS sandbox execution is not part of the initial P2 support commitment.
+
+#### Windows backend
+
+The intended Windows backend combines:
+
+- **AppContainer** for OS-enforced process isolation and least-privilege access to files, registry, network, credentials, and other processes.
+- **Job Objects** for process-group lifecycle and resource controls, including memory, CPU rate/time accounting, and termination when the owning job handle is closed.
+- A restricted process-creation policy to prevent worker-created child processes, subject to compatibility verification.
+- Explicit handle inheritance: only the IPC handles required by the worker may be inherited.
+
+The worker must be created with its AppContainer security attributes. Resource limits must be configured and the worker assigned to its Job Object before its primary thread is allowed to execute. The implementation must use a suspended-create/assign/resume sequence or an equivalently safe sequence that prevents execution before the required restrictions are active.
+
+Job Objects alone do not provide filesystem or network isolation. AppContainer alone does not provide every resource limit required by this contract. Both layers are required.
+
+The implementation must verify that the Python interpreter, standard library, worker bootstrap, and explicitly approved runtime dependencies are readable inside the AppContainer without granting access to the user's home directory, unrelated application data, secrets, or the project workspace.
+
+#### Linux backend
+
+The intended Linux backend combines:
+
+- **Bubblewrap** for mount, user, PID, IPC, UTS, and network namespace isolation as supported by the host.
+- **Seccomp** to reduce the allowed system-call surface and enforce the approved process-creation policy.
+- **cgroups v2** for enforceable memory, CPU, and process/task limits.
+- A supervisor-controlled wall-clock timeout and process-tree termination.
+
+The worker must see only a minimal read-only runtime and dependency filesystem, plus a dedicated temporary writable workspace. The host filesystem, user home, application secrets, and unrelated project files must not be exposed.
+
+The worker must not have external network access. The network namespace must not expose host network interfaces or routes. Loopback availability must be disabled unless a documented IPC requirement proves it necessary.
+
+The backend must verify that required namespace, Seccomp, and cgroups v2 controls are available and enforceable. It must not silently downgrade to a weaker configuration when user namespaces are disabled, cgroup delegation is unavailable, or a required controller cannot be configured.
+
+Seccomp is a defense-in-depth system-call filter, not a complete sandbox by itself.
+
+### P2.4 Fail-Closed Capability Detection
+
+Before launching a worker, the backend must determine whether all mandatory controls for its platform can be established.
+
+Capability checks must cover, as applicable:
+
+- AppContainer creation and process launch on Windows.
+- Job Object creation and configuration.
+- Required Windows process-creation restrictions and explicit handle inheritance.
+- Bubblewrap availability and required namespace support on Linux.
+- Seccomp support and successful filter installation.
+- cgroups v2 availability, delegation, and successful configuration of required controllers.
+- Required filesystem and network isolation.
+- Successful application of all configured resource limits.
+
+A failed capability check must produce a clear sandbox-unavailable error. The implementation must not fall back to an ordinary unsandboxed subprocess.
+
+Capability checks must distinguish:
+- A platform that is not supported.
+- A supported platform whose current host configuration cannot satisfy the policy.
+- An internal sandbox setup or infrastructure failure.
+
+### P2.5 Internal Architecture and Ownership
+
+The sandbox implementation is internal to the optimization engine. It does not become part of the public plugin API in P2.
+
+The following names describe the proposed internal responsibilities. Exact class and module names may be refined during implementation without changing the approved behavior.
+
+- `SandboxConfig`: immutable configuration for one sandbox execution.
+- `SandboxLimits`: finite resource and communication limits.
+- `SandboxExecutor`: internal entrypoint for creating and supervising one worker.
+- Platform backend: creates the worker with the required OS restrictions.
+- Worker bootstrap: trusted, minimal process entrypoint that receives and responds to protocol messages.
+- `SandboxResult`: bounded, validated outcome returned by the worker.
+- `SandboxError`: base class for sandbox-specific failures.
+
+Each execution uses a fresh, one-shot worker process. Worker reuse and process pooling are excluded from P2 to keep lifecycle and state ownership simple.
+
+The supervisor owns:
+- Worker creation and startup.
+- Verification that sandbox setup succeeded.
+- Request delivery and response collection.
+- Wall-clock and CPU-time monitoring.
+- Cancellation and forced termination.
+- Process-tree cleanup.
+- Temporary workspace cleanup.
+- Bounded stdout/stderr handling.
+- Translation of worker exit states into documented sandbox outcomes.
+
+The worker owns no application resources and must not be able to control or weaken the supervisor's restrictions.
+
+### P2.6 Resource Limits
+
+Every worker execution must use finite, explicit limits. The configuration must reject missing, non-positive, invalid, or unsupported mandatory limits rather than interpreting them as unlimited.
+
+The resource policy must include:
+
+- Wall-clock execution timeout, enforced by the supervisor.
+- CPU consumption/rate limit, enforced by the platform backend and/or supervisor accounting.
+- Memory limit, enforced by the platform backend.
+- Maximum process/task count, enforced by the platform backend.
+- Maximum IPC request and response frame size.
+- Maximum captured diagnostic output size.
+- Bounded temporary workspace storage.
+
+Platform-specific mechanisms may differ, but the externally observable policy must be consistent: exceeding a mandatory limit terminates the worker and produces a distinct resource-limit outcome.
+
+Initial numeric defaults are intentionally not fixed in this contract. They must be selected after measuring Python startup, NumPy import, and representative algorithm workloads. They must be finite and configurable through trusted application configuration, not by plugin code.
+
+### P2.7 Filesystem, Environment, Network, and Process Policy
+
+The sandbox must apply least privilege.
+
+**Filesystem**
+- Python executable, standard library, worker bootstrap, and approved runtime dependencies may be exposed read-only.
+- A dedicated per-execution temporary workspace may be writable.
+- The user's home directory, credentials, unrelated project files, application configuration, and arbitrary host paths must not be exposed.
+- Temporary files must be removed after worker termination, including abnormal termination.
+- Symlink and path traversal behavior must not allow access outside the sandbox workspace.
+
+**Environment**
+- The worker must receive a clean, explicitly constructed environment.
+- Environment variables containing credentials, tokens, secrets, or unrelated application configuration must not be inherited.
+- Only a documented allowlist of variables needed to start Python and the worker may be provided.
+- User-site packages and implicit current-directory imports must be disabled where practical.
+
+**Network**
+- External network access is denied.
+- No host network namespace, network socket, or network capability is granted to the worker.
+- Any future exception requires a separate explicit security decision; it is not part of P2.
+
+**Processes**
+- Plugin code must not be allowed to create additional processes in the initial policy.
+- The backend must enforce the policy at the OS level where supported.
+- The supervisor must terminate the complete worker process group/job on timeout, cancellation, or failure.
+- Threads needed by approved numerical dependencies may be allowed only within the configured resource policy; thread behavior must be tested rather than assumed.
+
+### P2.8 IPC Protocol
+
+The supervisor and worker communicate through a private, per-execution channel.
+
+The protocol must:
+
+- Use explicitly defined, versioned message schemas.
+- Use UTF-8 JSON with a bounded, length-prefixed frame format.
+- Validate message type, version, required fields, field types, and frame length before processing.
+- Reject malformed, truncated, oversized, unexpected, or out-of-order messages.
+- Limit both request and response sizes.
+- Keep protocol output separate from diagnostic output.
+- Bound captured stderr and diagnostic text.
+- Treat worker output as untrusted data.
+- Never use `pickle`, `cloudpickle`, `dill`, or equivalent executable object deserialization across the trust boundary.
+- Avoid transferring arbitrary Python objects, callbacks, open application handles, or internal references.
+
+P2 defines and tests the transport and protocol independently of the plugin Runner. The plugin-specific request and response payloads required for full Algorithm API execution are defined in P3.
+
+### P2.9 Lifecycle, Cancellation, and Failure Semantics
+
+A normal execution lifecycle is:
+
+1. Validate trusted sandbox configuration and finite resource limits.
+2. Check platform capabilities.
+3. Create a private temporary workspace.
+4. Create the worker with OS restrictions already applied.
+5. Establish the bounded IPC channel.
+6. Verify successful worker startup and sandbox readiness.
+7. Send a bounded request.
+8. Receive and validate a bounded response.
+9. Observe worker exit and collect bounded diagnostics.
+10. Terminate any remaining worker processes and clean up resources.
+
+Cancellation and timeout must cause actual process termination, not merely set a cooperative flag.
+
+On Windows, the supervisor must be able to terminate all processes associated with the Job Object. On Linux, it must terminate the sandbox process tree and ensure no descendant remains.
+
+Cleanup must be idempotent and must run after success, worker exception, malformed protocol data, timeout, cancellation, resource-limit violation, and supervisor-side failure.
+
+Proposed exception hierarchy:
+
+```python
+class SandboxError(Exception):
+    """Base exception for sandbox execution failures."""
+
+
+class SandboxUnavailableError(SandboxError):
+    """Required sandbox controls cannot be established."""
+
+
+class SandboxSetupError(SandboxError):
+    """Sandbox creation or initialization failed."""
+
+
+class SandboxProtocolError(SandboxError):
+    """Worker communication violated the protocol."""
+
+
+class SandboxTimeoutError(SandboxError):
+    """The wall-clock execution deadline was exceeded."""
+
+
+class SandboxResourceLimitError(SandboxError):
+    """A configured resource limit was exceeded."""
+
+
+class SandboxProcessError(SandboxError):
+    """The worker crashed or exited unexpectedly."""
+```
+
+Exact exception names may be refined during implementation, but the distinctions between unavailable controls, setup failure, protocol failure, timeout, resource exhaustion, and unexpected process exit must remain observable.
+
+### P2.10 Security Testing Requirements
+
+Tests must verify both expected behavior and denial of prohibited behavior.
+
+At minimum, tests must cover:
+
+- Worker runs in a process distinct from the main application.
+- Worker cannot read protected host files or user secrets.
+- Worker cannot write outside its designated temporary workspace.
+- Worker cannot access external network resources.
+- Worker cannot create prohibited child processes.
+- Worker cannot exceed configured memory, CPU, process/task, or wall-clock limits without termination.
+- Oversized and malformed IPC messages are rejected safely.
+- Worker crash and abnormal exit do not crash the main process.
+- Cancellation and timeout terminate the worker and its descendants.
+- Temporary workspaces and OS resources are cleaned up.
+- Sandbox setup failure never falls back to unsandboxed execution.
+- Each execution receives independent process and workspace state.
+- Platform capability detection reports unsupported or unavailable controls accurately.
+
+Security tests must not be reported as passed merely because a test was skipped. Skips must identify the unavailable platform capability and must be recorded separately from passing security tests.
+
+### P2.11 Explicit Non-Goals
+
+The following are outside P2:
+
+- Loading, installing, or persisting user plugins.
+- Plugin metadata validation or Registry lifecycle changes.
+- Executing a complete Algorithm API plugin through the Standard Runner.
+- Passing the live Evaluator or AlgorithmContext into the worker.
+- Defining the full plugin-specific IPC payload contract.
+- Built-in GA, PSO, DE, or SADE migration.
+- Streamlit dialogs or GUI integration.
+- Code editor integration.
+- Custom constraint policies.
+- AI-based code review or automatic approval.
+- A claim that static analysis or AI review makes plugin code safe.
+
+P3 owns the integration of the sandbox with the Standard Runner and the full plugin execution lifecycle.
+
+### P2.12 Future AI-Assisted Code Review
+
+AI-assisted plugin review may be considered as a later product capability.
+
+Its role is advisory: it may identify suspicious patterns, likely defects, unsafe API usage, or code-quality concerns and provide explanations to users.
+
+AI review must not:
+- Replace OS-enforced sandbox restrictions.
+- Authorize execution outside the sandbox.
+- Be treated as proof that code is safe.
+- Weaken or bypass any P2 security control.
+- Automatically grant filesystem, network, process, or resource permissions.
+
+A plugin that receives a favorable AI review must still execute under the same sandbox policy as any other untrusted plugin. AI review is not implemented in P2.
+
+### P2.13 Implementation Modules and Tests
+
+The final file layout must be confirmed after inspecting platform integration and packaging requirements. The expected separation is:
+
+- Internal sandbox configuration and result models.
+- Sandbox supervisor and lifecycle management.
+- IPC framing and validation.
+- Windows-specific backend.
+- Linux-specific backend.
+- Trusted worker bootstrap.
+- Focused unit, integration, and security tests.
+
+Platform-specific code must remain isolated from the public Algorithm API models, Evaluator, Context, Registry, and Runner. P2 must not add sandbox behavior to `runner.py`.
+
+### P2.14 Acceptance Criteria
+
+| ID | Acceptance criterion |
+|---|---|
+| P2-AC01 | A dedicated internal sandbox execution boundary is implemented. |
+| P2-AC02 | Every execution uses a fresh worker process. |
+| P2-AC03 | The worker is restricted by the OS before it can execute untrusted code. |
+| P2-AC04 | Windows uses AppContainer plus Job Object controls, or reports the backend unavailable. |
+| P2-AC05 | Linux uses Bubblewrap, Seccomp, and cgroups v2 controls, or reports the backend unavailable. |
+| P2-AC06 | macOS is not advertised as supported for sandbox execution in P2. |
+| P2-AC07 | Mandatory resource limits are finite, configured, and enforceable. |
+| P2-AC08 | Filesystem, environment, network, and child-process policies are enforced. |
+| P2-AC09 | IPC uses bounded, versioned, validated JSON frames and no executable object deserialization. |
+| P2-AC10 | Timeout and cancellation terminate the actual worker process and descendants. |
+| P2-AC11 | Worker crash, malformed output, and setup failures do not crash the main process. |
+| P2-AC12 | Cleanup is idempotent across all terminal outcomes. |
+| P2-AC13 | Missing mandatory controls cause fail-closed behavior, never unsandboxed fallback. |
+| P2-AC14 | Dedicated security tests cover allowed and prohibited operations. |
+| P2-AC15 | Platform-specific test evidence distinguishes pass, fail, and skip. |
+| P2-AC16 | API v2 regression tests and the complete project test suite pass. |
+| P2-AC17 | The implementation does not integrate plugin execution into Runner or change the public Algorithm API. |
+| P2-AC18 | Documentation records actual platform support, limitations, and verification evidence. |
+
+### P2.15 Dedicated Implementation Prompt
+
+Implement P2 according to this accepted contract.
+
+Before implementation:
+
+1. Inspect the current repository structure, packaging configuration, test conventions, and supported Python versions.
+2. Verify Windows AppContainer process creation and Job Object controls with a minimal worker prototype.
+3. Verify Linux Bubblewrap, Seccomp, and cgroups v2 availability and behavior with a minimal worker prototype.
+4. Identify exact host prerequisites and failure modes.
+5. Confirm that the proposed IPC transport works with the restricted worker on both platforms.
+6. Present any necessary change to the accepted security boundary before implementation.
+
+Implement the smallest coherent sandbox foundation that satisfies the accepted contract.
+
+Add focused tests for lifecycle, IPC, resource limits, capability detection, fail-closed behavior, and prohibited operations.
+
+Do not integrate with `run_algorithm()`, `AlgorithmRegistry`, the GUI, or built-in algorithms. Do not pass live application objects or use pickle-based IPC. Do not weaken a mandatory security control to make a test pass.
+
+If a platform restriction cannot be enforced reliably, report the limitation and keep that backend unavailable rather than silently degrading its security.
+
+### P2.16 Verification and Completion Requirements
+
+Run:
+
+1. Focused sandbox unit tests.
+2. Platform-specific integration and security tests.
+3. Relevant API v2 regression tests.
+4. The complete project test suite.
+5. `git diff --check`.
+
+Record exact commands and actual results separately for Windows and Linux. Identify every skipped security test and its reason.
+
+P2 is complete only when its acceptance criteria are satisfied, required platform controls are demonstrated, the implementation is reviewed, all required tests pass, documentation is updated, and the implementation branch is pushed.
+
+Prepare a pull request after final review. Merge requires explicit user approval and must use Squash and merge.
+
+---
+
+## P2 Work-Package Roadmap Entry
+
+**P2 — Sandbox Architecture and Process Isolation**
+
+- Architectural status: ACCEPTED — user approved 2026-12-01.
+- Implementation status: NOT STARTED — contract review.
+- Branch: `work/p2-sandbox-process-isolation`.
+- Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
+- Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
+- macOS sandbox execution: not supported in this work package.
+- Next action: User reviews and approves the P2 contract revision before implementation.
+
 ## 19. Current Development Position
 
-**Last reviewed:** 2026-12-01
+**Last reviewed:** 2026-12-02
 
-The core components of Algorithm API v2 have been implemented and tested, including the public data models, configuration, algorithm context, metadata, evaluation runtime, hydraulic backend adapter, Evaluator, public API construction, and standard execution Runner.
+The core components of Algorithm API v2 through E7 have been implemented, tested, and merged. P1 — Plugin Registry and Lifecycle — has also been implemented, locally verified, reviewed, and merged.
 
 ### Completed Work Packages
 
@@ -2208,119 +2593,86 @@ Completed. Established the private evaluation runtime, Evaluator construction bo
 
 **E2 — Hydraulic Backend Adapter and Failure Classification**
 
-Completed, committed, and pushed. Implemented the hydraulic backend abstraction, Fast Solver and WNTR integration, hydraulic failure classification, warning preservation, and resource cleanup.
+Completed, committed, pushed, and included in the E7 integration baseline. Implemented the hydraulic backend abstraction, Fast Solver and WNTR integration, hydraulic failure classification, warning preservation, and resource cleanup.
 
 **E3 — Single-Candidate Evaluation and Run-Scoped Cache**
 
-Completed, committed, and pushed. Implemented candidate evaluation, evaluation counters, raw hydraulic result caching, and independent cache ownership for each Run.
+Completed, committed, pushed, and included in the E7 integration baseline. Implemented candidate evaluation, evaluation counters, raw hydraulic result caching, and independent cache ownership for each Run.
 
 **E4 — Population Evaluation and Cancellation**
 
-Completed, committed, and pushed. Implemented atomic population validation, ordered evaluation results, cancellation checks, and preservation of counters for completed work.
+Completed, committed, pushed, and included in the E7 integration baseline. Implemented atomic population validation, ordered evaluation results, cancellation checks, and preservation of counters for completed work.
 
 **E5 — Core Construction and Public API Integration**
 
-Completed, committed, and pushed. Implemented the internal `_build_evaluator()` factory in `src/wds_optimizer/api.py`.
-
-The factory constructs the public `OptimizationProblem`, private `_EvaluationRuntime`, and `Evaluator` while preserving the existing public API behavior. The legacy `run_optimization()` execution path remains unchanged.
+Completed, committed, pushed, and included in the E7 integration baseline. Implemented the internal `_build_evaluator()` factory in `src/wds_optimizer/api.py`.
 
 **E6 — Standard Runner Integration**
 
-Completed, committed, and pushed on branch `work/e6-standard-runner`.
-
-Implemented `src/wds_optimizer/algorithm_api/runner.py` with the public `run_algorithm()` entrypoint.
-
-The Standard Runner:
-
-- Creates a run-specific random number generator using `config.seed`.
-- Constructs and supplies `AlgorithmContext`.
-- Connects progress and cancellation callbacks.
-- Creates and manages the Evaluator lifecycle.
-- Invokes the documented algorithm entrypoint.
-- Measures algorithm execution time.
-- Validates the returned `AlgorithmResult`, including consistency between the best candidate and its evaluation.
-- Finalizes generic diagnostics using Evaluator counters and measured runtime.
-- Preserves algorithm-specific diagnostics.
-- Closes the Evaluator on success, failure, and cancellation.
-
-The legacy `experiments/runner.py` and `run_optimization()`
-execution path have not been migrated to API v2. Their
-compatibility with the new API v2 implementation was
-verified through regression tests during E7.
+Completed, committed, pushed, and included in the E7 integration baseline. Implemented `src/wds_optimizer/algorithm_api/runner.py` with the public `run_algorithm()` entrypoint and managed Evaluator lifecycle.
 
 **E7 — End-to-End Integration and Regression Verification**
 
-Completed and locally verified.
+Completed and merged through PR #3. Added end-to-end coverage for successful optimization, hydraulic failure, independent Run cache isolation, and cancellation with resource cleanup.
 
-Added `tests/test_algorithm_api_integration.py` with four
-end-to-end scenarios covering successful optimization,
-hydraulic failure, independent Run cache isolation, and
-cancellation with resource cleanup.
-
-Verification:
-
+Historical E7 verification:
 - Integration tests: 4 passed.
 - API v2 test group: 324 passed, 369 deselected.
 - Full test suite: 685 passed, 8 deselected.
-- `git diff --check`: no errors.
 
-The legacy `run_optimization()` execution path remains
-unchanged and its existing regression tests pass. No
-built-in algorithm migration, plugin execution, sandbox,
-or GUI work was performed in E7.
+**P1 — Plugin Registry and Lifecycle**
 
-### Latest Verification Evidence
+Completed and merged through PR #4. Implemented the instance-based in-memory Registry, metadata validation, duplicate identifier protection, deep-copy isolation, ordered listing, unregistration, and Registry exception hierarchy.
 
-The latest verification was performed after the E7 result-validation fix.
+Local verification reported by the developer on 2026-12-01:
+- Registry tests: 36 passed.
+- API v2 test group: 360 passed, 369 deselected.
+- Full test suite: 721 passed, 8 deselected.
+- `git diff --check`: no errors reported.
 
-- Integration tests: 4 passed.
-- API v2 test group: 324 passed, 369 deselected.
-- Full test suite: 685 passed, 8 deselected.
-- `git diff --check`: no errors.
-
-E6 implementation commits:
-
-- `3b199e3` — `feat(api): add standard algorithm runner`
-- `0daee1a` — `fix(api): validate result pair consistency`
-
-Both commits were pushed to `work/e6-standard-runner`.
+P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 ### Current Development Position
 
-**Completed through:** E7 — End-to-End Integration and Regression Verification.
+**Completed through:** P1 — Plugin Registry and Lifecycle.
 
-**Current branch:** `work/p1-plugin-registry`.
+**Current work package:** P2 — Sandbox Architecture and Process Isolation.
 
-**Current work package:** P1 — Plugin Registry and Lifecycle (implementation and local verification completed; final review pending).
+**Current branch:** `work/p2-sandbox-process-isolation`.
 
-The API v2 public models, Evaluator, hydraulic execution
-boundary, public API construction, standard Runner, and
-end-to-end integration have been implemented and verified.
+**Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
-The legacy `run_optimization()` execution path remains
-unchanged and continues to be covered by regression tests.
+**P2 status:** Architecture approved by the user. The P2 contract has been drafted on the work branch and is awaiting user review. No P2 implementation code has been added.
 
-P1 — Plugin Registry is currently implemented on the active branch and its reported local focused, API v2, and full-suite verification has passed. Final review and pull-request preparation remain. Sandbox architecture, custom plugin execution, built-in algorithm migration, and GUI plugin management remain subsequent work packages.
+The accepted P2 architecture targets:
+- Windows: AppContainer plus Job Objects.
+- Linux: Bubblewrap, Seccomp, and cgroups v2.
+- macOS: no sandbox execution support commitment in P2.
+- IPC: bounded, versioned UTF-8 JSON frames; no pickle or executable object deserialization.
+- Security posture: fail closed whenever a mandatory restriction cannot be established.
+- Integration boundary: P2 builds the sandbox foundation; P3 integrates plugin execution with the Standard Runner.
+
+AI-assisted code review is recorded as a possible future advisory capability only. It is not a P2 implementation item and must never replace or weaken sandbox enforcement.
+
+### Next Actions
+
+1. User reviews and approves the proposed P2 contract in this document.
+2. After approval, implement the sandbox foundation and focused tests on `work/p2-sandbox-process-isolation`.
+3. Developer runs the tests locally and reports the exact results.
+4. Complete final review and update this document with verified implementation evidence.
+5. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
 
 ### Baseline Commits
 
 The following commits establish the development baseline:
 
-- Evaluator validation primitives:
-  `49661ef`
-- Session-based development roadmap:
-  `b1f620b`
-- E1 — Evaluator Runtime Boundary:
-  `625f89c57d1970e85076d8d092b7d7287e43b0b1`
-- E2 — add hydraulic backend adapter and failure classification
-  `fe178e9a4c870d3103b7ad488a89890e2fd8b288`
-- E3 — implement single-candidate evaluation and run-scoped cache
-  `9204d9b61581c5cddf50f6cfa2c7762731405bb1`
-- E4 — implement population evaluation and cancellation
-  `8f18916867fbfb66ef873d8552670be4d9bbc05c`
-- E5 — integrate public problem and evaluator factory
-  `85d154aa10e69ec2380435ab4528516cea9cd87d`
-- E6 — complete standard runner integration
-  `11c4a18868ce96764b61c7b234b64cdf35d2bcaa`
-- E7 — complete Algorithm API v2 E7 integration
-  `f740228ac13344ab5429efe505f2f1593c50abbe`
+- Evaluator validation primitives: `49661ef`
+- Session-based development roadmap: `b1f620b`
+- E1 — Evaluator Runtime Boundary: `625f89c57d1970e85076d8d092b7d7287e43b0b1`
+- E2 — Hydraulic Backend Adapter: `fe178e9a4c870d3103b7ad488a89890e2fd8b288`
+- E3 — Single-Candidate Evaluation and Cache: `9204d9b61581c5cddf50f6cfa2c7762731405bb1`
+- E4 — Population Evaluation and Cancellation: `8f18916867fbfb66ef873d8552670be4d9bbc05c`
+- E5 — Public Problem and Evaluator Factory: `85d154aa10e69ec2380435ab4528516cea9cd87d`
+- E6 — Standard Runner Integration: `11c4a18868ce96764b61c7b234b64cdf35d2bcaa`
+- E7 — End-to-End Integration: `f740228ac13344ab5429efe505f2f1593c50abbe`
+- P1 — Plugin Registry squash merge: `6627e1d07adc791b2d6c03767413def64628b351`
