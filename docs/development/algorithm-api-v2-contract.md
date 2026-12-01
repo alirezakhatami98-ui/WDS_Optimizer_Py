@@ -4,7 +4,7 @@
 **Project:** WDS Optimizer  
 **Status:** Living technical specification  
 **Target:** v1.0.0  
-**Last updated:** 2026-11-28
+**Last updated:** 2026-12-01
 
 ---
 
@@ -988,18 +988,19 @@ This section records implementation evidence separately from architectural decis
 | Run-scoped hydraulic cache | IMPLEMENTED | Evaluator cache and isolation tests |
 | Standard Runner | IMPLEMENTED | `tests/test_algorithm_api_runner.py` |
 
-Last reported test results:
+Historical verification results (before E7):
 
 - `tests/test_algorithm_api_config.py`: 49 passed.
 - API model, context, metadata, and config test group: 224 passed.
 - `tests/test_algorithm_api_evaluator.py`: 56 passed.
 - Full test suite: 655 passed, 8 deselected.
 
-These results describe the last reported local test run and must be refreshed after subsequent changes.
+These results are historical and predate E7. They are retained
+for implementation history; the latest verification results are
+recorded in Section 19.
 
 ### 13.2 Accepted but Implementation Not Yet Verified
 
-- End-to-end Core/Runner integration.
 - Built-in algorithm migration.
 - Plugin Registry and lifecycle.
 - Isolated plugin execution.
@@ -1788,15 +1789,18 @@ continues to function.
   — 685 passed, 8 deselected.
 - `git diff --check`: no errors.
 
-The E7 implementation and local verification are complete.
-Documentation update, commit, and push are pending.
+The E7 implementation, verification, documentation update,
+commit, and remote push are complete.
 
 **Completion record**
 
 - Branch: `work/e7-end-to-end-integration`
-- Implementation commit: pending.
-- Documentation commit: pending.
-- Remote push: pending.
+- Implementation commit: `3109078`
+- Documentation commits:
+  - `11dcc77`
+  - `2b4234e`
+- Remote push: completed.
+- Pull request and merge: pending.
 
 ### Plugin, Built-in Algorithm, and GUI Work
 
@@ -1867,7 +1871,10 @@ The Standard Runner:
 - Preserves algorithm-specific diagnostics.
 - Closes the Evaluator on success, failure, and cancellation.
 
-The legacy `experiments/runner.py` and `run_optimization()` execution path have not been migrated. Their integration with API v2 is part of E7.
+The legacy `experiments/runner.py` and `run_optimization()`
+execution path have not been migrated to API v2. Their
+compatibility with the new API v2 implementation was
+verified through regression tests during E7.
 
 **E7 — End-to-End Integration and Regression Verification**
 
