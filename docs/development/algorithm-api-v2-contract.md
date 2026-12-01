@@ -1001,12 +1001,14 @@ recorded in Section 19.
 
 ### 13.2 Accepted but Implementation Not Yet Verified
 
+- Sandbox execution and OS-enforced process isolation (P2).
+- Standard execution of custom plugins through the Runner (P3).
 - Built-in algorithm migration.
-- Plugin Registry and lifecycle.
-- Isolated plugin execution.
 - GUI plugin management dialogs.
 - Integrated code editor.
 - Reference template experience.
+
+The Plugin Registry and lifecycle are implemented, locally verified, reviewed, and merged as recorded in Section P1.15.
 
 ### 13.3 Known Legacy Areas Requiring Migration
 
@@ -1029,10 +1031,10 @@ The following topics must not be treated as finalized until explicitly resolved.
 |---|---|---|
 | Exact WNTR/EPANET hydraulic error classification | ACCEPTED — implementation pending verification | Implement the approved classification and verify it with tests |
 | Fast solver fallback exception policy | OPEN | Distinguish compatibility failures from unexpected failures |
-| Plugin sandbox technology | OPEN | Evaluate realistic process and resource isolation |
-| Sandbox filesystem and network restrictions | OPEN | Define security boundary |
-| Plugin timeout and memory limits | OPEN | Define enforceable limits |
-| Plugin process communication | OPEN | Design serialization and IPC |
+| Plugin sandbox technology | ACCEPTED — P2 architecture | Implement and verify Windows AppContainer/Job Objects and Linux Bubblewrap/Seccomp/cgroups v2 backends |
+| Sandbox filesystem and network restrictions | ACCEPTED — P2 policy | Implement and verify least-privilege filesystem, environment, and network isolation |
+| Plugin timeout and memory limits | ACCEPTED — finite enforceable limits; numeric defaults OPEN | Measure representative workloads and select documented finite defaults |
+| Plugin process communication | ACCEPTED — bounded versioned JSON framing in P2 | Implement and test framing; define plugin-specific payloads in P3 |
 | Partial result behavior on cancellation | OPEN | Define ownership and lifecycle |
 | Code editor integration | OPEN | Evaluate Streamlit-compatible editor options |
 | Plugin storage and persistence | OPEN | Define source and metadata storage |
