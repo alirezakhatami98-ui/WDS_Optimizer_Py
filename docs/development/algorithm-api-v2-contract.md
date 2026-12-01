@@ -4,7 +4,7 @@
 **Project:** WDS Optimizer  
 **Status:** Living technical specification  
 **Target:** v1.0.0  
-**Last updated:** 2026-11-28
+**Last updated:** 2026-12-01
 
 ---
 
@@ -988,18 +988,19 @@ This section records implementation evidence separately from architectural decis
 | Run-scoped hydraulic cache | IMPLEMENTED | Evaluator cache and isolation tests |
 | Standard Runner | IMPLEMENTED | `tests/test_algorithm_api_runner.py` |
 
-Last reported test results:
+Historical verification results (before E7):
 
 - `tests/test_algorithm_api_config.py`: 49 passed.
 - API model, context, metadata, and config test group: 224 passed.
 - `tests/test_algorithm_api_evaluator.py`: 56 passed.
 - Full test suite: 655 passed, 8 deselected.
 
-These results describe the last reported local test run and must be refreshed after subsequent changes.
+These results are historical and predate E7. They are retained
+for implementation history; the latest verification results are
+recorded in Section 19.
 
 ### 13.2 Accepted but Implementation Not Yet Verified
 
-- End-to-end Core/Runner integration.
 - Built-in algorithm migration.
 - Plugin Registry and lifecycle.
 - Isolated plugin execution.
@@ -1676,8 +1677,9 @@ The `run_algorithm()` function:
   cancellation, and result-validation failures.
 
 The legacy `experiments/runner.py` and `run_optimization()`
-execution path remain unchanged. Their end-to-end integration
-is assigned to E7.
+execution path remain unchanged. Their compatibility was
+verified through the existing legacy regression tests during E7.
+They have not been migrated to API v2.
 
 **Implementation files**
 
@@ -1706,7 +1708,7 @@ is assigned to E7.
 
 #### E7 — End-to-End Integration and Regression Verification
 
-**Status: PLANNED**
+**Status: COMPLETED**
 
 **Objective**
 
@@ -1737,6 +1739,68 @@ hydraulic failure, cache isolation, cancellation, and diagnostics.
 Run focused and broader regression suites. Do not migrate built-in
 algorithms or begin GUI work in this package unless required to fix
 a verified integration defect.
+
+**Implementation outcome**
+
+The complete API v2 execution path has been verified through
+end-to-end integration tests.
+
+The integration tests exercise the following path:
+
+`build_problem()` → `_build_evaluator()` → `run_algorithm()`
+→ `Evaluator` → hydraulic backend.
+
+The following scenarios are covered:
+
+- **T01 — Successful optimization:** Verifies a complete API v2
+  algorithm execution, candidate evaluation, final diagnostics,
+  algorithm-specific diagnostics, and resource cleanup.
+- **T02 — Hydraulic failure:** Verifies conversion of hydraulic
+  non-convergence into the documented failure sentinel and
+  confirms final diagnostics and resource cleanup.
+- **T03 — Independent Run cache isolation:** Verifies that
+  independent Runs use separate Evaluator instances, hydraulic
+  backends, and caches. Repeated evaluation within each Run
+  uses its own cache.
+- **T04 — Cancellation and cleanup:** Verifies cancellation
+  during population evaluation, preservation of completed
+  evaluation counters, and cleanup of Evaluator, runtime,
+  and hydraulic backend resources.
+
+The existing legacy `run_optimization()` execution path was
+not migrated to API v2. Its existing regression tests were
+executed successfully, confirming that the legacy workflow
+continues to function.
+
+**Implementation files**
+
+- `tests/test_algorithm_api_integration.py`
+
+**Verification**
+
+- Integration tests:
+  `pytest tests/test_algorithm_api_integration.py -q`
+  — 4 passed.
+- API v2 test group:
+  `pytest tests -q -k "algorithm_api"`
+  — 324 passed, 369 deselected.
+- Full test suite:
+  `pytest tests -q`
+  — 685 passed, 8 deselected.
+- `git diff --check`: no errors.
+
+The E7 implementation, verification, documentation update,
+commit, and remote push are complete.
+
+**Completion record**
+
+- Branch: `work/e7-end-to-end-integration`
+- Implementation commit: `3109078`
+- Documentation commits:
+  - `11dcc77`
+  - `2b4234e`
+- Remote push: completed.
+- Pull request and merge: pending.
 
 ### Plugin, Built-in Algorithm, and GUI Work
 
@@ -1807,15 +1871,39 @@ The Standard Runner:
 - Preserves algorithm-specific diagnostics.
 - Closes the Evaluator on success, failure, and cancellation.
 
-The legacy `experiments/runner.py` and `run_optimization()` execution path have not been migrated. Their integration with API v2 is part of E7.
+The legacy `experiments/runner.py` and `run_optimization()`
+execution path have not been migrated to API v2. Their
+compatibility with the new API v2 implementation was
+verified through regression tests during E7.
+
+**E7 — End-to-End Integration and Regression Verification**
+
+Completed and locally verified.
+
+Added `tests/test_algorithm_api_integration.py` with four
+end-to-end scenarios covering successful optimization,
+hydraulic failure, independent Run cache isolation, and
+cancellation with resource cleanup.
+
+Verification:
+
+- Integration tests: 4 passed.
+- API v2 test group: 324 passed, 369 deselected.
+- Full test suite: 685 passed, 8 deselected.
+- `git diff --check`: no errors.
+
+The legacy `run_optimization()` execution path remains
+unchanged and its existing regression tests pass. No
+built-in algorithm migration, plugin execution, sandbox,
+or GUI work was performed in E7.
 
 ### Latest Verification Evidence
 
-The latest verification was performed after the E6 result-validation fix.
+The latest verification was performed after the E7 result-validation fix.
 
-- E6 Runner tests: 13 passed.
-- API v2 test group: 320 passed, 369 deselected.
-- Full test suite: 681 passed, 8 deselected.
+- Integration tests: 4 passed.
+- API v2 test group: 324 passed, 369 deselected.
+- Full test suite: 685 passed, 8 deselected.
 - `git diff --check`: no errors.
 
 E6 implementation commits:
@@ -1827,15 +1915,23 @@ Both commits were pushed to `work/e6-standard-runner`.
 
 ### Current Development Position
 
-**Completed through:** E6 — Standard Runner Integration.
+**Completed through:** E7 — End-to-End Integration and Regression Verification.
 
-**Current branch:** `work/e6-standard-runner`.
+**Current branch:** `work/e7-end-to-end-integration`.
 
-**Next work package:** E7 — End-to-End Integration and Regression Verification.
+**Next work package:** P1 — Plugin Registry.
 
-E7 will verify the complete API v2 execution path, including public API construction, Runner orchestration, Evaluator behavior, cache isolation, cancellation, final diagnostics, and compatibility with existing application workflows.
+The API v2 public models, Evaluator, hydraulic execution
+boundary, public API construction, standard Runner, and
+end-to-end integration have been implemented and verified.
 
-Built-in algorithm migration, plugin infrastructure, sandbox execution, and GUI plugin management remain outside the scope of E7 and will be addressed in subsequent work packages.
+The legacy `run_optimization()` execution path remains
+unchanged and continues to be covered by regression tests.
+
+The next package is P1 — Plugin Registry. Sandbox
+architecture, custom plugin execution, built-in algorithm
+migration, and GUI plugin management remain subsequent
+work packages.
 
 ### Baseline Commits
 
