@@ -984,6 +984,7 @@ This section records implementation evidence separately from architectural decis
 | AlgorithmConfig | IMPLEMENTED | `tests/test_algorithm_api_config.py` |
 | AlgorithmContext | IMPLEMENTED | `tests/test_algorithm_api_context.py` |
 | Algorithm Metadata | IMPLEMENTED | `tests/test_algorithm_api_metadata.py` |
+| Plugin Registry | IMPLEMENTED | `tests/test_algorithm_api_registry.py`; Section P1.15 |
 | Single-candidate evaluation | IMPLEMENTED | `tests/test_algorithm_api_evaluator.py` |
 | Run-scoped hydraulic cache | IMPLEMENTED | Evaluator cache and isolation tests |
 | Standard Runner | IMPLEMENTED | `tests/test_algorithm_api_runner.py` |
@@ -1025,7 +1026,7 @@ The migration must preserve existing application functionality while ensuring th
 
 ## 14. Open Decisions and Investigations
 
-The following topics must not be treated as finalized until explicitly resolved.
+The following table distinguishes unresolved topics from accepted architectural directions whose implementation or verification is still pending.
 
 | Topic | Status | Next action |
 |---|---|---|
