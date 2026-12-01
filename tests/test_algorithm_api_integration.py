@@ -11,6 +11,7 @@ from wds_optimizer.algorithm_api.models import (
 )
 from wds_optimizer.algorithm_api.runner import run_algorithm
 from wds_optimizer.hydraulics.results import HydraulicResult
+from wds_optimizer.algorithm_api.context import OptimizationCancelled
 
 NETWORK_INP = """\
 [TITLE]
@@ -353,3 +354,85 @@ def test_independent_runs_do_not_share_evaluation_cache(input_files):
         assert evaluator.is_closed
         assert evaluator._runtime.is_closed
         assert backend.close_calls == 1
+
+
+def test_end_to_end_cancellation_closes_resources(input_files):
+    legacy_problem, units, _ = api.build_problem(
+        inp_path=input_files["inp"],
+        d_path=input_files["diameters"],
+        cost_path=input_files["costs"],
+        diam_unit="mm",
+        constraints=make_constraints(),
+    )
+
+    backend = FakeHydraulicBackend()
+    evaluators = []
+
+    def evaluator_factory(*, cancellation_check):
+        evaluator = api._build_evaluator(
+            legacy_problem,
+            cancellation_check=cancellation_check,
+        )
+
+        evaluator._runtime._backend = backend
+        evaluators.append(evaluator)
+
+        return evaluator
+
+    cancellation_checks = 0
+
+    def cancellation_check():
+        nonlocal cancellation_checks
+        cancellation_checks += 1
+
+        # 1. Runner checks before algorithm execution.
+        # 2. Evaluator checks before population evaluation.
+        # 3. Evaluator checks after the first candidate.
+        return cancellation_checks >= 3
+
+    config = AlgorithmConfig(
+        seed=42,
+        population_size=4,
+        max_generations=1,
+    )
+
+    def algorithm(problem, config, *, evaluator, context):
+        population = np.array(
+            [
+                [0, 1],
+                [0, 0],
+                [1, 2],
+            ],
+            dtype=np.int64,
+        )
+
+        # Cancellation should occur after evaluating
+        # the first candidate, before the second one.
+        evaluator.evaluate_population(population)
+
+        pytest.fail(
+            "Algorithm should not continue after cancellation."
+        )
+
+    with pytest.raises(OptimizationCancelled):
+        run_algorithm(
+            algorithm,
+            config,
+            evaluator_factory=evaluator_factory,
+            cancellation_check=cancellation_check,
+        )
+
+    assert cancellation_checks == 3
+
+    assert len(evaluators) == 1
+    evaluator = evaluators[0]
+
+    # Only the first candidate should have been evaluated.
+    assert evaluator.nfe == 1
+    assert evaluator.n_sim == 1
+    assert len(backend.calls) == 1
+
+    # The runner must close all resources even after cancellation.
+    assert evaluator.is_closed
+    assert evaluator._runtime.is_closed
+    assert backend.close_calls == 1
