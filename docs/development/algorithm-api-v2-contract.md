@@ -1953,3 +1953,5 @@ The following commits establish the development baseline:
   `85d154aa10e69ec2380435ab4528516cea9cd87d`
 - E6 — complete standard runner integration
   `11c4a18868ce96764b61c7b234b64cdf35d2bcaa`
+- E7 — complete Algorithm API v2 E7 integration
+  `f740228ac13344ab5429efe505f2f1593c50abbe`
