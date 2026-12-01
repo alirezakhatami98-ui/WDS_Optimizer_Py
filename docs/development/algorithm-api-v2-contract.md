@@ -1800,7 +1800,8 @@ commit, and remote push are complete.
   - `11dcc77`
   - `2b4234e`
 - Remote push: completed.
-- Pull request and merge: PR #3 — MERGED `f47caee`.
+Pull request: #3 — MERGED
+Merge commit: `f47caee43c72f72c7c86bd2c0ae881fff6e328ff`
 
 ### Plugin, Built-in Algorithm, and GUI Work
 
