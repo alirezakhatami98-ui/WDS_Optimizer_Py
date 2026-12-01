@@ -1800,7 +1800,7 @@ commit, and remote push are complete.
   - `11dcc77`
   - `2b4234e`
 - Remote push: completed.
-- Pull request and merge: `f47caee`.
+- Pull request and merge: PR #3 — MERGED `f47caee`.
 
 ### Plugin, Built-in Algorithm, and GUI Work
 
@@ -2264,7 +2264,7 @@ Both commits were pushed to `work/e6-standard-runner`.
 
 **Completed through:** E7 — End-to-End Integration and Regression Verification.
 
-**Current branch:** `work/e7-end-to-end-integration`.
+**Current branch:** `work/p1-plugin-registry`.
 
 **Next work package:** P1 — Plugin Registry.
 
