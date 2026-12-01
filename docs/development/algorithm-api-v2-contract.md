@@ -1825,7 +1825,7 @@ design must not be guessed prematurely.
 
 **Architectural status: ACCEPTED**
 
-**Implementation status: NOT IMPLEMENTED**
+**Implementation status: IMPLEMENTED — VERIFICATION PASSED; FINAL REVIEW PENDING**
 
 ### P1.1 Objective
 
@@ -2152,6 +2152,29 @@ P1 is complete only after:
 
 Merge requires explicit user approval and must use Squash and merge.
 
+### P1.15 Implementation and Verification Record
+
+**Implementation branch:** `work/p1-plugin-registry`
+
+**Implementation commits:**
+- `dd0e629` — `feat(api): add algorithm metadata registry`
+- `92e069c` — `test(api): cover algorithm registry lifecycle`
+
+**Implemented files:**
+- `src/wds_optimizer/algorithm_api/registry.py`
+- `tests/test_algorithm_api_registry.py`
+
+The implementation provides the instance-based in-memory Registry, the documented exception hierarchy, metadata validation through the existing validator, duplicate identifier protection, deep-copy isolation, ordered listing, and the specified lookup and unregistration behavior. No Runner, sandbox, plugin loading, built-in migration, or GUI integration was added.
+
+**Local verification reported by the developer (2026-12-01):**
+
+- `pytest tests/test_algorithm_api_registry.py -q` — 36 passed.
+- `pytest tests -q -k "algorithm_api"` — 360 passed, 369 deselected.
+- `pytest tests -q` — 721 passed, 8 deselected.
+- `git diff --check` — no errors reported.
+
+The implementation and test suite are present on the branch, and the reported focused, API v2, and full-suite tests pass. Final code/documentation review and pull-request review remain pending. P1 must not be marked complete or merged until those steps are finished.
+
 ---
 
 ## P1 Work-Package Roadmap Entry
@@ -2159,10 +2182,11 @@ Merge requires explicit user approval and must use Squash and merge.
 **P1 — Plugin Registry and Lifecycle**
 
 - Architectural status: ACCEPTED.
-- Implementation status: NOT IMPLEMENTED.
+- Implementation status: IMPLEMENTED; local verification passed; final review pending.
 - Scope and Acceptance Criteria: Defined in Section P1.
 - Implementation branch: `work/p1-plugin-registry`.
-- Next action: Implement the accepted Registry contract and its dedicated tests.
+- Implementation commits: `dd0e629`, `92e069c`.
+- Next action: Complete final code/documentation review, then prepare the P1 pull request.
 
 P1 must not include algorithm execution, sandboxing, process isolation, or GUI integration.
 
@@ -2267,7 +2291,7 @@ Both commits were pushed to `work/e6-standard-runner`.
 
 **Current branch:** `work/p1-plugin-registry`.
 
-**Next work package:** P1 — Plugin Registry.
+**Current work package:** P1 — Plugin Registry and Lifecycle (implementation and local verification completed; final review pending).
 
 The API v2 public models, Evaluator, hydraulic execution
 boundary, public API construction, standard Runner, and
@@ -2276,10 +2300,7 @@ end-to-end integration have been implemented and verified.
 The legacy `run_optimization()` execution path remains
 unchanged and continues to be covered by regression tests.
 
-The next package is P1 — Plugin Registry. Sandbox
-architecture, custom plugin execution, built-in algorithm
-migration, and GUI plugin management remain subsequent
-work packages.
+P1 — Plugin Registry is currently implemented on the active branch and its reported local focused, API v2, and full-suite verification has passed. Final review and pull-request preparation remain. Sandbox architecture, custom plugin execution, built-in algorithm migration, and GUI plugin management remain subsequent work packages.
 
 ### Baseline Commits
 
