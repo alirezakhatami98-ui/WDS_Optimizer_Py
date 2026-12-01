@@ -1800,7 +1800,7 @@ commit, and remote push are complete.
   - `11dcc77`
   - `2b4234e`
 - Remote push: completed.
-- Pull request and merge: pending.
+- Pull request and merge: `f47caee`.
 
 ### Plugin, Built-in Algorithm, and GUI Work
 
@@ -1819,6 +1819,353 @@ integration has reached a stable, tested state:
 Each of these packages must receive a dedicated objective, acceptance
 criteria, and prompt before implementation begins. Their detailed
 design must not be guessed prematurely.
+
+## P1 — Plugin Registry and Lifecycle
+
+**Architectural status: ACCEPTED**
+
+**Implementation status: NOT IMPLEMENTED**
+
+### P1.1 Objective
+
+Introduce an independent, in-memory Registry for managing Algorithm API v2 algorithm metadata.
+
+The Registry is responsible for algorithm registration, identification, lookup, listing, and unregistration.
+
+It manages algorithm metadata only. It does not execute algorithms, load plugin source files, or manage execution resources.
+
+The Registry establishes the metadata-management foundation required by subsequent plugin execution and sandbox work packages.
+
+### P1.2 Scope
+
+P1 includes:
+
+- An independent `AlgorithmRegistry` class.
+- Metadata registration through the existing `validate_algorithm_metadata()` function.
+- Duplicate `short_id` detection.
+- Independent storage of normalized metadata.
+- Algorithm lookup by `short_id`.
+- Algorithm existence checks.
+- Ordered listing of registered algorithms.
+- Algorithm unregistration.
+- A defined Registry exception hierarchy.
+- Comprehensive unit tests.
+- Documentation of the public Registry interface and behavior.
+
+### P1.3 Module and Test Locations
+
+Implementation:
+
+`src/wds_optimizer/algorithm_api/registry.py`
+
+Tests:
+
+`tests/test_algorithm_api_registry.py`
+
+The Registry must remain a separate module. Its implementation must not introduce unnecessary dependencies into the existing Evaluator, Runtime, Context, or Runner modules.
+
+### P1.4 Registry Construction and Ownership
+
+The Registry is an instance-based, in-memory component.
+
+```python
+registry = AlgorithmRegistry()
+```
+
+Rules:
+
+- Each Registry instance owns its own registration state.
+- Different Registry instances must not share mutable state.
+- Registering an algorithm in one instance must not affect another instance.
+- No mandatory singleton or module-level global Registry is introduced.
+- Registry state is not persisted to disk in P1.
+
+The Registry is responsible for the lifecycle of its own metadata entries only.
+
+### P1.5 Public Interface
+
+The Registry exposes the following methods:
+
+```python
+registry.register(metadata) -> None
+
+registry.get(short_id) -> dict
+
+registry.contains(short_id) -> bool
+
+registry.list() -> list[dict]
+
+registry.unregister(short_id) -> bool
+```
+
+#### register(metadata)
+
+Registers an algorithm using its metadata.
+
+Behavior:
+
+1. Validate and normalize the supplied metadata using the existing `validate_algorithm_metadata()` function from `metadata.py`.
+2. Extract the normalized `short_id`.
+3. Reject registration if that identifier is already registered in this Registry.
+4. Store the normalized metadata independently of the caller's input.
+5. Return `None` on success.
+
+Validation errors raised by `validate_algorithm_metadata()` must propagate unchanged.
+
+A duplicate identifier raises `DuplicateAlgorithmError`.
+
+Validation must not be reimplemented inside the Registry.
+
+#### get(short_id)
+
+Returns the metadata associated with the requested identifier.
+
+Behavior:
+
+- Return a deep copy of the registered metadata.
+- Never expose the Registry's internally stored mutable objects.
+- Raise `AlgorithmNotFoundError` if the identifier is not registered.
+
+Modifying the returned metadata, including nested values, must not modify Registry state.
+
+#### contains(short_id)
+
+Returns `True` if the identifier is registered and `False` otherwise.
+
+This method must not modify Registry state.
+
+#### list()
+
+Returns the metadata of all registered algorithms.
+
+Behavior:
+
+- Return a list of deep copies.
+- Preserve registration order.
+- Return an empty list when the Registry is empty.
+- Modifying any returned metadata must not modify Registry state.
+
+The order of registration is the authoritative listing order in P1.
+
+#### unregister(short_id)
+
+Removes the algorithm associated with the requested identifier.
+
+Behavior:
+
+- Return `True` if an entry was successfully removed.
+- Return `False` if the identifier does not exist.
+- Do not modify any other registered entry.
+- Permit registration of the same identifier again after successful removal.
+
+### P1.6 Identifier Handling
+
+The Registry uses `short_id` as the unique identifier of an algorithm.
+
+The existing metadata validator is responsible for validating the identifier's format.
+
+The Registry is responsible for enforcing uniqueness within each Registry instance.
+
+Identifier uniqueness is local to a Registry instance. Two independent Registry instances may register the same `short_id`.
+
+Methods accepting `short_id` must reject values that are not strings with `TypeError`.
+
+The Registry must not introduce a second identifier-format validator.
+
+### P1.7 Exception Hierarchy
+
+The Registry defines the following exception hierarchy:
+
+```python
+class AlgorithmRegistryError(Exception):
+    """Base exception for Registry operations."""
+
+
+class DuplicateAlgorithmError(AlgorithmRegistryError):
+    """Raised when an algorithm identifier is already registered."""
+
+
+class AlgorithmNotFoundError(AlgorithmRegistryError):
+    """Raised when a requested algorithm does not exist."""
+```
+
+Rules:
+
+- `DuplicateAlgorithmError` is raised by `register()` when an identifier already exists.
+- `AlgorithmNotFoundError` is raised by `get()` when an identifier does not exist.
+- `unregister()` does not raise `AlgorithmNotFoundError` for a missing identifier; it returns `False`.
+- Metadata validation exceptions (`TypeError` and `ValueError`) propagate unchanged.
+- The base exception provides a common type for Registry-specific errors.
+
+### P1.8 Metadata Validation and Data Isolation
+
+The Registry must reuse:
+
+`validate_algorithm_metadata()`
+
+The existing validator:
+
+- Validates the API version and metadata structure.
+- Validates the identifier format.
+- Validates supported metadata fields and parameter definitions.
+- Rejects unsupported fields and invalid values.
+- Returns an independent normalized dictionary.
+
+The Registry must not duplicate these responsibilities.
+
+Data ownership rules:
+
+1. The caller must not be able to modify stored metadata by changing the original input after registration.
+2. A value returned by `get()` must not expose internal Registry state.
+3. Values returned by `list()` must not expose internal Registry state.
+4. Isolation must include nested mutable structures, not only the top-level dictionary.
+
+The implementation must use deep-copy semantics at the appropriate ownership boundaries.
+
+### P1.9 Ordering and Lifecycle Semantics
+
+The Registry preserves insertion order.
+
+When an algorithm is unregistered and later registered again, it is treated as a new registration and appears at the end of the listing order.
+
+Unregistering an identifier must not affect the relative order of remaining entries.
+
+The Registry does not define persistence, installation, version replacement, or automatic update behavior.
+
+### P1.10 Explicit Non-Goals
+
+The following capabilities are outside P1:
+
+- Algorithm execution.
+- Integration with the standard Runner.
+- Sandbox architecture.
+- Process isolation.
+- Enforceable resource restrictions.
+- Python source-file or archive loading.
+- Plugin installation and distribution.
+- Persistent Registry storage.
+- Automatic plugin updates.
+- Dependency installation or management.
+- Migration of GA, PSO, DE, or SADE.
+- Streamlit GUI integration.
+- Custom constraint-policy management.
+
+These topics belong to subsequent work packages where appropriate.
+
+### P1.11 Acceptance Criteria
+
+P1 is complete only when all criteria below are implemented, tested, and documented.
+
+| ID | Acceptance criterion |
+|---|---|
+| P1-AC01 | An independent `AlgorithmRegistry` class is implemented. |
+| P1-AC02 | Registry registration uses the existing metadata validator. |
+| P1-AC03 | Invalid metadata is rejected and validator exceptions propagate unchanged. |
+| P1-AC04 | Duplicate `short_id` registration is rejected with `DuplicateAlgorithmError`. |
+| P1-AC05 | Independent Registry instances maintain independent state. |
+| P1-AC06 | Stored metadata is independent of the original input, including nested mutable values. |
+| P1-AC07 | `get()` returns the metadata of a registered identifier. |
+| P1-AC08 | `get()` raises `AlgorithmNotFoundError` for an unknown identifier. |
+| P1-AC09 | `contains()` correctly reports identifier existence. |
+| P1-AC10 | `list()` returns all registered metadata in insertion order. |
+| P1-AC11 | `get()` and `list()` return deep copies and cannot expose internal mutable state. |
+| P1-AC12 | `unregister()` returns `True` when an entry is removed. |
+| P1-AC13 | `unregister()` returns `False` for an unknown identifier. |
+| P1-AC14 | Unregistered identifiers can be registered again. |
+| P1-AC15 | Registry exceptions follow the documented inheritance hierarchy. |
+| P1-AC16 | Non-string identifiers are rejected with `TypeError`. |
+| P1-AC17 | Registry behavior is covered by dedicated unit tests. |
+| P1-AC18 | API v2 regression tests and the complete test suite pass. |
+| P1-AC19 | Documentation and the Work-Package Roadmap reflect the verified implementation status. |
+
+### P1.12 Dedicated Implementation Prompt
+
+Implement the Plugin Registry work package according to this accepted specification.
+
+Before implementation:
+
+1. Inspect the existing Algorithm API v2 modules and their public boundaries.
+2. Inspect `metadata.py` and its existing validation tests.
+3. Inspect the current test conventions and package structure.
+4. Confirm that the implementation does not duplicate metadata validation or introduce unnecessary dependencies.
+
+Implement:
+
+- `AlgorithmRegistry` in `src/wds_optimizer/algorithm_api/registry.py`.
+- The documented Registry exception hierarchy.
+- The complete public interface specified in P1.5.
+- Independent Registry instance state.
+- Duplicate identifier protection.
+- Deep-copy data isolation.
+- Ordered listing and documented unregistration behavior.
+
+Add:
+
+`tests/test_algorithm_api_registry.py`
+
+The tests must cover all P1 Acceptance Criteria, including:
+
+- Valid and invalid registration.
+- Duplicate registration.
+- Independent Registry instances.
+- Input metadata mutation after registration.
+- Nested mutation of values returned by `get()`.
+- Nested mutation of values returned by `list()`.
+- Lookup of missing identifiers.
+- Existence checks.
+- Empty and ordered listings.
+- Successful and unsuccessful unregistration.
+- Re-registration after unregistration.
+- Exception inheritance and propagation.
+- Invalid identifier argument types.
+
+Do not integrate the Registry with the Runner or algorithm execution lifecycle.
+
+Do not implement sandboxing, process isolation, source-file loading, plugin installation, persistent storage, built-in algorithm migration, or GUI functionality.
+
+Do not silently change this accepted contract. If implementation reveals a necessary architectural change, explain the reason, describe its consequences, and obtain approval before modifying the specification.
+
+### P1.13 Verification Requirements
+
+Run:
+
+1. Focused Registry tests.
+2. Relevant Metadata and API v2 tests.
+3. The complete project test suite.
+4. `git diff --check`.
+
+Record actual command results. Do not mark an acceptance criterion complete without corresponding implementation and verification evidence.
+
+### P1.14 Completion Requirements
+
+P1 is complete only after:
+
+- All Acceptance Criteria are satisfied.
+- Dedicated tests pass.
+- API v2 regression tests pass.
+- The full test suite passes.
+- Documentation reflects the actual implementation.
+- The implementation has been reviewed.
+- The implementation branch has been pushed.
+- A pull request has been prepared and reviewed.
+
+Merge requires explicit user approval and must use Squash and merge.
+
+---
+
+## P1 Work-Package Roadmap Entry
+
+**P1 — Plugin Registry and Lifecycle**
+
+- Architectural status: ACCEPTED.
+- Implementation status: NOT IMPLEMENTED.
+- Scope and Acceptance Criteria: Defined in Section P1.
+- Implementation branch: `work/p1-plugin-registry`.
+- Next action: Implement the accepted Registry contract and its dedicated tests.
+
+P1 must not include algorithm execution, sandboxing, process isolation, or GUI integration.
+
+P2 remains responsible for sandbox architecture and enforceable process/resource restrictions. P3 remains responsible for standard execution of custom plugins through the Runner.
 
 ---
 
