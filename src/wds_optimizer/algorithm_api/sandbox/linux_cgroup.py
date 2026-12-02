@@ -26,6 +26,36 @@ _MIN_CPU_PERIOD_US = 1_000
 _MAX_CPU_PERIOD_US = 1_000_000
 
 
+def _is_cgroup2_path(path: Path) -> bool:
+    """Verify that path is below a mount reported as cgroup2 by the kernel."""
+    try:
+        mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+
+    for line in mountinfo.splitlines():
+        if " - " not in line:
+            continue
+        left, right = line.split(" - ", 1)
+        fields = left.split()
+        right_fields = right.split()
+        if len(fields) < 5 or not right_fields or right_fields[0] != "cgroup2":
+            continue
+        mountpoint = re.sub(
+            r"\\([0-7]{3})",
+            lambda match: chr(int(match.group(1), 8)),
+            fields[4],
+        )
+        try:
+            relative = path.relative_to(Path(mountpoint))
+        except ValueError:
+            continue
+        # The delegated root must be a subtree, not the system cgroup2 mount root.
+        if relative.parts:
+            return True
+    return False
+
+
 def _read_words(path: Path) -> frozenset[str]:
     try:
         return frozenset(path.read_text(encoding="ascii").split())
@@ -182,6 +212,10 @@ def create_linux_run_cgroup(
     if not supervisor_relative.parts:
         raise SandboxUnavailableError(
             "The supervisor must run in a separate child cgroup, not the delegated root."
+        )
+    if not _is_cgroup2_path(root):
+        raise SandboxUnavailableError(
+            "The delegated root is not inside a mounted cgroup v2 subtree."
         )
 
     controllers = _read_words(root / "cgroup.controllers")
