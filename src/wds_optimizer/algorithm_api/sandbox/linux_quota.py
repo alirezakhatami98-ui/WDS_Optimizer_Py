@@ -166,6 +166,7 @@ def probe_linux_tmpfs_quota(
             str(interpreter),
             "-I",
             "-S",
+            "-B",
             "-c",
             _PROBE_SCRIPT,
             str(quota),
@@ -231,9 +232,22 @@ def probe_linux_tmpfs_quota(
     )
 
 
-def require_linux_tmpfs_quota(**kwargs: object) -> LinuxTmpfsQuotaProbe:
+def require_linux_tmpfs_quota(
+    *,
+    bubblewrap_path: str | os.PathLike[str],
+    python_executable: str | os.PathLike[str],
+    runtime_paths: Iterable[str | os.PathLike[str]],
+    workspace_bytes: int,
+    timeout_seconds: float = 10.0,
+) -> LinuxTmpfsQuotaProbe:
     """Return successful quota evidence or fail closed."""
-    result = probe_linux_tmpfs_quota(**kwargs)  # type: ignore[arg-type]
+    result = probe_linux_tmpfs_quota(
+        bubblewrap_path=bubblewrap_path,
+        python_executable=python_executable,
+        runtime_paths=runtime_paths,
+        workspace_bytes=workspace_bytes,
+        timeout_seconds=timeout_seconds,
+    )
     if not result.available:
         raise SandboxUnavailableError(
             "Linux hard workspace quota is unavailable: "
