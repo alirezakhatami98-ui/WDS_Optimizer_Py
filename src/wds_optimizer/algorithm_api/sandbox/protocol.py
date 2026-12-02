@@ -36,6 +36,27 @@ def _reject_non_finite(value: str) -> None:
     raise SandboxProtocolError(f"Non-finite JSON number is not allowed: {value}.")
 
 
+def _validate_json_value(value: Any) -> None:
+    """Reject values that are not safely representable as finite JSON data."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, float):
+        if not __import__("math").isfinite(value):
+            raise SandboxProtocolError("Non-finite JSON number is not allowed.")
+        return
+    if isinstance(value, list):
+        for item in value:
+            _validate_json_value(item)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise SandboxProtocolError("JSON object keys must be strings.")
+            _validate_json_value(item)
+        return
+    raise SandboxProtocolError("IPC message contains a non-JSON value.")
+
+
 def _validate_message(message: Any) -> dict[str, Any]:
     if not isinstance(message, dict):
         raise SandboxProtocolError("IPC message must be a JSON object.")
@@ -53,6 +74,7 @@ def _validate_message(message: Any) -> dict[str, Any]:
         raise SandboxProtocolError("message_type must be a non-empty string.")
     if not isinstance(message["payload"], dict):
         raise SandboxProtocolError("IPC payload must be a JSON object.")
+    _validate_json_value(message)
     return message
 
 
@@ -121,7 +143,7 @@ def read_frame(stream: BinaryIO, *, max_frame_bytes: int) -> dict[str, Any]:
         )
     except SandboxProtocolError:
         raise
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise SandboxProtocolError("IPC frame is not valid UTF-8 JSON.") from exc
 
     return _validate_message(message)
