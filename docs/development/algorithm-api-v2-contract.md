@@ -2643,7 +2643,7 @@ The diagnostic code intentionally keeps observation separate from enforcement. M
 
 ### P2.20 — Active Linux tmpfs Workspace Quota Probe
 
-**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
+**Status: IMPLEMENTED ON BRANCH — WINDOWS UNIT VERIFICATION PASSED; LINUX INTEGRATION NOT YET VERIFIED**
 
 Files added:
 - `src/wds_optimizer/algorithm_api/sandbox/linux_quota.py`
@@ -2656,8 +2656,9 @@ Implemented behavior:
 - Bubblewrap's `--size BYTES` is placed immediately before `--tmpfs /workspace`, so the size applies to that mount.
 - The probe writes fixed-size blocks until the kernel reports `ENOSPC`. Success requires a positive byte count no greater than the probe quota and the exact `ENOSPC` errno. To avoid turning a capability check into a memory-exhaustion event, the disposable probe quota is independently capped at 4 MiB; the eventual execution workspace must still be mounted with the user's configured `workspace_bytes` hard limit.
 - Timeout, launch failure, Bubblewrap setup failure, malformed output, or any result other than the expected hard quota boundary is reported unavailable. `require_linux_tmpfs_quota()` converts failure to `SandboxUnavailableError`.
-- Unit tests cover command construction, strict result validation, timeout, setup failure, and fail-closed behavior.
-- A Linux-only integration test attempts a real Bubblewrap write-until-`ENOSPC` test; when the host lacks required prerequisites it skips with an explicit reason.
+- Unit tests cover command construction, strict result validation, timeout, setup failure, fail-closed behavior, filesystem-root rejection, and the 4 MiB probe cap.
+- Local verification reported by the developer on 2026-12-02: `pytest tests/test_algorithm_api_sandbox_linux_quota.py tests/test_algorithm_api_sandbox_linux.py tests/test_algorithm_api_sandbox_foundation.py -q` — 46 passed, 1 skipped; `git diff --check` clean; working tree clean and branch synchronized with origin.
+- The skipped test is the Linux-only real Bubblewrap integration test. The developer's Windows environment cannot establish actual Linux quota enforcement; that evidence remains outstanding.
 
 Limitations:
 - This is an active proof that Bubblewrap enforces a bounded tmpfs size for the tested host and invocation. The probe deliberately uses a small quota capped at 4 MiB; it validates the enforcement mechanism, while the actual per-execution workspace must separately receive the configured `workspace_bytes` value. It is not proof of the complete sandbox policy.
@@ -2670,12 +2671,12 @@ Limitations:
 **P2 — Sandbox Architecture and Process Isolation**
 
 - Architectural status: ACCEPTED — user approved 2026-12-01.
-- Implementation status: IN PROGRESS — foundational configuration/JSON IPC and Linux host diagnostics implemented and locally verified (29 foundation tests + 7 Linux diagnostic tests passed); active Linux quota probe implemented with local verification pending; complete platform enforcement and security verification remain pending.
+- Implementation status: IN PROGRESS — foundational configuration/JSON IPC, Linux host diagnostics, and Windows-runnable tests for the active Linux tmpfs quota probe have been locally verified (46 passed, 1 Linux-only integration test skipped); real Linux quota enforcement remains unverified. Complete platform enforcement and security verification remain pending.
 - Branch: `work/p2-sandbox-process-isolation`.
 - Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 - Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
 - macOS sandbox execution: not supported in this work package.
-- User approved the detailed P2 contract on 2026-12-02, including the strict hard-quota decision for `workspace_bytes`. Foundation tests passed locally (29 passed), and the combined Linux diagnostics/foundation tests passed locally (36 passed) against the exact remote branch SHA. P2.20 now implements an active Bubblewrap tmpfs quota probe and a Linux-only real-host integration test; local verification is pending. Next: verify P2.20, then proceed to cgroup/seccomp enforcement and Windows quota feasibility.
+- User approved the detailed P2 contract on 2026-12-02, including the strict hard-quota decision for `workspace_bytes`. Foundation tests passed locally (29 passed), and the combined Linux diagnostics/foundation tests passed locally (36 passed) against the exact remote branch SHA. P2.20 implements an active Bubblewrap tmpfs quota probe and a Linux-only real-host integration test. The developer verified 46 tests locally, with the Linux-only integration test skipped on Windows; actual Linux enforcement evidence remains pending. Next: implement and test active cgroup v2 resource-limit setup, then Seccomp enforcement and Windows quota feasibility.
 
 ## 19. Current Development Position
 
@@ -2740,7 +2741,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
-**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user also explicitly approved a strict hard-quota requirement for `workspace_bytes`: if a host cannot enforce a per-execution storage quota before untrusted code runs, its backend must remain unavailable. Implementation is IN PROGRESS on this branch. The foundational configuration/limit validation and bounded JSON framing are implemented and locally verified (29 passed). Linux host diagnostics and foundation tests were jointly verified locally (36 passed) against the exact remote branch SHA. P2.20 adds an active Bubblewrap tmpfs write-until-ENOSPC quota probe and a Linux-only integration test; this new slice awaits local verification. Full cgroup/seccomp enforcement, Windows backend and quota feasibility, worker lifecycle, and complete security verification remain pending.
+**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user also explicitly approved a strict hard-quota requirement for `workspace_bytes`: if a host cannot enforce a per-execution storage quota before untrusted code runs, its backend must remain unavailable. Implementation is IN PROGRESS on this branch. The foundational configuration/limit validation and bounded JSON framing are implemented and locally verified (29 passed). Linux host diagnostics and foundation tests were jointly verified locally (36 passed) against the exact remote branch SHA. P2.20 adds an active Bubblewrap tmpfs write-until-ENOSPC quota probe and a Linux-only integration test. Local verification: 46 passed, 1 Linux-only integration test skipped on Windows. Actual Linux quota enforcement remains unverified. Full cgroup/seccomp enforcement, Windows backend and quota feasibility, worker lifecycle, and complete security verification remain pending.
 
 The accepted P2 architecture targets:
 - Windows: AppContainer plus Job Objects.
@@ -2754,8 +2755,10 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### Next Actions
 
-1. Verify the active Linux tmpfs hard-quota probe on the developer's Windows host (unit tests) and on a Linux host (real Bubblewrap integration test where prerequisites exist).
-2. Continue Linux cgroup v2 and seccomp enforcement, while separately investigating a genuine hard per-execution workspace quota for Windows.
+1. Run the Linux-only Bubblewrap hard-quota integration test on a Linux host with the required namespace permissions; retain the explicit skip on unsupported hosts.
+2. Implement and verify active cgroup v2 setup for finite CPU, memory, and task limits, including safe child-cgroup creation, controller enablement, process placement, and cleanup.
+3. Implement and verify Seccomp installation and the required syscall/process policy.
+4. Separately investigate a genuine hard per-execution workspace quota for Windows.
 3. Implement supervised worker lifecycle, bounded diagnostics, workspace enforcement, and platform-specific security tests.
 4. Verify each supported platform separately; distinguish passed tests from unavailable-host skips.
 5. Complete final review and update this document with actual implementation and verification evidence.
