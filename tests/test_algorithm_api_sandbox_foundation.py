@@ -138,6 +138,7 @@ def test_frame_rejects_oversized_message_before_writing():
     b'{"protocol_version":1,"message_type":"x","payload":[]}',
     b'{"protocol_version":1,"protocol_version":1,"message_type":"x","payload":{}}',
     b'{"protocol_version":1,"message_type":"x","payload":{"n":NaN}}',
+    b'{"protocol_version":1,"message_type":"x","payload":{"n":1e999}}',
 ])
 def test_read_frame_rejects_invalid_json_envelopes(body):
     frame = struct.pack("!I", len(body)) + body
