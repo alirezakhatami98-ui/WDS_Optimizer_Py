@@ -2673,7 +2673,7 @@ Limitations:
 
 User-approved architecture:
 - Linux execution may use only a pre-provisioned delegated cgroup v2 subtree. WDS must not enable controllers or otherwise mutate the delegated parent/system hierarchy.
-- The delegated subtree root must be process-free and must already expose and enable the `cpu`, `memory`, and `pids` controllers for child cgroups.
+- The delegated subtree root must be a domain cgroup, be process-free, and must already expose and enable the `cpu`, `memory`, and `pids` controllers for child cgroups. The supervisor must also reside in a separate domain child cgroup.
 - The supervisor must run in a separate descendant cgroup under the delegated root; it must never be placed in the worker-limited cgroup.
 - Each execution receives a fresh child cgroup. Missing delegation, controllers, or supervisor placement makes the Linux backend unavailable; no fallback is permitted.
 
