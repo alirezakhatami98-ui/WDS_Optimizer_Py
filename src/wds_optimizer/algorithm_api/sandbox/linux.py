@@ -34,6 +34,7 @@ _REQUIRED_BWRAP_OPTIONS = frozenset(
         "--ro-bind",
         "--proc",
         "--dev",
+        "--chdir",
     }
 )
 _REQUIRED_CGROUP_CONTROLLERS = frozenset({"cpu", "memory", "pids"})
