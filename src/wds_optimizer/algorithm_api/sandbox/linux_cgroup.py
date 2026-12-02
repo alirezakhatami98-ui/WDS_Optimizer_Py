@@ -38,7 +38,7 @@ def _is_cgroup2_path(
         except (OSError, UnicodeError):
             return False
 
-    for line in mountinfo.splitlines():
+    for line in mountinfo_text.splitlines():
         if " - " not in line:
             continue
         left, right = line.split(" - ", 1)
