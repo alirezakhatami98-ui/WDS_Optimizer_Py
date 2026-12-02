@@ -2701,17 +2701,86 @@ Local verification reported by the developer on 2026-12-02 after updating to bra
 
 These results verify the Windows-runnable unit and mocked tests, not actual kernel enforcement. No actual cgroup v2 enforcement has yet been demonstrated on a Linux host. Worker supervision, active cumulative CPU-budget termination, Linux security integration, and Linux-host verification remain pending.
 
+
+
+### P2.22 — Linux Seccomp Policy and Installation Design
+
+**Status: ACCEPTED DESIGN — IMPLEMENTATION NOT STARTED**
+
+The user approved Option A on 2026-12-02: use the system `libseccomp` library through Python's standard-library `ctypes` interface. Do not add a Python libseccomp binding as a project dependency.
+
+#### Accepted implementation approach
+
+- A trusted WDS-side component loads the system `libseccomp` shared library using `ctypes`.
+- The component creates and validates a filter context, resolves syscall names for the active architecture, adds the policy rules, and exports the compiled classic BPF program.
+- The compiled filter is passed to Bubblewrap through its documented `--seccomp FD` interface.
+- The descriptor is explicitly inherited by the Bubblewrap launch process using a narrowly scoped descriptor-passing mechanism (for example, `subprocess.Popen(..., pass_fds=...)` on Linux). No unrelated descriptors may be inherited.
+- Bubblewrap installs the filter on the sandboxed child before it executes the worker bootstrap or any plugin code. The exact descriptor ownership, installation timing, and inheritance behavior must be verified by an actual Linux integration test.
+- The filter is monotonic: the worker and plugin must not be able to remove or relax it. The design must not rely on a Python-level restriction or a post-launch filter installation.
+- If `libseccomp` is missing, cannot be loaded, does not support the active architecture, cannot resolve a required syscall, cannot compile/export the filter, or Bubblewrap cannot install it, the Linux backend is unavailable. No permissive fallback is allowed.
+- No new Python package dependency is introduced. `libseccomp` is a host-level runtime prerequisite and must be reported explicitly by capability diagnostics.
+
+#### Initial policy principles
+
+The initial policy is default-deny with an explicit allowlist:
+- Use a deny action that returns `EPERM` for unapproved syscalls, while preserving a small, explicit set of essential process-exit and signal-return operations required for safe termination.
+- Resolve syscall names through libseccomp for the active architecture; do not hard-code architecture-specific syscall numbers.
+- Reject unsupported or unknown architectures rather than guessing syscall numbering.
+- Deny `fork`, `vfork`, and `execve`/`execveat` for the worker. The worker must not launch arbitrary child programs.
+- Treat `clone3` specially: return `ENOSYS` so compatible runtimes can fall back to legacy `clone`; then constrain legacy `clone` arguments so only explicitly approved thread creation is possible. The exact flag mask and compatibility behavior must be established by tests, not assumed.
+- Do not broadly allow `clone` merely because numerical libraries may use threads. Verify the actual Python/NumPy runtime and approved dependency workload. If a safe thread-only rule cannot be expressed and demonstrated for the supported ABI, fail closed or disable thread creation; do not silently allow process creation.
+- Do not use `SCMP_ACT_KILL` as the default policy action during initial development, because a mistaken rule can terminate the entire worker without useful diagnostics. The selected deny action must still block the operation; violations may be reported through bounded worker diagnostics.
+- The policy must be independent of plugin-supplied configuration. Plugins cannot add syscall permissions or choose a weaker policy.
+
+This is a deliberately conservative starting policy, not yet a claim that the final syscall allowlist is known. The allowlist must be derived and reviewed against the trusted worker bootstrap, supported Python 3.11–3.13 runtimes, NumPy, and approved dependencies, then validated with positive and negative integration tests. A syscall observed during tracing is not automatically safe to allow.
+
+#### Testing and verification requirements
+
+Focused unit tests must cover:
+- `ctypes` loading and required libseccomp symbol availability, including missing-library and missing-symbol failures.
+- Architecture detection and rejection of unsupported architectures.
+- Syscall-name resolution and rule-construction errors.
+- Default-deny behavior and explicit allow rules.
+- Process-creation restrictions, including `fork`, `vfork`, `execve`, `execveat`, `clone3`, and legacy `clone` argument constraints.
+- Filter export, descriptor validity, and cleanup on every failure path.
+- No accidental inheritance of unrelated file descriptors.
+
+Linux integration/security tests must verify:
+- The filter is installed before the trusted worker bootstrap starts.
+- Allowed baseline Python and approved NumPy operations still work.
+- Disallowed syscalls are actually denied by the kernel.
+- The worker cannot create a child process or execute an external program.
+- Only the explicitly permitted thread-creation behavior works, if enabled.
+- The worker cannot remove or weaken the filter.
+- Missing libseccomp or Bubblewrap filter-installation support fails closed.
+- The filter remains effective in the actual Bubblewrap namespace configuration.
+
+Windows-runnable unit tests may mock libseccomp and Bubblewrap boundaries, but must be clearly distinguished from Linux kernel-enforcement evidence. A skipped Linux integration test is not a passed security test.
+
+#### Scope boundary
+
+P2.22 implements and tests the Linux Seccomp policy construction and installation primitives only. It does not implement the complete Sandbox supervisor, general worker lifecycle, cumulative CPU-budget termination, Windows AppContainer backend, or P3 Runner integration. The seccomp filter must ultimately be assembled into the Linux launch path before any untrusted plugin code executes.
+
+#### Expected files (subject to repository inspection)
+
+- `src/wds_optimizer/algorithm_api/sandbox/linux_seccomp.py`
+- `tests/test_algorithm_api_sandbox_linux_seccomp.py`
+- Updates to `src/wds_optimizer/algorithm_api/sandbox/linux.py` for diagnostic reporting of the libseccomp prerequisite.
+- Updates to this contract documenting exact policy behavior and actual platform verification.
+
+Implementation may refine internal names and test decomposition, but must preserve the accepted default-deny, architecture-aware, pre-execution, fail-closed security boundary.
+
 ## P2 Work-Package Roadmap Entry
 
 **P2 — Sandbox Architecture and Process Isolation**
 
 - Architectural status: ACCEPTED — user approved 2026-12-01.
-- Implementation status: IN PROGRESS — foundational configuration/JSON IPC, Linux host diagnostics, and the active tmpfs quota probe have been locally verified by the developer (46 passed, 1 Linux-only integration test skipped). P2.21 adds delegated cgroup v2 setup and resource-limit primitives; local verification is pending, and actual Linux kernel enforcement remains unverified. Complete platform enforcement and security verification remain pending.
+- Implementation status: IN PROGRESS — foundational configuration/JSON IPC, Linux host diagnostics, and the active tmpfs quota probe have been locally verified by the developer (46 passed, 1 Linux-only integration test skipped). P2.21 adds delegated cgroup v2 setup and resource-limit primitives; Windows-runnable tests passed, while actual Linux kernel enforcement remains unverified. P2.22 Seccomp design is accepted; implementation has not started. Complete platform enforcement and security verification remain pending.
 - Branch: `work/p2-sandbox-process-isolation`.
 - Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 - Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
 - macOS sandbox execution: not supported in this work package.
-- User approved the detailed P2 contract on 2026-12-02, including strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree, and explicit CPU rate quota/period fields. Foundation tests passed locally (29 passed); Linux diagnostics/foundation tests passed locally (36 passed); and the P2.20 Windows-runnable suite passed locally (46 passed, 1 Linux-only integration test skipped). P2.21 cgroup v2 manager and focused tests are locally verified on Windows as part of the combined suite (69 passed, 2 Linux-host integration tests skipped). Actual Linux-host cgroup and tmpfs enforcement evidence is still pending. Next: run the Linux-only quota/cgroup integration tests on a Linux host, then design and implement Seccomp enforcement and investigate Windows hard-quota feasibility.
+- User approved the detailed P2 contract on 2026-12-02, including strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree, and explicit CPU rate quota/period fields. Foundation tests passed locally (29 passed); Linux diagnostics/foundation tests passed locally (36 passed); and the P2.20 Windows-runnable suite passed locally (46 passed, 1 Linux-only integration test skipped). P2.21 cgroup v2 manager and focused tests are locally verified on Windows as part of the combined suite (69 passed, 2 Linux-host integration tests skipped). Actual Linux-host cgroup and tmpfs enforcement evidence is still pending. Next: implement the accepted P2.22 libseccomp-through-ctypes design, then run Linux-only quota/cgroup/Seccomp integration tests on a Linux host and investigate Windows hard-quota feasibility.
 
 ## 19. Current Development Position
 
@@ -2776,7 +2845,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
-**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user approved strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree with a process-free root and supervisor in a separate child cgroup, and explicit `cpu_quota_us` / `cpu_period_us` configuration. Foundation, Linux diagnostics, and P2.20 Windows-runnable tests have been locally verified (29, 36, and 46 passed respectively; the Linux-only quota integration test was skipped on Windows). P2.21 implements cgroup v2 resource-limit setup and focused tests. The developer verified the combined sandbox suite on Windows: 69 passed, 2 Linux-host integration tests skipped; `git diff --check` was clean. Actual Linux-host enforcement remains unverified. Full worker supervision, active cumulative CPU-budget termination, Seccomp enforcement, Windows backend/quota feasibility, and complete security verification remain pending.
+**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user approved strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree with a process-free root and supervisor in a separate child cgroup, and explicit `cpu_quota_us` / `cpu_period_us` configuration. Foundation, Linux diagnostics, and P2.20 Windows-runnable tests have been locally verified (29, 36, and 46 passed respectively; the Linux-only quota integration test was skipped on Windows). P2.21 implements cgroup v2 resource-limit setup and focused tests. The developer verified the combined sandbox suite on Windows: 69 passed, 2 Linux-host integration tests skipped; `git diff --check` was clean. Actual Linux-host enforcement remains unverified. Full worker supervision, active cumulative CPU-budget termination, Seccomp implementation/enforcement, Windows backend/quota feasibility, and complete security verification remain pending. The user approved using system libseccomp through ctypes without adding a Python binding dependency.
 
 The accepted P2 architecture targets:
 - Windows: AppContainer plus Job Objects.
@@ -2791,7 +2860,7 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 ### Next Actions
 
 1. Run the Linux-only Bubblewrap hard-quota and cgroup v2 integration tests on a Linux host with the required namespace and delegated-cgroup permissions; retain explicit skips on unsupported hosts.
-2. Design and implement Seccomp installation and the required syscall/process policy, then verify it on Linux.
+2. Implement the accepted P2.22 design: load system libseccomp through ctypes, compile an architecture-aware default-deny filter, pass it to Bubblewrap using an explicitly inherited descriptor, and verify pre-worker installation and syscall denial on Linux.
 3. Separately investigate a genuine hard per-execution workspace quota for Windows; do not treat AppContainer or Job Objects alone as proof of disk quota enforcement.
 4. Implement the supervised worker lifecycle, bounded diagnostics, workspace enforcement, and platform-specific security tests.
 5. Verify each supported platform separately; distinguish passed tests from unavailable-host skips.
