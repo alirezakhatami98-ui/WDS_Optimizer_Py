@@ -206,3 +206,10 @@ def test_filter_descriptor_close_is_idempotent_and_checked(monkeypatch):
     with pytest.raises(SandboxSetupError, match="closed"):
         _ = result.fd
     assert not Path(f"/proc/self/fd/{fd}").exists()
+
+
+
+def test_architecture_allowlists_contain_no_duplicate_syscalls():
+    for architecture, syscalls in linux_seccomp._ALLOWED_SYSCALLS_BY_ARCH.items():
+        assert syscalls
+        assert len(syscalls) == len(set(syscalls)), architecture
