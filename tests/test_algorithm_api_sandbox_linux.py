@@ -124,3 +124,36 @@ def test_bubblewrap_option_parser_recognizes_required_flags(monkeypatch):
     assert linux._REQUIRED_BWRAP_OPTIONS <= options
     assert missing == frozenset()
     assert issue is None
+
+
+
+def test_inspection_reports_loadable_libseccomp_symbols(tmp_path, monkeypatch):
+    class CompleteLibrary:
+        seccomp_init = object()
+        seccomp_release = object()
+        seccomp_syscall_resolve_name = object()
+        seccomp_rule_add = object()
+        seccomp_export_bpf = object()
+        seccomp_arch_native = object()
+
+    monkeypatch.setattr(linux.sys, "platform", "linux")
+    monkeypatch.setattr(linux.shutil, "which", lambda _: None)
+    monkeypatch.setattr(
+        linux.ctypes.util, "find_library", lambda _: "libseccomp.so.2"
+    )
+    monkeypatch.setattr(
+        linux.ctypes, "CDLL", lambda *args, **kwargs: CompleteLibrary()
+    )
+    proc = tmp_path / "proc"
+    sys_root = tmp_path / "sys"
+    (proc / "self").mkdir(parents=True)
+    (proc / "self" / "mountinfo").write_text("", encoding="utf-8")
+    (proc / "self" / "cgroup").write_text("", encoding="utf-8")
+    (sys_root / "kernel" / "seccomp").mkdir(parents=True)
+    (sys_root / "kernel" / "seccomp" / "actions_avail").write_text(
+        "kill_process kill_thread trap errno user_notif trace log allow",
+        encoding="utf-8",
+    )
+    capabilities = linux.inspect_linux_host(proc_root=proc, sys_root=sys_root)
+    assert capabilities.libseccomp_path == "libseccomp.so.2"
+    assert capabilities.libseccomp_available
