@@ -43,7 +43,7 @@ def test_quota_probe_places_size_immediately_before_tmpfs_and_accepts_enospc(
         bubblewrap_path=bwrap,
         python_executable=interpreter,
         runtime_paths=roots,
-        workspace_bytes=1024 * 1024,
+        probe_bytes=1024 * 1024,
     )
 
     command = observed["command"]
@@ -90,7 +90,7 @@ def test_quota_probe_rejects_output_that_does_not_prove_hard_limit(
         bubblewrap_path=bwrap,
         python_executable=interpreter,
         runtime_paths=roots,
-        workspace_bytes=1024,
+        probe_bytes=1024,
     )
     assert not result.available
     assert result.bytes_written is None
@@ -111,7 +111,7 @@ def test_quota_probe_reports_bubblewrap_setup_failure(tmp_path, monkeypatch):
         bubblewrap_path=bwrap,
         python_executable=interpreter,
         runtime_paths=roots,
-        workspace_bytes=4096,
+        probe_bytes=4096,
     )
     assert not result.available
     assert "namespace" in result.reason
@@ -130,7 +130,7 @@ def test_quota_probe_timeout_is_unavailable(tmp_path, monkeypatch):
         bubblewrap_path=bwrap,
         python_executable=interpreter,
         runtime_paths=roots,
-        workspace_bytes=4096,
+        probe_bytes=4096,
     )
     assert not result.available
     assert "timed out" in result.reason
@@ -152,7 +152,7 @@ def test_require_quota_fails_closed_when_probe_fails(tmp_path, monkeypatch):
             bubblewrap_path=bwrap,
             python_executable=interpreter,
             runtime_paths=roots,
-            workspace_bytes=4096,
+            probe_bytes=4096,
         )
 
 
@@ -164,7 +164,7 @@ def test_runtime_allowlist_must_not_bind_host_root(tmp_path):
             bubblewrap_path=bwrap,
             python_executable=interpreter,
             runtime_paths=(filesystem_root,),
-            workspace_bytes=4096,
+            probe_bytes=4096,
         )
 
 
@@ -191,7 +191,7 @@ def test_real_bubblewrap_tmpfs_quota_is_enforced():
             bubblewrap_path=bwrap,
             python_executable=interpreter,
             runtime_paths=runtime_roots,
-            workspace_bytes=1024 * 1024,
+            probe_bytes=1024 * 1024,
             timeout_seconds=15,
         )
     except (OSError, ValueError) as exc:
@@ -200,4 +200,4 @@ def test_real_bubblewrap_tmpfs_quota_is_enforced():
         pytest.skip(f"Bubblewrap hard-quota prerequisites unavailable: {result.reason}")
 
     assert result.errno_value == errno.ENOSPC
-    assert 0 < result.bytes_written <= result.workspace_bytes
+    assert 0 < result.bytes_written <= result.probe_bytes
