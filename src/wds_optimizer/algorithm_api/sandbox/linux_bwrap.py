@@ -113,6 +113,10 @@ def _read_info_record(
         chunks.extend(chunk)
         if len(chunks) > max_bytes:
             raise SandboxProtocolError("Bubblewrap info record exceeds its size limit.")
+        # Bubblewrap emits a complete JSON document ending in a newline.
+        # Do not wait for EOF: the sandbox child may inherit this descriptor.
+        if chunks.endswith(b"}\\n") or chunks.endswith(b"}\\r\\n"):
+            break
     if not chunks:
         if process.poll() is not None:
             raise SandboxProcessError(
@@ -252,6 +256,21 @@ def launch_bubblewrap_worker(
 
         run_cgroup.attach_process(sandbox_pid)
         attached = True
+        try:
+            members = {
+                int(value)
+                for value in (run_cgroup.path / "cgroup.procs")
+                .read_text(encoding="ascii")
+                .split()
+            }
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise SandboxSetupError(
+                "Could not verify sandbox child cgroup placement."
+            ) from exc
+        if sandbox_pid not in members or os.getpid() in members:
+            raise SandboxSetupError(
+                "Cgroup placement verification failed or included the supervisor."
+            )
 
         if time.monotonic() >= deadline:
             raise SandboxTimeoutError("Bubblewrap launch handshake exceeded its deadline.")
@@ -264,11 +283,12 @@ def launch_bubblewrap_worker(
     except Exception:
         if process is not None:
             _stop_launcher(process)
-        if attached:
-            try:
-                run_cgroup.cleanup()
-            except Exception:
-                pass
+        try:
+            run_cgroup.cleanup()
+        except Exception:
+            # Preserve the primary launch failure; the caller must surface
+            # any remaining cgroup state during its higher-level cleanup.
+            pass
         raise
     finally:
         for fd in (block_read, block_write, info_read, info_write):
