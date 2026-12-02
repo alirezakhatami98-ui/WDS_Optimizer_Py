@@ -53,6 +53,7 @@ def test_inspection_reports_missing_bubblewrap_and_cgroup_files(
 ):
     monkeypatch.setattr(linux.sys, "platform", "linux")
     monkeypatch.setattr(linux.shutil, "which", lambda _: None)
+    monkeypatch.setattr(linux.ctypes.util, "find_library", lambda _: None)
     proc = tmp_path / "proc"
     sys_root = tmp_path / "sys"
     proc.mkdir()
@@ -68,6 +69,8 @@ def test_inspection_reports_missing_bubblewrap_and_cgroup_files(
     assert capabilities.missing_bubblewrap_options
     assert capabilities.cgroup_v2_mount is None
     assert not capabilities.seccomp_filter_interface
+    assert capabilities.libseccomp_path is None
+    assert not capabilities.libseccomp_available
     assert any("Bubblewrap" in issue for issue in capabilities.issues)
     assert any("cgroup v2" in issue for issue in capabilities.issues)
 
