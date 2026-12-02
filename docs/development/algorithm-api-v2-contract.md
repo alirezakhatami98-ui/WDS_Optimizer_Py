@@ -2616,6 +2616,31 @@ Implemented behavior:
 
 This slice does not launch a process and does not claim to provide an OS security boundary. Platform enforcement and worker lifecycle remain pending. Local verification reported by the developer on 2026-12-02: `pytest tests/test_algorithm_api_sandbox_foundation.py -q` — 29 passed. The local `HEAD` and `origin/work/p2-sandbox-process-isolation` both resolved to `4f018a2421d572c180ecefdc3e74970007778044`, confirming that the tested source matched the remote branch.
 
+
+### P2.18 — Linux Host Capability Diagnostics
+
+**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
+
+Files added:
+- \`src/wds_optimizer/algorithm_api/sandbox/linux.py\`
+- \`tests/test_algorithm_api_sandbox_linux.py\`
+
+Implemented behavior:
+- Read-only diagnostics for Linux host identity and Bubblewrap executable/version/help options.
+- Detection of the unified cgroup v2 mount and the current process cgroup directory.
+- Reporting of available and child-delegated \`cpu\`, \`memory\`, and \`pids\` controllers, plus cgroup directory write access.
+- Detection of the kernel seccomp filter action interface and the configured user-namespace limit.
+- Conservative issue reporting when prerequisites are missing.
+
+Security boundary and limitations:
+- This module is diagnostic only. It does not declare a host sandbox-ready, create or modify cgroups, launch Bubblewrap, install a seccomp filter, or execute untrusted code.
+- Read-only inspection cannot prove that namespaces can actually be created, cgroup limits can be applied to a dedicated child cgroup, or a quota-limited workspace can be mounted.
+- Bubblewrap documents \`--size BYTES\` as a setting for the next \`--tmpfs DEST\` operation. The required active write-until-ENOSPC quota test remains pending.
+- No Linux backend is available or advertised as a result of this slice.
+- The next implementation step is an active, disposable capability probe and a real bounded-tmpfs workspace integration test, followed by dedicated cgroup and seccomp enforcement.
+
+The diagnostic code intentionally keeps observation separate from enforcement. Missing or inconclusive evidence must never be interpreted as permission to run without the corresponding control.
+
 ## P2 Work-Package Roadmap Entry
 
 **P2 — Sandbox Architecture and Process Isolation**
@@ -2626,7 +2651,7 @@ This slice does not launch a process and does not claim to provide an OS securit
 - Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 - Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
 - macOS sandbox execution: not supported in this work package.
-- User approved the detailed P2 contract on 2026-12-02, including the strict hard-quota decision for `workspace_bytes`. Foundation tests passed locally (29 passed) against the exact remote branch SHA. Next: investigate and prototype enforceable OS-specific workspace quotas and platform backends.
+- User approved the detailed P2 contract on 2026-12-02, including the strict hard-quota decision for `workspace_bytes`. Foundation tests passed locally (29 passed) against the exact remote branch SHA. Next: validate Linux host prerequisites using the diagnostic-only P2.18 slice, then implement an active bounded-tmpfs quota probe and cgroup/seccomp enforcement. Windows quota feasibility remains a separate investigation.
 
 ## 19. Current Development Position
 
@@ -2691,7 +2716,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
-**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user also explicitly approved a strict hard-quota requirement for `workspace_bytes`: if a host cannot enforce a per-execution storage quota before untrusted code runs, its backend must remain unavailable. Implementation is IN PROGRESS on this branch. The first foundational slice adds trusted sandbox configuration/limit validation, sandbox exception types, and bounded versioned JSON framing; its focused local tests passed (29 passed) against the exact remote branch SHA. OS-specific backends, worker lifecycle, enforcement, and security verification remain pending.
+**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user also explicitly approved a strict hard-quota requirement for `workspace_bytes`: if a host cannot enforce a per-execution storage quota before untrusted code runs, its backend must remain unavailable. Implementation is IN PROGRESS on this branch. The first foundational slice adds trusted sandbox configuration/limit validation, sandbox exception types, and bounded versioned JSON framing; its focused local tests passed (29 passed) against the exact remote branch SHA. Linux host diagnostics are implemented but locally unverified; active namespace/cgroup/seccomp enforcement, bounded workspace quota proof, Windows backend, worker lifecycle, and security verification remain pending.
 
 The accepted P2 architecture targets:
 - Windows: AppContainer plus Job Objects.
