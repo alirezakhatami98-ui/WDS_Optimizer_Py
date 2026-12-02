@@ -105,6 +105,7 @@ def test_launch_attaches_reported_child_before_releasing_gate(tmp_path, monkeypa
         if data == b"\x01":
             assert attached == [4321]
             released.append(data)
+            return 1
         return original_write(fd, data)
 
     monkeypatch.setattr(linux_bwrap.os, "write", guarded_write)
@@ -184,6 +185,7 @@ def test_cgroup_attachment_failure_never_releases_worker(
     def record_write(fd, data):
         if data == b"\x01":
             writes.append(data)
+            return 1
         return original_write(fd, data)
 
     monkeypatch.setattr(LinuxRunCgroup, "attach_process", fail_attach)
