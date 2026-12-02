@@ -2669,7 +2669,7 @@ Limitations:
 
 ### P2.21 — Delegated Linux cgroup v2 Resource Controls
 
-**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
+**Status: IMPLEMENTED ON BRANCH — WINDOWS UNIT VERIFICATION PASSED; LINUX KERNEL ENFORCEMENT NOT YET VERIFIED**
 
 User-approved architecture:
 - Linux execution may use only a pre-provisioned delegated cgroup v2 subtree. WDS must not enable controllers or otherwise mutate the delegated parent/system hierarchy.
@@ -2692,7 +2692,14 @@ Implementation:
 
 The cgroup manager verifies that the delegated root is below a kernel-reported cgroup2 mount, validates the delegated root and supervisor membership, verifies required controllers are already available/enabled, requires an empty delegated root, creates a uniquely named per-run child, applies and reads back CPU/memory/task limits, supports attaching a paused worker PID, reports cumulative CPU usage, and removes only an empty run cgroup. It does not create or alter the delegated root, enable controllers, move the supervisor, launch a worker, or terminate a worker. The caller must attach the worker while it is still paused and resume it only after successful placement.
 
-No actual cgroup v2 enforcement has yet been demonstrated on a Linux host. Unit tests use a temporary filesystem/mocks and are not proof of kernel enforcement. Worker supervision, active cumulative CPU-budget termination, Linux security integration, and Linux-host verification remain pending.
+Local verification reported by the developer on 2026-12-02 after updating to branch commit `64845c53c749fb7d6b194a7e2d626241d5f46b54`:
+
+- Combined sandbox foundation/Linux diagnostics/tmpfs quota/cgroup tests: `69 passed, 2 skipped`.
+- `git diff --check`: no errors reported.
+- The two skipped tests are Linux-host integration tests; the developer ran this suite on Windows.
+- The seven initial cgroup test failures were traced to test-fixture strings that wrote literal `\\n` instead of newline characters in `cgroup.type`. The fixture was corrected; the cgroup implementation itself was not changed by that fix.
+
+These results verify the Windows-runnable unit and mocked tests, not actual kernel enforcement. No actual cgroup v2 enforcement has yet been demonstrated on a Linux host. Worker supervision, active cumulative CPU-budget termination, Linux security integration, and Linux-host verification remain pending.
 
 ## P2 Work-Package Roadmap Entry
 
@@ -2704,7 +2711,7 @@ No actual cgroup v2 enforcement has yet been demonstrated on a Linux host. Unit 
 - Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 - Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
 - macOS sandbox execution: not supported in this work package.
-- User approved the detailed P2 contract on 2026-12-02, including strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree, and explicit CPU rate quota/period fields. Foundation tests passed locally (29 passed); Linux diagnostics/foundation tests passed locally (36 passed); and the P2.20 Windows-runnable suite passed locally (46 passed, 1 Linux-only integration test skipped). P2.21 adds the cgroup v2 manager and focused tests, but local verification and actual Linux-host enforcement evidence are pending. Next: verify P2.21, run Linux-only quota/cgroup integration on a Linux host, then implement Seccomp enforcement and investigate Windows quota feasibility.
+- User approved the detailed P2 contract on 2026-12-02, including strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree, and explicit CPU rate quota/period fields. Foundation tests passed locally (29 passed); Linux diagnostics/foundation tests passed locally (36 passed); and the P2.20 Windows-runnable suite passed locally (46 passed, 1 Linux-only integration test skipped). P2.21 cgroup v2 manager and focused tests are locally verified on Windows as part of the combined suite (69 passed, 2 Linux-host integration tests skipped). Actual Linux-host cgroup and tmpfs enforcement evidence is still pending. Next: run the Linux-only quota/cgroup integration tests on a Linux host, then design and implement Seccomp enforcement and investigate Windows hard-quota feasibility.
 
 ## 19. Current Development Position
 
@@ -2769,7 +2776,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
-**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user approved strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree with a process-free root and supervisor in a separate child cgroup, and explicit `cpu_quota_us` / `cpu_period_us` configuration. Foundation, Linux diagnostics, and P2.20 Windows-runnable tests have been locally verified (29, 36, and 46 passed respectively; the Linux-only quota integration test was skipped on Windows). P2.21 now implements cgroup v2 resource-limit setup and focused tests, but local verification and actual Linux-host enforcement remain pending. Full worker supervision, active cumulative CPU-budget termination, Seccomp enforcement, Windows backend/quota feasibility, and complete security verification remain pending.
+**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user approved strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree with a process-free root and supervisor in a separate child cgroup, and explicit `cpu_quota_us` / `cpu_period_us` configuration. Foundation, Linux diagnostics, and P2.20 Windows-runnable tests have been locally verified (29, 36, and 46 passed respectively; the Linux-only quota integration test was skipped on Windows). P2.21 implements cgroup v2 resource-limit setup and focused tests. The developer verified the combined sandbox suite on Windows: 69 passed, 2 Linux-host integration tests skipped; `git diff --check` was clean. Actual Linux-host enforcement remains unverified. Full worker supervision, active cumulative CPU-budget termination, Seccomp enforcement, Windows backend/quota feasibility, and complete security verification remain pending.
 
 The accepted P2 architecture targets:
 - Windows: AppContainer plus Job Objects.
@@ -2783,14 +2790,13 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### Next Actions
 
-1. Run the Linux-only Bubblewrap hard-quota integration test on a Linux host with the required namespace permissions; retain the explicit skip on unsupported hosts.
-2. Implement and verify active cgroup v2 setup for finite CPU, memory, and task limits, including safe child-cgroup creation, controller enablement, process placement, and cleanup.
-3. Implement and verify Seccomp installation and the required syscall/process policy.
-4. Separately investigate a genuine hard per-execution workspace quota for Windows.
-3. Implement supervised worker lifecycle, bounded diagnostics, workspace enforcement, and platform-specific security tests.
-4. Verify each supported platform separately; distinguish passed tests from unavailable-host skips.
-5. Complete final review and update this document with actual implementation and verification evidence.
-6. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
+1. Run the Linux-only Bubblewrap hard-quota and cgroup v2 integration tests on a Linux host with the required namespace and delegated-cgroup permissions; retain explicit skips on unsupported hosts.
+2. Design and implement Seccomp installation and the required syscall/process policy, then verify it on Linux.
+3. Separately investigate a genuine hard per-execution workspace quota for Windows; do not treat AppContainer or Job Objects alone as proof of disk quota enforcement.
+4. Implement the supervised worker lifecycle, bounded diagnostics, workspace enforcement, and platform-specific security tests.
+5. Verify each supported platform separately; distinguish passed tests from unavailable-host skips.
+6. Complete final review and update this document with actual implementation and verification evidence.
+7. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
 
 ### Baseline Commits
 
