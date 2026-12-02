@@ -10,6 +10,7 @@ import ctypes
 import ctypes.util
 import errno
 import platform
+import sys
 import tempfile
 from dataclasses import dataclass
 from typing import Any
@@ -24,23 +25,33 @@ _SCMP_ARCH_AARCH64 = 0xC00000B7
 # Conservative single-threaded CPython/NumPy baseline. Filesystem access is
 # still confined by Bubblewrap's mount namespace. Network and process-creation
 # syscalls are intentionally absent; legacy clone is denied as well.
-_ALLOWED_SYSCALLS = (
+_COMMON_SYSCALLS = (
     "read", "write", "close", "fstat", "newfstatat", "lseek", "mmap",
     "mprotect", "munmap", "brk", "rt_sigaction", "rt_sigprocmask",
     "rt_sigreturn", "ioctl", "pread64", "pwrite64", "readv", "writev",
-    "access", "pipe", "select", "sched_yield", "mremap", "msync",
-    "mincore", "madvise", "dup", "dup2", "nanosleep", "getpid", "gettid",
-    "fcntl", "flock", "fsync", "fdatasync", "ftruncate", "getcwd", "chdir",
-    "fchdir", "rename", "mkdir", "rmdir", "unlink", "readlink", "getuid",
-    "getgid", "geteuid", "getegid", "getppid", "getpgrp", "umask",
-    "getrlimit", "getrusage", "sysinfo", "times", "gettimeofday",
-    "getrandom", "clock_gettime", "clock_getres", "uname", "getdents64",
-    "getdents", "futex", "set_tid_address", "set_robust_list", "rseq",
-    "prlimit64", "arch_prctl", "openat", "mkdirat", "mknodat", "fchownat",
-    "futimesat", "unlinkat", "renameat", "linkat", "symlinkat", "readlinkat",
-    "fchmodat", "faccessat", "pselect6", "ppoll", "newfstat", "statx",
-    "exit", "exit_group",
+    "sched_yield", "mremap", "madvise", "dup", "nanosleep", "getpid",
+    "gettid", "fcntl", "fsync", "fdatasync", "ftruncate", "getcwd",
+    "getuid", "getgid", "geteuid", "getegid", "getppid", "getpgrp",
+    "umask", "getrusage", "sysinfo", "times", "gettimeofday", "getrandom",
+    "clock_gettime", "clock_getres", "uname", "getdents64", "futex",
+    "set_tid_address", "set_robust_list", "rseq", "prlimit64", "openat",
+    "mkdirat", "mknodat", "fchownat", "unlinkat", "renameat", "linkat",
+    "symlinkat", "readlinkat", "fchmodat", "faccessat", "pselect6",
+    "ppoll", "statx", "exit", "exit_group",
 )
+# These are separate because syscall availability differs between the two
+# supported ABIs. Every selected name is still resolved by libseccomp.
+_ALLOWED_SYSCALLS_BY_ARCH = {
+    "x86_64": _COMMON_SYSCALLS + (
+        "access", "pipe", "select", "mincore", "dup2", "flock", "chdir",
+        "fchdir", "rename", "mkdir", "rmdir", "unlink", "readlink",
+        "getrlimit", "getdents", "arch_prctl", "futimesat",
+    ),
+    "aarch64": _COMMON_SYSCALLS + (
+        "faccessat2", "dup3", "pipe2", "fchmod", "fchown", "fchdir",
+        "readlinkat",
+    ),
+}
 # clone3 cannot be safely inspected because its flags are behind a pointer.
 # Return ENOSYS to permit runtime fallback; legacy clone remains default-denied.
 _SPECIAL_DENIALS = ("clone3",)
@@ -162,6 +173,10 @@ def create_seccomp_filter(
     option and explicitly inherits it in the Bubblewrap launch. Keep it open
     until Bubblewrap has successfully started.
     """
+    if not sys.platform.startswith("linux"):
+        raise SandboxUnavailableError(
+            "Seccomp filter construction requires a Linux host."
+        )
     library = _load_library(library_path)
     architecture = _native_architecture(library)
     default_action = _SCMP_ACT_ERRNO | errno.EPERM
@@ -171,7 +186,7 @@ def create_seccomp_filter(
 
     exported_file = tempfile.TemporaryFile(mode="w+b")
     try:
-        for name in _ALLOWED_SYSCALLS:
+        for name in _ALLOWED_SYSCALLS_BY_ARCH[architecture]:
             _add_rule(library, context, _SCMP_ACT_ALLOW, name)
         for name in _SPECIAL_DENIALS:
             _add_rule(
