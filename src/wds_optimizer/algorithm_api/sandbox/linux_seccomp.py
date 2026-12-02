@@ -135,7 +135,8 @@ def _native_architecture(library: ctypes.CDLL) -> str:
             f"Unsupported native Seccomp architecture token: 0x{token:08x}."
         )
     aliases = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64"}
-    machine = aliases.get(platform.machine().lower(), platform.machine().lower())
+    machine_name = platform.machine().lower()
+    machine = aliases.get(machine_name, machine_name)
     if machine != architecture:
         raise SandboxUnavailableError(
             "The architecture reported by libseccomp does not match Python."
@@ -184,8 +185,9 @@ def create_seccomp_filter(
     if not context:
         raise SandboxSetupError("libseccomp could not create a filter context.")
 
-    exported_file = tempfile.TemporaryFile(mode="w+b")
+    exported_file = None
     try:
+        exported_file = tempfile.TemporaryFile(mode="w+b")
         for name in _ALLOWED_SYSCALLS_BY_ARCH[architecture]:
             _add_rule(library, context, _SCMP_ACT_ALLOW, name)
         for name in _SPECIAL_DENIALS:
@@ -205,7 +207,8 @@ def create_seccomp_filter(
         exported_file.seek(0)
         return SeccompFilter(_file=exported_file, architecture=architecture)
     except Exception:
-        exported_file.close()
+        if exported_file is not None:
+            exported_file.close()
         raise
     finally:
         library.seccomp_release(context)
