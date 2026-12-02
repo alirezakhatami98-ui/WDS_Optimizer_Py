@@ -2703,72 +2703,39 @@ These results verify the Windows-runnable unit and mocked tests, not actual kern
 
 
 
-### P2.22 — Linux Seccomp Policy and Installation Design
+### P2.22 — Linux Seccomp Policy and Installation
 
-**Status: ACCEPTED DESIGN — IMPLEMENTATION NOT STARTED**
+**Status: IMPLEMENTED — LOCAL VERIFICATION PENDING; LINUX KERNEL ENFORCEMENT NOT YET VERIFIED**
 
-The user approved Option A on 2026-12-02: use the system `libseccomp` library through Python's standard-library `ctypes` interface. Do not add a Python libseccomp binding as a project dependency.
+The user approved the design on 2026-12-02. Implementation uses the host system libseccomp through Python standard-library ctypes; no Python binding dependency is added.
 
-#### Accepted implementation approach
+#### Implementation
 
-- A trusted WDS-side component loads the system `libseccomp` shared library using `ctypes`.
-- The component creates and validates a filter context, resolves syscall names for the active architecture, adds the policy rules, and exports the compiled classic BPF program.
-- The compiled filter is passed to Bubblewrap through its documented `--seccomp FD` interface.
-- The descriptor is explicitly inherited by the Bubblewrap launch process using a narrowly scoped descriptor-passing mechanism (for example, `subprocess.Popen(..., pass_fds=...)` on Linux). No unrelated descriptors may be inherited.
-- Bubblewrap installs the filter on the sandboxed child before it executes the worker bootstrap or any plugin code. The exact descriptor ownership, installation timing, and inheritance behavior must be verified by an actual Linux integration test.
-- The filter is monotonic: the worker and plugin must not be able to remove or relax it. The design must not rely on a Python-level restriction or a post-launch filter installation.
-- If `libseccomp` is missing, cannot be loaded, does not support the active architecture, cannot resolve a required syscall, cannot compile/export the filter, or Bubblewrap cannot install it, the Linux backend is unavailable. No permissive fallback is allowed.
-- No new Python package dependency is introduced. `libseccomp` is a host-level runtime prerequisite and must be reported explicitly by capability diagnostics.
+- `src/wds_optimizer/algorithm_api/sandbox/linux_seccomp.py` loads libseccomp, checks the required symbols, detects the native architecture using `seccomp_arch_native()`, and rejects architectures other than x86_64 and aarch64 or a mismatch with the Python process architecture.
+- The module builds a default-deny policy using `SCMP_ACT_ERRNO(EPERM)`, resolves syscall names through libseccomp, adds trusted allow rules, and exports classic BPF into an owned temporary-file descriptor.
+- The caller must keep the descriptor open and explicitly pass only that descriptor to Bubblewrap's `--seccomp FD` option. The module does not launch Bubblewrap and does not claim that a filter has been installed.
+- The filter context and temporary descriptor are released on setup/export failures. `SeccompFilter` owns the exported descriptor and supports explicit/context-manager cleanup.
+- `src/wds_optimizer/algorithm_api/sandbox/linux.py` reports the discovered libseccomp library path and whether the required symbols are loadable. This remains diagnostic information, not proof of kernel enforcement.
 
-#### Initial policy principles
+#### Initial syscall policy
 
-The initial policy is default-deny with an explicit allowlist:
-- Use a deny action that returns `EPERM` for unapproved syscalls, while preserving a small, explicit set of essential process-exit and signal-return operations required for safe termination.
-- Resolve syscall names through libseccomp for the active architecture; do not hard-code architecture-specific syscall numbers.
-- Reject unsupported or unknown architectures rather than guessing syscall numbering.
-- Deny `fork`, `vfork`, and `execve`/`execveat` for the worker. The worker must not launch arbitrary child programs.
-- Treat `clone3` specially: return `ENOSYS` so compatible runtimes can fall back to legacy `clone`; then constrain legacy `clone` arguments so only explicitly approved thread creation is possible. The exact flag mask and compatibility behavior must be established by tests, not assumed.
-- Do not broadly allow `clone` merely because numerical libraries may use threads. Verify the actual Python/NumPy runtime and approved dependency workload. If a safe thread-only rule cannot be expressed and demonstrated for the supported ABI, fail closed or disable thread creation; do not silently allow process creation.
-- Do not use `SCMP_ACT_KILL` as the default policy action during initial development, because a mistaken rule can terminate the entire worker without useful diagnostics. The selected deny action must still block the operation; violations may be reported through bounded worker diagnostics.
-- The policy must be independent of plugin-supplied configuration. Plugins cannot add syscall permissions or choose a weaker policy.
+- The policy has separate reviewed name lists for x86_64 and aarch64 because syscall availability differs between ABIs. Every name is resolved at runtime by libseccomp; unresolved required names make filter creation unavailable.
+- The initial allowlist is intentionally limited to a single-threaded CPython/NumPy baseline and ordinary file, memory, signal, clock, and synchronization operations. Filesystem confinement still depends on Bubblewrap's mount namespace.
+- Network syscalls are not allowlisted.
+- `fork`, `vfork`, `execve`, `execveat`, and legacy `clone` are not allowlisted and therefore receive the default EPERM denial.
+- `clone3` receives ENOSYS so a compatible runtime may attempt its legacy fallback; legacy `clone` remains denied. Thread creation is therefore disabled in this initial policy. This is the conservative fail-closed resolution until a thread-only clone argument policy is proven on both supported ABIs and tested with the approved numerical dependencies.
+- The allowlist is not a permanent guarantee of compatibility. It must be validated against Python 3.11–3.13 and the approved dependency workload on actual Linux hosts before the backend can be advertised as supported.
 
-This is a deliberately conservative starting policy, not yet a claim that the final syscall allowlist is known. The allowlist must be derived and reviewed against the trusted worker bootstrap, supported Python 3.11–3.13 runtimes, NumPy, and approved dependencies, then validated with positive and negative integration tests. A syscall observed during tracing is not automatically safe to allow.
+#### Tests and verification boundary
 
-#### Testing and verification requirements
+Focused unit tests cover missing/unloadable libseccomp, missing symbols, architecture detection/mismatch, unresolved syscalls, rule-construction errors, default-deny and allowlist construction, BPF export, descriptor ownership, and cleanup paths. Linux diagnostics tests cover reporting of the libseccomp prerequisite.
 
-Focused unit tests must cover:
-- `ctypes` loading and required libseccomp symbol availability, including missing-library and missing-symbol failures.
-- Architecture detection and rejection of unsupported architectures.
-- Syscall-name resolution and rule-construction errors.
-- Default-deny behavior and explicit allow rules.
-- Process-creation restrictions, including `fork`, `vfork`, `execve`, `execveat`, `clone3`, and legacy `clone` argument constraints.
-- Filter export, descriptor validity, and cleanup on every failure path.
-- No accidental inheritance of unrelated file descriptors.
-
-Linux integration/security tests must verify:
-- The filter is installed before the trusted worker bootstrap starts.
-- Allowed baseline Python and approved NumPy operations still work.
-- Disallowed syscalls are actually denied by the kernel.
-- The worker cannot create a child process or execute an external program.
-- Only the explicitly permitted thread-creation behavior works, if enabled.
-- The worker cannot remove or weaken the filter.
-- Missing libseccomp or Bubblewrap filter-installation support fails closed.
-- The filter remains effective in the actual Bubblewrap namespace configuration.
-
-Windows-runnable unit tests may mock libseccomp and Bubblewrap boundaries, but must be clearly distinguished from Linux kernel-enforcement evidence. A skipped Linux integration test is not a passed security test.
+These tests do not prove that Bubblewrap inherits the descriptor correctly, installs the filter before worker bootstrap, or that the kernel denies forbidden syscalls. Those requirements remain open for the later Linux launch/integration slice. Windows-runnable mocked tests must not be reported as Linux kernel-enforcement evidence; skipped Linux tests are not passed security tests.
 
 #### Scope boundary
 
-P2.22 implements and tests the Linux Seccomp policy construction and installation primitives only. It does not implement the complete Sandbox supervisor, general worker lifecycle, cumulative CPU-budget termination, Windows AppContainer backend, or P3 Runner integration. The seccomp filter must ultimately be assembled into the Linux launch path before any untrusted plugin code executes.
+P2.22 implements Seccomp policy construction and BPF export only. It does not yet wire the descriptor into a Bubblewrap launch, implement the complete supervisor/worker lifecycle, enforce cumulative CPU-budget termination, implement Windows AppContainer, or integrate plugins with the P3 Runner. The filter must be installed by Bubblewrap before any worker bootstrap or untrusted plugin code executes.
 
-#### Expected files (subject to repository inspection)
-
-- `src/wds_optimizer/algorithm_api/sandbox/linux_seccomp.py`
-- `tests/test_algorithm_api_sandbox_linux_seccomp.py`
-- Updates to `src/wds_optimizer/algorithm_api/sandbox/linux.py` for diagnostic reporting of the libseccomp prerequisite.
-- Updates to this contract documenting exact policy behavior and actual platform verification.
-
-Implementation may refine internal names and test decomposition, but must preserve the accepted default-deny, architecture-aware, pre-execution, fail-closed security boundary.
 
 ## P2 Work-Package Roadmap Entry
 
