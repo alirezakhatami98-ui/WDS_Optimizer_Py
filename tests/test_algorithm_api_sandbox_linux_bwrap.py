@@ -13,6 +13,21 @@ from wds_optimizer.algorithm_api.sandbox.errors import (
 from wds_optimizer.algorithm_api.sandbox.linux_cgroup import LinuxRunCgroup
 from wds_optimizer.algorithm_api.sandbox.linux_seccomp import SeccompFilter
 
+SANDBOX_ARGS = (
+    "--unshare-user",
+    "--unshare-pid",
+    "--unshare-net",
+    "--unshare-ipc",
+    "--unshare-uts",
+    "--clearenv",
+    "--ro-bind", "/usr", "/usr",
+    "--tmpfs", "/tmp",
+    "--proc", "/proc",
+    "--dev", "/dev",
+    "--chdir", "/tmp",
+    "--new-session",
+)
+
 
 def make_limits():
     return SandboxLimits(
@@ -112,7 +127,7 @@ def test_launch_attaches_reported_child_before_releasing_gate(tmp_path, monkeypa
 
     result = linux_bwrap.launch_bubblewrap_worker(
         bubblewrap_executable=executable,
-        sandbox_args=("--unshare-user", "--unshare-pid", "--unshare-net"),
+        sandbox_args=SANDBOX_ARGS,
         worker_command=("/usr/bin/python3", "-I", "/worker.py"),
         seccomp_filter=seccomp,
         run_cgroup=cgroup,
@@ -132,6 +147,8 @@ def test_launch_attaches_reported_child_before_releasing_gate(tmp_path, monkeypa
     assert argv[-4:] == ["--", "/usr/bin/python3", "-I", "/worker.py"]
     kwargs = captured["kwargs"]
     assert kwargs["close_fds"] is True
+    assert kwargs["cwd"] == "/"
+    assert kwargs["env"] == {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
     assert len(kwargs["pass_fds"]) == 3
 
 
@@ -156,7 +173,7 @@ def test_invalid_info_record_fails_closed(tmp_path, monkeypatch, info):
     with pytest.raises(SandboxProtocolError):
         linux_bwrap.launch_bubblewrap_worker(
             bubblewrap_executable=executable,
-            sandbox_args=("--unshare-pid",),
+            sandbox_args=SANDBOX_ARGS,
             worker_command=("/usr/bin/python3", "/worker.py"),
             seccomp_filter=seccomp,
             run_cgroup=cgroup,
@@ -228,7 +245,7 @@ def test_reserved_bubblewrap_options_cannot_be_overridden(
     with pytest.raises(ValueError, match="override"):
         linux_bwrap.launch_bubblewrap_worker(
             bubblewrap_executable=executable,
-            sandbox_args=("--unshare-pid", "--seccomp", "5"),
+            sandbox_args=(*SANDBOX_ARGS, "--seccomp", "5"),
             worker_command=("/usr/bin/python3", "/worker.py"),
             seccomp_filter=seccomp,
             run_cgroup=cgroup,
