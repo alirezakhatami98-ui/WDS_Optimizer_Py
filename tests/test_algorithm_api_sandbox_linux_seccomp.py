@@ -65,6 +65,12 @@ def install_fake_library(monkeypatch, library):
     monkeypatch.setattr(linux_seccomp.sys, "platform", "linux")
 
 
+def test_filter_construction_rejects_non_linux_host(monkeypatch):
+    monkeypatch.setattr(linux_seccomp.sys, "platform", "win32")
+    with pytest.raises(SandboxUnavailableError, match="requires a Linux host"):
+        linux_seccomp.create_seccomp_filter()
+
+
 def test_library_missing_fails_closed(monkeypatch):
     monkeypatch.setattr(linux_seccomp.ctypes.util, "find_library", lambda _: None)
     with pytest.raises(SandboxUnavailableError, match="not found"):
