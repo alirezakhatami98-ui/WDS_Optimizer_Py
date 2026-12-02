@@ -93,7 +93,7 @@ def _normalize_runtime_paths(
         raise ValueError(
             "runtime_paths must expose the Python executable inside the sandbox."
         )
-    if any(path == Path("/") for path in normalized):
+    if any(path == Path(path.anchor) for path in normalized):
         raise ValueError("Binding the host root filesystem is not permitted.")
     return tuple(normalized)
 
