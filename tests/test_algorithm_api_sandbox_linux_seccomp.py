@@ -166,10 +166,17 @@ def test_filter_uses_default_deny_and_explicit_allowlist(monkeypatch):
         assert library.rules[-1][0] == (
             linux_seccomp._SCMP_ACT_ERRNO | errno.ENOSYS
         )
+        x86_syscalls = linux_seccomp._ALLOWED_SYSCALLS_BY_ARCH["x86_64"]
+        assert "execve" in x86_syscalls
         for forbidden in (
-            "clone", "fork", "vfork", "execve", "execveat", "socket",
+            "clone", "fork", "vfork", "execveat", "socket", "socketpair",
         ):
-            assert forbidden not in linux_seccomp._ALLOWED_SYSCALLS_BY_ARCH["x86_64"]
+            assert forbidden not in x86_syscalls
+        assert "execve" in linux_seccomp._ALLOWED_SYSCALLS_BY_ARCH["aarch64"]
+        for forbidden in (
+            "clone", "fork", "vfork", "execveat", "socket", "socketpair",
+        ):
+            assert forbidden not in linux_seccomp._ALLOWED_SYSCALLS_BY_ARCH["aarch64"]
         assert result.fd >= 0
         assert result._file.read() == b"\x01\x02\x03\x04"
         assert library.released == [123]
