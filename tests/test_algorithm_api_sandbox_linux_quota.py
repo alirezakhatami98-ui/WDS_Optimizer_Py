@@ -156,6 +156,18 @@ def test_require_quota_fails_closed_when_probe_fails(tmp_path, monkeypatch):
         )
 
 
+
+def test_quota_probe_rejects_unbounded_probe_size(tmp_path):
+    bwrap, interpreter, roots = _probe_inputs(tmp_path)
+    with pytest.raises(ValueError, match="must not exceed"):
+        linux_quota.probe_linux_tmpfs_quota(
+            bubblewrap_path=bwrap,
+            python_executable=interpreter,
+            runtime_paths=roots,
+            probe_bytes=4 * 1024 * 1024 + 1,
+        )
+
+
 def test_runtime_allowlist_must_not_bind_host_root(tmp_path):
     bwrap, interpreter, _ = _probe_inputs(tmp_path)
     filesystem_root = Path(Path.cwd().anchor)
