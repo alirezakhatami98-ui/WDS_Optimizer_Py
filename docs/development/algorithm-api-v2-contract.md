@@ -4,7 +4,7 @@
 **Project:** WDS Optimizer  
 **Status:** Living technical specification  
 **Target:** v1.0.0  
-**Last updated:** 2026-12-02
+**Last updated:** 2026-12-03
 
 ---
 
@@ -197,8 +197,7 @@ The public problem object must not expose:
 - `wn`
 - Hydraulic solver instances
 - Internal caches
-- Internal optimization arrays or dictionaries
-- `InitialD`
+- Internal optimization arrays or dictionaries- `InitialD`
 - `FixedPipes`
 - `VariablePipes`
 
@@ -397,8 +396,7 @@ Required fields:
 - `api_version`
 - `short_id`
 - `display_name`
-- `category`
-- `paper_faithful`
+- `category`- `paper_faithful`
 - `description`
 - `references`
 - `params`
@@ -597,7 +595,6 @@ class HydraulicResult:
     converged: bool
     warnings: tuple[str, ...] = ()
 ```
-
 Rules:
 
 - This object is private to the optimization engine.
@@ -798,7 +795,6 @@ cache_key = tuple(int(x) for x in candidate)
 The cache stores raw hydraulic output, so the same candidate can reuse the hydraulic result regardless of whether the caller requests hydraulic arrays in its public result.
 
 ### 9.4 Cache Counters
-
 - Every valid evaluation request increments `nfe`, including cache hits.
 - Cache hits do not increment `n_sim`.
 - Actual solver executions increment `n_sim`.
@@ -997,8 +993,7 @@ Historical verification results (before E7):
 - Full test suite: 655 passed, 8 deselected.
 
 These results are historical and predate E7. They are retained
-for implementation history; the latest verification results are
-recorded in Section 19.
+for implementation history; the latest verification results arerecorded in Section 19.
 
 ### 13.2 Accepted but Implementation Not Yet Verified
 
@@ -1197,7 +1192,6 @@ Each work-package conversation follows this sequence:
 ### 17.3 Work-Package Completion Criteria
 
 A work package is complete only when:
-
 - Its stated objective has been achieved.
 - Its acceptance criteria have been checked.
 - Relevant tests pass.
@@ -1397,8 +1391,7 @@ Tests:
 Local verification on 2026-11-29:
 
 - E2 focused tests: 98 passed.
-- Full test suite: 640 passed, 8 deselected.
-- `git diff --check`: no errors.
+- Full test suite: 640 passed, 8 deselected.- `git diff --check`: no errors.
 
 #### E3 — Single-Candidate Evaluation and Run-Scoped Cache
 
@@ -1597,7 +1590,6 @@ Implementation files:
 - `tests/test_api_v2_factory.py`
 
 Verification:
-
 - Factory tests:
   `pytest tests/test_api_v2_factory.py -q`
   — 8 passed.
@@ -1797,8 +1789,7 @@ commit, and remote push are complete.
 
 **Completion record**
 
-- Branch: `work/e7-end-to-end-integration`
-- Implementation commit: `3109078`
+- Branch: `work/e7-end-to-end-integration`- Implementation commit: `3109078`
 - Documentation commits:
   - `11dcc77`
   - `2b4234e`
@@ -1997,8 +1988,7 @@ Rules:
 - `DuplicateAlgorithmError` is raised by `register()` when an identifier already exists.
 - `AlgorithmNotFoundError` is raised by `get()` when an identifier does not exist.
 - `unregister()` does not raise `AlgorithmNotFoundError` for a missing identifier; it returns `False`.
-- Metadata validation exceptions (`TypeError` and `ValueError`) propagate unchanged.
-- The base exception provides a common type for Registry-specific errors.
+- Metadata validation exceptions (`TypeError` and `ValueError`) propagate unchanged.- The base exception provides a common type for Registry-specific errors.
 
 ### P1.8 Metadata Validation and Data Isolation
 
@@ -2197,8 +2187,7 @@ P1 is complete. Its implementation and verification evidence are retained above.
 - Implementation status: IMPLEMENTED, locally verified, reviewed, and merged.
 - Implementation branch: `work/p1-plugin-registry`.
 - Pull request: #4 — MERGED.
-- Squash merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
-- Verification evidence: Section P1.15.
+- Squash merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.- Verification evidence: Section P1.15.
 
 P1 is complete. P2 is responsible for sandbox architecture and enforceable process/resource restrictions. P3 remains responsible for standard execution of custom plugins through the Runner.
 
@@ -2397,8 +2386,7 @@ A normal execution lifecycle is:
 4. Create the worker with OS restrictions already applied.
 5. Establish the bounded IPC channel.
 6. Verify successful worker startup and sandbox readiness.
-7. Send a bounded request.
-8. Receive and validate a bounded response.
+7. Send a bounded request.8. Receive and validate a bounded response.
 9. Observe worker exit and collect bounded diagnostics.
 10. Terminate any remaining worker processes and clean up resources.
 
@@ -2598,7 +2586,6 @@ The decision intentionally prioritizes the product's security contract over broa
 **Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PASSED**
 
 Files added:
-
 - `src/wds_optimizer/algorithm_api/sandbox/__init__.py`
 - `src/wds_optimizer/algorithm_api/sandbox/errors.py`
 - `src/wds_optimizer/algorithm_api/sandbox/config.py`
@@ -2753,6 +2740,96 @@ These tests do not prove that Bubblewrap inherits the descriptor correctly, inst
 P2.22 implements Seccomp policy construction and BPF export only. It does not yet wire the descriptor into a Bubblewrap launch, implement the complete supervisor/worker lifecycle, enforce cumulative CPU-budget termination, implement Windows AppContainer, or integrate plugins with the P3 Runner. The filter must be installed by Bubblewrap before any worker bootstrap or untrusted plugin code executes.
 
 
+### P2.23 — Bubblewrap Seccomp Launch Integration and Pre-Execution Cgroup Attachment
+
+**Status: ACCEPTED DESIGN — IMPLEMENTATION NOT STARTED**
+
+The user approved this architecture on 2026-12-02. This work package connects the existing Linux Seccomp policy compiler (P2.22) and delegated cgroup v2 manager (P2.21) to Bubblewrap through a narrowly scoped, fail-closed launch handshake. It does not implement the complete worker supervisor or P3 Runner integration.
+
+#### Objective and ownership
+
+Implement the trusted Linux-side launch path that:
+- passes the compiled Seccomp BPF descriptor to Bubblewrap explicitly;
+- pauses the sandbox child at a trusted pre-execution barrier;
+- obtains and validates the sandbox child's host PID;
+- attaches that PID to its per-run delegated cgroup before releasing it;
+- allows Bubblewrap to install Seccomp before the worker executable/bootstrap starts;
+- closes all descriptors and cleans up on every failed launch path.
+
+The WDS supervisor remains outside the worker-limited cgroup. The plugin never receives the Seccomp descriptor, gate descriptor, info descriptor, cgroup path, or supervisor handles.
+
+#### Accepted launch handshake
+
+The implementation shall use Bubblewrap's documented `--seccomp FD`, `--block-fd FD`, and `--info-fd FD` mechanisms, subject to runtime capability checks and Linux integration verification.
+
+1. Validate the Linux sandbox configuration and required host capabilities. Create the run workspace, per-run cgroup, and Seccomp filter descriptor using the existing trusted components.
+2. Create dedicated pipes for Bubblewrap's block gate and info channel. Launch Bubblewrap with only the required descriptors explicitly inherited (Linux `subprocess.Popen(pass_fds=...)`; close all unrelated descriptors).
+3. Pass the Seccomp descriptor through `--seccomp FD`. Pass the block-pipe read descriptor through `--block-fd FD`. Pass the info-pipe write descriptor through `--info-fd FD`.
+4. Read a bounded info record and strictly parse the documented JSON object. Validate that `child-pid` is a positive integer (not bool), within the host PID range, and refers to the expected live Bubblewrap sandbox child. Do not use `Popen.pid` as the sandbox child PID: it identifies the outer Bubblewrap launcher/monitor, not the sandbox child reported by `--info-fd`.
+5. Bubblewrap's sandbox child must reach `--block-fd` and remain paused before its final PID-namespace child/reaper setup, Seccomp installation, and worker exec. The supervisor attaches the reported host PID to the already-created run cgroup using `LinuxRunCgroup.attach_process(pid)`.
+6. Only after successful cgroup attachment and any required verification does the supervisor write the single release byte to the block pipe. Bubblewrap then completes its trusted setup, installs the supplied Seccomp filter, and performs the initial worker exec. No untrusted bootstrap or plugin code may execute before this point.
+7. Close parent copies of child-only descriptors promptly. Bubblewrap consumes/closes its Seccomp and block descriptors as documented; the supervisor closes its own copies and all pipe ends deterministically.
+8. Observe early launcher exit, malformed/missing/oversized info data, attach failure, broken gate, timeout, and all other setup errors. Every such outcome fails closed: do not release the worker; terminate the Bubblewrap process tree as needed; close descriptors; clean the workspace and empty run cgroup. Cleanup must be idempotent.
+
+The exact ordering and semantics of Bubblewrap's info and block descriptors must be verified against the installed runtime version by Linux integration tests. Source-level observations alone are not acceptance evidence.
+
+#### Bubblewrap command and isolation requirements
+
+- Use the existing accepted Bubblewrap filesystem, mount, user, PID, IPC, and network isolation policy; do not broaden host filesystem visibility or expose host networking.
+- Preserve `--die-with-parent` or an equivalently verified parent-death mechanism.
+- Use explicit descriptor inheritance only; do not inherit arbitrary application descriptors.
+- Do not use `--userns-block-fd` as a generic launch gate because it changes user-namespace UID/GID mapping behavior.
+- Do not use Bubblewrap's `--not-a-security-boundary` option.
+- Do not silently downgrade if `--seccomp`, `--block-fd`, `--info-fd`, namespaces, or cgroup attachment are unavailable.
+- The accepted P2.22 policy allows `execve` for Bubblewrap's initial handoff; any later process-image replacement must inherit the same Seccomp filter and remain within the same sandbox namespaces, filesystem view, network policy, and cgroup. Executable visibility remains restricted by the sandbox filesystem allowlist.
+- Process/thread creation remains disabled by the current Seccomp policy. Do not relax the syscall allowlist as an incidental part of this work package.
+
+#### PID and cgroup semantics
+
+- The PID used for cgroup attachment must come from the validated Bubblewrap `--info-fd` record, not from `Popen.pid`.
+- Attachment must occur while the Bubblewrap sandbox child is paused at the block gate and before the worker can execute.
+- The supervisor must remain outside the per-run cgroup.
+- The cgroup's `pids.max` applies to kernel tasks, not merely user-created child processes. The implementation must account for Bubblewrap's internal task/process overhead. Prefer and test `--as-pid-1` when compatible with the accepted no-child-process policy so that an extra reaper process is not required; if the installed Bubblewrap/runtime cannot safely use this mode, define and test the required internal task headroom rather than silently changing the meaning of `max_processes`.
+- The worker's process-image replacement via `execve` does not create a new task and remains in the same cgroup.
+
+#### Failure handling and resource ownership
+
+- Missing or invalid descriptors, failed `Popen`, absent/invalid info JSON, unexpected PID, attach failure, release failure, Bubblewrap early exit, and launch timeout must all prevent worker execution.
+- No unsandboxed subprocess fallback is permitted.
+- The Seccomp filter object, pipe descriptors, Bubblewrap process handle, run cgroup, and temporary workspace must have explicit owners and deterministic cleanup paths.
+- Do not claim that a filter is installed until the launch handshake and Linux kernel tests demonstrate it.
+- This slice may introduce focused internal launch/result/error types, but must not add public Algorithm API models or expose sandbox internals to plugins.
+
+#### Required Linux integration and security tests
+
+On a real supported Linux host with Bubblewrap, libseccomp, namespaces, and delegated cgroup v2:
+- prove the worker cannot execute before cgroup attachment and gate release;
+- verify the PID from `--info-fd` is the PID attached to the run cgroup and the supervisor remains outside it;
+- prove Seccomp is active before worker bootstrap (including a worker-side assertion/marker);
+- run a minimal Python worker and the approved baseline operations;
+- verify forbidden network syscalls fail with the expected denial;
+- verify fork, vfork, execveat, and legacy clone remain denied and clone3 follows the accepted ENOSYS behavior;
+- verify an allowed `execve` replacement inherits the same Seccomp and sandbox restrictions;
+- verify descriptor inheritance is limited to the explicit allowlist and all descriptors are closed on success/failure;
+- test malformed, truncated, and oversized info records, early Bubblewrap exit, attach failure, broken gate, and launch timeout;
+- verify no worker code executes when any mandatory setup step fails;
+- verify workspace/cgroup cleanup and no leaked Bubblewrap descendants.
+
+Linux-host security tests must be reported separately from Windows mocked/unit tests. A skipped Linux integration test is not a passed enforcement test.
+
+#### Scope boundary
+
+Included: trusted Bubblewrap command construction for this handshake, explicit FD passing, bounded info parsing, pre-execution block/release, cgroup attachment, Seccomp installation ordering, launch failure handling, descriptor cleanup, and focused Linux integration tests.
+
+Excluded: complete timeout/cancellation/resource-monitoring supervisor, active cumulative CPU-time budget termination, Windows AppContainer/Job Object backend, full worker protocol/lifecycle integration, plugin loading, Registry changes, P3 Runner integration, GUI, built-in algorithm migration, and AI-assisted code review. These remain separate work packages.
+
+#### Expected implementation areas
+
+- `src/wds_optimizer/algorithm_api/sandbox/linux_bwrap.py` (or an equivalently focused internal module)
+- focused Bubblewrap launch/handshake tests
+- real Linux integration/security tests, with explicit host-prerequisite skips
+- updates to Linux capability diagnostics if the implementation discovers additional mandatory runtime requirements
+
 ## P2 Work-Package Roadmap Entry
 
 **P2 — Sandbox Architecture and Process Isolation**
@@ -2798,7 +2875,6 @@ Completed, committed, pushed, and included in the E7 integration baseline. Imple
 Completed, committed, pushed, and included in the E7 integration baseline. Implemented `src/wds_optimizer/algorithm_api/runner.py` with the public `run_algorithm()` entrypoint and managed Evaluator lifecycle.
 
 **E7 — End-to-End Integration and Regression Verification**
-
 Completed and merged through PR #3. Added end-to-end coverage for successful optimization, hydraulic failure, independent Run cache isolation, and cancellation with resource cleanup.
 
 Historical E7 verification:
