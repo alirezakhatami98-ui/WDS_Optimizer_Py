@@ -28,6 +28,8 @@ class SandboxLimits:
 
     wall_clock_timeout_seconds: float
     cpu_time_seconds: int
+    cpu_quota_us: int
+    cpu_period_us: int
     memory_bytes: int
     max_processes: int
     max_frame_bytes: int
@@ -49,6 +51,8 @@ class SandboxLimits:
 
         for name in (
             "cpu_time_seconds",
+            "cpu_quota_us",
+            "cpu_period_us",
             "memory_bytes",
             "max_processes",
             "max_frame_bytes",
