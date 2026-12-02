@@ -2208,7 +2208,7 @@ P1 is complete. P2 is responsible for sandbox architecture and enforceable proce
 
 **Architectural status: ACCEPTED — USER APPROVED 2026-12-01**
 
-**Implementation status: NOT STARTED — CONTRACT REVIEW**
+**Implementation status: IN PROGRESS — FOUNDATION PRIMITIVES IMPLEMENTED; LOCAL VERIFICATION PENDING**
 
 ### P2.1 Objective
 
@@ -2570,17 +2570,42 @@ Prepare a pull request after final review. Merge requires explicit user approval
 
 ---
 
+## P2 Implementation Progress
+
+### P2.17 — Foundational Configuration and IPC Primitives
+
+**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
+
+Files added:
+
+- `src/wds_optimizer/algorithm_api/sandbox/__init__.py`
+- `src/wds_optimizer/algorithm_api/sandbox/errors.py`
+- `src/wds_optimizer/algorithm_api/sandbox/config.py`
+- `src/wds_optimizer/algorithm_api/sandbox/protocol.py`
+- `tests/test_algorithm_api_sandbox_foundation.py`
+
+Implemented behavior:
+
+- Internal sandbox exception hierarchy matching the accepted P2 error categories.
+- Immutable `SandboxLimits` requiring explicit, finite, positive limits; numeric defaults remain unset pending workload measurements.
+- Immutable `SandboxConfig` validating trusted absolute runtime, dependency, worker, and optional workspace paths.
+- Versioned UTF-8 JSON messages with a four-byte network-order length prefix.
+- Strict frame-size bounds, exact envelope validation, duplicate-key rejection, non-finite-number rejection, UTF-8/JSON validation, truncated-frame detection, and complete stream writes.
+- No pickle or executable object deserialization.
+
+This slice does not launch a process and does not claim to provide an OS security boundary. Platform enforcement and worker lifecycle remain pending. No test result is claimed until the developer runs the tests locally.
+
 ## P2 Work-Package Roadmap Entry
 
 **P2 — Sandbox Architecture and Process Isolation**
 
 - Architectural status: ACCEPTED — user approved 2026-12-01.
-- Implementation status: NOT STARTED — contract review.
+- Implementation status: IN PROGRESS — foundational configuration and bounded JSON IPC primitives added; platform backends and local verification remain pending.
 - Branch: `work/p2-sandbox-process-isolation`.
 - Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 - Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
 - macOS sandbox execution: not supported in this work package.
-- Next action: User reviews and approves the P2 contract revision before implementation.
+- User approved the detailed P2 contract on 2026-12-02. Implementation is underway; next: verify foundational tests locally, then implement and test the OS-specific backends.
 
 ## 19. Current Development Position
 
@@ -2645,7 +2670,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
-**P2 status:** Architecture approved by the user. The P2 contract has been drafted on the work branch and is awaiting user review. No P2 implementation code has been added.
+**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. Implementation is IN PROGRESS on this branch. The first foundational slice adds trusted sandbox configuration/limit validation, sandbox exception types, and bounded versioned JSON framing. Local test results have not yet been reported; OS-specific backends, worker lifecycle, enforcement, and security verification remain pending.
 
 The accepted P2 architecture targets:
 - Windows: AppContainer plus Job Objects.
@@ -2659,11 +2684,12 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### Next Actions
 
-1. User reviews and approves the proposed P2 contract in this document.
-2. After approval, implement the sandbox foundation and focused tests on `work/p2-sandbox-process-isolation`.
-3. Developer runs the tests locally and reports the exact results.
-4. Complete final review and update this document with verified implementation evidence.
-5. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
+1. Developer runs the focused sandbox foundation tests locally and reports exact results.
+2. Continue with Windows AppContainer/Job Object and Linux Bubblewrap/Seccomp/cgroups v2 backends, preserving fail-closed behavior.
+3. Implement supervised worker lifecycle, bounded diagnostics, workspace enforcement, and platform-specific security tests.
+4. Verify each supported platform separately; distinguish passed tests from unavailable-host skips.
+5. Complete final review and update this document with actual implementation and verification evidence.
+6. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
 
 ### Baseline Commits
 
