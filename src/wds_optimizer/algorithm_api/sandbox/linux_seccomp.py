@@ -44,8 +44,8 @@ _COMMON_SYSCALLS = (
 # supported ABIs. Every selected name is still resolved by libseccomp.
 _ALLOWED_SYSCALLS_BY_ARCH = {
     "x86_64": _COMMON_SYSCALLS + (
-        "access", "pipe", "select", "mincore", "dup2", "flock", "chdir",
-        "fchdir", "rename", "mkdir", "rmdir", "unlink", "readlink",
+        "access", "pipe", "select", "dup2", "rename", "mkdir", "rmdir",
+        "unlink", "readlink",
         "getrlimit", "getdents", "arch_prctl", "futimesat",
     ),
     "aarch64": _COMMON_SYSCALLS + (
