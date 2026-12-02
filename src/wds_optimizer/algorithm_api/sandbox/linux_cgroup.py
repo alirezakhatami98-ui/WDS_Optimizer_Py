@@ -70,6 +70,15 @@ def _read_words(path: Path) -> frozenset[str]:
         ) from exc
 
 
+def _read_scalar(path: Path, label: str) -> str:
+    try:
+        return path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError) as exc:
+        raise SandboxUnavailableError(
+            f"Could not inspect cgroup v2 {label}."
+        ) from exc
+
+
 def _read_process_ids(path: Path) -> frozenset[int]:
     try:
         raw = path.read_text(encoding="ascii")
@@ -221,6 +230,15 @@ def create_linux_run_cgroup(
     if not _is_cgroup2_path(root):
         raise SandboxUnavailableError(
             "The delegated root is not inside a mounted cgroup v2 subtree."
+        )
+
+    if _read_scalar(root / "cgroup.type", "delegated root type") != "domain":
+        raise SandboxUnavailableError(
+            "The delegated cgroup root must be a domain cgroup."
+        )
+    if _read_scalar(supervisor / "cgroup.type", "supervisor cgroup type") != "domain":
+        raise SandboxUnavailableError(
+            "The supervisor must run in a domain child cgroup."
         )
 
     controllers = _read_words(root / "cgroup.controllers")
