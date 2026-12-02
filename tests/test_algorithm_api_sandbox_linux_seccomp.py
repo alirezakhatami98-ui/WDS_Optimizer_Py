@@ -62,6 +62,7 @@ def install_fake_library(monkeypatch, library):
         linux_seccomp.ctypes, "CDLL", lambda *args, **kwargs: library
     )
     monkeypatch.setattr(linux_seccomp.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(linux_seccomp.sys, "platform", "linux")
 
 
 def test_library_missing_fails_closed(monkeypatch):
@@ -149,7 +150,9 @@ def test_filter_uses_default_deny_and_explicit_allowlist(monkeypatch):
         assert library.default_action == (
             linux_seccomp._SCMP_ACT_ERRNO | errno.EPERM
         )
-        assert len(library.rules) == len(linux_seccomp._ALLOWED_SYSCALLS) + 1
+        assert len(library.rules) == len(
+            linux_seccomp._ALLOWED_SYSCALLS_BY_ARCH["x86_64"]
+        ) + 1
         assert all(
             action == linux_seccomp._SCMP_ACT_ALLOW
             for action, _, _ in library.rules[:-1]
@@ -160,7 +163,7 @@ def test_filter_uses_default_deny_and_explicit_allowlist(monkeypatch):
         for forbidden in (
             "clone", "fork", "vfork", "execve", "execveat", "socket",
         ):
-            assert forbidden not in linux_seccomp._ALLOWED_SYSCALLS
+            assert forbidden not in linux_seccomp._ALLOWED_SYSCALLS_BY_ARCH["x86_64"]
         assert result.fd >= 0
         assert result._file.read() == b"\x01\x02\x03\x04"
         assert library.released == [123]
