@@ -2686,11 +2686,11 @@ Configuration changes:
 
 Implementation:
 - `src/wds_optimizer/algorithm_api/sandbox/linux_cgroup.py`
-- `tests/test_algorithm_api_sandbox_linux_cgroup.py`
+- `tests/test_algorithm_api_sandbox_linux_cgroup.py` (includes an opt-in real-host test using `WDS_TEST_CGROUP_DELEGATED_ROOT` and `WDS_TEST_CGROUP_SUPERVISOR`)
 - `src/wds_optimizer/algorithm_api/sandbox/config.py`
 - `tests/test_algorithm_api_sandbox_foundation.py`
 
-The cgroup manager validates the delegated root and supervisor membership, verifies required controllers are already available/enabled, requires an empty delegated root, creates a uniquely named per-run child, applies and reads back CPU/memory/task limits, supports attaching a paused worker PID, reports cumulative CPU usage, and removes only an empty run cgroup. It does not create or alter the delegated root, enable controllers, move the supervisor, launch a worker, or terminate a worker. The caller must attach the worker while it is still paused and resume it only after successful placement.
+The cgroup manager verifies that the delegated root is below a kernel-reported cgroup2 mount, validates the delegated root and supervisor membership, verifies required controllers are already available/enabled, requires an empty delegated root, creates a uniquely named per-run child, applies and reads back CPU/memory/task limits, supports attaching a paused worker PID, reports cumulative CPU usage, and removes only an empty run cgroup. It does not create or alter the delegated root, enable controllers, move the supervisor, launch a worker, or terminate a worker. The caller must attach the worker while it is still paused and resume it only after successful placement.
 
 No actual cgroup v2 enforcement has yet been demonstrated on a Linux host. Unit tests use a temporary filesystem/mocks and are not proof of kernel enforcement. Worker supervision, active cumulative CPU-budget termination, Linux security integration, and Linux-host verification remain pending.
 
