@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import struct
 from collections.abc import Mapping
 from typing import Any, BinaryIO
@@ -41,7 +42,7 @@ def _validate_json_value(value: Any) -> None:
     if value is None or isinstance(value, (str, bool, int)):
         return
     if isinstance(value, float):
-        if not __import__("math").isfinite(value):
+        if not math.isfinite(value):
             raise SandboxProtocolError("Non-finite JSON number is not allowed.")
         return
     if isinstance(value, list):
