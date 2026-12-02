@@ -115,7 +115,7 @@ def _read_info_record(
             raise SandboxProtocolError("Bubblewrap info record exceeds its size limit.")
         # Bubblewrap emits a complete JSON document ending in a newline.
         # Do not wait for EOF: the sandbox child may inherit this descriptor.
-        if chunks.endswith(b"}\\n") or chunks.endswith(b"}\\r\\n"):
+        if chunks.endswith(b"}\n") or chunks.endswith(b"}\r\n"):
             break
     if not chunks:
         if process.poll() is not None:
