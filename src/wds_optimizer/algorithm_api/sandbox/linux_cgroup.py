@@ -26,12 +26,17 @@ _MIN_CPU_PERIOD_US = 1_000
 _MAX_CPU_PERIOD_US = 1_000_000
 
 
-def _is_cgroup2_path(path: Path) -> bool:
+def _is_cgroup2_path(
+    path: Path, *, mountinfo_text: str | None = None
+) -> bool:
     """Verify that path is below a mount reported as cgroup2 by the kernel."""
-    try:
-        mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return False
+    if mountinfo_text is None:
+        try:
+            mountinfo_text = Path("/proc/self/mountinfo").read_text(
+                encoding="utf-8"
+            )
+        except (OSError, UnicodeError):
+            return False
 
     for line in mountinfo.splitlines():
         if " - " not in line:
