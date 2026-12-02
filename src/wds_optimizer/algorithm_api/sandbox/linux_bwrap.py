@@ -32,6 +32,21 @@ _TERMINATE_WAIT_SECONDS = 1.0
 _RESERVED_OPTIONS = frozenset(
     {"--seccomp", "--block-fd", "--info-fd", "--as-pid-1", "--die-with-parent"}
 )
+_REQUIRED_SANDBOX_FLAGS = frozenset(
+    {
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-net",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--clearenv",
+        "--ro-bind",
+        "--tmpfs",
+        "--proc",
+        "--dev",
+        "--chdir",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -206,8 +221,12 @@ def launch_bubblewrap_worker(
 
     trusted_args = _validate_tokens(sandbox_args, "sandbox_args")
     command = _validate_tokens(worker_command, "worker_command")
-    if "--unshare-pid" not in trusted_args:
-        raise ValueError("sandbox_args must include --unshare-pid.")
+    missing_flags = _REQUIRED_SANDBOX_FLAGS - set(trusted_args)
+    if missing_flags:
+        raise ValueError(
+            "sandbox_args are missing mandatory isolation flags: "
+            + ", ".join(sorted(missing_flags))
+        )
     if any(
         item == "--" or item.split("=", 1)[0] in _RESERVED_OPTIONS
         for item in trusted_args
@@ -242,6 +261,8 @@ def launch_bubblewrap_worker(
             argv,
             pass_fds=(seccomp_fd, block_read, info_write),
             close_fds=True,
+            cwd="/",
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
