@@ -4,7 +4,7 @@
 **Project:** WDS Optimizer  
 **Status:** Living technical specification  
 **Target:** v1.0.0  
-**Last updated:** 2026-12-01
+**Last updated:** 2026-12-02
 
 ---
 
@@ -2345,6 +2345,8 @@ The sandbox must apply least privilege.
 **Filesystem**
 - Python executable, standard library, worker bootstrap, and approved runtime dependencies may be exposed read-only.
 - A dedicated per-execution temporary workspace may be writable.
+- The configured `workspace_bytes` limit is a mandatory hard storage quota, not a best-effort monitoring threshold. The platform backend must enforce it through an OS/filesystem/container/virtual-disk mechanism that prevents further writes at the limit. Periodic size checks followed by termination are not equivalent and are not accepted.
+- If a supported host cannot establish a hard per-execution workspace quota before untrusted code runs, that host's backend must report `SandboxUnavailableError`; it must not launch the worker with a weaker storage policy.
 - The user's home directory, credentials, unrelated project files, application configuration, and arbitrary host paths must not be exposed.
 - Temporary files must be removed after worker termination, including abnormal termination.
 - Symlink and path traversal behavior must not allow access outside the sandbox workspace.
@@ -2515,10 +2517,10 @@ Platform-specific code must remain isolated from the public Algorithm API models
 | P2-AC01 | A dedicated internal sandbox execution boundary is implemented. |
 | P2-AC02 | Every execution uses a fresh worker process. |
 | P2-AC03 | The worker is restricted by the OS before it can execute untrusted code. |
-| P2-AC04 | Windows uses AppContainer plus Job Object controls, or reports the backend unavailable. |
+| P2-AC04 | Windows uses AppContainer plus Job Object controls and a hard per-execution workspace storage quota, or reports the backend unavailable. |
 | P2-AC05 | Linux uses Bubblewrap, Seccomp, and cgroups v2 controls, or reports the backend unavailable. |
 | P2-AC06 | macOS is not advertised as supported for sandbox execution in P2. |
-| P2-AC07 | Mandatory resource limits are finite, configured, and enforceable. |
+| P2-AC07 | Mandatory resource limits are finite, configured, and enforceable; `workspace_bytes` is a hard quota, never periodic monitoring or best-effort termination. |
 | P2-AC08 | Filesystem, environment, network, and child-process policies are enforced. |
 | P2-AC09 | IPC uses bounded, versioned, validated JSON frames and no executable object deserialization. |
 | P2-AC10 | Timeout and cancellation terminate the actual worker process and descendants. |
@@ -2539,6 +2541,7 @@ Before implementation:
 
 1. Inspect the current repository structure, packaging configuration, test conventions, and supported Python versions.
 2. Verify Windows AppContainer process creation and Job Object controls with a minimal worker prototype.
+   - Specifically verify a hard per-execution workspace storage quota that can be established before worker execution, including exact OS prerequisites and whether it is available without administrative privileges or an external container runtime.
 3. Verify Linux Bubblewrap, Seccomp, and cgroups v2 availability and behavior with a minimal worker prototype.
 4. Identify exact host prerequisites and failure modes.
 5. Confirm that the proposed IPC transport works with the restricted worker on both platforms.
@@ -2572,9 +2575,27 @@ Prepare a pull request after final review. Merge requires explicit user approval
 
 ## P2 Implementation Progress
 
+### P2.18 — Strict Workspace Storage Quota Decision
+
+**Status: ACCEPTED — user approved 2026-12-02**
+
+The user explicitly approved the strict option for workspace storage enforcement.
+
+Decision:
+- `SandboxLimits.workspace_bytes` is a mandatory hard per-execution storage quota.
+- The limit must be enforced by an OS/filesystem/container/virtual-disk mechanism that prevents additional writes once the quota is reached.
+- Periodic directory-size polling, application-level checks, or terminating the worker after observing that it exceeded the limit do not satisfy this requirement.
+- The storage quota must be established before any untrusted plugin code executes.
+- If the host cannot establish the required hard quota, the platform backend must fail closed and report `SandboxUnavailableError`. No weaker or unsandboxed fallback is permitted.
+- This rule applies to every platform backend, including Windows and Linux.
+
+Windows implementation research must explicitly evaluate viable host prerequisites and mechanisms. Windows Containers expose a configured storage-size control, but relying on that path may require a container runtime and supported Windows editions/features. AppContainer plus Job Objects alone must not be assumed to provide a per-execution disk quota. Any proposed mechanism must be verified with a real write-until-quota integration test before the Windows backend can be advertised as available.
+
+The decision intentionally prioritizes the product's security contract over broad host compatibility. It does not yet select a specific Windows quota mechanism.
+
 ### P2.17 — Foundational Configuration and IPC Primitives
 
-**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
+**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PASSED**
 
 Files added:
 
@@ -2593,19 +2614,19 @@ Implemented behavior:
 - Strict frame-size bounds, exact envelope validation, duplicate-key rejection, non-finite-number rejection, UTF-8/JSON validation, truncated-frame detection, and complete stream writes.
 - No pickle or executable object deserialization.
 
-This slice does not launch a process and does not claim to provide an OS security boundary. Platform enforcement and worker lifecycle remain pending. No test result is claimed until the developer runs the tests locally.
+This slice does not launch a process and does not claim to provide an OS security boundary. Platform enforcement and worker lifecycle remain pending. Local verification reported by the developer on 2026-12-02: `pytest tests/test_algorithm_api_sandbox_foundation.py -q` — 29 passed. The local `HEAD` and `origin/work/p2-sandbox-process-isolation` both resolved to `4f018a2421d572c180ecefdc3e74970007778044`, confirming that the tested source matched the remote branch.
 
 ## P2 Work-Package Roadmap Entry
 
 **P2 — Sandbox Architecture and Process Isolation**
 
 - Architectural status: ACCEPTED — user approved 2026-12-01.
-- Implementation status: IN PROGRESS — foundational configuration and bounded JSON IPC primitives added; platform backends and local verification remain pending.
+- Implementation status: IN PROGRESS — foundational configuration and bounded JSON IPC primitives added and locally verified (29 passed); platform backends and security verification remain pending.
 - Branch: `work/p2-sandbox-process-isolation`.
 - Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 - Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
 - macOS sandbox execution: not supported in this work package.
-- User approved the detailed P2 contract on 2026-12-02. Implementation is underway; next: verify foundational tests locally, then implement and test the OS-specific backends.
+- User approved the detailed P2 contract on 2026-12-02, including the strict hard-quota decision for `workspace_bytes`. Foundation tests passed locally (29 passed) against the exact remote branch SHA. Next: investigate and prototype enforceable OS-specific workspace quotas and platform backends.
 
 ## 19. Current Development Position
 
@@ -2670,7 +2691,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
-**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. Implementation is IN PROGRESS on this branch. The first foundational slice adds trusted sandbox configuration/limit validation, sandbox exception types, and bounded versioned JSON framing. Local test results have not yet been reported; OS-specific backends, worker lifecycle, enforcement, and security verification remain pending.
+**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user also explicitly approved a strict hard-quota requirement for `workspace_bytes`: if a host cannot enforce a per-execution storage quota before untrusted code runs, its backend must remain unavailable. Implementation is IN PROGRESS on this branch. The first foundational slice adds trusted sandbox configuration/limit validation, sandbox exception types, and bounded versioned JSON framing; its focused local tests passed (29 passed) against the exact remote branch SHA. OS-specific backends, worker lifecycle, enforcement, and security verification remain pending.
 
 The accepted P2 architecture targets:
 - Windows: AppContainer plus Job Objects.
@@ -2684,8 +2705,8 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### Next Actions
 
-1. Developer runs the focused sandbox foundation tests locally and reports exact results.
-2. Continue with Windows AppContainer/Job Object and Linux Bubblewrap/Seccomp/cgroups v2 backends, preserving fail-closed behavior.
+1. Investigate and prototype a genuine hard per-execution workspace quota on Windows and Linux; document exact host prerequisites and failure modes.
+2. Implement Windows AppContainer/Job Object and Linux Bubblewrap/Seccomp/cgroups v2 backends only where every mandatory control, including the hard workspace quota, can be enforced before worker execution.
 3. Implement supervised worker lifecycle, bounded diagnostics, workspace enforcement, and platform-specific security tests.
 4. Verify each supported platform separately; distinguish passed tests from unavailable-host skips.
 5. Complete final review and update this document with actual implementation and verification evidence.
