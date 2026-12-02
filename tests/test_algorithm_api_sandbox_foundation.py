@@ -22,6 +22,8 @@ def make_limits(**overrides):
     values = {
         "wall_clock_timeout_seconds": 30.0,
         "cpu_time_seconds": 20,
+        "cpu_quota_us": 50000,
+        "cpu_period_us": 100000,
         "memory_bytes": 512 * 1024 * 1024,
         "max_processes": 1,
         "max_frame_bytes": 1024 * 1024,
@@ -179,3 +181,26 @@ def test_frame_limit_must_be_positive_integer():
         encode_frame("data", {}, max_frame_bytes=True)
     with pytest.raises(ValueError):
         encode_frame("data", {}, max_frame_bytes=0)
+
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("cpu_quota_us", 0),
+        ("cpu_quota_us", -1),
+        ("cpu_period_us", 0),
+        ("cpu_period_us", -1),
+        ("cpu_quota_us", True),
+        ("cpu_period_us", 1.5),
+    ],
+)
+def test_cpu_rate_limits_must_be_positive_integers(field, value):
+    with pytest.raises((TypeError, ValueError)):
+        make_limits(**{field: value})
+
+
+def test_cpu_rate_limits_are_explicit_and_preserved():
+    limits = make_limits(cpu_quota_us=25000, cpu_period_us=100000)
+    assert limits.cpu_quota_us == 25000
+    assert limits.cpu_period_us == 100000
