@@ -246,3 +246,46 @@ def test_cleanup_rejects_nonempty_process_membership(tmp_path):
     run = LinuxRunCgroup(path=tmp_path, limits=make_limits())
     with pytest.raises(SandboxSetupError, match="processes remain"):
         run.cleanup()
+
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or not Path("/proc/self/cgroup").exists(),
+    reason="Linux cgroup v2 integration test",
+)
+def test_real_delegated_cgroup_v2_limits_are_applied_and_cleaned():
+    import sys
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux-only cgroup v2 integration test.")
+    delegated_root = os.environ.get("WDS_TEST_CGROUP_DELEGATED_ROOT")
+    supervisor_cgroup = os.environ.get("WDS_TEST_CGROUP_SUPERVISOR")
+    if not delegated_root or not supervisor_cgroup:
+        pytest.skip(
+            "Set WDS_TEST_CGROUP_DELEGATED_ROOT and "
+            "WDS_TEST_CGROUP_SUPERVISOR for a delegated-host integration test."
+        )
+
+    run = create_linux_run_cgroup(
+        delegated_root=delegated_root,
+        supervisor_cgroup=supervisor_cgroup,
+        limits=make_limits(
+            cpu_quota_us=100_000,
+            cpu_period_us=100_000,
+            memory_bytes=256 * 1024 * 1024,
+            max_processes=16,
+        ),
+    )
+    try:
+        assert (run.path / "cpu.max").read_text(encoding="ascii").strip() == (
+            "100000 100000"
+        )
+        assert (run.path / "memory.max").read_text(
+            encoding="ascii"
+        ).strip() == str(256 * 1024 * 1024)
+        assert (run.path / "pids.max").read_text(
+            encoding="ascii"
+        ).strip() == "16"
+        assert run.cpu_usage_usec() >= 0
+    finally:
+        run.cleanup()
