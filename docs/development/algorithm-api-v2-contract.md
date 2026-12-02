@@ -2666,17 +2666,45 @@ Limitations:
 - Runtime paths are trusted configuration and must be kept minimal by the eventual backend.
 - Windows workspace quota feasibility remains a separate investigation.
 
+
+### P2.21 — Delegated Linux cgroup v2 Resource Controls
+
+**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
+
+User-approved architecture:
+- Linux execution may use only a pre-provisioned delegated cgroup v2 subtree. WDS must not enable controllers or otherwise mutate the delegated parent/system hierarchy.
+- The delegated subtree root must be process-free and must already expose and enable the `cpu`, `memory`, and `pids` controllers for child cgroups.
+- The supervisor must run in a separate descendant cgroup under the delegated root; it must never be placed in the worker-limited cgroup.
+- Each execution receives a fresh child cgroup. Missing delegation, controllers, or supervisor placement makes the Linux backend unavailable; no fallback is permitted.
+
+Configuration changes:
+- `SandboxLimits` now requires explicit positive integer `cpu_quota_us` and `cpu_period_us` fields in addition to `cpu_time_seconds`.
+- `cpu_quota_us / cpu_period_us` defines the CPU rate cap written to cgroup v2 `cpu.max`. Linux setup validates the kernel-supported period range (1,000–1,000,000 microseconds) and a minimum quota of 1,000 microseconds.
+- `cpu_time_seconds` is a separate cumulative CPU budget. The worker's `cpu.stat: usage_usec` counter is exposed for supervisor monitoring; reaching the budget requires the supervisor to terminate the worker. A rate cap alone does not enforce a cumulative CPU-time budget.
+- `memory_bytes` maps to `memory.max`.
+- `max_processes` maps to `pids.max`, which limits kernel tasks and therefore includes threads as well as processes.
+
+Implementation:
+- `src/wds_optimizer/algorithm_api/sandbox/linux_cgroup.py`
+- `tests/test_algorithm_api_sandbox_linux_cgroup.py`
+- `src/wds_optimizer/algorithm_api/sandbox/config.py`
+- `tests/test_algorithm_api_sandbox_foundation.py`
+
+The cgroup manager validates the delegated root and supervisor membership, verifies required controllers are already available/enabled, requires an empty delegated root, creates a uniquely named per-run child, applies and reads back CPU/memory/task limits, supports attaching a paused worker PID, reports cumulative CPU usage, and removes only an empty run cgroup. It does not create or alter the delegated root, enable controllers, move the supervisor, launch a worker, or terminate a worker. The caller must attach the worker while it is still paused and resume it only after successful placement.
+
+No actual cgroup v2 enforcement has yet been demonstrated on a Linux host. Unit tests use a temporary filesystem/mocks and are not proof of kernel enforcement. Worker supervision, active cumulative CPU-budget termination, Linux security integration, and Linux-host verification remain pending.
+
 ## P2 Work-Package Roadmap Entry
 
 **P2 — Sandbox Architecture and Process Isolation**
 
 - Architectural status: ACCEPTED — user approved 2026-12-01.
-- Implementation status: IN PROGRESS — foundational configuration/JSON IPC, Linux host diagnostics, and Windows-runnable tests for the active Linux tmpfs quota probe have been locally verified (46 passed, 1 Linux-only integration test skipped); real Linux quota enforcement remains unverified. Complete platform enforcement and security verification remain pending.
+- Implementation status: IN PROGRESS — foundational configuration/JSON IPC, Linux host diagnostics, and the active tmpfs quota probe have been locally verified by the developer (46 passed, 1 Linux-only integration test skipped). P2.21 adds delegated cgroup v2 setup and resource-limit primitives; local verification is pending, and actual Linux kernel enforcement remains unverified. Complete platform enforcement and security verification remain pending.
 - Branch: `work/p2-sandbox-process-isolation`.
 - Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 - Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
 - macOS sandbox execution: not supported in this work package.
-- User approved the detailed P2 contract on 2026-12-02, including the strict hard-quota decision for `workspace_bytes`. Foundation tests passed locally (29 passed), and the combined Linux diagnostics/foundation tests passed locally (36 passed) against the exact remote branch SHA. P2.20 implements an active Bubblewrap tmpfs quota probe and a Linux-only real-host integration test. The developer verified 46 tests locally, with the Linux-only integration test skipped on Windows; actual Linux enforcement evidence remains pending. Next: implement and test active cgroup v2 resource-limit setup, then Seccomp enforcement and Windows quota feasibility.
+- User approved the detailed P2 contract on 2026-12-02, including strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree, and explicit CPU rate quota/period fields. Foundation tests passed locally (29 passed); Linux diagnostics/foundation tests passed locally (36 passed); and the P2.20 Windows-runnable suite passed locally (46 passed, 1 Linux-only integration test skipped). P2.21 adds the cgroup v2 manager and focused tests, but local verification and actual Linux-host enforcement evidence are pending. Next: verify P2.21, run Linux-only quota/cgroup integration on a Linux host, then implement Seccomp enforcement and investigate Windows quota feasibility.
 
 ## 19. Current Development Position
 
@@ -2741,7 +2769,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
-**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user also explicitly approved a strict hard-quota requirement for `workspace_bytes`: if a host cannot enforce a per-execution storage quota before untrusted code runs, its backend must remain unavailable. Implementation is IN PROGRESS on this branch. The foundational configuration/limit validation and bounded JSON framing are implemented and locally verified (29 passed). Linux host diagnostics and foundation tests were jointly verified locally (36 passed) against the exact remote branch SHA. P2.20 adds an active Bubblewrap tmpfs write-until-ENOSPC quota probe and a Linux-only integration test. Local verification: 46 passed, 1 Linux-only integration test skipped on Windows. Actual Linux quota enforcement remains unverified. Full cgroup/seccomp enforcement, Windows backend and quota feasibility, worker lifecycle, and complete security verification remain pending.
+**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user approved strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree with a process-free root and supervisor in a separate child cgroup, and explicit `cpu_quota_us` / `cpu_period_us` configuration. Foundation, Linux diagnostics, and P2.20 Windows-runnable tests have been locally verified (29, 36, and 46 passed respectively; the Linux-only quota integration test was skipped on Windows). P2.21 now implements cgroup v2 resource-limit setup and focused tests, but local verification and actual Linux-host enforcement remain pending. Full worker supervision, active cumulative CPU-budget termination, Seccomp enforcement, Windows backend/quota feasibility, and complete security verification remain pending.
 
 The accepted P2 architecture targets:
 - Windows: AppContainer plus Job Objects.
