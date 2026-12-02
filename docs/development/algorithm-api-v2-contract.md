@@ -2619,7 +2619,7 @@ This slice does not launch a process and does not claim to provide an OS securit
 
 ### P2.19 — Linux Host Capability Diagnostics
 
-**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
+**Status: DIAGNOSTICS AND ACTIVE QUOTA PROBE IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
 
 Files added:
 - \`src/wds_optimizer/algorithm_api/sandbox/linux.py\`
@@ -2637,9 +2637,33 @@ Security boundary and limitations:
 - Read-only inspection cannot prove that namespaces can actually be created, cgroup limits can be applied to a dedicated child cgroup, or a quota-limited workspace can be mounted.
 - Bubblewrap documents \`--size BYTES\` as a setting for the next \`--tmpfs DEST\` operation. The required active write-until-ENOSPC quota test remains pending.
 - No Linux backend is available or advertised as a result of this slice.
-- The next implementation step is an active, disposable capability probe and a real bounded-tmpfs workspace integration test, followed by dedicated cgroup and seccomp enforcement.
+- An active, disposable Bubblewrap probe is now implemented in `sandbox/linux_quota.py`. It binds only caller-supplied read-only runtime paths, creates fresh user/PID/network/IPC/UTS namespaces, mounts `/workspace` using `--size BYTES` immediately before `--tmpfs /workspace`, and runs a fixed trusted Python writer until the kernel returns `ENOSPC`. The result is accepted only when the observed write count is positive and no greater than the configured quota. A fail-closed wrapper raises `SandboxUnavailableError` when the probe cannot prove enforcement. The probe does not execute plugin code. A Linux-only integration test attempts the real probe and skips with an explicit reason when the host cannot provide the required Bubblewrap capabilities. This still does not establish a complete Linux sandbox backend; cgroup and seccomp enforcement, active process-policy verification, and lifecycle supervision remain pending.
 
 The diagnostic code intentionally keeps observation separate from enforcement. Missing or inconclusive evidence must never be interpreted as permission to run without the corresponding control.
+
+### P2.20 — Active Linux tmpfs Workspace Quota Probe
+
+**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
+
+Files added:
+- `src/wds_optimizer/algorithm_api/sandbox/linux_quota.py`
+- `tests/test_algorithm_api_sandbox_linux_quota.py`
+
+Implemented behavior:
+- A trusted, fixed Python probe runs under Bubblewrap; plugin code is never loaded or executed.
+- Caller-supplied absolute runtime paths are exposed read-only. Binding the host root filesystem is explicitly rejected.
+- The probe creates fresh user, PID, network, IPC, and UTS namespaces; disables nested user namespaces; clears the environment; and creates a fresh `/workspace` tmpfs.
+- Bubblewrap's `--size BYTES` is placed immediately before `--tmpfs /workspace`, so the size applies to that mount.
+- The probe writes fixed-size blocks until the kernel reports `ENOSPC`. Success requires a positive byte count no greater than the configured quota and the exact `ENOSPC` errno.
+- Timeout, launch failure, Bubblewrap setup failure, malformed output, or any result other than the expected hard quota boundary is reported unavailable. `require_linux_tmpfs_quota()` converts failure to `SandboxUnavailableError`.
+- Unit tests cover command construction, strict result validation, timeout, setup failure, and fail-closed behavior.
+- A Linux-only integration test attempts a real Bubblewrap write-until-`ENOSPC` test; when the host lacks required prerequisites it skips with an explicit reason.
+
+Limitations:
+- This is an active proof of the tmpfs size boundary for the tested host and invocation, not proof of the complete sandbox policy.
+- It does not yet create or configure cgroups, install a seccomp filter, enforce CPU/memory/task limits, supervise a general worker, or verify all filesystem/network/process restrictions.
+- Runtime paths are trusted configuration and must be kept minimal by the eventual backend.
+- Windows workspace quota feasibility remains a separate investigation.
 
 ## P2 Work-Package Roadmap Entry
 
