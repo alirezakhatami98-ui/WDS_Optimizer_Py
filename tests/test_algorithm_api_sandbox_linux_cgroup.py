@@ -39,6 +39,8 @@ def prepare_delegated_tree(tmp_path, monkeypatch):
     supervisor = root / "supervisor"
     root.mkdir()
     supervisor.mkdir()
+    (root / "cgroup.type").write_text("domain\\n", encoding="ascii")
+    (supervisor / "cgroup.type").write_text("domain\\n", encoding="ascii")
     (root / "cgroup.controllers").write_text(
         "cpu memory pids\n", encoding="ascii"
     )
@@ -304,3 +306,15 @@ def test_cgroup_mount_verification_requires_a_descendant_of_cgroup2_mount():
     assert not linux_cgroup._is_cgroup2_path(
         Path("/tmp/fake-cgroup"), mountinfo_text=mountinfo
     )
+
+
+
+def test_threaded_delegated_root_is_rejected(tmp_path, monkeypatch):
+    root, supervisor = prepare_delegated_tree(tmp_path, monkeypatch)
+    (root / "cgroup.type").write_text("threaded", encoding="ascii")
+    with pytest.raises(SandboxUnavailableError, match="domain cgroup"):
+        create_linux_run_cgroup(
+            delegated_root=root,
+            supervisor_cgroup=supervisor,
+            limits=make_limits(),
+        )
