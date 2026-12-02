@@ -29,9 +29,10 @@ _COMMON_SYSCALLS = (
     "read", "write", "close", "fstat", "newfstatat", "lseek", "mmap",
     "mprotect", "munmap", "brk", "rt_sigaction", "rt_sigprocmask",
     "rt_sigreturn", "ioctl", "pread64", "pwrite64", "readv", "writev",
-    "sched_yield", "mremap", "madvise", "dup", "nanosleep", "getpid",
-    "gettid", "fcntl", "fsync", "fdatasync", "ftruncate", "getcwd",
-    "getuid", "getgid", "geteuid", "getegid", "getppid", "getpgrp",
+    "sched_yield", "mremap", "madvise", "mincore", "dup", "nanosleep",
+    "getpid", "gettid", "fcntl", "flock", "fsync", "fdatasync",
+    "ftruncate", "getcwd", "chdir", "fchdir", "getuid", "getgid",
+    "geteuid", "getegid", "getppid", "getpgid",
     "umask", "getrusage", "sysinfo", "times", "gettimeofday", "getrandom",
     "clock_gettime", "clock_getres", "uname", "getdents64", "futex",
     "set_tid_address", "set_robust_list", "rseq", "prlimit64", "openat",
@@ -48,8 +49,7 @@ _ALLOWED_SYSCALLS_BY_ARCH = {
         "getrlimit", "getdents", "arch_prctl", "futimesat",
     ),
     "aarch64": _COMMON_SYSCALLS + (
-        "faccessat2", "dup3", "pipe2", "fchmod", "fchown", "fchdir",
-        "readlinkat",
+        "dup3", "pipe2", "fchmod", "fchown",
     ),
 }
 # clone3 cannot be safely inspected because its flags are behind a pointer.
