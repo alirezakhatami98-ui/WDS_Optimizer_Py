@@ -2654,13 +2654,13 @@ Implemented behavior:
 - Caller-supplied absolute runtime paths are exposed read-only. Binding the host root filesystem is explicitly rejected.
 - The probe creates fresh user, PID, network, IPC, and UTS namespaces; disables nested user namespaces; clears the environment; and creates a fresh `/workspace` tmpfs.
 - Bubblewrap's `--size BYTES` is placed immediately before `--tmpfs /workspace`, so the size applies to that mount.
-- The probe writes fixed-size blocks until the kernel reports `ENOSPC`. Success requires a positive byte count no greater than the configured quota and the exact `ENOSPC` errno.
+- The probe writes fixed-size blocks until the kernel reports `ENOSPC`. Success requires a positive byte count no greater than the probe quota and the exact `ENOSPC` errno. To avoid turning a capability check into a memory-exhaustion event, the disposable probe quota is independently capped at 4 MiB; the eventual execution workspace must still be mounted with the user's configured `workspace_bytes` hard limit.
 - Timeout, launch failure, Bubblewrap setup failure, malformed output, or any result other than the expected hard quota boundary is reported unavailable. `require_linux_tmpfs_quota()` converts failure to `SandboxUnavailableError`.
 - Unit tests cover command construction, strict result validation, timeout, setup failure, and fail-closed behavior.
 - A Linux-only integration test attempts a real Bubblewrap write-until-`ENOSPC` test; when the host lacks required prerequisites it skips with an explicit reason.
 
 Limitations:
-- This is an active proof of the tmpfs size boundary for the tested host and invocation, not proof of the complete sandbox policy.
+- This is an active proof that Bubblewrap enforces a bounded tmpfs size for the tested host and invocation. The probe deliberately uses a small quota capped at 4 MiB; it validates the enforcement mechanism, while the actual per-execution workspace must separately receive the configured `workspace_bytes` value. It is not proof of the complete sandbox policy.
 - It does not yet create or configure cgroups, install a seccomp filter, enforce CPU/memory/task limits, supervise a general worker, or verify all filesystem/network/process restrictions.
 - Runtime paths are trusted configuration and must be kept minimal by the eventual backend.
 - Windows workspace quota feasibility remains a separate investigation.
