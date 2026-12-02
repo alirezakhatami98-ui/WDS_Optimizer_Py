@@ -90,3 +90,34 @@ def test_required_controller_properties_are_conservative():
     )
     assert capabilities.has_required_cgroup_controllers
     assert not capabilities.has_required_delegated_controllers
+
+
+
+def test_bubblewrap_option_parser_recognizes_required_flags(monkeypatch):
+    class Completed:
+        returncode = 0
+
+        def __init__(self, stdout):
+            self.stdout = stdout
+            self.stderr = ""
+
+    help_text = "\n".join(
+        "  " + option for option in sorted(linux._REQUIRED_BWRAP_OPTIONS)
+    )
+    monkeypatch.setattr(linux.shutil, "which", lambda _: "/usr/bin/bwrap")
+
+    def fake_run(args, **kwargs):
+        if args[1] == "--version":
+            return Completed("bubblewrap 0.9.0")
+        if args[1] == "--help":
+            return Completed(help_text)
+        raise AssertionError(args)
+
+    monkeypatch.setattr(linux.subprocess, "run", fake_run)
+    path, version, options, missing, issue = linux._inspect_bubblewrap(None)
+
+    assert path == Path("/usr/bin/bwrap")
+    assert version == "bubblewrap 0.9.0"
+    assert linux._REQUIRED_BWRAP_OPTIONS <= options
+    assert missing == frozenset()
+    assert issue is None
