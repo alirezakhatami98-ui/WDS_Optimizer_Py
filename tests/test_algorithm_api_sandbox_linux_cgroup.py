@@ -39,8 +39,8 @@ def prepare_delegated_tree(tmp_path, monkeypatch):
     supervisor = root / "supervisor"
     root.mkdir()
     supervisor.mkdir()
-    (root / "cgroup.type").write_text("domain\\n", encoding="ascii")
-    (supervisor / "cgroup.type").write_text("domain\\n", encoding="ascii")
+    (root / "cgroup.type").write_text("domain\n", encoding="ascii")
+    (supervisor / "cgroup.type").write_text("domain\n", encoding="ascii")
     (root / "cgroup.controllers").write_text(
         "cpu memory pids\n", encoding="ascii"
     )
