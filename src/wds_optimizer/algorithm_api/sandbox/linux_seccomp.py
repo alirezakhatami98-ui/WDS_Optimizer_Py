@@ -25,6 +25,12 @@ _SCMP_ARCH_AARCH64 = 0xC00000B7
 # Conservative single-threaded CPython/NumPy baseline. Filesystem access is
 # still confined by Bubblewrap's mount namespace. Network and process-creation
 # syscalls are intentionally absent; legacy clone is denied as well.
+#
+# execve is intentionally allowed because Bubblewrap installs this filter
+# immediately before the initial execve() that starts the worker. Any later
+# execve replacement inherits this same filter and remains inside the same
+# namespaces/cgroup, but the replacement executable can be any executable
+# visible inside the sandbox. execveat remains denied.
 _COMMON_SYSCALLS = (
     "read", "write", "close", "fstat", "newfstatat", "lseek", "mmap",
     "mprotect", "munmap", "brk", "rt_sigaction", "rt_sigprocmask",
@@ -38,7 +44,7 @@ _COMMON_SYSCALLS = (
     "set_tid_address", "set_robust_list", "rseq", "prlimit64", "openat",
     "mkdirat", "mknodat", "fchownat", "unlinkat", "renameat", "linkat",
     "symlinkat", "readlinkat", "fchmodat", "faccessat", "pselect6",
-    "ppoll", "statx", "exit", "exit_group",
+    "ppoll", "statx", "execve", "exit", "exit_group",
 )
 # These are separate because syscall availability differs between the two
 # supported ABIs. Every selected name is still resolved by libseccomp.
