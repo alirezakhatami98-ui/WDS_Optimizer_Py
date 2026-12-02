@@ -208,19 +208,25 @@ def launch_bubblewrap_worker(
     command = _validate_tokens(worker_command, "worker_command")
     if "--unshare-pid" not in trusted_args:
         raise ValueError("sandbox_args must include --unshare-pid.")
-    if any(item in _RESERVED_OPTIONS for item in trusted_args):
+    if any(
+        item == "--" or item.split("=", 1)[0] in _RESERVED_OPTIONS
+        for item in trusted_args
+    ):
         raise ValueError("sandbox_args must not override launch-owned Bubblewrap options.")
+    if not Path(command[0]).is_absolute():
+        raise ValueError("worker executable must be an absolute path.")
 
     executable = Path(bubblewrap_executable)
     if not executable.is_absolute():
         raise ValueError("bubblewrap_executable must be an absolute path.")
-    if not executable.is_file():
-        raise SandboxUnavailableError("The configured Bubblewrap executable is missing.")
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        raise SandboxUnavailableError(
+            "The configured Bubblewrap executable is missing or not executable."
+        )
 
     deadline = time.monotonic() + float(launch_timeout_seconds)
     block_read = block_write = info_read = info_write = -1
     process: subprocess.Popen[bytes] | None = None
-    attached = False
     try:
         block_read, block_write = os.pipe()
         info_read, info_write = os.pipe()
@@ -255,7 +261,6 @@ def launch_bubblewrap_worker(
             )
 
         run_cgroup.attach_process(sandbox_pid)
-        attached = True
         try:
             members = {
                 int(value)
