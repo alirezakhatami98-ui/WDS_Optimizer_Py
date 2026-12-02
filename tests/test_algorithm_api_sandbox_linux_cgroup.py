@@ -10,6 +10,7 @@ from wds_optimizer.algorithm_api.sandbox.errors import (
     SandboxSetupError,
     SandboxUnavailableError,
 )
+from wds_optimizer.algorithm_api.sandbox import linux_cgroup
 from wds_optimizer.algorithm_api.sandbox.linux_cgroup import (
     LinuxRunCgroup,
     create_linux_run_cgroup,
@@ -33,6 +34,7 @@ def make_limits(**overrides):
 
 
 def prepare_delegated_tree(tmp_path, monkeypatch):
+    monkeypatch.setattr(linux_cgroup, "_is_cgroup2_path", lambda path: True)
     root = tmp_path / "delegated"
     supervisor = root / "supervisor"
     root.mkdir()
@@ -286,3 +288,19 @@ def test_real_delegated_cgroup_v2_limits_are_applied_and_cleaned():
         assert run.cpu_usage_usec() >= 0
     finally:
         run.cleanup()
+
+
+
+def test_cgroup_mount_verification_requires_a_descendant_of_cgroup2_mount():
+    mountinfo = (
+        "29 23 0:26 / /sys/fs/cgroup rw,nosuid - cgroup2 cgroup rw"
+    )
+    assert linux_cgroup._is_cgroup2_path(
+        Path("/sys/fs/cgroup/user.slice"), mountinfo_text=mountinfo
+    )
+    assert not linux_cgroup._is_cgroup2_path(
+        Path("/sys/fs/cgroup"), mountinfo_text=mountinfo
+    )
+    assert not linux_cgroup._is_cgroup2_path(
+        Path("/tmp/fake-cgroup"), mountinfo_text=mountinfo
+    )
