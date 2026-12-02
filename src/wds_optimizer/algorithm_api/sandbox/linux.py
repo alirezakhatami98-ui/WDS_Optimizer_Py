@@ -8,6 +8,8 @@ quota-limited workspace.
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import os
 import re
 import shutil
@@ -55,6 +57,8 @@ class LinuxHostCapabilities:
     cgroup_subtree_control: frozenset[str]
     cgroup_directory_writable: bool
     seccomp_filter_interface: bool
+    libseccomp_path: str | None
+    libseccomp_available: bool
     user_namespace_limit: int | None
     issues: tuple[str, ...]
 
@@ -201,6 +205,8 @@ def inspect_linux_host(
             cgroup_subtree_control=frozenset(),
             cgroup_directory_writable=False,
             seccomp_filter_interface=False,
+            libseccomp_path=None,
+            libseccomp_available=False,
             user_namespace_limit=None,
             issues=("Linux sandbox backend requires a Linux host.",),
         )
@@ -257,6 +263,29 @@ def inspect_linux_host(
     if not seccomp_interface:
         issues.append("The kernel seccomp filter action interface was not detected.")
 
+    libseccomp_path = ctypes.util.find_library("seccomp")
+    libseccomp_available = False
+    if libseccomp_path:
+        try:
+            library = ctypes.CDLL(libseccomp_path)
+            required_symbols = (
+                "seccomp_init",
+                "seccomp_release",
+                "seccomp_syscall_resolve_name",
+                "seccomp_rule_add",
+                "seccomp_export_bpf",
+                "seccomp_arch_native",
+            )
+            libseccomp_available = all(
+                hasattr(library, symbol) for symbol in required_symbols
+            )
+        except OSError:
+            libseccomp_available = False
+    if not libseccomp_available:
+        issues.append(
+            "The system libseccomp library or required symbols are unavailable."
+        )
+
     userns_text = _read_text(proc_root / "sys" / "user" / "max_user_namespaces")
     try:
         userns_limit = int(userns_text) if userns_text is not None else None
@@ -277,6 +306,8 @@ def inspect_linux_host(
         cgroup_subtree_control=subtree,
         cgroup_directory_writable=writable,
         seccomp_filter_interface=seccomp_interface,
+        libseccomp_path=libseccomp_path,
+        libseccomp_available=libseccomp_available,
         user_namespace_limit=userns_limit,
         issues=tuple(issues),
     )
