@@ -57,10 +57,10 @@ class LinuxHostCapabilities:
     cgroup_subtree_control: frozenset[str]
     cgroup_directory_writable: bool
     seccomp_filter_interface: bool
-    libseccomp_path: str | None
-    libseccomp_available: bool
     user_namespace_limit: int | None
     issues: tuple[str, ...]
+    libseccomp_path: str | None = None
+    libseccomp_available: bool = False
 
     @property
     def has_required_bubblewrap_options(self) -> bool:
