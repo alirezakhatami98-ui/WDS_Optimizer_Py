@@ -20,6 +20,9 @@ from typing import Iterable
 from .errors import SandboxUnavailableError
 
 
+_MAX_PROBE_BYTES = 4 * 1024 * 1024
+
+
 _PROBE_SCRIPT = r"""
 import errno
 import json
@@ -54,7 +57,7 @@ class LinuxTmpfsQuotaProbe:
     """Evidence returned by an active disposable tmpfs quota probe."""
 
     available: bool
-    workspace_bytes: int
+    probe_bytes: int
     bytes_written: int | None
     errno_value: int | None
     returncode: int | None
@@ -103,7 +106,7 @@ def probe_linux_tmpfs_quota(
     bubblewrap_path: str | os.PathLike[str],
     python_executable: str | os.PathLike[str],
     runtime_paths: Iterable[str | os.PathLike[str]],
-    workspace_bytes: int,
+    probe_bytes: int,
     timeout_seconds: float = 10.0,
 ) -> LinuxTmpfsQuotaProbe:
     """Actively verify a hard Bubblewrap tmpfs quota using trusted code only.
@@ -114,7 +117,9 @@ def probe_linux_tmpfs_quota(
     returns ENOSPC. No plugin source or application objects are involved.
     """
 
-    quota = _positive_integer(workspace_bytes, "workspace_bytes")
+    quota = _positive_integer(probe_bytes, "probe_bytes")
+    if quota > _MAX_PROBE_BYTES:
+        raise ValueError(f"probe_bytes must not exceed {_MAX_PROBE_BYTES}.")
     if isinstance(timeout_seconds, bool) or not isinstance(
         timeout_seconds, (int, float)
     ):
@@ -237,7 +242,7 @@ def require_linux_tmpfs_quota(
     bubblewrap_path: str | os.PathLike[str],
     python_executable: str | os.PathLike[str],
     runtime_paths: Iterable[str | os.PathLike[str]],
-    workspace_bytes: int,
+    probe_bytes: int,
     timeout_seconds: float = 10.0,
 ) -> LinuxTmpfsQuotaProbe:
     """Return successful quota evidence or fail closed."""
@@ -245,7 +250,7 @@ def require_linux_tmpfs_quota(
         bubblewrap_path=bubblewrap_path,
         python_executable=python_executable,
         runtime_paths=runtime_paths,
-        workspace_bytes=workspace_bytes,
+        probe_bytes=probe_bytes,
         timeout_seconds=timeout_seconds,
     )
     if not result.available:
