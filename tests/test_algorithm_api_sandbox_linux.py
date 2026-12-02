@@ -1,0 +1,92 @@
+from pathlib import Path
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox import linux
+
+
+def test_cgroup2_mount_is_found_and_mount_escapes_are_decoded():
+    mountinfo = (
+        "29 23 0:26 / /sys/fs/cgroup/my\\040group rw,nosuid - "
+        "cgroup2 cgroup rw"
+    )
+    assert linux._find_cgroup2_mount(mountinfo) == (
+        Path("/sys/fs/cgroup/my group"),
+        "/",
+    )
+
+
+def test_process_cgroup_is_resolved_relative_to_mount_root():
+    mountinfo = (
+        "29 23 0:26 /delegated /sys/fs/cgroup/delegated rw - "
+        "cgroup2 cgroup rw"
+    )
+    cgroup = "0::/delegated/user.slice/session-1.scope"
+    assert linux._resolve_process_cgroup(cgroup, mountinfo) == (
+        Path("/sys/fs/cgroup/delegated"),
+        Path("/sys/fs/cgroup/delegated/user.slice/session-1.scope"),
+    )
+
+
+def test_process_cgroup_outside_mount_root_is_rejected():
+    mountinfo = (
+        "29 23 0:26 /delegated /sys/fs/cgroup/delegated rw - "
+        "cgroup2 cgroup rw"
+    )
+    assert linux._resolve_process_cgroup(
+        "0::/other/scope", mountinfo
+    ) is None
+
+
+def test_non_linux_host_is_reported_as_unsupported(monkeypatch):
+    monkeypatch.setattr(linux.sys, "platform", "win32")
+    capabilities = linux.inspect_linux_host()
+    assert capabilities.is_linux is False
+    assert capabilities.cgroup_directory is None
+    assert capabilities.issues == (
+        "Linux sandbox backend requires a Linux host.",
+    )
+
+
+def test_inspection_reports_missing_bubblewrap_and_cgroup_files(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(linux.sys, "platform", "linux")
+    monkeypatch.setattr(linux.shutil, "which", lambda _: None)
+    proc = tmp_path / "proc"
+    sys_root = tmp_path / "sys"
+    proc.mkdir()
+    sys_root.mkdir()
+    (proc / "self").mkdir()
+    (proc / "self" / "mountinfo").write_text("", encoding="utf-8")
+    (proc / "self" / "cgroup").write_text("", encoding="utf-8")
+
+    capabilities = linux.inspect_linux_host(
+        proc_root=proc, sys_root=sys_root
+    )
+    assert capabilities.bubblewrap_path is None
+    assert capabilities.missing_bubblewrap_options
+    assert capabilities.cgroup_v2_mount is None
+    assert not capabilities.seccomp_filter_interface
+    assert any("Bubblewrap" in issue for issue in capabilities.issues)
+    assert any("cgroup v2" in issue for issue in capabilities.issues)
+
+
+def test_required_controller_properties_are_conservative():
+    capabilities = linux.LinuxHostCapabilities(
+        is_linux=True,
+        bubblewrap_path=Path("/usr/bin/bwrap"),
+        bubblewrap_version="bubblewrap 0.9.0",
+        bubblewrap_options=frozenset(),
+        missing_bubblewrap_options=frozenset(),
+        cgroup_v2_mount=Path("/sys/fs/cgroup"),
+        cgroup_directory=Path("/sys/fs/cgroup/user.slice"),
+        cgroup_controllers=frozenset({"cpu", "memory", "pids"}),
+        cgroup_subtree_control=frozenset({"cpu", "memory"}),
+        cgroup_directory_writable=True,
+        seccomp_filter_interface=True,
+        user_namespace_limit=1024,
+        issues=(),
+    )
+    assert capabilities.has_required_cgroup_controllers
+    assert not capabilities.has_required_delegated_controllers
