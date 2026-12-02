@@ -158,11 +158,12 @@ def test_require_quota_fails_closed_when_probe_fails(tmp_path, monkeypatch):
 
 def test_runtime_allowlist_must_not_bind_host_root(tmp_path):
     bwrap, interpreter, _ = _probe_inputs(tmp_path)
+    filesystem_root = Path(Path.cwd().anchor)
     with pytest.raises(ValueError, match="root filesystem"):
         linux_quota.probe_linux_tmpfs_quota(
             bubblewrap_path=bwrap,
             python_executable=interpreter,
-            runtime_paths=(Path("/"),),
+            runtime_paths=(filesystem_root,),
             workspace_bytes=4096,
         )
 
