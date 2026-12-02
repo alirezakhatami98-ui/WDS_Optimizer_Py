@@ -162,7 +162,7 @@ def _inspect_bubblewrap(
 
     version = (version_result.stdout or version_result.stderr).strip() or None
     help_text = (help_result.stdout or "") + "\n" + (help_result.stderr or "")
-    options = frozenset(re.findall(r"(?m)^\\s+(--[a-z][a-z0-9-]*)", help_text))
+    options = frozenset(re.findall(r"(?m)^\s+(--[a-z][a-z0-9-]*)", help_text))
     missing = _REQUIRED_BWRAP_OPTIONS - options
     issue = None
     if version_result.returncode != 0 or help_result.returncode != 0:
