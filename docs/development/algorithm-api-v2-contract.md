@@ -2617,7 +2617,7 @@ Implemented behavior:
 This slice does not launch a process and does not claim to provide an OS security boundary. Platform enforcement and worker lifecycle remain pending. Local verification reported by the developer on 2026-12-02: `pytest tests/test_algorithm_api_sandbox_foundation.py -q` — 29 passed. The local `HEAD` and `origin/work/p2-sandbox-process-isolation` both resolved to `4f018a2421d572c180ecefdc3e74970007778044`, confirming that the tested source matched the remote branch.
 
 
-### P2.18 — Linux Host Capability Diagnostics
+### P2.19 — Linux Host Capability Diagnostics
 
 **Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING**
 
@@ -2646,12 +2646,12 @@ The diagnostic code intentionally keeps observation separate from enforcement. M
 **P2 — Sandbox Architecture and Process Isolation**
 
 - Architectural status: ACCEPTED — user approved 2026-12-01.
-- Implementation status: IN PROGRESS — foundational configuration and bounded JSON IPC primitives added and locally verified (29 passed); platform backends and security verification remain pending.
+- Implementation status: IN PROGRESS — foundational configuration and bounded JSON IPC primitives added and locally verified (29 passed); Linux host diagnostics added with local verification pending; active platform enforcement and security verification remain pending.
 - Branch: `work/p2-sandbox-process-isolation`.
 - Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 - Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
 - macOS sandbox execution: not supported in this work package.
-- User approved the detailed P2 contract on 2026-12-02, including the strict hard-quota decision for `workspace_bytes`. Foundation tests passed locally (29 passed) against the exact remote branch SHA. Next: validate Linux host prerequisites using the diagnostic-only P2.18 slice, then implement an active bounded-tmpfs quota probe and cgroup/seccomp enforcement. Windows quota feasibility remains a separate investigation.
+- User approved the detailed P2 contract on 2026-12-02, including the strict hard-quota decision for `workspace_bytes`. Foundation tests passed locally (29 passed) against the exact remote branch SHA. Next: validate Linux host prerequisites using the diagnostic-only P2.19 slice, then implement an active bounded-tmpfs quota probe and cgroup/seccomp enforcement. Windows quota feasibility remains a separate investigation.
 
 ## 19. Current Development Position
 
