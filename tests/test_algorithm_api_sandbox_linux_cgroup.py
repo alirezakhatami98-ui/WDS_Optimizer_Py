@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -250,14 +251,10 @@ def test_cleanup_rejects_nonempty_process_membership(tmp_path):
 
 
 @pytest.mark.skipif(
-    os.name != "posix" or not Path("/proc/self/cgroup").exists(),
+    sys.platform != "linux",
     reason="Linux cgroup v2 integration test",
 )
 def test_real_delegated_cgroup_v2_limits_are_applied_and_cleaned():
-    import sys
-
-    if not sys.platform.startswith("linux"):
-        pytest.skip("Linux-only cgroup v2 integration test.")
     delegated_root = os.environ.get("WDS_TEST_CGROUP_DELEGATED_ROOT")
     supervisor_cgroup = os.environ.get("WDS_TEST_CGROUP_SUPERVISOR")
     if not delegated_root or not supervisor_cgroup:
