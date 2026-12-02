@@ -1,6 +1,4 @@
-import json
 import os
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -66,7 +64,7 @@ class FakeProcess:
         return self.returncode
 
 
-def install_fake_launch(monkeypatch, *, info=b'{"child-pid": 4321}'):
+def install_fake_launch(monkeypatch, *, info=b'{"child-pid": 4321}\n'):
     process = FakeProcess()
     captured = {}
 
@@ -154,7 +152,7 @@ def test_invalid_info_record_fails_closed(tmp_path, monkeypatch, info):
     process, _, fake_popen = install_fake_launch(monkeypatch, info=info)
     seccomp = make_filter()
 
-    with pytest.raises((SandboxProtocolError, Exception)):
+    with pytest.raises(SandboxProtocolError):
         linux_bwrap.launch_bubblewrap_worker(
             bubblewrap_executable=executable,
             sandbox_args=("--unshare-pid",),
