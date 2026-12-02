@@ -86,6 +86,7 @@ def install_fake_launch(monkeypatch, *, info=b'{"child-pid": 4321}\n'):
 def test_launch_attaches_reported_child_before_releasing_gate(tmp_path, monkeypatch):
     executable = tmp_path / "bwrap"
     executable.write_text("", encoding="ascii")
+    executable.chmod(0o755)
     cgroup = make_cgroup(tmp_path)
     attached = []
     original_attach = LinuxRunCgroup.attach_process
