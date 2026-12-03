@@ -102,7 +102,7 @@ def test_grant_restores_exact_original_dacl_and_is_idempotent(monkeypatch):
     assert api.dacls[r"C:\probe\run-a"] == grant.installed_dacl
     assert grant.original_dacl == b"original-a"
     assert api.grants == [
-        (r"C:\probe\run-a", "package-sid-a", _WORKSPACE_ACCESS_MASK, _WORKSPACE_INHERITANCE)
+        (r"C:\probe\run-a", "package-sid-a", _WORKSPACE_ACCESS_MASK, _WORKSPACE_INHERITANCE, 1)
     ]
     assert _OBJECT_INHERIT_ACE & _WORKSPACE_INHERITANCE
     assert _CONTAINER_INHERIT_ACE & _WORKSPACE_INHERITANCE
