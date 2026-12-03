@@ -149,3 +149,27 @@ def test_profile_metadata_lengths_are_validated(display_name, description):
             _api=api,
         )
     assert api.created == []
+
+
+
+def test_creation_failure_reports_sid_release_failure(monkeypatch):
+    class BrokenFreeApi(FakeApi):
+        def free_sid(self, sid):
+            raise OSError("FreeSid unavailable")
+
+    api = BrokenFreeApi(result=0x80070005)
+    monkeypatch.setattr(windows_appcontainer.sys, "platform", "win32")
+
+    with pytest.raises(SandboxSetupError, match="cleanup was incomplete"):
+        windows_appcontainer.create_run_appcontainer_profile(_api=api)
+
+
+def test_partial_profile_cleanup_failure_is_reported(monkeypatch):
+    api = FakeApi(sid=None, delete_results=[0x80070020])
+    api.sid = ctypes.c_void_p()
+    monkeypatch.setattr(windows_appcontainer.sys, "platform", "win32")
+
+    with pytest.raises(SandboxSetupError, match="cleanup was incomplete"):
+        windows_appcontainer.create_run_appcontainer_profile(_api=api)
+
+    assert len(api.deleted) == 1
