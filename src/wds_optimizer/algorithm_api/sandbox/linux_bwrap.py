@@ -190,6 +190,21 @@ def _stop_launcher(process: subprocess.Popen[bytes]) -> None:
             pass
 
 
+def _cleanup_run_cgroup(run_cgroup: LinuxRunCgroup) -> None:
+    """Wait briefly for parent-death cleanup, then remove the empty cgroup."""
+    deadline = time.monotonic() + _TERMINATE_WAIT_SECONDS
+    while True:
+        try:
+            run_cgroup.cleanup()
+            return
+        except SandboxSetupError as exc:
+            if "processes remain attached" not in str(exc):
+                raise
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
 def _launch_bubblewrap_worker_impl(
     *,
     bubblewrap_executable: str | os.PathLike[str],
@@ -319,15 +334,16 @@ def _launch_bubblewrap_worker_impl(
         block_write = -1
         return LinuxBubblewrapLaunch(process=process, sandbox_pid=sandbox_pid)
 
-    except Exception:
+    except Exception as launch_error:
         if process is not None:
             _stop_launcher(process)
         try:
-            run_cgroup.cleanup()
-        except Exception:
-            # Preserve the primary launch failure; the caller must surface
-            # any remaining cgroup state during its higher-level cleanup.
-            pass
+            _cleanup_run_cgroup(run_cgroup)
+        except Exception as cleanup_error:
+            launch_error.add_note(
+                "Run-cgroup cleanup also failed: "
+                + f"{type(cleanup_error).__name__}: {cleanup_error}"
+            )
         raise
     finally:
         for fd in (block_read, block_write, info_read, info_write):
