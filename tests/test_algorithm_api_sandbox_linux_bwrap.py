@@ -349,14 +349,14 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
                 runtime_paths.append(optional_path)
 
         sandbox_args = [
-        "--unshare-user",
-        "--unshare-pid",
-        "--unshare-net",
-        "--unshare-ipc",
-        "--unshare-uts",
-        "--clearenv",
-        "--new-session",
-    ]
+            "--unshare-user",
+            "--unshare-pid",
+            "--unshare-net",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--clearenv",
+            "--new-session",
+        ]
         for runtime_path in runtime_paths:
             sandbox_args.extend(("--ro-bind", str(runtime_path), str(runtime_path)))
         loader_cache = Path("/etc/ld.so.cache")
@@ -364,18 +364,18 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
             sandbox_args.extend(("--ro-bind", str(loader_cache), str(loader_cache)))
         sandbox_args.extend(
             (
-            "--size",
-            str(limits.workspace_bytes),
-            "--tmpfs",
-            "/tmp",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--chdir",
-            "/tmp",
+                "--size",
+                str(limits.workspace_bytes),
+                "--tmpfs",
+                "/tmp",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--chdir",
+                "/tmp",
+            )
         )
-    )
 
         python_executable = str(Path("/usr/bin/python3").resolve())
         if not Path(python_executable).is_file():
