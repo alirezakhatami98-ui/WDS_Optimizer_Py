@@ -85,12 +85,13 @@ def _appcontainer_local_app_data_path(profile: WindowsAppContainerProfile) -> st
 
     try:
         advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         userenv = ctypes.WinDLL("userenv", use_last_error=True)
         ole32 = ctypes.WinDLL("ole32", use_last_error=True)
         convert = advapi.ConvertSidToStringSidW
         convert.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
         convert.restype = wintypes.BOOL
-        local_free = advapi.LocalFree
+        local_free = kernel32.LocalFree
         local_free.argtypes = (ctypes.c_void_p,)
         local_free.restype = ctypes.c_void_p
         get_folder = userenv.GetAppContainerFolderPath
