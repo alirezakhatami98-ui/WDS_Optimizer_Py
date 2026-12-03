@@ -425,19 +425,19 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
         if not Path(python_executable).is_file():
             pytest.skip("The system Python executable /usr/bin/python3 is unavailable.")
         replacement_code = (
-            "import errno, os, socket, time\\n"
-            "try:\\n socket.socket()\\n"
-            "except OSError as exc:\\n assert exc.errno == errno.EPERM\\n"
-            "else:\\n raise SystemExit(41)\\n"
-            "try:\\n os.fork()\\n"
-            "except OSError as exc:\\n assert exc.errno == errno.EPERM\\n"
-            "else:\\n raise SystemExit(42)\\n"
-            "time.sleep(0.2)\\n"
+            "import errno, os, socket, time\n"
+            "try:\n socket.socket()\n"
+            "except OSError as exc:\n assert exc.errno == errno.EPERM\n"
+            "else:\n raise SystemExit(41)\n"
+            "try:\n os.fork()\n"
+            "except OSError as exc:\n assert exc.errno == errno.EPERM\n"
+            "else:\n raise SystemExit(42)\n"
+            "time.sleep(0.2)\n"
         )
         bootstrap_code = (
-            "import os\\n"
+            "import os\n"
             f"os.execve({python_executable!r}, "
-            f"[{python_executable!r}, '-I', '-c', {replacement_code!r}], {{}})\\n"
+            f"[{python_executable!r}, '-I', '-c', {replacement_code!r}], {{}})\n"
         )
 
         launch = linux_bwrap.launch_bubblewrap_worker(
