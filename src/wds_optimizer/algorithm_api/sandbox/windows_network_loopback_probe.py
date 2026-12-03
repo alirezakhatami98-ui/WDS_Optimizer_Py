@@ -180,6 +180,7 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
                 description="Test-only outbound loopback network isolation verification",
             )
             require_no_appcontainer_loopback_exemption(profile.sid)
+            exemption_before = True
             runtime_grant = _apply_experimental_runtime_read_execute_grant(str(runtime_root), profile.sid)
             workspace_grant = _apply_experimental_workspace_grant(str(workspace), profile.sid)
 
@@ -235,9 +236,6 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
                     raise SandboxSetupError(f"The network probe returned malformed operation {key}.")
                 observation = NetworkObservation("reachable", operation["outcome"], operation["error"])
                 operation["classification"] = classify_network_observation(observation)
-            require_no_appcontainer_loopback_exemption(profile.sid)
-            exemption_after = True
-            exemption_before = True
         except BaseException as exc:
             primary_error = exc
         finally:
@@ -253,6 +251,12 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
                         worker.close()
                     except Exception as exc:
                         cleanup_errors.append(f"worker handle cleanup failed: {exc}")
+            if worker_terminated and profile is not None:
+                try:
+                    require_no_appcontainer_loopback_exemption(profile.sid)
+                    exemption_after = True
+                except Exception as exc:
+                    cleanup_errors.append(f"post-probe loopback-exemption verification failed: {exc}")
             if worker_terminated:
                 acl_ok = True
                 for label, grant in (("workspace", workspace_grant), ("runtime", runtime_grant)):
