@@ -204,7 +204,7 @@ class _CtypesWindowsAclApi:
 def _normalize_input_path(value: str) -> str:
     if not isinstance(value, str) or not value or "\x00" in value:
         raise TypeError("path must be a non-empty Windows path string.")
-    if value.startswith((r"\\", r"\\?\", r"\\.\")):
+    if value.startswith("\\\\"):
         raise SandboxSetupError("UNC, extended-device, and device paths are not allowed.")
     drive, tail = ntpath.splitdrive(value)
     if not drive or not tail.startswith("\\"):
@@ -256,7 +256,7 @@ def inspect_trusted_windows_path(
                 ace_count, acl_bytes, dacl_protected,
             ) = api.inspect_handle(handle)
 
-            final = final_path[4:] if final_path.startswith(r"\\?\") else final_path
+            final = final_path[4:] if final_path.startswith("\\\\?\\") else final_path
             final = ntpath.normpath(final)
             if ntpath.normcase(final) != ntpath.normcase(component_path):
                 raise SandboxSetupError(
