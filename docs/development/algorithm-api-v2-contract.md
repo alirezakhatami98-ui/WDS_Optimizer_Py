@@ -3599,3 +3599,62 @@ Added `windows_quota_probe.py` with read-only wrappers for:
 Extended the fixed trusted worker in `windows_probe.py` to report TokenUser, TokenOwner, TokenIsAppContainer, and TokenAppContainerSid, and to create one bounded owner-probe file in its own workspace. The supervisor validates the exact reported path, reads the file owner SID, and records comparisons against TokenOwner, TokenUser, and Package SID. The report explicitly marks quota state and quota entries as `not_queried`; no quota APIs that change state or entries are called.
 
 Added fake-API tests for owner-SID validation, local-volume quota capability reporting, unsupported-platform fail-closed behavior, and native-test assertions for the new identity fields. Developer verification on Windows 10 Pro build 19045: the focused quota/probe/process/AppContainer modules completed with **42 passed, 1 skipped** in 15.64 seconds; the opt-in native AppContainer probe completed with **1 passed** in 24.75 seconds. `git diff --check` was clean and the working tree was clean and synchronized with the remote branch. The native test currently asserts that the created-file owner matches TokenOwner and validates the presence/shape of the identity and volume-capability observations. Its first successful run did not print the actual SID values or filesystem capability values, so those host-specific facts remain to be explicitly recorded before P2.26b design/implementation proceeds. A follow-up test-only diagnostic prints only the identity comparisons and volume quota capability; rerun the opt-in test with `-s` to expose those values. Quota state and entries remain unqueried; no quota settings or entries were changed.\n
+
+### P2.26 decision update — cancel per-user quota diagnostics; alternative architecture feasibility (2026-12-04)
+
+**Status: P2.26b CANCELLED by user decision. Alternative architecture review IN PROGRESS. No disk-quota implementation is authorized.**
+
+The developer approved stopping P2.26b and beginning a bounded review of alternative per-run storage-enforcement architectures. This decision supersedes the earlier plan to implement P2.26b as optional quota-state/entry diagnostics. Do not add quota-state or per-SID entry-query code as part of P2.26.
+
+#### Confirmed P2.26a native evidence
+
+On Windows 10 Pro build 19045, the opt-in fixed-code AppContainer probe completed successfully (developer-reported: 1 passed in 22.33 seconds). The observed relationship was:
+
+- TokenUser SID = TokenOwner SID.
+- The worker-created file owner SID = TokenUser/TokenOwner SID.
+- The worker-created file owner SID != the unique AppContainer Package SID.
+- The containing volume was NTFS and reported the FILE_VOLUME_QUOTAS capability bit.
+- No quota state, threshold, limit, or entry was queried or changed.
+
+Therefore NTFS per-user quota is not a per-run workspace quota on the tested configuration. It charges the interactive user's aggregate file ownership on that volume. The presence of FILE_VOLUME_QUOTAS does not change this conclusion.
+
+#### Alternative mechanisms reviewed
+
+1. **Windows Containers storage sandbox limit — technically relevant, but not accepted for the current desktop architecture.** Microsoft documents per-container storage controls through the HCS `StorageSandboxSize` interface and Docker `--storage-opt size=`. The resource-control documentation applies to Windows Server 2019/2022/2025. Windows 10/11 Pro/Enterprise can host Windows containers only with the documented virtualization/runtime prerequisites; the supported client configuration uses Hyper-V isolation, while process isolation on client Windows is limited to development/testing. This is a materially different worker architecture and deployment prerequisite, not a drop-in extension to the existing AppContainer launcher. It may be reconsidered as an explicitly separate Windows Server/container deployment profile, but is not approved as the default Windows desktop solution.
+
+2. **FSRM folder quotas — real recursive hard-folder quota, but Windows Server-only.** Microsoft documents FSRM as a Windows Server role service and supports quotas on folders and their descendants. It requires a configured Server deployment and administrative provisioning. It is not a general Windows 10/11 desktop mechanism and must not be silently installed or enabled.
+
+3. **VHD/VHDX attached directly by the application — rejected under current privilege constraints.** Microsoft documents that AttachVirtualDisk requires SE_MANAGE_VOLUME_PRIVILEGE. The project must not request elevation, modify local security policy, or silently depend on an administrator token. This remains rejected unless a documented, supported non-elevated path is demonstrated.
+
+4. **WSL 2 per-run distribution/VHD — exploratory only; not yet accepted.** Microsoft documents that each WSL 2 distribution uses its own ext4 VHDX and that `defaultVhdSize` can cap a distribution's virtual disk size. However, `.wslconfig` settings apply to the WSL 2 environment globally, and this route introduces a Linux worker/runtime, WSL prerequisites, shared-VM/kernel considerations, Windows/Linux filesystem and network boundary questions, and a significant change to the Windows-native AppContainer architecture. A separate feasibility review would need to prove per-run VHD sizing, safe lifecycle/cleanup, isolation between runs and from the Windows host, network policy, and compatibility with the WDS runtime before this could be considered. Documentation alone is not enforcement evidence.
+
+5. **Application byte counters, periodic directory scans, or cleanup-only limits — rejected as substitutes.** They cannot stop a malicious or buggy plugin from allocating storage outside the monitored path or racing the supervisor. They are not OS-enforced hard quotas.
+
+#### Current conclusion and constraints
+
+No reviewed mechanism currently demonstrates a per-run hard disk quota that is simultaneously:
+- enforceable by the OS for each individual run;
+- available on the intended general Windows 10/11 desktop installation;
+- usable without elevation or machine-/volume-wide policy changes;
+- compatible with the current AppContainer worker architecture; and
+- safe under concurrent runs and supervisor crashes.
+
+Accordingly:
+- P2.26b is cancelled; do not implement its read-only quota-state/entry queries.
+- P2.26 remains OPEN pending a concrete alternative architecture decision.
+- Windows Containers may be evaluated only as a distinct deployment profile; WSL 2 remains exploratory and requires a separate security feasibility review.
+- Do not weaken the hard-quota requirement by substituting a byte counter, scan, or best-effort cleanup.
+- Do not resume the production worker.
+- No Windows sandbox support claim, P2 completion, merge, or PR is authorized.
+
+#### Microsoft references
+
+- Windows container resource controls and StorageSandboxSize: https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/resource-controls
+- Windows container host requirements: https://learn.microsoft.com/en-us/virtualization/windowscontainers/deploy-containers/system-requirements
+- Windows container support policy on Windows client: https://learn.microsoft.com/en-us/troubleshoot/windows-server/containers/support-for-windows-containers-docker-on-premises-scenarios
+- FSRM overview: https://learn.microsoft.com/en-us/windows-server/storage/fsrm/fsrm-overview
+- FSRM quota management: https://learn.microsoft.com/en-us/windows-server/storage/fsrm/quota-management
+- AttachVirtualDisk privilege requirement: https://learn.microsoft.com/en-us/windows/win32/api/virtdisk/nf-virtdisk-attachvirtualdisk
+- WSL advanced settings, including defaultVhdSize: https://learn.microsoft.com/en-us/windows/wsl/wsl-config
+- WSL 2 virtual disk behavior: https://learn.microsoft.com/en-us/windows/wsl/vhd-size
+- WSL import/import-in-place commands: https://learn.microsoft.com/en-us/windows/wsl/basic-commands
