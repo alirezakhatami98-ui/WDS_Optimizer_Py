@@ -126,7 +126,7 @@ def test_worker_is_created_suspended_and_assigned_before_return(tmp_path):
 def test_resume_is_explicit_and_only_allowed_once(tmp_path):
     api = FakeApi()
     worker = windows_process.create_suspended_windows_worker(
-        make_config(tmp_path), FakeProfile(), _api=api
+        make_config(tmp_path), make_profile(), _api=api
     )
 
     worker.resume()
@@ -140,7 +140,7 @@ def test_resume_is_explicit_and_only_allowed_once(tmp_path):
 def test_unexpected_suspend_count_terminates_instead_of_continuing(tmp_path):
     api = FakeApi(suspend_count=0)
     worker = windows_process.create_suspended_windows_worker(
-        make_config(tmp_path), FakeProfile(), _api=api
+        make_config(tmp_path), make_profile(), _api=api
     )
 
     with pytest.raises(SandboxSetupError, match="was terminated"):
@@ -153,7 +153,7 @@ def test_unexpected_suspend_count_terminates_instead_of_continuing(tmp_path):
 def test_close_terminates_job_and_closes_all_owned_handles(tmp_path):
     api = FakeApi()
     worker = windows_process.create_suspended_windows_worker(
-        make_config(tmp_path), FakeProfile(), _api=api
+        make_config(tmp_path), make_profile(), _api=api
     )
 
     worker.close()
@@ -170,7 +170,7 @@ def test_worker_setup_failure_before_process_creation_closes_job(tmp_path):
 
     with pytest.raises(SandboxSetupError, match="Unable to create"):
         windows_process.create_suspended_windows_worker(
-            make_config(tmp_path), FakeProfile(), _api=api
+            make_config(tmp_path), make_profile(), _api=api
         )
 
     assert "create_suspended_process" not in api.events
@@ -182,7 +182,7 @@ def test_assignment_failure_terminates_and_closes_suspended_worker(tmp_path):
 
     with pytest.raises(SandboxSetupError, match="Unable to create"):
         windows_process.create_suspended_windows_worker(
-            make_config(tmp_path), FakeProfile(), _api=api
+            make_config(tmp_path), make_profile(), _api=api
         )
 
     assert api.events[-4:] == [
@@ -196,13 +196,13 @@ def test_worker_requires_existing_workspace_and_executable(tmp_path):
     api = FakeApi()
 
     with pytest.raises(SandboxSetupError, match="executable does not exist"):
-        windows_process.create_suspended_windows_worker(config, FakeProfile(), _api=api)
+        windows_process.create_suspended_windows_worker(config, make_profile(), _api=api)
 
     assert api.events == []
 
 
 def test_worker_rejects_closed_appcontainer_profile(tmp_path):
-    profile = FakeProfile()
+    profile = make_profile()
     profile.is_closed = True
     api = FakeApi()
 
@@ -217,7 +217,7 @@ def test_non_windows_backend_fails_closed_without_test_api(tmp_path, monkeypatch
 
     with pytest.raises(SandboxUnavailableError):
         windows_process.create_suspended_windows_worker(
-            make_config(tmp_path), FakeProfile()
+            make_config(tmp_path), make_profile()
         )
 
 
