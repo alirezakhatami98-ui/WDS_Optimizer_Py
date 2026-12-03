@@ -155,8 +155,10 @@ def _validate_sandbox_pid(
     *,
     launcher_pid: int,
     pid_max: int | None = None,
-    parent_pid_reader: Callable[[int], int] = _read_proc_parent_pid,
+    parent_pid_reader: Callable[[int], int] | None = None,
 ) -> int:
+    if parent_pid_reader is None:
+        parent_pid_reader = _read_proc_parent_pid
     pid = payload.get("child-pid")
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
         raise SandboxProtocolError("Bubblewrap reported an invalid child-pid.")
