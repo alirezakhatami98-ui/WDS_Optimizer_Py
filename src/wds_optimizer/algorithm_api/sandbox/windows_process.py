@@ -476,7 +476,9 @@ def create_suspended_windows_worker(
     if not {"systemroot", "windir", "path", "temp", "tmp"} <= normalized_environment_keys:
         raise ValueError("Worker environment is missing a required runtime or workspace variable.")
     _environment_block(env)  # validate duplicate names and NULs before native setup
-    command = _command_line(config.worker_entrypoint, arguments)
+    # Force isolated mode and disable site initialization. The trusted worker
+    # bootstrap must explicitly load only approved dependency paths.
+    command = _command_line(config.worker_entrypoint, ("-I", "-S", *arguments))
     job = process = thread = None
     assigned = False
     try:
