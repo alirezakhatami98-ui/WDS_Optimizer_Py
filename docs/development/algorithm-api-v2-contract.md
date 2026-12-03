@@ -3463,3 +3463,12 @@ Added `windows_network_loopback_probe.py` and the opt-in test `tests/test_algori
 
 
 A follow-up review tightened the loopback probe's IPC boundary: the parent now rejects unknown operation outcomes, malformed operation objects, and non-integer/non-null error codes before classification. This is a source-level validation change only; local tests and native Windows execution remain pending.
+
+
+**Developer verification feedback — 2026-12-04**
+
+The developer pulled commit `0b8dd350325373f6e02e03fbcc367eb8f1a1b5d5` and ran the six-module focused suite. Result: **1 failed, 58 passed, 1 skipped**. The failure was a test-harness lifecycle mistake: the test started `LoopbackHostTopology` explicitly and then entered it as a context manager, invoking `start()` twice. The test now closes the already-started topology in a `finally` block instead.
+
+The opt-in native test ran on Windows and failed its security assertion after 31.57 seconds. The worker completed sufficiently for the test to produce a report, but at least one operation was classified as `inconclusive-prerequisite-failure`, not `denied-by-appcontainer`. This is **not** evidence that loopback isolation succeeded or failed; the actual per-operation normalized outcomes/error codes must be inspected. The native test assertion has been amended to print the complete four-operation report on failure. No denial is inferred from this run.
+
+The working tree was clean at the time of the reported test run and HEAD was `0b8dd350325373f6e02e03fbcc367eb8f1a1b5d5`. The test fixes are subsequent commits and have not yet been locally verified. P2.28 remains open; no Windows sandbox support claim is authorized.
