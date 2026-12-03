@@ -98,16 +98,21 @@ class WindowsWorkspaceAclGrant:
             )
         if not self._restored:
             current = self._api.read_dacl(self._opened.handle)
-            if current != self.installed_dacl:
+            if current == self.original_dacl:
+                # A previous cleanup attempt may have restored successfully
+                # but failed while reading back or releasing later resources.
+                self._restored = True
+            elif current == self.installed_dacl:
+                self._api.set_dacl(self._opened.handle, self.original_dacl)
+                restored = self._api.read_dacl(self._opened.handle)
+                if restored != self.original_dacl:
+                    raise SandboxSetupError("Workspace DACL restoration read-back did not match.")
+                self._restored = True
+            else:
                 raise SandboxSetupError(
                     "Workspace DACL changed after grant installation; refusing to overwrite "
                     "concurrent or external ACL changes during cleanup."
                 )
-            self._api.set_dacl(self._opened.handle, self.original_dacl)
-            restored = self._api.read_dacl(self._opened.handle)
-            if restored != self.original_dacl:
-                raise SandboxSetupError("Workspace DACL restoration read-back did not match.")
-            self._restored = True
         # Keep each cleanup stage retryable without trying to restore twice.
         if not self._lock_released:
             self._api.release_lock(self._lock)
