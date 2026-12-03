@@ -188,7 +188,7 @@ def _stop_launcher(process: subprocess.Popen[bytes]) -> None:
             pass
 
 
-def launch_bubblewrap_worker(
+def _launch_bubblewrap_worker_impl(
     *,
     bubblewrap_executable: str | os.PathLike[str],
     sandbox_args: Sequence[str],
@@ -323,4 +323,36 @@ def launch_bubblewrap_worker(
                     os.close(fd)
                 except OSError:
                     pass
+        seccomp_filter.close()
+
+
+
+def launch_bubblewrap_worker(
+    *,
+    bubblewrap_executable: str | os.PathLike[str],
+    sandbox_args: Sequence[str],
+    worker_command: Sequence[str],
+    seccomp_filter: SeccompFilter,
+    run_cgroup: LinuxRunCgroup,
+    launch_timeout_seconds: float = _DEFAULT_LAUNCH_TIMEOUT_SECONDS,
+    popen_factory: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
+) -> LinuxBubblewrapLaunch:
+    """Perform one launch attempt and consume the Seccomp descriptor.
+
+    The filter descriptor is closed even when trusted arguments or host paths
+    fail validation before Bubblewrap is spawned.
+    """
+    if not isinstance(seccomp_filter, SeccompFilter):
+        raise TypeError("seccomp_filter must be a SeccompFilter instance.")
+    try:
+        return _launch_bubblewrap_worker_impl(
+            bubblewrap_executable=bubblewrap_executable,
+            sandbox_args=sandbox_args,
+            worker_command=worker_command,
+            seccomp_filter=seccomp_filter,
+            run_cgroup=run_cgroup,
+            launch_timeout_seconds=launch_timeout_seconds,
+            popen_factory=popen_factory,
+        )
+    finally:
         seccomp_filter.close()
