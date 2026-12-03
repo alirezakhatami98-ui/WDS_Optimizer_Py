@@ -24,6 +24,24 @@ def test_native_appcontainer_effective_access_matrix(tmp_path):
     assert result["token_is_appcontainer"] is True
     assert result["token_sid_matches"] is True
     assert result["own_workspace"] is True
+
+    assert result["token_user_sid"].startswith("S-1-")
+    assert result["token_owner_sid"].startswith("S-1-")
+    assert result["token_appcontainer_sid"].startswith("S-1-")
+    assert result["created_file_owner_sid"].startswith("S-1-")
+    assert result["created_file_owner_matches_token_owner"] is True
+    assert isinstance(result["created_file_owner_matches_token_user"], bool)
+    assert isinstance(result["created_file_owner_matches_appcontainer_sid"], bool)
+
+    volume = result["volume_quota_capability"]
+    assert volume["filesystem"]
+    assert volume["volume_root"]
+    assert isinstance(volume["supports_quotas"], bool)
+    assert isinstance(volume["filesystem_flags"], int)
+    # This first slice intentionally does not query quota state or alter entries.
+    assert result["quota_state"] == "not_queried"
+    assert result["quota_entries"] == "not_queried"
+
     for key in (
         "protected_read",
         "protected_write",
