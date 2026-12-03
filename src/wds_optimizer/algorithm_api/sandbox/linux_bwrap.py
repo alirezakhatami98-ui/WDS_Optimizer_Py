@@ -340,16 +340,9 @@ def _launch_bubblewrap_worker_impl(
         block_write = -1
         return LinuxBubblewrapLaunch(process=process, sandbox_pid=sandbox_pid)
 
-    except Exception as launch_error:
+    except Exception:
         if process is not None:
             _stop_launcher(process)
-        try:
-            _cleanup_run_cgroup(run_cgroup)
-        except Exception as cleanup_error:
-            launch_error.add_note(
-                "Run-cgroup cleanup also failed: "
-                + f"{type(cleanup_error).__name__}: {cleanup_error}"
-            )
         raise
     finally:
         for fd in (block_read, block_write, info_read, info_write):
