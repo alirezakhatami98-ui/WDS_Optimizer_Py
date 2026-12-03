@@ -98,7 +98,7 @@ def test_inspects_local_ntfs_directory_and_closes_all_component_handles(monkeypa
     assert result.ace_count == 3
     assert result.acl_bytes_in_use == 96
     assert result.dacl_protected is False
-    assert api.closed == [r"C:\", r"C:\WDS", r"C:\WDS\runtime"]
+    assert api.closed == ["C:\\", r"C:\WDS", r"C:\WDS\runtime"]
 
 
 @pytest.mark.parametrize(
@@ -107,7 +107,7 @@ def test_inspects_local_ntfs_directory_and_closes_all_component_handles(monkeypa
         r"\\server\share\runtime",
         r"\\?\C:\WDS\runtime",
         r"\\.\PhysicalDrive0",
-        r"C:\",
+        "C:\\",
         r"relative\runtime",
     ],
 )
@@ -127,7 +127,7 @@ def test_rejects_reparse_point_in_parent_chain():
     api = FakeAclApi(reparse_path=r"C:\WDS")
     with pytest.raises(SandboxSetupError, match="Reparse-point"):
         inspect_trusted_windows_path(r"C:\WDS\runtime", _api=api)
-    assert api.closed == [r"C:\", r"C:\WDS"]
+    assert api.closed == ["C:\\", r"C:\WDS"]
 
 
 def test_rejects_path_redirection():
