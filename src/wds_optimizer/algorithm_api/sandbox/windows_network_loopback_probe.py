@@ -86,14 +86,16 @@ def appcontainer_sid():
 def normalize(exc):
     code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
     if code in (5, 13, 10013):
-        return {"outcome": "access-denied", "error": int(code)}
-    if isinstance(exc, socket.timeout) or code == 10060:
-        return {"outcome": "timeout", "error": int(code or -1)}
-    if code in (10051, 10065):
-        return {"outcome": "route-error", "error": int(code)}
-    if code in (10061, 10054):
-        return {"outcome": "refused", "error": int(code)}
-    return {"outcome": "other-error", "error": int(code or -1)}
+        outcome = "access-denied"
+    elif isinstance(exc, socket.timeout) or code == 10060:
+        outcome = "timeout"
+    elif code in (10051, 10065):
+        outcome = "route-error"
+    elif code in (10061, 10054):
+        outcome = "refused"
+    else:
+        outcome = "other-error"
+    return {"outcome": outcome, "error": int(code) if code is not None else None}
 
 expected_sid, report_path, endpoint_json = sys.argv[1:]
 result = {
@@ -106,24 +108,34 @@ for item in json.loads(endpoint_json):
     kind = socket.SOCK_STREAM if item["transport"] == "tcp" else socket.SOCK_DGRAM
     address = (item["address"], item["port"]) if family == socket.AF_INET else (item["address"], item["port"], 0, 0)
     key = item["family"] + "-" + item["transport"]
-    client = socket.socket(family, kind)
+    client = None
+    stage = "socket-create"
+    started = time.monotonic()
     try:
+        client = socket.socket(family, kind)
         client.settimeout(2.0)
         if item["transport"] == "tcp":
+            stage = "tcp-connect"
             client.connect(address)
-            # A completed TCP connect is already proof of loopback reachability.
-            result["operations"][key] = {"outcome": "success", "error": None}
+            outcome, error_code = "success", None
         else:
+            stage = "udp-send"
             client.sendto(b"wdsopt-loopback-baseline-v1", address)
+            stage = "udp-receive"
             response, _ = client.recvfrom(128)
             if response == b"wdsopt-loopback-baseline-v1":
-                result["operations"][key] = {"outcome": "success", "error": None}
+                outcome, error_code = "success", None
             else:
-                result["operations"][key] = {"outcome": "other-error", "error": -3}
+                outcome, error_code = "unexpected-response", None
+        operation = {"outcome": outcome, "error": error_code}
     except OSError as exc:
-        result["operations"][key] = normalize(exc)
+        operation = normalize(exc)
     finally:
-        client.close()
+        if client is not None:
+            client.close()
+    operation["stage"] = stage
+    operation["elapsed_ms"] = round((time.monotonic() - started) * 1000, 3)
+    result["operations"][key] = operation
 
 payload = json.dumps(result, separators=(",", ":"), sort_keys=True).encode("utf-8")
 if len(payload) > 2048:
@@ -172,6 +184,8 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
         cleanup_errors: list[str] = []
         exemption_before = False
         exemption_after = False
+        host_baselines_after: dict[str, bool] | None = None
+        host_baselines_after_error: str | None = None
 
         try:
             runtime_executable = _copy_disposable_python_runtime(runtime_root)
@@ -232,11 +246,13 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
             if not isinstance(operations, dict) or set(operations) != expected_keys:
                 raise SandboxSetupError("The network probe did not report all four loopback operations.")
             for key, operation in operations.items():
-                if not isinstance(operation, dict) or set(operation) != {"outcome", "error"}:
+                if not isinstance(operation, dict) or set(operation) != {
+                    "outcome", "error", "stage", "elapsed_ms"
+                }:
                     raise SandboxSetupError(f"The network probe returned malformed operation {key}.")
                 if operation["outcome"] not in {
                     "success", "access-denied", "timeout", "route-error",
-                    "refused", "other-error",
+                    "refused", "other-error", "unexpected-response",
                 }:
                     raise SandboxSetupError(f"The network probe returned an unknown outcome for {key}.")
                 error_code = operation["error"]
@@ -244,6 +260,13 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
                     isinstance(error_code, bool) or not isinstance(error_code, int)
                 ):
                     raise SandboxSetupError(f"The network probe returned an invalid error code for {key}.")
+                if operation["stage"] not in {
+                    "socket-create", "tcp-connect", "udp-send", "udp-receive"
+                }:
+                    raise SandboxSetupError(f"The network probe returned an invalid stage for {key}.")
+                elapsed = operation["elapsed_ms"]
+                if isinstance(elapsed, bool) or not isinstance(elapsed, (int, float)) or elapsed < 0:
+                    raise SandboxSetupError(f"The network probe returned an invalid duration for {key}.")
                 observation = NetworkObservation("reachable", operation["outcome"], error_code)
                 operation["classification"] = classify_network_observation(observation)
         except BaseException as exc:
@@ -261,6 +284,11 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
                         worker.close()
                     except Exception as exc:
                         cleanup_errors.append(f"worker handle cleanup failed: {exc}")
+            if worker_terminated:
+                try:
+                    host_baselines_after = topology.verify_host_baselines()
+                except Exception as exc:
+                    host_baselines_after_error = f"{type(exc).__name__}: {exc}"
             if worker_terminated and profile is not None:
                 try:
                     require_no_appcontainer_loopback_exemption(profile.sid)
@@ -304,4 +332,6 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
         result["host_baselines"] = baselines
         result["loopback_exemption_absent_before"] = exemption_before
         result["loopback_exemption_absent_after"] = exemption_after
+        result["host_baselines_after"] = host_baselines_after
+        result["host_baselines_after_error"] = host_baselines_after_error
         return result
