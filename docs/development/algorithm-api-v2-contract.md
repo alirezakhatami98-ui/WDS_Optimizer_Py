@@ -247,8 +247,7 @@ Rules:
 - Hydraulic arrays are independent read-only copies.
 - Pressure order follows `problem.junction_names`.
 - Velocity order follows `problem.pipe_names`.
-- Units follow `problem.units`.
-Failure sentinel:
+- Units follow `problem.units`.Failure sentinel:
 
 - `cost = inf`
 - `violation = INVALID_VIOLATION`
@@ -497,8 +496,7 @@ result = evaluator.evaluate(
 )
 
 results = evaluator.evaluate_population(population)
-better = evaluator.prefers(result_a, result_b)
-```
+better = evaluator.prefers(result_a, result_b)```
 
 Read-only properties:
 
@@ -747,8 +745,7 @@ Implementation notes:
   hydraulic nonconvergence.
 ### 8.6 Pressure and Numerical Validity
 
-- Non-finite pressure or velocity arrays represent hydraulic failure.
-- Finite negative pressures are valid numerical outputs and must be passed to constraint evaluation.
+- Non-finite pressure or velocity arrays represent hydraulic failure.- Finite negative pressures are valid numerical outputs and must be passed to constraint evaluation.
 - Constraint handling determines their violation and feasibility.
 - A warning alone does not make an otherwise valid hydraulic result unsuccessful.
 
@@ -997,8 +994,7 @@ This section records implementation evidence separately from architectural decis
 | AlgorithmConfig | IMPLEMENTED | `tests/test_algorithm_api_config.py` || AlgorithmContext | IMPLEMENTED | `tests/test_algorithm_api_context.py` |
 | Algorithm Metadata | IMPLEMENTED | `tests/test_algorithm_api_metadata.py` |
 | Plugin Registry | IMPLEMENTED | `tests/test_algorithm_api_registry.py`; Section P1.15 |
-| Single-candidate evaluation | IMPLEMENTED | `tests/test_algorithm_api_evaluator.py` |
-| Run-scoped hydraulic cache | IMPLEMENTED | Evaluator cache and isolation tests |
+| Single-candidate evaluation | IMPLEMENTED | `tests/test_algorithm_api_evaluator.py` || Run-scoped hydraulic cache | IMPLEMENTED | Evaluator cache and isolation tests |
 | Standard Runner | IMPLEMENTED | `tests/test_algorithm_api_runner.py` |
 
 Historical verification results (before E7):
@@ -1248,7 +1244,6 @@ After each completed work package:
 
 Do not delete historical test evidence. Label it with its date or
 identify it as superseded when newer evidence becomes available.
-
 ---
 
 
@@ -1498,7 +1493,6 @@ The developer then enabled `WDS_RUN_WINDOWS_ACL_NATIVE_TESTS=1` and ran:
 Result: **15 passed** in 5.86 seconds. This opt-in test performed a native DACL mutation and restoration on a disposable temporary NTFS directory using a temporary AppContainer profile. It verifies the native ACL transaction and restoration path on this host; it does not prove effective AppContainer worker access, descendant inheritance behavior, denial of unapproved paths, shared-runtime safety, or network isolation.
 
 The developer also reported `git diff --check` clean and `git status -sb` as `work/p2-windows-sandbox...origin/work/p2-windows-sandbox` with no modified/untracked files. No production, shared-runtime, or dependency ACL has been changed. The worker remains suspended.
-
 **Feasibility boundary:** this slice can determine whether a reversible, handle-stable grant works on an isolated workspace. It does not yet satisfy P2.25's shared-runtime concurrency gate, full descendant effective-access tests, AppContainer worker access tests, or network-isolation tests. Those remain open.
 
 **P2.25.5 Proposed implementation areas**
@@ -1747,7 +1741,6 @@ unexpected exceptions.
 - Caching of known hydraulic failure outcomes.
 - Propagation of unexpected exceptions without caching.
 - Independent cache ownership across Evaluators and Runs.
-
 **Tests**
 
 - `tests/test_algorithm_api_evaluator.py`: 56 passed.
@@ -1997,8 +1990,7 @@ They have not been migrated to API v2.
 
 - Initial implementation commit: `3b199e3`
 - Validation fix commit: `0daee1a`
-- Branch: `work/e6-standard-runner`
-- Remote push: completed.
+- Branch: `work/e6-standard-runner`- Remote push: completed.
 
 #### E7 — End-to-End Integration and Regression Verification
 
@@ -2247,8 +2239,7 @@ Behavior:
 
 - Return `True` if an entry was successfully removed.
 - Return `False` if the identifier does not exist.
-- Do not modify any other registered entry.
-- Permit registration of the same identifier again after successful removal.
+- Do not modify any other registered entry.- Permit registration of the same identifier again after successful removal.
 
 ### P1.6 Identifier Handling
 
@@ -2497,7 +2488,6 @@ P1 is complete. P2 is responsible for sandbox architecture and enforceable proce
 **Implementation status: IN PROGRESS — FOUNDATION, LINUX DIAGNOSTICS, TMPFS QUOTA PROBE, AND CGROUP UNIT/MOCKED TESTS LOCALLY VERIFIED ON WINDOWS; LINUX KERNEL ENFORCEMENT AND COMPLETE PLATFORM SECURITY REMAIN PENDING**
 
 ### P2.1 Objective
-
 Implement the internal execution-isolation foundation required for untrusted custom algorithm code.
 
 P2 establishes a supervised, operating-system-enforced sandbox boundary around a dedicated worker process. It must provide process lifecycle management, bounded inter-process communication, enforceable resource restrictions, and platform-specific filesystem and network isolation.
@@ -2748,7 +2738,6 @@ At minimum, tests must cover:
 Security tests must not be reported as passed merely because a test was skipped. Skips must identify the unavailable platform capability and must be recorded separately from passing security tests.
 
 ### P2.11 Explicit Non-Goals
-
 The following are outside P2:
 
 - Loading, installing, or persisting user plugins.
@@ -2998,7 +2987,6 @@ The user approved the design on 2026-12-02. Implementation uses the host system 
 - The caller must keep the descriptor open and explicitly pass only that descriptor to Bubblewrap's `--seccomp FD` option. The module does not launch Bubblewrap and does not claim that a filter has been installed.
 - The filter context and temporary descriptor are released on setup/export failures. `SeccompFilter` owns the exported descriptor and supports explicit/context-manager cleanup.
 - `src/wds_optimizer/algorithm_api/sandbox/linux.py` reports the discovered libseccomp library path and whether the required symbols are loadable. This remains diagnostic information, not proof of kernel enforcement.
-
 #### Accepted Bubblewrap initial-exec resolution
 
 **Status: ACCEPTED — user approval received 2026-12-02**
@@ -3239,7 +3227,7 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### P2.27 — Native AppContainer Effective-Access Probe (Test-Only)
 
-**Status:** DESIGN ACCEPTED — user approval received 2026-12-03. A first implementation of the test-only Probe Worker and effective-access matrix is now on the branch; local unit and native verification are pending.
+**Status:** DESIGN ACCEPTED — user approval received 2026-12-03. Test-only Probe Worker implemented; native effective-access matrix locally verified on Windows 10 Pro build 19045 (see verification update below).
 
 **Native effective-access verification update — Windows 10 Pro build 19045, 2026-12-03**
 
@@ -3248,7 +3236,6 @@ The developer pulled the latest branch update (through commit `0360834`) and rep
 - Focused process/ACL/probe suite (`tests/test_algorithm_api_sandbox_windows_process.py`, `tests/test_algorithm_api_sandbox_windows_acl_experiment.py`, and `tests/test_algorithm_api_sandbox_windows_probe.py`): **37 passed, 4 skipped** in 6.16 seconds.
 - Opt-in native effective-access probe, with `WDS_RUN_WINDOWS_APPCONTAINER_PROBE_TESTS=1`: **1 passed** in 18.63 seconds.
 - `git diff --check`: no errors; `git status -sb`: clean and tracking `origin/work/p2-windows-sandbox`.
-
 This is the first reported successful completion of the native Probe Worker matrix. Unlike the preceding mocked tests and ACL transaction test, this opt-in test launched the copied Python runtime in the intended AppContainer and completed the repository-authored probe. The probe's assertions cover token AppContainer identity/SID, read/execute access to the copied runtime, nested read/write/create/delete operations in its own workspace, and denial of protected-sentinel read/write, another run workspace, and runtime modification. The test's pass means all assertions in that implemented matrix succeeded on this host.
 
 **Evidence boundary:** this result is native Windows evidence for the specific probe and host configuration only. It does not establish network isolation (including IPv4/IPv6, DNS, LAN, or loopback), hard workspace disk quota, safe shared-runtime ACL management, full supervisor/IPC behavior, complete adversarial coverage, or support across other Windows builds. It does not authorize resuming production plugin workers or advertising Windows sandbox support. The production worker remains suspended until every mandatory P2 gate is implemented and verified.
@@ -3316,6 +3303,84 @@ A denial counts only when the process ran under the intended AppContainer token 
 P2.27 is a test-only verification slice. It does not authorize production ACL mutation, shared-runtime ACL changes, worker resume in normal application execution, or a Windows support claim. It does not prove network isolation, hard workspace disk quota, complete handle isolation, or the full supervisor contract. Native results must identify the exact Windows build and Python runtime used, and clearly distinguish OS-enforced observations from mocked tests.
 
 If the copied runtime cannot be made safely disposable, or if the ACL model cannot reliably produce the stated allow/deny matrix without modifying shared host paths, stop and revise the test architecture rather than weakening assertions.
+
+### P2.28 — Native AppContainer Network-Isolation Probe (Test-Only)
+
+**Status:** PROPOSED — sequence approved by the user on 2026-12-03; detailed design awaits explicit approval before implementation.
+
+#### Objective
+
+Verify that a fresh AppContainer profile created with zero network capabilities cannot use network paths from a real process, and distinguish AppContainer enforcement from unrelated host network conditions. This is a test-only verification slice. The production worker remains suspended; only a separate trusted Probe Worker running fixed repository-authored code may be resumed under the same narrow exception accepted for P2.27.
+
+#### Security and execution constraints
+
+- Create a fresh per-run AppContainer profile with no network capability SIDs and a bounded Job Object.
+- Do not grant network capabilities, add loopback exemptions, create firewall/WFP rules, change host network policy, request elevation, or introduce an unsandboxed fallback.
+- Do not run plugin code, optimization code, or user-supplied commands.
+- Use only fixed probe operations and bounded structured JSON reporting. Every socket operation must have a short timeout and bounded resource use.
+- Run a host-side baseline against each configured target before launching the AppContainer probe. A target that the host cannot reach is an inconclusive prerequisite failure/skip, never a successful sandbox denial.
+- A network denial counts only when the probe process is confirmed to have the intended AppContainer token/SID, the host baseline for that exact target and operation succeeded, and the worker observes a recognized access-denied/network-isolation outcome. Timeouts, DNS failures, unreachable routes, refused connections, and unrelated socket errors must be reported separately and must not be relabeled as AppContainer denials.
+- Do not infer inbound isolation solely from an outbound connection failure, or vice versa.
+- Terminate and verify worker exit before profile cleanup. Preserve the existing fail-closed cleanup behavior.
+
+#### Test topology and target configuration
+
+Use deterministic, test-controlled endpoints wherever possible:
+
+1. **IPv4 and IPv6 loopback:** trusted host-side TCP and UDP listeners bound to explicit loopback addresses and ephemeral ports. The host supervisor must prove each listener is reachable before the AppContainer probe.
+2. **Inbound/listener direction:** the probe separately attempts bounded TCP/UDP bind/listen operations on loopback. If a listener is created, the host supervisor attempts a connection/datagram exchange. Record bind, connect, and receive outcomes separately; do not collapse them into one result.
+3. **LAN/private network:** use an explicitly configured test endpoint on a private/LAN address. The endpoint must be reachable from the host baseline and must be under the developer's control. Do not scan a subnet or guess a gateway/peer address.
+4. **Public IPv4 and IPv6:** use explicitly configured numeric-address endpoints and ports, separately for each IP family. The host baseline must establish successful connectivity to each exact endpoint. Do not rely on a single dual-stack hostname or DNS result to prove both families.
+5. **DNS:** use an explicitly configured resolver address and a controlled test name. Test resolver reachability and name resolution separately; include a direct-IP socket attempt so DNS failure cannot mask network access. The host baseline must resolve/query the same name through the same resolver before the worker test.
+
+The test harness must accept endpoint configuration through a narrowly validated test-only configuration mechanism (for example, environment variables or a small test configuration object). Missing optional external/LAN targets are reported as not tested; they must never be silently counted as passed. Loopback tests should remain independently runnable without external network access.
+
+#### Required evidence and result classification
+
+For every operation, report:
+- address family and transport (IPv4/IPv6, TCP/UDP, or DNS);
+- direction (worker-to-host/remote or host-to-worker);
+- exact target category and port, without recording unrelated private data;
+- host-baseline result;
+- worker result, including normalized OS/socket error category;
+- final classification: denied by AppContainer, reachable (security failure), inconclusive/prerequisite failure, or not configured.
+
+Required coverage:
+- outbound IPv4 TCP and UDP to the controlled public endpoint;
+- outbound IPv6 TCP and UDP to the controlled public endpoint;
+- DNS query/resolution through the configured resolver;
+- outbound TCP/UDP to the controlled LAN/private endpoint;
+- worker-to-host IPv4 and IPv6 loopback TCP/UDP;
+- host-to-worker IPv4 and IPv6 loopback TCP/UDP, including listener/bind behavior.
+
+A test result may claim a network path is blocked only if the host baseline for the same path succeeds and the worker-side error is consistent with the documented AppContainer network-isolation behavior. Any successful worker connection or exchange is a security failure. Ambiguous results remain inconclusive and block a Windows sandbox support claim.
+
+#### Loopback-exemption verification
+
+The probe must not create or request a loopback exemption. Before and after the test, inspect the OS-reported loopback-exemption state for the exact per-run AppContainer identity using a documented Windows API or an equivalent machine-readable native mechanism. Verify that the identity is not exempt before launch and remains not exempt after cleanup. If the state cannot be queried reliably, record this as an unresolved verification gate; do not substitute a claim based only on the absence of an exemption call in project code.
+
+#### Cleanup and host safety
+
+- Bind only to explicit loopback addresses for local test listeners; bind to a LAN address only when the user explicitly configures a controlled endpoint.
+- Never alter firewall, router, DNS, adapter, proxy, or global network settings.
+- Close all sockets and listener threads/processes deterministically.
+- Use bounded connect/read/write timeouts and ensure the probe cannot create unbounded sockets or processes.
+- Do not run subnet scans, port scans, or broad discovery.
+- Cleanup failure, unexpected reachability, host-baseline failure, and worker timeout must be distinct outcomes.
+- The opt-in native test is skipped by default. A skip is not a pass and does not provide evidence for an unconfigured network category.
+
+#### Acceptance criteria and evidence boundary
+
+P2.28 is complete only when:
+- loopback positive host baselines and worker-side denial/behavior are verified separately for IPv4/IPv6 and TCP/UDP;
+- configured LAN and public IPv4/IPv6 endpoints pass host baselines and are denied from the AppContainer in the tested directions;
+- DNS is tested independently from direct-IP connectivity;
+- inbound/listener behavior is tested independently from outbound client behavior;
+- the exact AppContainer identity has no loopback exemption before or after the probe;
+- native test results are recorded with Windows build, Python runtime, endpoint categories, skips, and per-operation classifications;
+- failure/timeout/cleanup paths are covered and no host network configuration is changed.
+
+This slice does not prove hard workspace disk quota, safe shared-runtime ACL management, full supervisor/IPC correctness, or support across Windows versions not tested. No production worker may be resumed and no Windows sandbox support claim may be made until all mandatory P2 gates are complete.
 
 ### Baseline Commits
 
