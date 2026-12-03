@@ -264,7 +264,7 @@ def test_worker_command_and_executable_are_validated(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="absolute"):
         linux_bwrap.launch_bubblewrap_worker(
             bubblewrap_executable="bwrap",
-            sandbox_args=("--unshare-pid",),
+            sandbox_args=SANDBOX_ARGS,
             worker_command=("/usr/bin/python3", "/worker.py"),
             seccomp_filter=seccomp,
             run_cgroup=cgroup,
