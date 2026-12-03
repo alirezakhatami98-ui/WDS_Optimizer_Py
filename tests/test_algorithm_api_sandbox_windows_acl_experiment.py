@@ -155,7 +155,7 @@ def test_cleanup_can_retry_after_dacl_was_restored_but_readback_failed(monkeypat
     assert api.dacls[r"C:\\probe\\run-a"] == grant.original_dacl
 
 
-def test_two_concurrent_run_grants_have_independent_dacls_and_cleanup(monkeypatch):
+def test_overlapping_run_grants_have_independent_dacls_and_cleanup(monkeypatch):
     monkeypatch.setattr(
         "wds_optimizer.algorithm_api.sandbox.windows_acl_experiment.sys.platform",
         "win32",
