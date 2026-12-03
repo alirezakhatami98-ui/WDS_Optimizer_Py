@@ -3392,6 +3392,14 @@ The first implementation slice is committed:
 
 **Not complete:** the fixed-code Probe Worker network operations, controlled loopback listener topology, host-to-worker tests, configured LAN/public endpoint orchestration, DNS resolver tests, before/after exemption verification in the native run, and native failure/cleanup coverage are still to be implemented. P2.28 remains open. No Windows support claim is authorized.
 
+**Follow-up code review and conservative-classification correction (2026-12-04):**
+
+Review of the additional network-probe primitives found that the loopback-exemption query had been implemented twice with different native memory-ownership strategies. The profile-level diagnostic now delegates to the single native query in `windows_network_probe.py`, which uses the Windows-provided `NetworkIsolationFreeAppContainers` cleanup API. This removes the second hand-written heap-free implementation and keeps native allocation ownership in one place.
+
+The network-result classifier was also tightened: an `access-denied` label is accepted as AppContainer denial only when accompanied by a recognized Windows/Python access-denial code (5, 13, or 10013). A missing or unrelated error code remains inconclusive, even when the host baseline was reachable.
+
+The corresponding unit tests were updated to verify exact profile-SID forwarding and reject unrecognized/missing denial codes. These are source-level corrections and test additions; they have not yet been locally executed by the developer. The previously reported 38-pass result predates these commits and did not include `tests/test_algorithm_api_sandbox_windows_network_probe.py`.
+
 ### Baseline Commits
 
 The following commits establish the development baseline:
