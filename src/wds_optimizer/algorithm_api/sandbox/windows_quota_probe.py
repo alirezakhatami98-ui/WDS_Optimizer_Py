@@ -32,7 +32,7 @@ class WindowsVolumeQuotaCapability:
 
 class _QuotaProbeApi(Protocol):
     def get_file_owner_sid(self, path: str) -> str: ...
-    def get_volume_information(self, path: str) -> tuple[str, int]: ...
+    def get_volume_information(self, path: str) -> tuple[str, str, int]: ...
 
 
 class _CtypesQuotaProbeApi:
@@ -112,7 +112,7 @@ class _CtypesQuotaProbeApi:
                 self._local_free(sid_text)
             self._local_free(descriptor)
 
-    def get_volume_information(self, path: str) -> tuple[str, int]:
+    def get_volume_information(self, path: str) -> tuple[str, str, int]:
         from ctypes import wintypes
 
         volume_root = ctypes.create_unicode_buffer(32768)
@@ -145,7 +145,7 @@ class _CtypesQuotaProbeApi:
             raise SandboxSetupError(
                 f"GetVolumeInformationW failed with Win32 error {ctypes.get_last_error()}."
             )
-        return str(filesystem.value), int(flags.value)
+        return root, str(filesystem.value), int(flags.value)
 
 
 def inspect_created_file_owner_sid(
@@ -174,13 +174,15 @@ def inspect_volume_quota_capability(
     if not candidate.is_absolute() or not candidate.exists():
         raise SandboxSetupError("The quota capability target must be an existing absolute path.")
     api = _api if _api is not None else _CtypesQuotaProbeApi()
-    filesystem, flags = api.get_volume_information(str(candidate))
+    volume_root, filesystem, flags = api.get_volume_information(str(candidate))
     if not isinstance(filesystem, str) or not filesystem:
         raise SandboxSetupError("Windows returned an invalid filesystem name.")
     if not isinstance(flags, int) or flags < 0:
         raise SandboxSetupError("Windows returned invalid filesystem capability flags.")
+    if not isinstance(volume_root, str) or not volume_root:
+        raise SandboxSetupError("Windows returned an invalid volume root.")
     return WindowsVolumeQuotaCapability(
-        volume_root=str(candidate.anchor),
+        volume_root=volume_root,
         filesystem=filesystem,
         supports_quotas=bool(flags & _FILE_VOLUME_QUOTAS),
         filesystem_flags=flags,
