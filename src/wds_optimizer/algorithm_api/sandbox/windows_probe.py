@@ -47,6 +47,25 @@ import sys
 def current_appcontainer_sid():
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.argtypes = ()
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.LocalFree.argtypes = (ctypes.c_void_p,)
+    kernel.LocalFree.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel.CloseHandle.restype = ctypes.c_int
+    advapi.OpenProcessToken.argtypes = (
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)
+    )
+    advapi.OpenProcessToken.restype = ctypes.c_int
+    advapi.GetTokenInformation.argtypes = (
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+        ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)
+    )
+    advapi.GetTokenInformation.restype = ctypes.c_int
+    advapi.ConvertSidToStringSidW.argtypes = (
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)
+    )
+    advapi.ConvertSidToStringSidW.restype = ctypes.c_int
     token = ctypes.c_void_p()
     if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
         raise OSError(ctypes.get_last_error(), "OpenProcessToken")
