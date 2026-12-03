@@ -21,7 +21,7 @@ _PROFILE_NAME_PREFIX = "wdsopt-run-"
 
 class _AppContainerApi(Protocol):
     def create_profile(self, name: str, display_name: str, description: str):
-        """Return (HRESULT, SID pointer."""
+        """Return an HRESULT and an API-allocated SID pointer."""
 
     def delete_profile(self, name: str) -> int:
         ...
@@ -206,37 +206,33 @@ def create_run_appcontainer_profile(
                 "CreateAppContainerProfile succeeded without returning a SID."
             )
         return WindowsAppContainerProfile(name=name, _sid=sid, _api=api)
-    except SandboxSetupError:
+    except Exception as exc:
+        cleanup_errors: list[str] = []
         if sid:
             try:
                 api.free_sid(sid)
-            except Exception:
-                pass
+            except Exception as cleanup_exc:
+                cleanup_errors.append(f"FreeSid failed: {cleanup_exc}")
         if created:
             try:
                 cleanup_result = _normalize_hresult(api.delete_profile(name))
                 if cleanup_result != 0:
-                    raise SandboxSetupError(
-                        "Profile creation failed and the partially-created "
-                        "AppContainer profile could not be deleted."
+                    cleanup_errors.append(
+                        "DeleteAppContainerProfile failed with HRESULT "
+                        f"0x{cleanup_result:08X}."
                     )
             except Exception as cleanup_exc:
-                raise SandboxSetupError(
-                    "Profile creation failed and cleanup of the partial "
-                    "AppContainer profile also failed."
-                ) from cleanup_exc
-        raise
-    except Exception as exc:
-        if sid:
-            try:
-                api.free_sid(sid)
-            except Exception:
-                pass
-        if created:
-            try:
-                api.delete_profile(name)
-            except Exception:
-                pass
+                cleanup_errors.append(
+                    f"DeleteAppContainerProfile raised: {cleanup_exc}"
+                )
+
+        if cleanup_errors:
+            raise SandboxSetupError(
+                "AppContainer creation failed and cleanup was incomplete: "
+                + " ".join(cleanup_errors)
+            ) from exc
+        if isinstance(exc, SandboxSetupError):
+            raise
         raise SandboxSetupError(
             "Unable to create the AppContainer profile safely."
         ) from exc
