@@ -21,6 +21,22 @@ from wds_optimizer.algorithm_api.sandbox.windows_probe import (
 def test_native_appcontainer_effective_access_matrix(tmp_path):
     result = run_native_appcontainer_access_probe(tmp_path)
 
+    # The native opt-in probe is the only source of these host-specific facts.
+    # Emit only the quota-feasibility identity/capability observations so the
+    # developer can report them without dumping unrelated probe details.
+    print("P2.26a native quota identity observations:")
+    for key in (
+        "token_user_sid",
+        "token_owner_sid",
+        "token_appcontainer_sid",
+        "created_file_owner_sid",
+        "created_file_owner_matches_token_owner",
+        "created_file_owner_matches_token_user",
+        "created_file_owner_matches_appcontainer_sid",
+        "volume_quota_capability",
+    ):
+        print(f"{key}={result[key]!r}")
+
     assert result["token_is_appcontainer"] is True
     assert result["token_sid_matches"] is True
     assert result["own_workspace"] is True
