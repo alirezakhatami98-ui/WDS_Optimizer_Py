@@ -270,11 +270,15 @@ def test_environment_block_rejects_invalid_keys_and_nul_values():
 
 def test_default_environment_does_not_copy_user_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("SECRET_TOKEN", "must-not-leak")
-    env = windows_process._default_worker_environment(make_config(tmp_path))
+    workspace = str(tmp_path / "workspace")
+    env = windows_process._default_worker_environment(
+        make_config(tmp_path), local_app_data=workspace
+    )
 
     assert "SECRET_TOKEN" not in env
+    assert env["LOCALAPPDATA"] == workspace
     assert env["PYTHONNOUSERSITE"] == "1"
-    assert env["TEMP"] == str(tmp_path / "workspace")
+    assert env["TEMP"] == workspace
 
 
 
