@@ -1259,7 +1259,7 @@ identify it as superseded when newer evidence becomes available.
 
 ### P2.24 — Windows AppContainer and Job Object Backend: Feasibility and Design
 
-**Status: IN PROGRESS — design approved 2026-12-03; initial read-only API diagnostics implemented; native enforcement implementation and Windows integration verification pending.**
+**Status: IN PROGRESS — design approved 2026-12-03; read-only API diagnostics and the per-run AppContainer profile/SID ownership primitive are implemented; local Windows verification is pending. Native process creation, ACL/network enforcement, Job Object limits, and Windows adversarial verification remain incomplete.**
 
 **Objective**
 
@@ -1300,17 +1300,19 @@ Design and validate the native Windows sandbox backend before implementing the w
    - A byte-count check performed only by trusted application code is not a security boundary against arbitrary plugin writes.
    - Do not claim workspace_bytes enforcement unless a real adversarial test proves writes beyond the configured limit are denied by the OS/filesystem. If no safe enforceable mechanism is available, stop and propose a contract revision before implementation proceeds.
 
-**Implementation progress — initial diagnostics slice**
+**Implementation progress — diagnostics and AppContainer profile ownership**
 
-- Added internal `sandbox/windows.py` with a read-only `WindowsHostCapabilities` model and `inspect_windows_host()`.
-- The diagnostic reports OS/version/build/architecture and checks for the required kernel32, userenv, and advapi32 entry points used by the planned AppContainer, process-creation, SID/ACL, and Job Object implementation.
-- Added `tests/test_algorithm_api_sandbox_windows.py` with mocked coverage for non-Windows behavior, missing DLL/API reporting, complete API availability, and unknown build parsing.
-- This is capability discovery only. It does not create an AppContainer or Job Object and must not be interpreted as sandbox enforcement or a production readiness signal.
-- Local Windows test execution is pending.
+- Added internal `sandbox/windows.py` with a read-only `WindowsHostCapabilities` model and `inspect_windows_host()`. The required API inventory now includes `advapi32.FreeSid`.
+- Added `tests/test_algorithm_api_sandbox_windows.py` with mocked coverage for non-Windows behavior, missing DLL/API reporting, complete API availability, and unknown build parsing. The developer reported **4 passed** on Windows on 2026-12-03; `git diff --check` was clean.
+- Added `sandbox/windows_appcontainer.py` with a ctypes wrapper for `CreateAppContainerProfile`, `DeleteAppContainerProfile`, and `FreeSid`, plus `create_run_appcontainer_profile()` and the owning `WindowsAppContainerProfile` lifecycle object.
+- Each execution receives a cryptographically random profile name in the documented character/length range. The profile is created with zero requested capabilities. An already-existing name is treated as a collision and fails closed; the code never adopts or reuses an existing profile identity.
+- The owner keeps the API-allocated SID alive for its intended later use in process creation, exposes it only while open, and provides idempotent/retryable cleanup. Profile deletion and SID release are tracked separately so a failed deletion can be retried without double-freeing the SID. Creation-failure cleanup errors are surfaced rather than silently ignored.
+- Added `tests/test_algorithm_api_sandbox_windows_appcontainer.py` for creation, unique-name use, collision behavior, HRESULT failures, missing SID, context-manager cleanup, retry behavior, and cleanup failures. These tests use a fake API and are unit tests, not Windows security-enforcement evidence. Local execution is pending.
+- This slice creates and owns an AppContainer profile/SID only. It does not create a worker, apply filesystem ACLs, configure networking, create a Job Object, or prove that any process is sandboxed.
 
 **Required feasibility prototypes and tests**
 
-- Verify AppContainer profile/SID creation, capability construction, and cleanup.
+- Run the diagnostics and AppContainer profile/SID lifecycle tests on Windows; then verify profile/SID creation and cleanup against the actual Windows APIs.
 - Verify a desktop Python worker can start under AppContainer on the target Windows versions.
 - Verify exact read/write ACL behavior for runtime, workspace, user profile, project directory, and secrets.
 - Verify network denial for internet, LAN, loopback, and DNS.
@@ -3018,7 +3020,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Parent development branch:** `work/p2-sandbox-process-isolation` at `2dc52c179783fa639ea8d12b1ba81d53cd760ed9`. The Windows-focused continuation preserves all prior P2 work.
 
-**P2 status:** The overall sandbox architecture remains ACCEPTED, but the initial official product-support target is now Windows only (Windows-first policy accepted 2026-12-03). The existing Linux foundation, cgroup v2, Seccomp, and Bubblewrap implementation is preserved on this branch as deferred development work; it is not an initial-release support commitment because no real Linux kernel-enforcement verification environment is currently available. The Windows backend is not yet implemented or approved for production support. Existing Windows-runnable tests (including the combined suite: 100 passed, 3 Linux-host integration tests skipped) are unit/mocked verification of shared primitives and Linux code paths; they do not prove Windows AppContainer or Job Object enforcement. Next work is to investigate and design the Windows backend, prove enforceable filesystem/network/process/resource restrictions, then implement and adversarially test it on Windows. Do not claim Windows sandbox support until those controls and tests pass.
+**P2 status:** The overall sandbox architecture remains ACCEPTED, but the initial official product-support target is now Windows only (Windows-first policy accepted 2026-12-03). The existing Linux foundation, cgroup v2, Seccomp, and Bubblewrap implementation is preserved on this branch as deferred development work; it is not an initial-release support commitment because no real Linux kernel-enforcement verification environment is currently available. The Windows backend is not yet implemented or approved for production support. Existing Windows-runnable tests (including the combined suite: 100 passed, 3 Linux-host integration tests skipped) are unit/mocked verification of shared primitives and Linux code paths; they do not prove Windows AppContainer or Job Object enforcement. Read-only Windows diagnostics and the first AppContainer profile/SID ownership primitive are now implemented, but local verification of the latter is pending. Next implement native suspended worker creation and Job Object assignment; separately resolve the hard workspace quota and prove filesystem/network/process/resource restrictions through adversarial tests. Do not claim Windows sandbox support until all mandatory controls and tests pass.
 
 The accepted P2 architecture and product-support policy:
 - Windows: the only initial official support target; AppContainer plus Job Objects are the intended foundation, but support is not claimed until security verification is complete.
@@ -3032,7 +3034,7 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### Next Actions
 
-1. Initial Windows API capability diagnostics and mocked tests are implemented. Run `pytest tests/test_algorithm_api_sandbox_windows.py -q` and `git diff --check` on the developer's Windows host. Then implement and test the AppContainer profile/SID lifecycle and suspended process creation with native API integration tests.
+1. Windows API diagnostics and the AppContainer profile/SID lifecycle primitive are implemented. The developer has reported 4 passing diagnostics tests; run the new AppContainer lifecycle tests on Windows and `git diff --check`. Then implement suspended process creation and pre-resume Job Object assignment.
 2. Determine a genuine enforceable per-execution workspace quota on Windows. Do not treat AppContainer or Job Objects alone as proof of disk quota enforcement; if a hard quota cannot be guaranteed, fail closed or explicitly revise the resource contract before claiming support.
 3. Implement the Windows worker launch and supervisor lifecycle with bounded IPC/diagnostics, deterministic cleanup, timeout/cancellation, and resource enforcement. The worker must not execute until all mandatory restrictions are active.
 4. Add Windows-specific adversarial integration tests for filesystem, network, process creation, handles, resource limits, startup failure, termination, and cleanup. Run them on supported Windows configurations and distinguish actual OS enforcement tests from mocks.
