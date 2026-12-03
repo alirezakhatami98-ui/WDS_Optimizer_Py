@@ -209,6 +209,8 @@ def _normalize_input_path(value: str) -> str:
     drive, tail = ntpath.splitdrive(value)
     if not drive or not tail.startswith("\\"):
         raise SandboxSetupError("A local absolute drive path is required.")
+    if ":" in tail:
+        raise SandboxSetupError("Alternate data stream paths are not allowed.")
     normalized = ntpath.normpath(value)
     if normalized.endswith(":") or ntpath.dirname(normalized) == normalized:
         raise SandboxSetupError("Volume roots are not valid sandbox allowlist entries.")
