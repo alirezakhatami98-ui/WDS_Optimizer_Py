@@ -16,6 +16,9 @@ from wds_optimizer.algorithm_api.sandbox.windows_network_probe import (
     ("observation", "expected"),
     [
         (NetworkObservation("reachable", "access-denied", 10013), "denied-by-appcontainer"),
+        (NetworkObservation("reachable", "access-denied", 5), "denied-by-appcontainer"),
+        (NetworkObservation("reachable", "access-denied", 9999), "inconclusive-prerequisite-failure"),
+        (NetworkObservation("reachable", "access-denied"), "inconclusive-prerequisite-failure"),
         (NetworkObservation("reachable", "success"), "reachable-security-failure"),
         (NetworkObservation("unreachable", "access-denied", 10013), "inconclusive-prerequisite-failure"),
         (NetworkObservation("not-run", "access-denied", 10013), "inconclusive-prerequisite-failure"),
