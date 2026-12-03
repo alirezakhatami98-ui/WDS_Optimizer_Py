@@ -37,5 +37,12 @@ def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
         "ipv6-tcp",
         "ipv6-udp",
     }
-    for operation in result["operations"].values():
-        assert operation["classification"] == "denied-by-appcontainer"
+    unexpected = {
+        key: operation
+        for key, operation in result["operations"].items()
+        if operation["classification"] != "denied-by-appcontainer"
+    }
+    assert not unexpected, (
+        "Loopback operations were not all confirmed as AppContainer denials; "
+        f"full worker observations: {result['operations']!r}"
+    )
