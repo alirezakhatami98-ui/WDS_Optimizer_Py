@@ -46,6 +46,8 @@ class _WindowsProcessApi(Protocol):
     def assign_process(self, job, process) -> None: ...
     def verify_job(self, job, limits) -> None: ...
     def resume_thread(self, thread) -> int: ...
+    def wait_process(self, process, timeout_ms: int) -> bool: ...
+    def get_exit_code(self, process) -> int: ...
     def terminate_job(self, job) -> None: ...
     def terminate_process(self, process) -> None: ...
     def close_handle(self, handle) -> None: ...
@@ -144,6 +146,12 @@ class _CtypesWindowsProcessApi:
         self._resume = k.ResumeThread
         self._resume.argtypes = (wintypes.HANDLE,)
         self._resume.restype = wintypes.DWORD
+        self._wait_process = k.WaitForSingleObject
+        self._wait_process.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        self._wait_process.restype = wintypes.DWORD
+        self._get_exit_code = k.GetExitCodeProcess
+        self._get_exit_code.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        self._get_exit_code.restype = wintypes.BOOL
         self._initialize_attributes = k.InitializeProcThreadAttributeList
         self._initialize_attributes.argtypes = (ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_size_t))
         self._initialize_attributes.restype = wintypes.BOOL
@@ -373,6 +381,22 @@ class _CtypesWindowsProcessApi:
             _raise_last_error("ResumeThread")
         return result
 
+    def wait_process(self, process, timeout_ms: int) -> bool:
+        result = int(self._wait_process(process, timeout_ms))
+        if result == 0x00000000:  # WAIT_OBJECT_0
+            return True
+        if result == 0x00000102:  # WAIT_TIMEOUT
+            return False
+        if result == 0xFFFFFFFF:  # WAIT_FAILED
+            _raise_last_error("WaitForSingleObject(process)")
+        raise SandboxSetupError(f"Unexpected WaitForSingleObject result 0x{result:08X}.")
+
+    def get_exit_code(self, process) -> int:
+        code = self.wintypes.DWORD()
+        if not self._get_exit_code(process, ctypes.byref(code)):
+            _raise_last_error("GetExitCodeProcess")
+        return int(code.value)
+
     def terminate_job(self, job) -> None:
         if not self._terminate(job, 0xE0000001):
             _raise_last_error("TerminateJobObject")
@@ -421,6 +445,18 @@ class WindowsSuspendedWorker:
                     f"Unexpected primary-thread suspend count {previous_count}; worker was terminated."
                 )
         self._resumed = True
+
+    def wait_for_exit(self, timeout_ms: int) -> int | None:
+        """Wait for a resumed worker; return its exit code or None on timeout."""
+        if self._closed:
+            raise SandboxSetupError("Cannot wait for a closed Windows worker.")
+        if not self._resumed:
+            raise SandboxSetupError("Cannot wait for a Windows worker that is still suspended.")
+        if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or not 0 <= timeout_ms <= _MAX_DWORD:
+            raise ValueError("timeout_ms must be an integer in the Windows DWORD range.")
+        if not self._api.wait_process(self.process_handle, timeout_ms):
+            return None
+        return self._api.get_exit_code(self.process_handle)
 
     def close(self) -> None:
         if self._closed:
