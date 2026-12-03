@@ -1259,7 +1259,7 @@ identify it as superseded when newer evidence becomes available.
 
 ### P2.24 — Windows AppContainer and Job Object Backend: Feasibility and Design
 
-**Status: IN PROGRESS — design approved 2026-12-03; read-only API diagnostics and the per-run AppContainer profile/SID ownership primitive are implemented and locally verified on Windows (16 focused tests passed; `git diff --check` clean). Native process creation, ACL/network enforcement, Job Object limits, and Windows adversarial verification remain incomplete.**
+**Status: IN PROGRESS — design approved 2026-12-03; read-only API diagnostics and per-run AppContainer profile/SID ownership are locally verified on Windows (16 tests passed). Native suspended process creation and Job Object configuration/assignment are implemented with mocked lifecycle tests; local verification is pending. Filesystem ACLs, network enforcement, hard workspace quota, wall-clock supervision, and Windows adversarial verification remain incomplete.**
 
 **Objective**
 
@@ -1309,6 +1309,16 @@ Design and validate the native Windows sandbox backend before implementing the w
 - The owner keeps the API-allocated SID alive for its intended later use in process creation, exposes it only while open, and provides idempotent/retryable cleanup. Profile deletion and SID release are tracked separately so a failed deletion can be retried without double-freeing the SID. Creation-failure cleanup errors are surfaced rather than silently ignored.
 - Added `tests/test_algorithm_api_sandbox_windows_appcontainer.py` for creation, unique-name use, collision behavior, HRESULT failures, missing SID, context-manager cleanup, retry behavior, and cleanup failures. These tests use a fake API and are unit tests, not Windows security-enforcement evidence. Local execution is pending.
 - This slice creates and owns an AppContainer profile/SID only. It does not create a worker, apply filesystem ACLs, configure networking, create a Job Object, or prove that any process is sandboxed.
+
+**Implementation progress — suspended AppContainer worker and Job Object**
+
+- Added `sandbox/windows_process.py` with a native `CreateProcessW` path using `STARTUPINFOEX`, `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`, and the child-process creation policy. The process is created with `CREATE_SUSPENDED`; it is never launched normally and restricted afterward.
+- The implementation creates and configures a per-run Job Object before process creation. It requests kill-on-job-close, an active-process limit, a job-wide committed-memory limit, a cumulative job user-mode time limit, and a CPU hard cap. It reads the configured Job Object limits back before and after assignment and rejects mismatches.
+- The suspended process is assigned to the Job Object before the function returns. The returned `WindowsSuspendedWorker` deliberately does not resume automatically; its explicit `resume()` method is a later gate. Filesystem ACLs and a proven hard workspace quota must be established before that method may be called by the eventual supervisor.
+- Setup failure terminates an unassigned process directly or terminates the Job Object after assignment, then closes owned handles. The AppContainer profile remains owned by the caller and must outlive the worker.
+- The worker receives a deliberately small environment by default; stdout/stderr handle inheritance is disabled. IPC handle passing is not implemented in this slice.
+- Added `tests/test_algorithm_api_sandbox_windows_process.py` for mocked ordering, explicit resume, suspend-count validation, Job Object/process cleanup, fail-closed behavior, and environment validation. These are mocked lifecycle tests, not evidence that Windows enforces the requested controls. Local execution is pending.
+- No filesystem ACLs, network policy, hard workspace quota, wall-clock supervisor, bounded IPC transport, or actual Windows adversarial tests are implemented yet. Do not treat this primitive as a complete sandbox.
 
 **Required feasibility prototypes and tests**
 
@@ -3034,7 +3044,7 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### Next Actions
 
-1. Windows API diagnostics and the AppContainer profile/SID lifecycle primitive are implemented and locally verified (**16 passed**; `git diff --check` clean). Next implement native suspended process creation and pre-resume Job Object assignment.
+1. Windows diagnostics and AppContainer profile/SID lifecycle are locally verified (**16 passed**). Native suspended process creation and Job Object configuration/assignment are implemented with mocked tests; run `pytest tests/test_algorithm_api_sandbox_windows.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_process.py -q` and `git diff --check`.
 2. Determine a genuine enforceable per-execution workspace quota on Windows. Do not treat AppContainer or Job Objects alone as proof of disk quota enforcement; if a hard quota cannot be guaranteed, fail closed or explicitly revise the resource contract before claiming support.
 3. Implement the Windows worker launch and supervisor lifecycle with bounded IPC/diagnostics, deterministic cleanup, timeout/cancellation, and resource enforcement. The worker must not execute until all mandatory restrictions are active.
 4. Add Windows-specific adversarial integration tests for filesystem, network, process creation, handles, resource limits, startup failure, termination, and cleanup. Run them on supported Windows configurations and distinguish actual OS enforcement tests from mocks.
