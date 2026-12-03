@@ -5,12 +5,25 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.config import SandboxConfig, SandboxLimits
 from wds_optimizer.algorithm_api.sandbox.errors import SandboxSetupError, SandboxUnavailableError
 from wds_optimizer.algorithm_api.sandbox import windows_process
+from wds_optimizer.algorithm_api.sandbox.windows_appcontainer import WindowsAppContainerProfile
 
 
-class FakeProfile:
-    def __init__(self):
-        self.sid = object()
-        self.is_closed = False
+class FakeProfileApi:
+    def create_profile(self, name, display_name, description):
+        raise AssertionError("profile creation is not part of this test")
+
+    def delete_profile(self, name):
+        return 0
+
+    def free_sid(self, sid):
+        return None
+
+
+def make_profile():
+    import ctypes
+    return WindowsAppContainerProfile(
+        name="wdsopt-run-test", _sid=ctypes.c_void_p(0x1234), _api=FakeProfileApi()
+    )
 
 
 class FakeApi:
@@ -90,7 +103,7 @@ def test_worker_is_created_suspended_and_assigned_before_return(tmp_path):
     config = make_config(tmp_path)
 
     worker = windows_process.create_suspended_windows_worker(
-        config, FakeProfile(), arguments=("-I", "worker.py"), _api=api
+        config, make_profile(), arguments=("-I", "worker.py"), _api=api
     )
 
     assert worker.process_id == 4321
