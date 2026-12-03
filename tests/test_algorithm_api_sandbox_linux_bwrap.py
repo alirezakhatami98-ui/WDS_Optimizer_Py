@@ -339,13 +339,16 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
         supervisor_cgroup=supervisor_cgroup,
         limits=limits,
     )
-    seccomp = create_seccomp_filter()
-    runtime_paths = [Path("/usr")]
-    for optional_path in (Path("/lib"), Path("/lib64")):
-        if optional_path.exists():
-            runtime_paths.append(optional_path)
+    seccomp = None
+    launch = None
+    try:
+        seccomp = create_seccomp_filter()
+        runtime_paths = [Path("/usr")]
+        for optional_path in (Path("/lib"), Path("/lib64")):
+            if optional_path.exists():
+                runtime_paths.append(optional_path)
 
-    sandbox_args = [
+        sandbox_args = [
         "--unshare-user",
         "--unshare-pid",
         "--unshare-net",
@@ -354,13 +357,13 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
         "--clearenv",
         "--new-session",
     ]
-    for runtime_path in runtime_paths:
-        sandbox_args.extend(("--ro-bind", str(runtime_path), str(runtime_path)))
-    loader_cache = Path("/etc/ld.so.cache")
-    if loader_cache.is_file():
-        sandbox_args.extend(("--ro-bind", str(loader_cache), str(loader_cache)))
-    sandbox_args.extend(
-        (
+        for runtime_path in runtime_paths:
+            sandbox_args.extend(("--ro-bind", str(runtime_path), str(runtime_path)))
+        loader_cache = Path("/etc/ld.so.cache")
+        if loader_cache.is_file():
+            sandbox_args.extend(("--ro-bind", str(loader_cache), str(loader_cache)))
+        sandbox_args.extend(
+            (
             "--size",
             str(limits.workspace_bytes),
             "--tmpfs",
@@ -374,27 +377,25 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
         )
     )
 
-    python_executable = "/usr/bin/python3"
-    if not Path(python_executable).is_file():
-        pytest.skip("The system Python executable /usr/bin/python3 is unavailable.")
-    replacement_code = (
-        "import errno, os, socket, time\\n"
-        "try:\\n socket.socket()\\n"
-        "except OSError as exc:\\n assert exc.errno == errno.EPERM\\n"
-        "else:\\n raise SystemExit(41)\\n"
-        "try:\\n os.fork()\\n"
-        "except OSError as exc:\\n assert exc.errno == errno.EPERM\\n"
-        "else:\\n raise SystemExit(42)\\n"
-        "time.sleep(0.2)\\n"
-    )
-    bootstrap_code = (
-        "import os\\n"
-        f"os.execve({python_executable!r}, "
-        f"[{python_executable!r}, '-I', '-c', {replacement_code!r}], {{}})\\n"
-    )
+        python_executable = str(Path("/usr/bin/python3").resolve())
+        if not Path(python_executable).is_file():
+            pytest.skip("The system Python executable /usr/bin/python3 is unavailable.")
+        replacement_code = (
+            "import errno, os, socket, time\\n"
+            "try:\\n socket.socket()\\n"
+            "except OSError as exc:\\n assert exc.errno == errno.EPERM\\n"
+            "else:\\n raise SystemExit(41)\\n"
+            "try:\\n os.fork()\\n"
+            "except OSError as exc:\\n assert exc.errno == errno.EPERM\\n"
+            "else:\\n raise SystemExit(42)\\n"
+            "time.sleep(0.2)\\n"
+        )
+        bootstrap_code = (
+            "import os\\n"
+            f"os.execve({python_executable!r}, "
+            f"[{python_executable!r}, '-I', '-c', {replacement_code!r}], {{}})\\n"
+        )
 
-    launch = None
-    try:
         launch = linux_bwrap.launch_bubblewrap_worker(
             bubblewrap_executable=bubblewrap,
             sandbox_args=tuple(sandbox_args),
@@ -406,6 +407,8 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
         assert launch.sandbox_pid > 1
         assert launch.process.wait(timeout=10) == 0
     finally:
+        if seccomp is not None:
+            seccomp.close()
         if launch is not None and launch.process.poll() is None:
             launch.process.terminate()
             launch.process.wait(timeout=2)
