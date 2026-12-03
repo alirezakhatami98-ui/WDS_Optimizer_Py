@@ -3447,3 +3447,16 @@ Added `windows_network_loopback.py` with a disposable host-side topology that bi
 Added `tests/test_algorithm_api_sandbox_windows_network_loopback.py` for loopback-only target validation, all four host baselines, and closed-topology lifecycle behavior. IPv6 unavailability is treated as a skipped prerequisite, not a pass.
 
 **Evidence boundary:** this is host-side test infrastructure only. It does not yet execute socket operations inside the AppContainer, test host-to-worker listeners, or verify before/after loopback-exemption state during a native run. The new tests have not yet been run by the developer. P2.28 remains IN PROGRESS; no network-isolation evidence or Windows sandbox support claim is established.
+
+
+**Native outbound-loopback probe implementation slice (2026-12-04):**
+
+Added `windows_network_loopback_probe.py` and the opt-in test `tests/test_algorithm_api_sandbox_windows_network_loopback_probe.py`. The probe:
+- uses the disposable host topology and requires successful TCP/UDP host echo baselines on both IPv4 and IPv6 before starting the AppContainer worker;
+- creates a fresh AppContainer profile with no network capability SIDs, checks the exact profile SID is not loopback-exempt before launch, and checks again after the worker has exited but before profile cleanup;
+- uses the existing suspended AppContainer + bounded Job Object launcher, then resumes only this separate fixed-source test worker under the previously approved test-only exception;
+- performs four bounded worker-to-host loopback client operations (IPv4/IPv6 × TCP/UDP), confirms the worker token is an AppContainer token with the exact expected SID, and emits a bounded JSON report;
+- classifies only recognized access-denied codes as AppContainer denial. A successful TCP connection or UDP echo is a security failure; timeout, refusal, route, and other outcomes remain inconclusive;
+- proves worker exit before restoring the disposable runtime/workspace ACLs or deleting the test tree. If termination cannot be verified, resources are retained.
+
+**Current scope limitation:** this slice tests worker-to-host outbound loopback clients only. It does not yet test worker bind/listen behavior or host-to-worker inbound TCP/UDP, nor configured LAN/public endpoints or DNS. The native test is opt-in and has not yet been executed by the developer; the implementation commit is not evidence that Windows denies these paths. P2.28 remains IN PROGRESS, and no Windows sandbox support claim is authorized.
