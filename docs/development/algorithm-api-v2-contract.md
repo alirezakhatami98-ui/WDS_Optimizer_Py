@@ -3541,7 +3541,7 @@ The native test's assertions verify the fixed-code worker's exact AppContainer i
 
 The user approved a read-only native feasibility probe on 2026-12-04. It is being implemented in two strictly read-only slices so the actual ownership result can be reviewed before adding more Windows quota API surface.
 
-**P2.26a — token identity, created-file owner, and filesystem capability (implemented; local verification pending):**
+**P2.26a — token identity, created-file owner, and filesystem capability (implemented; focused and native tests passed on the developer's Windows 10 Pro build 19045):**
 - Reuse the existing opt-in, fixed-code Probe Worker path with a fresh capability-free AppContainer, bounded Job Object, and exclusively disposable test root.
 - Inside the worker, read TokenUser, TokenOwner, TokenIsAppContainer, and TokenAppContainerSid from the actual process token.
 - Create one small owner-probe file inside the assigned workspace. The trusted supervisor reads its actual owner SID using GetNamedSecurityInfoW and compares it with TokenOwner, TokenUser, and Package SID.
@@ -3575,7 +3575,7 @@ Neither slice proves that a per-run hard quota can be provisioned or enforced. I
 
 **Current decision:** no quota implementation is authorized. P2.26a source and focused tests have been added, but no local or native result has yet been reported by the developer. After P2.26a verification, implement P2.26b read-only quota-state/entry inspection. Production worker resume remains prohibited.
 
-**P2.26a implementation update — 2026-12-04 (developer verification pending):**
+**P2.26a implementation and verification update — 2026-12-04:**
 
 Added `windows_quota_probe.py` with read-only wrappers for:
 - querying the owner SID of the worker-created probe file via `GetNamedSecurityInfoW`;
@@ -3583,4 +3583,4 @@ Added `windows_quota_probe.py` with read-only wrappers for:
 
 Extended the fixed trusted worker in `windows_probe.py` to report TokenUser, TokenOwner, TokenIsAppContainer, and TokenAppContainerSid, and to create one bounded owner-probe file in its own workspace. The supervisor validates the exact reported path, reads the file owner SID, and records comparisons against TokenOwner, TokenUser, and Package SID. The report explicitly marks quota state and quota entries as `not_queried`; no quota APIs that change state or entries are called.
 
-Added fake-API tests for owner-SID validation, local-volume quota capability reporting, unsupported-platform fail-closed behavior, and native-test assertions for the new identity fields. These source changes have not been executed by the developer. The next step is focused local tests followed by the opt-in native AppContainer probe on the developer's Windows host.\n
+Added fake-API tests for owner-SID validation, local-volume quota capability reporting, unsupported-platform fail-closed behavior, and native-test assertions for the new identity fields. Developer verification on Windows 10 Pro build 19045: the focused quota/probe/process/AppContainer modules completed with **42 passed, 1 skipped** in 15.64 seconds; the opt-in native AppContainer probe completed with **1 passed** in 24.75 seconds. `git diff --check` was clean and the working tree was clean and synchronized with the remote branch. The native test currently asserts that the created-file owner matches TokenOwner and validates the presence/shape of the identity and volume-capability observations. Its first successful run did not print the actual SID values or filesystem capability values, so those host-specific facts remain to be explicitly recorded before P2.26b design/implementation proceeds. A follow-up test-only diagnostic prints only the identity comparisons and volume quota capability; rerun the opt-in test with `-s` to expose those values. Quota state and entries remain unqueried; no quota settings or entries were changed.\n
