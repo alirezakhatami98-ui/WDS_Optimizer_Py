@@ -3499,3 +3499,28 @@ Interpretation is deliberately conservative:
 - Any host listener counter increment during the worker interval is a reachable-path/security failure for that endpoint. Any unexpected worker outcome, missing counter snapshot, baseline failure, or cleanup issue remains a failure/inconclusive result.
 
 This diagnostic slice covers only worker-to-host loopback TCP/UDP over IPv4/IPv6. It does not cover worker bind/listen, host-to-worker inbound, LAN, public IP, or DNS. The production worker remains suspended. No Windows support claim is authorized. The developer's latest reported local results before this refinement were 59 passed/1 skipped in the focused non-native suite and a native run with four two-second timeouts; the new counter-based implementation has not yet been locally tested.
+
+**Native loopback outbound probe verification update — developer-reported, 2026-12-04 (Windows 10 Pro build 19045):**
+
+After pulling commit `5a101e6a9d2f3add1b4e73efad3ed977522ef30e`, the developer ran the focused network/process/AppContainer modules:
+
+```powershell
+pytest tests/test_algorithm_api_sandbox_windows_network_loopback.py tests/test_algorithm_api_sandbox_windows_network_loopback_probe.py tests/test_algorithm_api_sandbox_windows_network_probe.py tests/test_algorithm_api_sandbox_windows_network.py tests/test_algorithm_api_sandbox_windows_process.py tests/test_algorithm_api_sandbox_windows_appcontainer.py -q
+```
+
+Result: **59 passed, 1 skipped** in 9.49 seconds.
+
+The developer then enabled the explicit native-test opt-in and ran:
+
+```powershell
+$env:WDS_RUN_WINDOWS_APPCONTAINER_NETWORK_TESTS = "1"
+pytest tests/test_algorithm_api_sandbox_windows_network_loopback_probe.py -q
+Remove-Item Env:WDS_RUN_WINDOWS_APPCONTAINER_NETWORK_TESTS
+```
+
+Result: **1 passed** in 28.32 seconds.
+
+The native test's assertions verify the fixed-code worker's exact AppContainer identity, the before/after loopback-exemption checks, successful host-side IPv4/IPv6 TCP/UDP loopback baselines, and zero worker-attributable increments in all four host listener counters. The test accepts either a recognized access-denied result or a timeout for each worker operation; a timeout is not relabeled as a direct AppContainer denial. The listener-counter evidence is consistent with the worker's outbound loopback attempts not reaching the host listeners on this tested machine.
+
+**Evidence boundary:** this verifies only worker-to-host loopback outbound behavior for IPv4/IPv6 TCP/UDP on the tested Windows host. It does not complete P2.28: worker bind/listen and host-to-worker inbound behavior, controlled LAN/private endpoints, public IPv4/IPv6 endpoints, DNS, and the remaining native failure/cleanup matrix are still outstanding. It does not prove general network isolation, hard workspace quota, safe shared-runtime ACL management, full supervisor/IPC behavior, or support on other Windows configurations. No production worker may be resumed and no Windows sandbox support claim is authorized.
+
