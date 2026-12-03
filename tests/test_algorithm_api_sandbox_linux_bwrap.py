@@ -167,6 +167,7 @@ def test_launch_attaches_reported_child_before_releasing_gate(tmp_path, monkeypa
         b'{"child-pid": -4}',
         b'{"child-pid": 4321, "child-pid": 4322}',
         b'{"child-pid": 100000}',
+        b"x" * 4097,
     ],
 )
 def test_invalid_info_record_fails_closed(tmp_path, monkeypatch, info):
@@ -227,6 +228,26 @@ def test_cgroup_attachment_failure_never_releases_worker(
     assert writes == []
     assert process.terminated
     assert seccomp._file.closed
+
+
+def test_info_record_does_not_wait_for_inherited_writer_eof(monkeypatch):
+    read_fd, write_fd = os.pipe()
+    monkeypatch.setattr(
+        linux_bwrap.select,
+        "select",
+        lambda readers, writers, errors, timeout: (readers, [], []),
+    )
+    try:
+        os.write(write_fd, b'{"child-pid": 4321}\\n')
+        payload = linux_bwrap._read_info_record(
+            read_fd,
+            process=FakeProcess(),
+            deadline=linux_bwrap.time.monotonic() + 1,
+        )
+        assert payload == {"child-pid": 4321}
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
 
 
 def test_reported_pid_must_belong_to_launcher():
