@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -187,6 +188,8 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
         exemption_after = False
         host_baselines_after: dict[str, bool] | None = None
         host_baselines_after_error: str | None = None
+        listener_counts_before_worker: dict[str, int] | None = None
+        listener_counts_after_worker: dict[str, int] | None = None
 
         try:
             runtime_executable = _copy_disposable_python_runtime(runtime_root)
@@ -231,6 +234,7 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
                 if "cleanup was incomplete" in str(exc):
                     setup_cleanup_unverified = True
                 raise
+            listener_counts_before_worker = topology.received_counts()
             worker.resume()
             exit_code = worker.wait_for_exit(_PROBE_TIMEOUT_MS)
             if exit_code is None:
@@ -286,6 +290,10 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
                     except Exception as exc:
                         cleanup_errors.append(f"worker handle cleanup failed: {exc}")
             if worker_terminated:
+                # Allow the bounded listener threads to drain any already-queued
+                # accept/datagram event before taking the post-worker snapshot.
+                time.sleep(0.25)
+                listener_counts_after_worker = topology.received_counts()
                 try:
                     host_baselines_after = topology.verify_host_baselines()
                 except Exception as exc:
@@ -335,4 +343,13 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
         result["loopback_exemption_absent_after"] = exemption_after
         result["host_baselines_after"] = host_baselines_after
         result["host_baselines_after_error"] = host_baselines_after_error
+        result["listener_counts_before_worker"] = listener_counts_before_worker
+        result["listener_counts_after_worker"] = listener_counts_after_worker
+        if listener_counts_before_worker is not None and listener_counts_after_worker is not None:
+            result["listener_worker_deltas"] = {
+                key: listener_counts_after_worker[key] - listener_counts_before_worker[key]
+                for key in listener_counts_before_worker
+            }
+        else:
+            result["listener_worker_deltas"] = None
         return result
