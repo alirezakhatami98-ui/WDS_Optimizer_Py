@@ -3438,3 +3438,12 @@ The initial slice wraps the documented `NetworkIsolationGetAppContainerConfig` A
 The native API is documented by Microsoft as returning the SIDs of AppContainers permitted to send loopback traffic. The implementation therefore provides a direct, machine-readable before/after check for the specific test identity. This is only the exemption-inspection primitive; it does not yet test socket isolation, prove external/LAN/DNS denial, or establish that a probe worker has no network access.
 
 The added tests cover exact SID matching, case normalization, non-exempt reporting, read-only behavior, closed-profile rejection, and non-Windows fail-closed behavior. Native Windows API execution and the full P2.28 socket matrix remain pending developer verification.
+
+
+**Loopback host-topology preparation (2026-12-04):**
+
+Added `windows_network_loopback.py` with a disposable host-side topology that binds only to explicit IPv4 (`127.0.0.1`) and IPv6 (`::1`) loopback addresses. It creates bounded TCP and UDP echo listeners on ephemeral ports, exposes the exact targets for a future fixed-code probe, and requires successful host TCP connect/echo and UDP echo baselines for all four family/transport combinations. It changes no firewall, routing, proxy, adapter, DNS, or loopback-exemption configuration. Listener sockets and threads have an explicit close path.
+
+Added `tests/test_algorithm_api_sandbox_windows_network_loopback.py` for loopback-only target validation, all four host baselines, and closed-topology lifecycle behavior. IPv6 unavailability is treated as a skipped prerequisite, not a pass.
+
+**Evidence boundary:** this is host-side test infrastructure only. It does not yet execute socket operations inside the AppContainer, test host-to-worker listeners, or verify before/after loopback-exemption state during a native run. The new tests have not yet been run by the developer. P2.28 remains IN PROGRESS; no network-isolation evidence or Windows sandbox support claim is established.
