@@ -45,6 +45,7 @@ import ctypes
 import json
 import socket
 import sys
+import time
 
 def appcontainer_sid():
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
