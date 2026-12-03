@@ -1,10 +1,11 @@
-"""Experimental, handle-stable ACL transaction for disposable workspaces.
+"""Experimental, handle-stable ACL transactions for disposable test paths.
 
 This module is a feasibility prototype only. It must not be used for shared
 Python runtimes, dependency trees, application directories, or production
-sandbox startup. It grants one AppContainer SID access to one already-created
-workspace directory and restores the exact original DACL only if the DACL has
-not changed since this transaction installed its grant.
+sandbox startup. It grants one AppContainer SID either workspace access or
+read/execute-only access to one disposable copied-runtime directory. Each
+transaction restores the exact original DACL only if the DACL has not changed
+since the grant was installed.
 
 The named mutex serializes cooperating WDS processes that target the same
 filesystem object. It is not a security boundary against unrelated processes.
