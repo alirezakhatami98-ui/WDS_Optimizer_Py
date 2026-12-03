@@ -15,8 +15,10 @@ from wds_optimizer.algorithm_api.sandbox.windows_acl_experiment import (
     _CONTAINER_INHERIT_ACE,
     _OBJECT_INHERIT_ACE,
     _WORKSPACE_ACCESS_MASK,
+    _RUNTIME_READ_EXECUTE_ACCESS_MASK,
     _WORKSPACE_INHERITANCE,
     _apply_experimental_workspace_grant,
+    _apply_experimental_runtime_read_execute_grant,
 )
 
 
@@ -59,12 +61,12 @@ class FakeAclTransactionApi:
             raise SandboxSetupError("simulated transient DACL read failure")
         return self.dacls[handle]
 
-    def add_workspace_grant(self, handle, sid, original_dacl):
+    def add_workspace_grant(self, handle, sid, original_dacl, access_mask=_WORKSPACE_ACCESS_MASK):
         assert self.dacls[handle] == original_dacl
         if self.fail_add:
             raise SandboxSetupError("simulated SetEntriesInAcl failure")
-        grant = f"|grant:{sid}:{_WORKSPACE_ACCESS_MASK}:{_WORKSPACE_INHERITANCE}".encode()
-        self.grants.append((handle, sid, _WORKSPACE_ACCESS_MASK, _WORKSPACE_INHERITANCE))
+        grant = f"|grant:{sid}:{access_mask}:{_WORKSPACE_INHERITANCE}".encode()
+        self.grants.append((handle, sid, access_mask, _WORKSPACE_INHERITANCE))
         self.dacls[handle] = original_dacl + grant
         return self.dacls[handle]
 
@@ -324,3 +326,35 @@ def test_native_acl_transaction_adds_and_restores_workspace_dacl(tmp_path):
         if grant is not None:
             grant.close()
         profile.close()
+
+
+
+def test_runtime_grant_is_read_execute_only_and_restores_exact_dacl(monkeypatch):
+    monkeypatch.setattr(
+        "wds_optimizer.algorithm_api.sandbox.windows_acl_experiment.sys.platform",
+        "win32",
+    )
+    api = FakeAclTransactionApi()
+    grant = _apply_experimental_runtime_read_execute_grant(
+        r"C:\probe\run-a", "package-sid-runtime", _api=api
+    )
+
+    assert api.grants == [
+        (
+            r"C:\probe\run-a",
+            "package-sid-runtime",
+            _RUNTIME_READ_EXECUTE_ACCESS_MASK,
+            _WORKSPACE_INHERITANCE,
+        )
+    ]
+    assert _RUNTIME_READ_EXECUTE_ACCESS_MASK & 0x00000001  # FILE_READ_DATA
+    assert _RUNTIME_READ_EXECUTE_ACCESS_MASK & 0x00000020  # FILE_TRAVERSE
+    assert not (_RUNTIME_READ_EXECUTE_ACCESS_MASK & 0x00000002)  # FILE_WRITE_DATA
+    assert not (_RUNTIME_READ_EXECUTE_ACCESS_MASK & 0x00000004)  # FILE_APPEND_DATA
+    assert not (_RUNTIME_READ_EXECUTE_ACCESS_MASK & 0x00010000)  # DELETE
+    assert not (_RUNTIME_READ_EXECUTE_ACCESS_MASK & 0x00040000)  # WRITE_DAC
+    assert not (_RUNTIME_READ_EXECUTE_ACCESS_MASK & 0x00080000)  # WRITE_OWNER
+
+    grant.close()
+    assert api.dacls[r"C:\probe\run-a"] == b"original-a"
+    assert grant.is_closed
