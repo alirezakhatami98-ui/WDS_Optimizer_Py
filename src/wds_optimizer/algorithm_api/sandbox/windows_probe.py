@@ -177,9 +177,18 @@ def _copy_disposable_python_runtime(destination: Path) -> Path:
         root_path = Path(root)
         for name in list(dirs) + files:
             candidate = root_path / name
-            if candidate.is_symlink():
+            try:
+                metadata = candidate.lstat()
+            except OSError as exc:
                 raise SandboxUnavailableError(
-                    "The base Python runtime contains a symlink; refusing an ambiguous runtime copy."
+                    "Unable to inspect every base Python runtime path before copying."
+                ) from exc
+            if candidate.is_symlink() or (
+                getattr(metadata, "st_file_attributes", 0) & 0x400
+            ):
+                raise SandboxUnavailableError(
+                    "The base Python runtime contains a symlink or reparse point; "
+                    "refusing an ambiguous runtime copy."
                 )
         dirs[:] = [name for name in dirs if name not in {"__pycache__", "tests", "Tests"}]
         for name in files:
@@ -248,6 +257,11 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
     base = Path(test_root).resolve()
     if not base.is_dir():
         raise SandboxSetupError("The probe test root must already exist as a directory.")
+    active_runtime = Path(sys.base_prefix).resolve()
+    if base == active_runtime or base.is_relative_to(active_runtime) or active_runtime.is_relative_to(base):
+        raise SandboxSetupError(
+            "The disposable probe root must not overlap the active base Python runtime."
+        )
     disposable = Path(tempfile.mkdtemp(prefix="wdsopt-appcontainer-probe-", dir=base))
     runtime_root = disposable / "runtime"
     own_workspace = disposable / "run-a"
