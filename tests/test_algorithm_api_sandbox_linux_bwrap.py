@@ -1,4 +1,6 @@
 import os
+import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -10,8 +12,14 @@ from wds_optimizer.algorithm_api.sandbox.errors import (
     SandboxProtocolError,
     SandboxSetupError,
 )
-from wds_optimizer.algorithm_api.sandbox.linux_cgroup import LinuxRunCgroup
-from wds_optimizer.algorithm_api.sandbox.linux_seccomp import SeccompFilter
+from wds_optimizer.algorithm_api.sandbox.linux_cgroup import (
+    LinuxRunCgroup,
+    create_linux_run_cgroup,
+)
+from wds_optimizer.algorithm_api.sandbox.linux_seccomp import (
+    SeccompFilter,
+    create_seccomp_filter,
+)
 
 SANDBOX_ARGS = (
     "--unshare-user",
@@ -297,3 +305,108 @@ def test_worker_command_and_executable_are_validated(tmp_path, monkeypatch):
             run_cgroup=cgroup,
         )
     assert seccomp._file.closed
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux",
+    reason="Linux Bubblewrap/Seccomp/cgroup integration test",
+)
+def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
+    bubblewrap = os.environ.get("WDS_TEST_BWRAP_EXECUTABLE") or shutil.which("bwrap")
+    delegated_root = os.environ.get("WDS_TEST_CGROUP_DELEGATED_ROOT")
+    supervisor_cgroup = os.environ.get("WDS_TEST_CGROUP_SUPERVISOR")
+    if not bubblewrap:
+        pytest.skip("Bubblewrap executable is not installed.")
+    if not delegated_root or not supervisor_cgroup:
+        pytest.skip(
+            "Set WDS_TEST_CGROUP_DELEGATED_ROOT and "
+            "WDS_TEST_CGROUP_SUPERVISOR for a real delegated-host test."
+        )
+
+    limits = SandboxLimits(
+        wall_clock_timeout_seconds=10,
+        cpu_time_seconds=5,
+        cpu_quota_us=100_000,
+        cpu_period_us=100_000,
+        memory_bytes=512 * 1024 * 1024,
+        max_processes=4,
+        max_frame_bytes=4096,
+        max_stderr_bytes=4096,
+        workspace_bytes=16 * 1024 * 1024,
+    )
+    run_cgroup = create_linux_run_cgroup(
+        delegated_root=delegated_root,
+        supervisor_cgroup=supervisor_cgroup,
+        limits=limits,
+    )
+    seccomp = create_seccomp_filter()
+    runtime_paths = [Path("/usr")]
+    for optional_path in (Path("/lib"), Path("/lib64")):
+        if optional_path.exists():
+            runtime_paths.append(optional_path)
+
+    sandbox_args = [
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-net",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--clearenv",
+        "--new-session",
+    ]
+    for runtime_path in runtime_paths:
+        sandbox_args.extend(("--ro-bind", str(runtime_path), str(runtime_path)))
+    loader_cache = Path("/etc/ld.so.cache")
+    if loader_cache.is_file():
+        sandbox_args.extend(("--ro-bind", str(loader_cache), str(loader_cache)))
+    sandbox_args.extend(
+        (
+            "--size",
+            str(limits.workspace_bytes),
+            "--tmpfs",
+            "/tmp",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--chdir",
+            "/tmp",
+        )
+    )
+
+    replacement_code = (
+        "import errno, os, socket, time; "
+        "s=socket.socket(); "
+        "raise SystemExit(40) if s else None"
+    )
+    replacement_code = (
+        "import errno, os, socket, time; "
+        "try_socket = None; "
+        "exec('try:\\n socket.socket()\\nexcept OSError as e:\\n "
+        " assert e.errno == errno.EPERM\\nelse:\\n raise SystemExit(41)'); "
+        "exec('try:\\n os.fork()\\nexcept OSError as e:\\n "
+        " assert e.errno == errno.EPERM\\nelse:\\n raise SystemExit(42)'); "
+        "time.sleep(0.2)"
+    )
+    bootstrap_code = (
+        "import os, sys; "
+        f"os.execve(sys.executable, [sys.executable, '-I', '-c', {replacement_code!r}], {{}})"
+    )
+
+    launch = None
+    try:
+        launch = linux_bwrap.launch_bubblewrap_worker(
+            bubblewrap_executable=bubblewrap,
+            sandbox_args=tuple(sandbox_args),
+            worker_command=(sys.executable, "-I", "-c", bootstrap_code),
+            seccomp_filter=seccomp,
+            run_cgroup=run_cgroup,
+            launch_timeout_seconds=10,
+        )
+        assert launch.sandbox_pid > 1
+        assert launch.process.wait(timeout=10) == 0
+    finally:
+        if launch is not None and launch.process.poll() is None:
+            launch.process.terminate()
+            launch.process.wait(timeout=2)
+        run_cgroup.cleanup()
