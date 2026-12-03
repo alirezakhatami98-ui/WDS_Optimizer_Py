@@ -211,7 +211,7 @@ def test_cgroup_attachment_failure_never_releases_worker(
     with pytest.raises(SandboxSetupError, match="injected"):
         linux_bwrap.launch_bubblewrap_worker(
             bubblewrap_executable=executable,
-            sandbox_args=("--unshare-pid",),
+            sandbox_args=SANDBOX_ARGS,
             worker_command=("/usr/bin/python3", "/worker.py"),
             seccomp_filter=seccomp,
             run_cgroup=cgroup,
