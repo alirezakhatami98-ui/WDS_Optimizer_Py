@@ -18,7 +18,7 @@ from wds_optimizer.algorithm_api.sandbox.windows_network_loopback_probe import (
         "WDS_RUN_WINDOWS_APPCONTAINER_NETWORK_TESTS=1"
     ),
 )
-def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
+def test_native_appcontainer_observes_outbound_loopback_isolation(tmp_path):
     result = run_native_appcontainer_outbound_loopback_probe(tmp_path)
 
     assert result["token_is_appcontainer"] is True
@@ -33,9 +33,10 @@ def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
     assert result["loopback_exemption_absent_after"] is True
     assert result["host_baselines_after"] == result["host_baselines"]
     assert result["host_baselines_after_error"] is None
-    assert set(result["listener_counts_before_worker"]) == {"ipv4-tcp", "ipv4-udp", "ipv6-tcp", "ipv6-udp"}
-    assert set(result["listener_counts_after_worker"]) == {"ipv4-tcp", "ipv4-udp", "ipv6-tcp", "ipv6-udp"}
-    assert result["listener_worker_deltas"] == {"ipv4-tcp": 0, "ipv4-udp": 0, "ipv6-tcp": 0, "ipv6-udp": 0}
+    expected_keys = {"ipv4-tcp", "ipv4-udp", "ipv6-tcp", "ipv6-udp"}
+    assert set(result["listener_counts_before_worker"]) == expected_keys
+    assert set(result["listener_counts_after_worker"]) == expected_keys
+    assert result["listener_worker_deltas"] == {key: 0 for key in expected_keys}
     assert set(result["operations"]) == {
         "ipv4-tcp",
         "ipv4-udp",
@@ -53,7 +54,12 @@ def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
         and operation["elapsed_ms"] >= 0
         for operation in result["operations"].values()
     )
+    assert all(
+        operation["outcome"] != "access-denied"
+        or operation["error"] in {5, 13, 10013}
+        for operation in result["operations"].values()
+    )
     assert not unexpected, (
-         "Loopback operation unexpectedly reached or failed outside accepted outcomes; "
+        "Loopback operation unexpectedly reached or failed outside accepted outcomes; "
         f"full worker observations: {result['operations']!r}"
     )
