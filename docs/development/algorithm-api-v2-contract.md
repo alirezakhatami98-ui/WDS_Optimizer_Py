@@ -3556,6 +3556,21 @@ The user approved a read-only native feasibility probe on 2026-12-04. It is bein
 
 Neither slice proves that a per-run hard quota can be provisioned or enforced. If the owner SID is shared across runs, per-user NTFS quota does not provide per-run isolation. A separate disposable adversarial test would still be required before accepting any quota mechanism.
 
+#### P2.26a native result — developer machine (2026-12-04)
+
+The developer ran the opt-in native AppContainer probe on Windows 10 Pro build 19045. Result: **1 passed** in 22.33 seconds. The focused P2.26a test run had already completed with **42 passed, 1 skipped**. `git diff --check` was clean and the branch working tree was clean and synchronized.
+
+Observed identity relationship (literal SID values intentionally omitted from this contract):
+- TokenUser SID and TokenOwner SID were identical.
+- The owner SID of the file created by the AppContainer worker was identical to TokenUser/TokenOwner.
+- The created-file owner did not match the AppContainer Package SID.
+- The containing volume was `C:\\`, formatted as NTFS.
+- `GetVolumeInformationW` reported `FILE_VOLUME_QUOTAS` support (`supports_quotas=True`). This is a filesystem capability bit only; the native probe did not query whether quota tracking or enforcement is enabled.
+
+**Conclusion:** the observed NTFS quota charge identity is the interactive Windows user SID, not the unique per-run AppContainer Package SID. A quota entry for this owner therefore aggregates that user's charged files on the volume and cannot enforce an isolated disk limit for one WDS optimization run. The presence of `FILE_VOLUME_QUOTAS` does not change this conclusion.
+
+This closes the feasibility of **NTFS per-user quota as the per-run workspace enforcement mechanism on the tested configuration**. Do not attempt to provision or change a quota for this user, and do not treat an existing user quota as a per-run boundary. The read-only P2.26b query of current quota state/entry may be retained only as optional environment diagnostics; it cannot reverse the owner-identity finding or make this mechanism per-run. No quota policy or entry has been changed.
+
 #### Decision gates and fallback policy
 
 - If the created-file owner is the interactive user's SID (or another SID shared across runs), NTFS per-user quotas do not provide per-run isolation. Do not reinterpret an aggregate user quota as a per-run quota.
