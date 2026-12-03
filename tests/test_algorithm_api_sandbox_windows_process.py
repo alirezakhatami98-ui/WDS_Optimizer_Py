@@ -208,7 +208,7 @@ def test_worker_requires_existing_workspace_and_executable(tmp_path):
 
 def test_worker_rejects_closed_appcontainer_profile(tmp_path):
     profile = make_profile()
-    profile.is_closed = True
+    profile.close()
     api = FakeApi()
 
     with pytest.raises(SandboxSetupError, match="open, owned"):
