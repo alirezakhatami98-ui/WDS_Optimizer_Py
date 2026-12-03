@@ -3382,6 +3382,16 @@ P2.28 is complete only when:
 
 This slice does not prove hard workspace disk quota, safe shared-runtime ACL management, full supervisor/IPC correctness, or support across Windows versions not tested. No production worker may be resumed and no Windows sandbox support claim may be made until all mandatory P2 gates are complete.
 
+
+#### Implementation log (2026-12-04)
+
+The first implementation slice is committed:
+- Added `windows_network_probe.py` with strict numeric-IP endpoint validation (family/category/transport/port checks), conservative network-result classification, socket-error normalization, and bounded host-side TCP/UDP baseline helpers.
+- Added an OS-level loopback-exemption query using Windows Network Isolation APIs. The query is scoped to the exact AppContainer SID and fails closed if the API is unavailable or returns an error.
+- Added unit tests for target validation and classification. These tests are not native network-isolation evidence.
+
+**Not complete:** the fixed-code Probe Worker network operations, controlled loopback listener topology, host-to-worker tests, configured LAN/public endpoint orchestration, DNS resolver tests, before/after exemption verification in the native run, and native failure/cleanup coverage are still to be implemented. P2.28 remains open. No Windows support claim is authorized.
+
 ### Baseline Commits
 
 The following commits establish the development baseline:
@@ -3396,12 +3406,3 @@ The following commits establish the development baseline:
 - E6 — Standard Runner Integration: `11c4a18868ce96764b61c7b234b64cdf35d2bcaa`
 - E7 — End-to-End Integration: `f740228ac13344ab5429efe505f2f1593c50abbe`
 - P1 — Plugin Registry squash merge: `6627e1d07adc791b2d6c03767413def64628b351`
-
-#### Implementation log (2026-12-04)
-
-The first implementation slice is committed:
-- Added `windows_network_probe.py` with strict numeric-IP endpoint validation (family/category/transport/port checks), conservative network-result classification, socket-error normalization, and bounded host-side TCP/UDP baseline helpers.
-- Added an OS-level loopback-exemption query using Windows Network Isolation APIs. The query is scoped to the exact AppContainer SID and fails closed if the API is unavailable or returns an error.
-- Added unit tests for target validation and classification. These tests are not native network-isolation evidence.
-
-**Not complete:** the fixed-code Probe Worker network operations, controlled loopback listener topology, host-to-worker tests, configured LAN/public endpoint orchestration, DNS resolver tests, before/after exemption verification in the native run, and native failure/cleanup coverage are still to be implemented. P2.28 remains open. No Windows support claim is authorized.
