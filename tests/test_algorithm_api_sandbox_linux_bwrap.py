@@ -108,7 +108,24 @@ def install_fake_launch(monkeypatch, *, info=b'{"child-pid": 4321}\n'):
         captured["argv"] = argv
         captured["kwargs"] = kwargs
         info_fd = int(argv[argv.index("--info-fd") + 1])
-        os.write(info_fd, info)
+        if len(info) > linux_bwrap._MAX_INFO_BYTES:
+            # Do not synchronously fill a real OS pipe before the reader starts:
+            # Windows pipe capacity may be smaller than this oversized fixture.
+            # Feed bounded chunks through the mocked read side instead.
+            original_read = os.read
+            offset = 0
+
+            def fake_read(fd, size):
+                nonlocal offset
+                if fd != info_fd:
+                    return original_read(fd, size)
+                chunk = info[offset : offset + size]
+                offset += len(chunk)
+                return chunk
+
+            monkeypatch.setattr(linux_bwrap.os, "read", fake_read)
+        else:
+            os.write(info_fd, info)
         return process
 
     monkeypatch.setattr(linux_bwrap.sys, "platform", "linux")
