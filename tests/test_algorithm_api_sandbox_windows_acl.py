@@ -108,6 +108,7 @@ def test_inspects_local_ntfs_directory_and_closes_all_component_handles(monkeypa
         r"\\?\C:\WDS\runtime",
         r"\\.\PhysicalDrive0",
         "C:\\",
+        r"C:\WDS\runtime:stream",
         r"relative\runtime",
     ],
 )
