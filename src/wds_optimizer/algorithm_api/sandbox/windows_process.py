@@ -46,6 +46,7 @@ class _WindowsProcessApi(Protocol):
     def verify_job(self, job, limits) -> None: ...
     def resume_thread(self, thread) -> int: ...
     def terminate_job(self, job) -> None: ...
+    def terminate_process(self, process) -> None: ...
     def close_handle(self, handle) -> None: ...
 
 
@@ -125,6 +126,9 @@ class _CtypesWindowsProcessApi:
         self._assign = k.AssignProcessToJobObject
         self._assign.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
         self._assign.restype = wintypes.BOOL
+        self._terminate_process = k.TerminateProcess
+        self._terminate_process.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        self._terminate_process.restype = wintypes.BOOL
         self._terminate = k.TerminateJobObject
         self._terminate.argtypes = (wintypes.HANDLE, wintypes.UINT)
         self._terminate.restype = wintypes.BOOL
@@ -338,6 +342,12 @@ class _CtypesWindowsProcessApi:
             ):
                 _raise_last_error("CreateProcessW(AppContainer, suspended)")
             if not info.hProcess or not info.hThread:
+                if info.hProcess:
+                    self._terminate_process(info.hProcess, 0xE0000001)
+                if info.hThread:
+                    self._close(info.hThread)
+                if info.hProcess:
+                    self._close(info.hProcess)
                 raise SandboxSetupError("CreateProcessW returned incomplete process handles.")
             return info.hProcess, info.hThread, int(info.dwProcessId)
         finally:
@@ -356,6 +366,10 @@ class _CtypesWindowsProcessApi:
     def terminate_job(self, job) -> None:
         if not self._terminate(job, 0xE0000001):
             _raise_last_error("TerminateJobObject")
+
+    def terminate_process(self, process) -> None:
+        if not self._terminate_process(process, 0xE0000001):
+            _raise_last_error("TerminateProcess")
 
     def close_handle(self, handle) -> None:
         if handle and not self._close(handle):
@@ -444,6 +458,7 @@ def create_suspended_windows_worker(
     env = dict(_default_worker_environment(config) if environment is None else environment)
     command = _command_line(config.worker_entrypoint, arguments)
     job = process = thread = None
+    assigned = False
     try:
         job = api.create_job()
         if not job:
@@ -457,6 +472,7 @@ def create_suspended_windows_worker(
         if not process or not thread or process_id <= 0:
             raise SandboxSetupError("The native process creation API returned invalid process information.")
         api.assign_process(job, process)
+        assigned = True
         api.verify_job(job, config.limits)
         return WindowsSuspendedWorker(
             job_handle=job, process_handle=process, thread_handle=thread,
@@ -464,7 +480,12 @@ def create_suspended_windows_worker(
         )
     except Exception as exc:
         cleanup_errors: list[str] = []
-        if job:
+        if process and not assigned:
+            try:
+                api.terminate_process(process)
+            except Exception as cleanup_exc:
+                cleanup_errors.append(f"TerminateProcess failed: {cleanup_exc}")
+        elif job:
             try:
                 api.terminate_job(job)
             except Exception as cleanup_exc:
