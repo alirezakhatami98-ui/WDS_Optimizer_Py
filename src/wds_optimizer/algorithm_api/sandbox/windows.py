@@ -26,6 +26,11 @@ _REQUIRED_APIS = {
         "CloseHandle",
         "CreateProcessW",
         "ResumeThread",
+        "CreateFileW",
+        "GetFileInformationByHandle",
+        "GetFinalPathNameByHandleW",
+        "GetVolumeInformationByHandleW",
+        "LocalFree",
         "InitializeProcThreadAttributeList",
         "UpdateProcThreadAttribute",
         "DeleteProcThreadAttributeList",
@@ -40,6 +45,10 @@ _REQUIRED_APIS = {
         "ConvertStringSidToSidW",
         "SetEntriesInAclW",
         "FreeSid",
+        "GetSecurityInfo",
+        "GetSecurityDescriptorDacl",
+        "GetSecurityDescriptorControl",
+        "GetAclInformation",
     ),
 }
 
