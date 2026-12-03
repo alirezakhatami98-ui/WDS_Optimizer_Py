@@ -35,6 +35,8 @@ _WORKSPACE_ACCESS_MASK = (
     | _FILE_DELETE_CHILD
     | _FILE_TRAVERSE
 )
+# Read/execute-only grant for an exclusively disposable copied runtime.
+_RUNTIME_READ_EXECUTE_ACCESS_MASK = _FILE_GENERIC_READ | _FILE_TRAVERSE
 _OBJECT_INHERIT_ACE = 0x1
 _CONTAINER_INHERIT_ACE = 0x2
 _WORKSPACE_INHERITANCE = _OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE
@@ -48,7 +50,7 @@ class _AclTransactionApi(Protocol):
     def open_directory(self, path: str) -> _OpenedDirectory: ...
     def acquire_lock(self, identity: str): ...
     def read_dacl(self, handle) -> bytes: ...
-    def add_workspace_grant(self, handle, sid, original_dacl: bytes) -> bytes: ...
+    def add_workspace_grant(self, handle, sid, original_dacl: bytes, access_mask: int = _WORKSPACE_ACCESS_MASK) -> bytes: ...
     def set_dacl(self, handle, dacl: bytes) -> None: ...
     def release_lock(self, lock) -> None: ...
     def close_handle(self, handle) -> None: ...
@@ -141,8 +143,9 @@ def _apply_experimental_workspace_grant(
     appcontainer_sid,
     *,
     _api: _AclTransactionApi | None = None,
+    _access_mask: int = _WORKSPACE_ACCESS_MASK,
 ) -> WindowsWorkspaceAclGrant:
-    """Grant a package SID workspace access on one disposable directory.
+    """Grant a package SID access on one disposable directory.
 
     The caller must create a unique, disposable per-run directory and must
     keep the worker suspended until every other mandatory security gate is
@@ -164,7 +167,7 @@ def _apply_experimental_workspace_grant(
         original = api.read_dacl(opened.handle)
         if not isinstance(original, bytes) or len(original) < 8:
             raise SandboxSetupError("The workspace has no valid, non-null DACL.")
-        installed = api.add_workspace_grant(opened.handle, appcontainer_sid, original)
+        installed = api.add_workspace_grant(opened.handle, appcontainer_sid, original, _access_mask)
         if not isinstance(installed, bytes) or len(installed) < 8:
             raise SandboxSetupError("The ACL API returned an invalid installed DACL.")
         # Verify the exact DACL persisted before returning an ownership token.
@@ -212,6 +215,25 @@ def _apply_experimental_workspace_grant(
         if isinstance(exc, (SandboxSetupError, SandboxUnavailableError, TypeError, ValueError)):
             raise
         raise SandboxSetupError("Unable to apply the experimental workspace ACL grant.") from exc
+
+def _apply_experimental_runtime_read_execute_grant(
+    path: str,
+    appcontainer_sid,
+    *,
+    _api: _AclTransactionApi | None = None,
+) -> WindowsWorkspaceAclGrant:
+    """Grant read/execute-only access to one disposable copied runtime tree.
+
+    Experimental test support only. Never pass the active interpreter,
+    project checkout, or a shared runtime/dependency directory.
+    """
+    return _apply_experimental_workspace_grant(
+        path,
+        appcontainer_sid,
+        _api=_api,
+        _access_mask=_RUNTIME_READ_EXECUTE_ACCESS_MASK,
+    )
+
 
 class _CtypesAclTransactionApi:
     """Native handle-based ACL implementation used only by the experiment."""
@@ -418,10 +440,10 @@ class _CtypesAclTransactionApi:
             if descriptor:
                 self._local_free(descriptor)
 
-    def add_workspace_grant(self, handle, sid, original_dacl: bytes) -> bytes:
+    def add_workspace_grant(self, handle, sid, original_dacl: bytes, access_mask: int = _WORKSPACE_ACCESS_MASK) -> bytes:
         original_buffer = ctypes.create_string_buffer(original_dacl)
         explicit = self._explicit_access_type()
-        explicit.access_permissions = _WORKSPACE_ACCESS_MASK
+        explicit.access_permissions = access_mask
         explicit.access_mode = 1  # GRANT_ACCESS
         explicit.inheritance = _WORKSPACE_INHERITANCE
         trustee = self._trustee_type()
