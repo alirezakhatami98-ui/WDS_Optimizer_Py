@@ -1256,6 +1256,76 @@ identify it as superseded when newer evidence becomes available.
 
 ---
 
+
+### P2.24 — Windows AppContainer and Job Object Backend: Feasibility and Design
+
+**Status: PROPOSED — Windows-first direction accepted 2026-12-03; detailed backend design awaits user approval.**
+
+**Objective**
+
+Design and validate the native Windows sandbox backend before implementing the worker supervisor. This work package is the Windows-focused continuation of P2. Linux implementation is preserved unchanged and deferred.
+
+**Proposed security architecture**
+
+1. **AppContainer identity and least privilege**
+   - Create a dedicated AppContainer identity for each execution (or prove why a safely reusable identity is preferable).
+   - Launch the worker with PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES through STARTUPINFOEX and CreateProcessW; do not launch normally and attempt to restrict it afterward.
+   - Grant the AppContainer SID read/execute access only to the Python interpreter, required standard library, trusted worker bootstrap, and explicitly approved runtime dependencies.
+   - Grant write access only to a per-execution workspace. Do not expose the user's home, project checkout, application secrets, arbitrary temporary directories, or unrelated files.
+   - Do not grant network capabilities. Verify actual outbound, local-network, loopback, and DNS behavior rather than relying on assumptions.
+
+2. **Suspended creation and Job Object assignment**
+   - Create and configure a per-execution Job Object before launching the worker.
+   - Create the worker suspended with CREATE_SUSPENDED and EXTENDED_STARTUPINFO_PRESENT.
+   - Use a process-creation child-process policy to deny worker-created child processes, subject to runtime compatibility tests.
+   - Assign the suspended worker to the Job Object, verify assignment and all mandatory limits, and only then resume its primary thread.
+   - Do not use Popen as a substitute for the native creation sequence if it cannot guarantee all required creation attributes and pre-execution assignment.
+
+3. **Job Object controls**
+   - Require JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+   - Apply and verify a finite active-process limit, job-wide committed-memory limit, and CPU hard-cap where supported.
+   - Evaluate the Job Object cumulative job-time limit carefully: the documented job time is user-mode execution time, not a general wall-clock timeout. A trusted supervisor must independently enforce wall-clock timeout and cancellation by terminating the Job Object.
+   - Read back configured limits where APIs permit; setup failure or unsupported mandatory controls means no worker launch.
+
+4. **Handles, environment, and bootstrap**
+   - Inherit only explicitly allowlisted IPC handles using the process attribute handle list.
+   - Use a clean, allowlisted environment and a neutral working directory.
+   - Prevent accidental exposure through current-directory imports, PYTHONPATH, user site packages, DLL search paths, inherited handles, and environment variables.
+   - Keep stdout reserved for bounded protocol frames; diagnostics must be separately bounded.
+
+5. **Hard workspace quota — unresolved feasibility gate**
+   - Job Objects do not provide a hard per-execution disk-space quota.
+   - Investigate NTFS per-user SID hard quotas and whether a unique AppContainer SID can be reliably charged and limited on the selected workspace volume without changing global volume policy or requiring unacceptable administrator setup.
+   - Also evaluate any safer per-execution bounded-volume approach.
+   - A byte-count check performed only by trusted application code is not a security boundary against arbitrary plugin writes.
+   - Do not claim workspace_bytes enforcement unless a real adversarial test proves writes beyond the configured limit are denied by the OS/filesystem. If no safe enforceable mechanism is available, stop and propose a contract revision before implementation proceeds.
+
+**Required feasibility prototypes and tests**
+
+- Verify AppContainer profile/SID creation, capability construction, and cleanup.
+- Verify a desktop Python worker can start under AppContainer on the target Windows versions.
+- Verify exact read/write ACL behavior for runtime, workspace, user profile, project directory, and secrets.
+- Verify network denial for internet, LAN, loopback, and DNS.
+- Verify child-process creation is denied while approved Python threads and numerical dependencies behave as required.
+- Verify Job Object memory, active-process, CPU-rate, cumulative user-mode time, and kill-on-close behavior using actual Windows APIs.
+- Verify no worker instruction executes before AppContainer, Job Object, process policy, and handle restrictions are active.
+- Verify malformed IPC, worker crash, timeout, cancellation, and cleanup behavior.
+- Separate Windows kernel/API integration evidence from mocked unit tests.
+
+**Implementation constraints**
+
+- Prefer Python standard-library ctypes for Windows APIs only if structure layouts, ownership, error handling, and handle lifetime can be tested reliably. A small native helper may be proposed if ctypes makes the security-critical API surface too error-prone; do not add a compiled helper or dependency without documenting packaging and maintenance consequences.
+- No unsandboxed fallback.
+- No privilege escalation or system-wide security-policy modification as a hidden prerequisite.
+- Do not weaken the existing bounded JSON IPC contract.
+- Do not integrate the public Runner or GUI in this design slice.
+- The current developer laptop runs Windows 10 Pro build 19045. It can be used for compatibility experiments, but its OS servicing status must be considered separately from product support claims. The initial official Windows support matrix must target Windows versions that continue receiving security updates.
+
+**Out of scope**
+
+Linux backend completion, macOS, public plugin loading, Registry changes, P3 Runner integration, GUI, built-in algorithm migration, and AI-assisted code review.
+
+
 ## 18. Work-Package Roadmap
 
 The following packages define the current planned implementation sequence.
