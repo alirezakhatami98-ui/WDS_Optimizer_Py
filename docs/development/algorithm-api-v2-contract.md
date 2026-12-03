@@ -3472,3 +3472,17 @@ The developer pulled commit `0b8dd350325373f6e02e03fbcc367eb8f1a1b5d5` and ran t
 The opt-in native test ran on Windows and failed its security assertion after 31.57 seconds. The worker completed sufficiently for the test to produce a report, but at least one operation was classified as `inconclusive-prerequisite-failure`, not `denied-by-appcontainer`. This is **not** evidence that loopback isolation succeeded or failed; the actual per-operation normalized outcomes/error codes must be inspected. The native test assertion has been amended to print the complete four-operation report on failure. No denial is inferred from this run.
 
 The working tree was clean at the time of the reported test run and HEAD was `0b8dd350325373f6e02e03fbcc367eb8f1a1b5d5`. The test fixes are subsequent commits and have not yet been locally verified. P2.28 remains open; no Windows sandbox support claim is authorized.
+
+
+**Native loopback diagnostic refinement (2026-12-04):**
+
+Following the developer's opt-in native run, all four worker-to-host loopback operations (IPv4/IPv6 × TCP/UDP) were reported as `timeout` with `error=-1`. The sentinel was not a Windows error code: it was inserted by the worker when the Python exception exposed neither `winerror` nor `errno`. The result therefore remained inconclusive and did not establish AppContainer denial.
+
+The diagnostic refinement now:
+- records the operation stage (`socket-create`, `tcp-connect`, `udp-send`, or `udp-receive`) and elapsed milliseconds independently for each operation;
+- represents an unavailable OS error code as JSON `null`, never as a fabricated negative code;
+- catches socket-creation failures within the per-operation reporting boundary;
+- records a distinct `unexpected-response` UDP outcome rather than assigning a synthetic error number;
+- re-runs all four host-side loopback baselines after the worker has exited, and includes either their results or a separate diagnostic error in the report.
+
+Timeouts remain inconclusive and are never treated as AppContainer denials. This is diagnostic instrumentation, not evidence that loopback isolation works. The focused and opt-in native tests must be rerun by the developer before any conclusion is drawn. P2.28 remains open; the production worker remains suspended and no Windows sandbox support claim is authorized.
