@@ -15,6 +15,7 @@ import ctypes
 import hashlib
 import ntpath
 import sys
+import threading
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -73,6 +74,7 @@ class WindowsWorkspaceAclGrant:
     _opened: _OpenedDirectory = field(repr=False)
     _lock: object = field(repr=False)
     _api: _AclTransactionApi = field(repr=False)
+    _owner_thread_id: int = field(default_factory=threading.get_ident, init=False, repr=False)
     _restored: bool = field(default=False, init=False, repr=False)
     _lock_released: bool = field(default=False, init=False, repr=False)
     _handle_closed: bool = field(default=False, init=False, repr=False)
@@ -90,6 +92,10 @@ class WindowsWorkspaceAclGrant:
         """
         if self._closed:
             return
+        if threading.get_ident() != self._owner_thread_id:
+            raise SandboxSetupError(
+                "The ACL transaction must be closed by the thread that acquired its mutex."
+            )
         if not self._restored:
             current = self._api.read_dacl(self._opened.handle)
             if current != self.installed_dacl:
@@ -238,6 +244,7 @@ class _CtypesAclTransactionApi:
         self._wait.restype = wintypes.DWORD
         self._release_mutex = k.ReleaseMutex
         self._release_mutex.restype = wintypes.BOOL
+        self._released_mutex_handles: set[int] = set()
 
         class FILE_INFO(ctypes.Structure):
             _fields_ = [
@@ -365,10 +372,13 @@ class _CtypesAclTransactionApi:
             self._release_mutex(mutex)
             self.close_handle(mutex)
             raise SandboxSetupError("The ACL transaction mutex was abandoned; refusing mutation.")
+        last_error = ctypes.get_last_error()
         self.close_handle(mutex)
         if result == 0x00000102:
             raise SandboxSetupError("Timed out waiting for the workspace ACL transaction mutex.")
-        raise self._last_error("WaitForSingleObject(ACL mutex)")
+        raise SandboxSetupError(
+            f"WaitForSingleObject(ACL mutex) failed with Win32 error {last_error}."
+        )
 
     def read_dacl(self, handle) -> bytes:
         owner, group, dacl, sacl, descriptor = (ctypes.c_void_p() for _ in range(5))
@@ -430,9 +440,15 @@ class _CtypesAclTransactionApi:
             raise SandboxSetupError(f"SetSecurityInfo(DACL restore) failed with Win32 error {result}.")
 
     def release_lock(self, lock) -> None:
-        if not self._release_mutex(lock):
-            raise self._last_error("ReleaseMutex")
+        # ReleaseMutex is thread-owned. Remember a successful release so a
+        # retry after CloseHandle failure does not release the mutex twice.
+        key = int(lock)
+        if key not in self._released_mutex_handles:
+            if not self._release_mutex(lock):
+                raise self._last_error("ReleaseMutex")
+            self._released_mutex_handles.add(key)
         self.close_handle(lock)
+        self._released_mutex_handles.discard(key)
 
     def close_handle(self, handle) -> None:
         if handle and not self._close(handle):
