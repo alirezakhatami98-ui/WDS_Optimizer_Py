@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -101,7 +102,7 @@ def _command_line(executable: Path, arguments: Sequence[str]) -> str:
         if not isinstance(value, str) or "\x00" in value:
             raise ValueError("Every worker argument must be a string without NUL.")
         normalized.append(value)
-    return __import__("subprocess").list2cmdline(normalized)
+    return subprocess.list2cmdline(normalized)
 
 
 class _CtypesWindowsProcessApi:
