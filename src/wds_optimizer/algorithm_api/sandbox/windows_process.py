@@ -241,11 +241,15 @@ class _CtypesWindowsProcessApi:
         return handle
 
     def configure_job(self, job, limits) -> None:
-        ratio = limits.cpu_quota_us / limits.cpu_period_us
-        if ratio <= 0 or ratio > 1:
-            raise SandboxUnavailableError("Windows CPU hard-cap requires 0 < cpu_quota_us <= cpu_period_us.")
+        if limits.cpu_quota_us > limits.cpu_period_us:
+            raise SandboxUnavailableError("Windows CPU hard-cap requires cpu_quota_us <= cpu_period_us.")
+        cpu_rate = (limits.cpu_quota_us * 10_000) // limits.cpu_period_us
+        if cpu_rate < 1:
+            raise SandboxUnavailableError("The requested Windows CPU hard-cap is below the enforceable rate granularity.")
         if limits.max_processes > _MAX_DWORD:
             raise SandboxUnavailableError("max_processes exceeds the Windows Job Object range.")
+        if limits.cpu_time_seconds > ((1 << 63) - 1) // 10_000_000:
+            raise SandboxUnavailableError("cpu_time_seconds exceeds the Windows Job Object time range.")
         if limits.memory_bytes > (1 << (ctypes.sizeof(ctypes.c_size_t) * 8)) - 1:
             raise SandboxUnavailableError("memory_bytes exceeds the native Windows address-size range.")
 
@@ -266,9 +270,6 @@ class _CtypesWindowsProcessApi:
             _raise_last_error("SetInformationJobObject(ExtendedLimitInformation)")
 
         cpu = self.JOBOBJECT_CPU_RATE_CONTROL_INFORMATION()
-        cpu_rate = int(ratio * 10_000)
-        if cpu_rate < 1:
-            raise SandboxUnavailableError("The requested Windows CPU hard-cap is below the enforceable rate granularity.")
         cpu.ControlFlags = _JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | _JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP
         cpu.CpuRate = cpu_rate
         if not self._set_job(
@@ -306,9 +307,7 @@ class _CtypesWindowsProcessApi:
             ctypes.byref(cpu), ctypes.sizeof(cpu), ctypes.byref(returned),
         ):
             _raise_last_error("QueryInformationJobObject(CpuRateControlInformation)")
-        expected_rate = int((limits.cpu_quota_us / limits.cpu_period_us) * 10_000)
-        if expected_rate < 1:
-            raise SandboxUnavailableError("The requested Windows CPU hard-cap is below the enforceable rate granularity.")
+        expected_rate = (limits.cpu_quota_us * 10_000) // limits.cpu_period_us
         expected_flags = _JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | _JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP
         if cpu.ControlFlags & expected_flags != expected_flags or cpu.CpuRate != expected_rate:
             raise SandboxSetupError("Windows Job Object CPU hard-cap read-back did not match.")
