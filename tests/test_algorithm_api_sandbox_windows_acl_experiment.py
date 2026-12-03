@@ -16,9 +16,11 @@ from wds_optimizer.algorithm_api.sandbox.windows_acl_experiment import (
     _OBJECT_INHERIT_ACE,
     _WORKSPACE_ACCESS_MASK,
     _RUNTIME_READ_EXECUTE_ACCESS_MASK,
+    _PROTECTED_DENY_ACCESS_MASK,
     _WORKSPACE_INHERITANCE,
     _apply_experimental_workspace_grant,
     _apply_experimental_runtime_read_execute_grant,
+    _apply_experimental_workspace_deny,
 )
 
 
@@ -61,12 +63,15 @@ class FakeAclTransactionApi:
             raise SandboxSetupError("simulated transient DACL read failure")
         return self.dacls[handle]
 
-    def add_workspace_grant(self, handle, sid, original_dacl, access_mask=_WORKSPACE_ACCESS_MASK):
+    def add_workspace_grant(
+        self, handle, sid, original_dacl,
+        access_mask=_WORKSPACE_ACCESS_MASK, access_mode=1,
+    ):
         assert self.dacls[handle] == original_dacl
         if self.fail_add:
             raise SandboxSetupError("simulated SetEntriesInAcl failure")
-        grant = f"|grant:{sid}:{access_mask}:{_WORKSPACE_INHERITANCE}".encode()
-        self.grants.append((handle, sid, access_mask, _WORKSPACE_INHERITANCE))
+        grant = f"|grant:{sid}:{access_mask}:{_WORKSPACE_INHERITANCE}:{access_mode}".encode()
+        self.grants.append((handle, sid, access_mask, _WORKSPACE_INHERITANCE, access_mode))
         self.dacls[handle] = original_dacl + grant
         return self.dacls[handle]
 
@@ -370,6 +375,29 @@ def test_native_acl_transaction_adds_and_restores_runtime_read_execute_dacl(tmp_
         profile.close()
 
 
+
+def test_protected_path_deny_uses_explicit_deny_ace_and_restores_exact_dacl(monkeypatch):
+    monkeypatch.setattr(
+        "wds_optimizer.algorithm_api.sandbox.windows_acl_experiment.sys.platform",
+        "win32",
+    )
+    api = FakeAclTransactionApi()
+    grant = _apply_experimental_workspace_deny(
+        r"C:\\probe\\run-a", "package-sid-probe", _api=api
+    )
+
+    assert api.grants == [
+        (
+            r"C:\\probe\\run-a",
+            "package-sid-probe",
+            _PROTECTED_DENY_ACCESS_MASK,
+            _WORKSPACE_INHERITANCE,
+            3,
+        )
+    ]
+    grant.close()
+    assert api.dacls[r"C:\\probe\\run-a"] == b"original-a"
+
 def test_runtime_grant_is_read_execute_only_and_restores_exact_dacl(monkeypatch):
     monkeypatch.setattr(
         "wds_optimizer.algorithm_api.sandbox.windows_acl_experiment.sys.platform",
@@ -386,6 +414,7 @@ def test_runtime_grant_is_read_execute_only_and_restores_exact_dacl(monkeypatch)
             "package-sid-runtime",
             _RUNTIME_READ_EXECUTE_ACCESS_MASK,
             _WORKSPACE_INHERITANCE,
+            1,
         )
     ]
     assert _RUNTIME_READ_EXECUTE_ACCESS_MASK & 0x00000001  # FILE_READ_DATA
