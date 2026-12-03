@@ -77,15 +77,75 @@ def _environment_block(environment: Mapping[str, str]) -> str:
     return "\x00".join(f"{key}={value}" for key, value in items) + "\x00\x00"
 
 
-def _default_worker_environment(config: SandboxConfig) -> dict[str, str]:
+def _appcontainer_local_app_data_path(profile: WindowsAppContainerProfile) -> str:
+    """Resolve the OS-managed LOCALAPPDATA folder for this exact AppContainer SID."""
+    if sys.platform != "win32":
+        raise SandboxUnavailableError("AppContainer folder lookup requires Windows.")
+    from ctypes import wintypes
+
+    try:
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        userenv = ctypes.WinDLL("userenv", use_last_error=True)
+        ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+        convert = advapi.ConvertSidToStringSidW
+        convert.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
+        convert.restype = wintypes.BOOL
+        local_free = advapi.LocalFree
+        local_free.argtypes = (ctypes.c_void_p,)
+        local_free.restype = ctypes.c_void_p
+        get_folder = userenv.GetAppContainerFolderPath
+        get_folder.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(wintypes.LPWSTR))
+        get_folder.restype = ctypes.c_long
+        task_mem_free = ole32.CoTaskMemFree
+        task_mem_free.argtypes = (ctypes.c_void_p,)
+        task_mem_free.restype = None
+    except (OSError, AttributeError) as exc:
+        raise SandboxUnavailableError(
+            "Required AppContainer folder APIs are unavailable."
+        ) from exc
+
+    sid_text = wintypes.LPWSTR()
+    if not convert(profile.sid, ctypes.byref(sid_text)):
+        raise SandboxSetupError(
+            f"ConvertSidToStringSidW failed with Win32 error {ctypes.get_last_error()}."
+        )
+    folder = wintypes.LPWSTR()
+    try:
+        result = int(get_folder(sid_text, ctypes.byref(folder))) & 0xFFFFFFFF
+        if result != 0:
+            raise SandboxSetupError(
+                f"GetAppContainerFolderPath failed with HRESULT 0x{result:08X}."
+            )
+        if not folder.value:
+            raise SandboxSetupError(
+                "GetAppContainerFolderPath returned an empty AppContainer folder."
+            )
+        path = str(folder.value)
+        if not Path(path).is_absolute():
+            raise SandboxSetupError(
+                "GetAppContainerFolderPath returned a non-absolute path."
+            )
+        return path
+    finally:
+        if folder:
+            task_mem_free(folder)
+        local_free(sid_text)
+
+
+def _default_worker_environment(
+    config: SandboxConfig, *, local_app_data: str
+) -> dict[str, str]:
     if config.workspace_root is None:
         raise SandboxSetupError("A per-run workspace_root is required for a Windows worker.")
+    if not isinstance(local_app_data, str) or not Path(local_app_data).is_absolute():
+        raise SandboxSetupError("A valid AppContainer LOCALAPPDATA path is required.")
     workspace = str(config.workspace_root)
     system_root = os.environ.get("SystemRoot")
     if not system_root:
         raise SandboxUnavailableError("SystemRoot is unavailable; refusing to build a worker environment.")
     runtime_dir = str(config.worker_entrypoint.parent)
     return {
+        "LOCALAPPDATA": local_app_data,
         "SystemRoot": system_root,
         "WINDIR": system_root,
         "PATH": runtime_dir,
@@ -520,16 +580,27 @@ def create_suspended_windows_worker(
         raise SandboxSetupError("The configured worker executable does not exist.")
 
     api = _api if _api is not None else _CtypesWindowsProcessApi()
-    env = dict(_default_worker_environment(config) if environment is None else environment)
+    if environment is None:
+        # The explicit lpEnvironment passed to CreateProcessW replaces the
+        # broker environment. Windows AppContainer startup also expects the
+        # container-specific LOCALAPPDATA path, not the host user's path.
+        local_app_data = (
+            str(config.workspace_root)
+            if _api is not None
+            else _appcontainer_local_app_data_path(profile)
+        )
+        env = _default_worker_environment(config, local_app_data=local_app_data)
+    else:
+        env = dict(environment)
     allowed_environment = {
-        "systemroot", "windir", "path", "temp", "tmp",
+        "localappdata", "systemroot", "windir", "path", "temp", "tmp",
         "pythonnousersite", "pythondontwritebytecode",
     }
     if any(not isinstance(key, str) or key.casefold() not in allowed_environment for key in env):
         raise ValueError("Worker environment contains a variable outside the explicit allowlist.")
     normalized_environment_keys = {key.casefold() for key in env}
-    if not {"systemroot", "windir", "path", "temp", "tmp"} <= normalized_environment_keys:
-        raise ValueError("Worker environment is missing a required runtime or workspace variable.")
+    if not {"localappdata", "systemroot", "windir", "path", "temp", "tmp"} <= normalized_environment_keys:
+        raise ValueError("Worker environment is missing a required AppContainer, runtime, or workspace variable.")
     _environment_block(env)  # validate duplicate names and NULs before native setup
     # Force isolated mode and disable site initialization. The trusted worker
     # bootstrap must explicitly load only approved dependency paths.
