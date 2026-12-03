@@ -1300,6 +1300,14 @@ Design and validate the native Windows sandbox backend before implementing the w
    - A byte-count check performed only by trusted application code is not a security boundary against arbitrary plugin writes.
    - Do not claim workspace_bytes enforcement unless a real adversarial test proves writes beyond the configured limit are denied by the OS/filesystem. If no safe enforceable mechanism is available, stop and propose a contract revision before implementation proceeds.
 
+**Implementation progress — initial diagnostics slice**
+
+- Added internal `sandbox/windows.py` with a read-only `WindowsHostCapabilities` model and `inspect_windows_host()`.
+- The diagnostic reports OS/version/build/architecture and checks for the required kernel32, userenv, and advapi32 entry points used by the planned AppContainer, process-creation, SID/ACL, and Job Object implementation.
+- Added `tests/test_algorithm_api_sandbox_windows.py` with mocked coverage for non-Windows behavior, missing DLL/API reporting, complete API availability, and unknown build parsing.
+- This is capability discovery only. It does not create an AppContainer or Job Object and must not be interpreted as sandbox enforcement or a production readiness signal.
+- Local Windows test execution is pending.
+
 **Required feasibility prototypes and tests**
 
 - Verify AppContainer profile/SID creation, capability construction, and cleanup.
@@ -3024,7 +3032,7 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### Next Actions
 
-1. Prioritize the Windows backend: investigate AppContainer creation, capability/SID management, filesystem and network isolation, Job Object limits, process-creation restrictions, and safe suspended-process setup. Document verified OS/API requirements before implementation.
+1. Initial Windows API capability diagnostics and mocked tests are implemented. Run `pytest tests/test_algorithm_api_sandbox_windows.py -q` and `git diff --check` on the developer's Windows host. Then implement and test the AppContainer profile/SID lifecycle and suspended process creation with native API integration tests.
 2. Determine a genuine enforceable per-execution workspace quota on Windows. Do not treat AppContainer or Job Objects alone as proof of disk quota enforcement; if a hard quota cannot be guaranteed, fail closed or explicitly revise the resource contract before claiming support.
 3. Implement the Windows worker launch and supervisor lifecycle with bounded IPC/diagnostics, deterministic cleanup, timeout/cancellation, and resource enforcement. The worker must not execute until all mandatory restrictions are active.
 4. Add Windows-specific adversarial integration tests for filesystem, network, process creation, handles, resource limits, startup failure, termination, and cleanup. Run them on supported Windows configurations and distinguish actual OS enforcement tests from mocks.
