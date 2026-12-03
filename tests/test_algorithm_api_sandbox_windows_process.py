@@ -221,6 +221,25 @@ def test_non_windows_backend_fails_closed_without_test_api(tmp_path, monkeypatch
         )
 
 
+def test_worker_environment_rejects_unapproved_variables_before_launch(tmp_path):
+    api = FakeApi()
+    with pytest.raises(ValueError, match="outside the explicit allowlist"):
+        windows_process.create_suspended_windows_worker(
+            make_config(tmp_path),
+            make_profile(),
+            environment={
+                "SystemRoot": "C:\\Windows",
+                "WINDIR": "C:\\Windows",
+                "PATH": "C:\\Python",
+                "TEMP": str(tmp_path / "workspace"),
+                "TMP": str(tmp_path / "workspace"),
+                "SECRET_TOKEN": "must-not-pass",
+            },
+            _api=api,
+        )
+    assert api.events == []
+
+
 def test_environment_block_rejects_invalid_keys_and_nul_values():
     with pytest.raises(ValueError):
         windows_process._environment_block({"BAD=KEY": "value"})
