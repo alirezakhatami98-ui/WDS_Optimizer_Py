@@ -412,7 +412,7 @@ class _CtypesAclTransactionApi:
         trustee.multiple = None
         trustee.operation = 0  # NO_MULTIPLE_TRUSTEE
         trustee.form = 0  # TRUSTEE_IS_SID
-        trustee.trustee_type = 2  # TRUSTEE_IS_GROUP
+        trustee.trustee_type = 0  # TRUSTEE_IS_UNKNOWN; SID is supplied directly
         trustee.name = ctypes.cast(sid, ctypes.c_void_p)
         explicit.trustee = trustee
         new_acl = ctypes.c_void_p()
