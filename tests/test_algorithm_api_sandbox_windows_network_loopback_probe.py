@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+import os
+import sys
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox.windows_network_loopback_probe import (
+    run_native_appcontainer_outbound_loopback_probe,
+)
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32"
+    or os.environ.get("WDS_RUN_WINDOWS_APPCONTAINER_NETWORK_TESTS") != "1",
+    reason=(
+        "Opt-in native AppContainer loopback network test; set "
+        "WDS_RUN_WINDOWS_APPCONTAINER_NETWORK_TESTS=1"
+    ),
+)
+def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
+    result = run_native_appcontainer_outbound_loopback_probe(tmp_path)
+
+    assert result["token_is_appcontainer"] is True
+    assert result["token_sid_matches"] is True
+    assert result["host_baselines"] == {
+        "ipv4-tcp": True,
+        "ipv4-udp": True,
+        "ipv6-tcp": True,
+        "ipv6-udp": True,
+    }
+    assert result["loopback_exemption_absent_before"] is True
+    assert result["loopback_exemption_absent_after"] is True
+    assert set(result["operations"]) == {
+        "ipv4-tcp",
+        "ipv4-udp",
+        "ipv6-tcp",
+        "ipv6-udp",
+    }
+    for operation in result["operations"].values():
+        assert operation["classification"] == "denied-by-appcontainer"
