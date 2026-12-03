@@ -21,6 +21,7 @@ SANDBOX_ARGS = (
     "--unshare-uts",
     "--clearenv",
     "--ro-bind", "/usr", "/usr",
+    "--size", "1048576",
     "--tmpfs", "/tmp",
     "--proc", "/proc",
     "--dev", "/dev",
