@@ -37,6 +37,7 @@ _REQUIRED_APIS = {
         "ConvertSidToStringSidW",
         "ConvertStringSidToSidW",
         "SetEntriesInAclW",
+        "FreeSid",
     ),
 }
 
