@@ -68,6 +68,26 @@ The API must be minimal, explicit, testable, and independent of GUI implementati
 - Security must not rely on `exec`, restricted namespaces, or process separation alone.
 - The initial release should prioritize a reliable and understandable plugin workflow over unnecessary extensibility.
 
+
+### 1.5 Product Platform and Support Policy
+
+**Status: ACCEPTED — 2026-12-03**
+
+WDS Optimizer follows a **Windows-first product strategy**. Windows is the only operating system targeted for official sandbox execution support in the initial release.
+
+This is a product-support commitment, not a claim that the current Windows sandbox is already secure or complete. Windows support may be announced only after the required OS-enforced controls, resource limits, failure behavior, and adversarial tests have been implemented and verified on supported Windows configurations.
+
+Linux work already present in the P2 development branch must be preserved. It is deferred, not discarded:
+- Existing Linux configuration, diagnostics, cgroup, Seccomp, Bubblewrap code, and tests remain in the repository.
+- Linux is not an officially supported execution platform in the initial release.
+- Linux work may resume when a suitable real Linux environment is available and the required kernel-enforcement tests can be completed.
+- No Linux security or compatibility guarantee may be advertised based only on Windows-hosted mocked/unit tests or skipped Linux integration tests.
+
+macOS remains outside the current support commitment.
+
+The project prioritizes demonstrated security, reliability, and product credibility over the breadth of advertised platform support. Platform support claims must match completed implementation and platform-specific verification evidence.
+
+
 ---
 
 ## 2. Status Definitions
@@ -2224,7 +2244,7 @@ The following principles are mandatory:
 
 ### P2.3 Supported Platform Strategy
 
-P2 targets Windows and Linux. macOS sandbox execution is not part of the initial P2 support commitment.
+P2's initial official execution-support target is Windows. Linux backend work is retained as deferred, unverified development work and is not an initial-release support commitment. macOS is outside the current support commitment.
 
 #### Windows backend
 
@@ -2854,7 +2874,7 @@ Excluded: complete timeout/cancellation/resource-monitoring supervisor, active c
 - Implementation status: IN PROGRESS — foundational configuration/JSON IPC, Linux host diagnostics, and the active tmpfs quota probe have been locally verified by the developer (46 passed, 1 Linux-only integration test skipped). P2.21 adds delegated cgroup v2 setup and resource-limit primitives; Windows-runnable tests passed, while actual Linux kernel enforcement remains unverified. P2.22 has an initial ctypes/libseccomp policy compiler, architecture-specific default-deny allowlists, BPF descriptor ownership, and libseccomp capability diagnostics. The developer verified the focused Seccomp tests on Windows (15 passed) and the combined Linux diagnostics/Seccomp tests (23 passed); `git diff --check` was clean. These are unit/mocked results, not Linux kernel-enforcement evidence. P2.23 Bubblewrap launch handshake is implemented on the branch: explicit FD passing, bounded `--info-fd` parsing, PID validation, cgroup attachment/read-back, clean launch environment, workspace tmpfs size binding, and pre-execution gate release. The developer's Windows run of `pytest tests/test_algorithm_api_sandbox_linux_bwrap.py -x -vv -s` passed **15 tests with 1 Linux integration test skipped**. Actual Linux Bubblewrap/Seccomp/cgroup kernel enforcement remains unverified. The initial-exec compatibility decision is resolved: the user approved allowing `execve` while retaining the other process-creation restrictions.
 - Branch: `work/p2-sandbox-process-isolation`.
 - Base commit: `6627e1d07adc791b2d6c03767413def64628b351`.
-- Target backends: Windows AppContainer + Job Objects; Linux Bubblewrap + Seccomp + cgroups v2.
+- Initial official support target: Windows AppContainer + Job Objects, subject to complete implementation and Windows security verification. Linux Bubblewrap + Seccomp + cgroups v2 work is preserved but deferred; it is not an officially supported initial-release backend.
 - macOS sandbox execution: not supported in this work package.
 - User approved the detailed P2 contract on 2026-12-02, including strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree, and explicit CPU rate quota/period fields. Foundation tests passed locally (29 passed); Linux diagnostics/foundation tests passed locally (36 passed); and the P2.20 Windows-runnable suite passed locally (46 passed, 1 Linux-only integration test skipped). P2.21 cgroup v2 manager and focused tests are locally verified on Windows as part of the combined suite (69 passed, 2 Linux-host integration tests skipped). Actual Linux-host cgroup and tmpfs enforcement evidence is still pending. P2.22 implementation now exists as a policy compiler and diagnostics update. Windows-runnable verification passed (15 focused Seccomp tests; 23 combined Linux diagnostics/Seccomp tests), and source-level review found no issue that blocks proceeding to the next integration slice. These results do not prove kernel enforcement. The developer then ran the combined Windows-runnable sandbox suite (`pytest tests/test_algorithm_api_sandbox_foundation.py tests/test_algorithm_api_sandbox_linux.py tests/test_algorithm_api_sandbox_linux_quota.py tests/test_algorithm_api_sandbox_linux_cgroup.py tests/test_algorithm_api_sandbox_linux_seccomp.py tests/test_algorithm_api_sandbox_linux_bwrap.py -q`): **100 passed, 3 skipped** in 5.65 seconds; `git diff --check` was clean. The three skipped cases are Linux-host integration tests, so actual Bubblewrap/Seccomp/cgroup/tmpfs kernel enforcement remains unverified. Next verify descriptor inheritance, cgroup placement, Seccomp installation ordering, and kernel syscall denial on a real supported Linux host. Also investigate Windows hard-quota feasibility.
 
@@ -2916,16 +2936,16 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Current work package:** P2 — Sandbox Architecture and Process Isolation.
 
-**Current branch:** `work/p2-sandbox-process-isolation`.
+**Current branch:** `work/p2-windows-sandbox` (Windows-focused continuation; based on `work/p2-sandbox-process-isolation`).
 
 **Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user approved strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree with a process-free root and supervisor in a separate child cgroup, and explicit `cpu_quota_us` / `cpu_period_us` configuration. Foundation, Linux diagnostics, and P2.20 Windows-runnable tests have been locally verified (29, 36, and 46 passed respectively; the Linux-only quota integration test was skipped on Windows). P2.21 implements cgroup v2 resource-limit setup and focused tests. The developer verified the combined sandbox suite on Windows: 69 passed, 2 Linux-host integration tests skipped; `git diff --check` was clean. Actual Linux-host enforcement remains unverified. P2.22 has an initial libseccomp-through-ctypes policy compiler, BPF descriptor ownership, architecture-specific allowlists, and host capability diagnostics. Windows-runnable tests passed (15 focused Seccomp tests and 23 combined diagnostics/Seccomp tests); actual Linux installation and kernel enforcement remain unverified. The policy currently disables process/thread creation (clone3 returns ENOSYS and legacy clone is denied) until a safe thread-only rule is demonstrated. P2.23 Bubblewrap launch handshake implementation is present on the branch, including explicit FD passing, bounded PID discovery, PID-parent validation, cgroup attachment/read-back, a minimal launch environment, workspace tmpfs quota binding, and pre-execution gate release. The developer ran the combined Windows-runnable sandbox suite covering foundation, Linux diagnostics, quota, cgroup, Seccomp, and Bubblewrap tests: **100 passed, 3 skipped** in 5.65 seconds; `git diff --check` was clean. The skipped tests require a real Linux host. This is Windows unit/mocked verification only; real Bubblewrap launch, Seccomp installation, cgroup enforcement, and kernel syscall-denial evidence remain pending. Full worker supervision, active cumulative CPU-budget termination, Windows backend/quota feasibility, and complete security verification also remain pending. The initial-exec compatibility decision is resolved: the user approved allowing `execve` with the same filter and sandbox restrictions inherited by any replacement executable. The user approved using system libseccomp through ctypes without adding a Python binding dependency.
 
-The accepted P2 architecture targets:
-- Windows: AppContainer plus Job Objects.
-- Linux: Bubblewrap, Seccomp, and cgroups v2.
-- macOS: no sandbox execution support commitment in P2.
+The accepted P2 architecture and product-support policy:
+- Windows: the only initial official support target; AppContainer plus Job Objects are the intended foundation, but support is not claimed until security verification is complete.
+- Linux: Bubblewrap, Seccomp, and cgroups v2 implementation work is preserved on the development branch but deferred and unverified; no initial-release support claim.
+- macOS: no current sandbox execution support commitment.
 - IPC: bounded, versioned UTF-8 JSON frames; no pickle or executable object deserialization.
 - Security posture: fail closed whenever a mandatory restriction cannot be established.
 - Integration boundary: P2 builds the sandbox foundation; P3 integrates plugin execution with the Standard Runner.
@@ -2934,12 +2954,12 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### Next Actions
 
-1. Run the Linux-only Bubblewrap hard-quota and cgroup v2 integration tests on a Linux host with the required namespace and delegated-cgroup permissions; retain explicit skips on unsupported hosts.
-2. The focused and combined Windows-runnable sandbox suites have passed (15 passed, 1 Linux integration test skipped; combined suite 100 passed, 3 skipped). Next run the real Bubblewrap/cgroup/Seccomp integration tests on a suitably configured Linux host. Preserve the distinction between mocked/unit results and Linux kernel-enforcement evidence.
-3. Separately investigate a genuine hard per-execution workspace quota for Windows; do not treat AppContainer or Job Objects alone as proof of disk quota enforcement.
-4. Implement the supervised worker lifecycle, bounded diagnostics, workspace enforcement, and platform-specific security tests.
-5. Verify each supported platform separately; distinguish passed tests from unavailable-host skips.
-6. Complete final review and update this document with actual implementation and verification evidence.
+1. Prioritize the Windows backend: investigate AppContainer creation, capability/SID management, filesystem and network isolation, Job Object limits, process-creation restrictions, and safe suspended-process setup. Document verified OS/API requirements before implementation.
+2. Determine a genuine enforceable per-execution workspace quota on Windows. Do not treat AppContainer or Job Objects alone as proof of disk quota enforcement; if a hard quota cannot be guaranteed, fail closed or explicitly revise the resource contract before claiming support.
+3. Implement the Windows worker launch and supervisor lifecycle with bounded IPC/diagnostics, deterministic cleanup, timeout/cancellation, and resource enforcement. The worker must not execute until all mandatory restrictions are active.
+4. Add Windows-specific adversarial integration tests for filesystem, network, process creation, handles, resource limits, startup failure, termination, and cleanup. Run them on supported Windows configurations and distinguish actual OS enforcement tests from mocks.
+5. Preserve the Linux backend and its tests without advertising Linux support. Resume Linux kernel-enforcement verification only when a suitable real Linux host is available.
+6. Complete security review, regression verification, and update this document with actual implementation and platform-specific evidence.
 7. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
 
 ### Baseline Commits
