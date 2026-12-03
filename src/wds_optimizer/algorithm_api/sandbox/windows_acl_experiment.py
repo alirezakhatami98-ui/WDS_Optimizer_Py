@@ -73,6 +73,9 @@ class WindowsWorkspaceAclGrant:
     _opened: _OpenedDirectory = field(repr=False)
     _lock: object = field(repr=False)
     _api: _AclTransactionApi = field(repr=False)
+    _restored: bool = field(default=False, init=False, repr=False)
+    _lock_released: bool = field(default=False, init=False, repr=False)
+    _handle_closed: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
     @property
@@ -87,19 +90,25 @@ class WindowsWorkspaceAclGrant:
         """
         if self._closed:
             return
-        current = self._api.read_dacl(self._opened.handle)
-        if current != self.installed_dacl:
-            raise SandboxSetupError(
-                "Workspace DACL changed after grant installation; refusing to overwrite "
-                "concurrent or external ACL changes during cleanup."
-            )
-        self._api.set_dacl(self._opened.handle, self.original_dacl)
-        restored = self._api.read_dacl(self._opened.handle)
-        if restored != self.original_dacl:
-            raise SandboxSetupError("Workspace DACL restoration read-back did not match.")
-        # Only release ownership after the original DACL is verified.
-        self._api.release_lock(self._lock)
-        self._api.close_handle(self._opened.handle)
+        if not self._restored:
+            current = self._api.read_dacl(self._opened.handle)
+            if current != self.installed_dacl:
+                raise SandboxSetupError(
+                    "Workspace DACL changed after grant installation; refusing to overwrite "
+                    "concurrent or external ACL changes during cleanup."
+                )
+            self._api.set_dacl(self._opened.handle, self.original_dacl)
+            restored = self._api.read_dacl(self._opened.handle)
+            if restored != self.original_dacl:
+                raise SandboxSetupError("Workspace DACL restoration read-back did not match.")
+            self._restored = True
+        # Keep each cleanup stage retryable without trying to restore twice.
+        if not self._lock_released:
+            self._api.release_lock(self._lock)
+            self._lock_released = True
+        if not self._handle_closed:
+            self._api.close_handle(self._opened.handle)
+            self._handle_closed = True
         self._closed = True
 
     def __enter__(self) -> "WindowsWorkspaceAclGrant":
@@ -360,29 +369,6 @@ class _CtypesAclTransactionApi:
         if result == 0x00000102:
             raise SandboxSetupError("Timed out waiting for the workspace ACL transaction mutex.")
         raise self._last_error("WaitForSingleObject(ACL mutex)")
-
-    def _get_acl_pointer(self, handle):
-        owner, group, dacl, sacl, descriptor = (ctypes.c_void_p() for _ in range(5))
-        result = self._get_security(
-            handle, 1, 0x4, ctypes.byref(owner), ctypes.byref(group),
-            ctypes.byref(dacl), ctypes.byref(sacl), ctypes.byref(descriptor),
-        )
-        if result != 0:
-            raise SandboxSetupError(f"GetSecurityInfo failed with Win32 error {result}.")
-        present, pointer, defaulted = self._wintypes.BOOL(), ctypes.c_void_p(), self._wintypes.BOOL()
-        try:
-            if not self._get_dacl(descriptor, ctypes.byref(present), ctypes.byref(pointer), ctypes.byref(defaulted)):
-                raise self._last_error("GetSecurityDescriptorDacl")
-            if not present.value or not pointer.value:
-                raise SandboxSetupError("Null or absent DACL is not eligible for an ACL grant.")
-            header = ctypes.cast(pointer, ctypes.POINTER(self._acl_header_type)).contents
-            if header.size < ctypes.sizeof(self._acl_header_type):
-                raise SandboxSetupError("Invalid ACL size.")
-            return pointer, int(header.size)
-        except Exception:
-            if descriptor:
-                self._local_free(descriptor)
-            raise
 
     def read_dacl(self, handle) -> bytes:
         owner, group, dacl, sacl, descriptor = (ctypes.c_void_p() for _ in range(5))
