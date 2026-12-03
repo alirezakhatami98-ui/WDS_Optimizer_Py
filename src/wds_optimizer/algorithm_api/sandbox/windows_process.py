@@ -1,0 +1,486 @@
+"""Native suspended worker creation and Job Object ownership for Windows.
+
+This module deliberately returns a suspended process. The caller must not
+resume it until the separate filesystem ACL and hard-workspace-quota gates have
+been established. It does not claim that a complete sandbox is available.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import shlex
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Mapping, Protocol, Sequence
+
+from .config import SandboxConfig
+from .errors import SandboxSetupError, SandboxUnavailableError
+from .windows_appcontainer import WindowsAppContainerProfile
+
+
+_CREATE_SUSPENDED = 0x00000004
+_CREATE_UNICODE_ENVIRONMENT = 0x00000400
+_EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+_PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY = 0x0002000E
+_PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009
+_PROCESS_CREATION_CHILD_PROCESS_RESTRICTED = 0x00000001
+_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+_JOB_OBJECT_CPU_RATE_CONTROL_INFORMATION = 15
+_JOB_OBJECT_LIMIT_PROCESS_TIME = 0x00000002
+_JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
+_JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_JOB_OBJECT_CPU_RATE_CONTROL_ENABLE = 0x00000001
+_JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP = 0x00000004
+_MAX_DWORD = 0xFFFFFFFF
+
+
+class _WindowsProcessApi(Protocol):
+    def create_job(self): ...
+    def configure_job(self, job, limits) -> None: ...
+    def create_suspended_process(
+        self, executable: str, command_line: str, sid, cwd: str, environment: Mapping[str, str]
+    ): ...
+    def assign_process(self, job, process) -> None: ...
+    def verify_job(self, job, limits) -> None: ...
+    def resume_thread(self, thread) -> int: ...
+    def terminate_job(self, job) -> None: ...
+    def close_handle(self, handle) -> None: ...
+
+
+def _raise_last_error(operation: str) -> None:
+    code = ctypes.get_last_error()
+    raise SandboxSetupError(f"{operation} failed with Win32 error {code}.")
+
+
+def _environment_block(environment: Mapping[str, str]) -> str:
+    if not isinstance(environment, Mapping):
+        raise TypeError("environment must be a mapping of trusted strings.")
+    items: list[tuple[str, str]] = []
+    for key, value in environment.items():
+        if not isinstance(key, str) or not key or "=" in key or "\x00" in key:
+            raise ValueError("Environment variable names must be non-empty strings without '=' or NUL.")
+        if not isinstance(value, str) or "\x00" in value:
+            raise ValueError("Environment variable values must be strings without NUL.")
+        items.append((key, value))
+    items.sort(key=lambda item: item[0].casefold())
+    return "\x00".join(f"{key}={value}" for key, value in items) + "\x00\x00"
+
+
+def _default_worker_environment(config: SandboxConfig) -> dict[str, str]:
+    if config.workspace_root is None:
+        raise SandboxSetupError("A per-run workspace_root is required for a Windows worker.")
+    workspace = str(config.workspace_root)
+    system_root = os.environ.get("SystemRoot")
+    if not system_root:
+        raise SandboxUnavailableError("SystemRoot is unavailable; refusing to build a worker environment.")
+    runtime_dir = str(config.worker_entrypoint.parent)
+    return {
+        "SystemRoot": system_root,
+        "WINDIR": system_root,
+        "PATH": runtime_dir,
+        "TEMP": workspace,
+        "TMP": workspace,
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+
+def _command_line(executable: Path, arguments: Sequence[str]) -> str:
+    if isinstance(arguments, (str, bytes)):
+        raise TypeError("arguments must be a sequence of individual strings.")
+    normalized: list[str] = [str(executable)]
+    for value in arguments:
+        if not isinstance(value, str) or "\x00" in value:
+            raise ValueError("Every worker argument must be a string without NUL.")
+        normalized.append(value)
+    return shlex.join(normalized) if os.name != "nt" else __import__("subprocess").list2cmdline(normalized)
+
+
+class _CtypesWindowsProcessApi:
+    """Typed native API wrapper. Handles returned here are owned by the caller."""
+
+    def __init__(self) -> None:
+        if sys.platform != "win32":
+            raise SandboxUnavailableError("The Windows worker backend requires Windows.")
+        from ctypes import wintypes
+
+        self.wintypes = wintypes
+        try:
+            self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        except (OSError, AttributeError) as exc:
+            raise SandboxUnavailableError("kernel32 is unavailable.") from exc
+
+        k = self.kernel32
+        self._create_job = k.CreateJobObjectW
+        self._create_job.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+        self._create_job.restype = wintypes.HANDLE
+        self._set_job = k.SetInformationJobObject
+        self._set_job.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+        self._set_job.restype = wintypes.BOOL
+        self._query_job = k.QueryInformationJobObject
+        self._query_job.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+        self._query_job.restype = wintypes.BOOL
+        self._assign = k.AssignProcessToJobObject
+        self._assign.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        self._assign.restype = wintypes.BOOL
+        self._terminate = k.TerminateJobObject
+        self._terminate.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        self._terminate.restype = wintypes.BOOL
+        self._close = k.CloseHandle
+        self._close.argtypes = (wintypes.HANDLE,)
+        self._close.restype = wintypes.BOOL
+        self._resume = k.ResumeThread
+        self._resume.argtypes = (wintypes.HANDLE,)
+        self._resume.restype = wintypes.DWORD
+        self._initialize_attributes = k.InitializeProcThreadAttributeList
+        self._initialize_attributes.argtypes = (ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_size_t))
+        self._initialize_attributes.restype = wintypes.BOOL
+        self._update_attribute = k.UpdateProcThreadAttribute
+        self._update_attribute.argtypes = (ctypes.c_void_p, wintypes.DWORD, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p)
+        self._update_attribute.restype = wintypes.BOOL
+        self._delete_attributes = k.DeleteProcThreadAttributeList
+        self._delete_attributes.argtypes = (ctypes.c_void_p,)
+        self._delete_attributes.restype = None
+        self._create_process = k.CreateProcessW
+        self._create_process.argtypes = (
+            wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p,
+            wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+            ctypes.c_void_p, ctypes.c_void_p,
+        )
+        self._create_process.restype = wintypes.BOOL
+
+        class STARTUPINFOW(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR),
+                ("lpDesktop", wintypes.LPWSTR), ("lpTitle", wintypes.LPWSTR),
+                ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
+                ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD),
+                ("dwXCountChars", wintypes.DWORD), ("dwYCountChars", wintypes.DWORD),
+                ("dwFillAttribute", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD),
+                ("lpReserved2", ctypes.POINTER(ctypes.c_ubyte)),
+                ("hStdInput", wintypes.HANDLE), ("hStdOutput", wintypes.HANDLE),
+                ("hStdError", wintypes.HANDLE),
+            ]
+
+        class STARTUPINFOEXW(ctypes.Structure):
+            _fields_ = [("StartupInfo", STARTUPINFOW), ("lpAttributeList", ctypes.c_void_p)]
+
+        class SECURITY_CAPABILITIES(ctypes.Structure):
+            _fields_ = [
+                ("AppContainerSid", ctypes.c_void_p),
+                ("Capabilities", ctypes.c_void_p),
+                ("CapabilityCount", wintypes.DWORD),
+                ("Reserved", wintypes.DWORD),
+            ]
+
+        class PROCESS_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE),
+                ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD),
+            ]
+
+        class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_longlong),
+                ("PerJobUserTimeLimit", ctypes.c_longlong),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_ulonglong),
+                ("WriteOperationCount", ctypes.c_ulonglong),
+                ("OtherOperationCount", ctypes.c_ulonglong),
+                ("ReadTransferCount", ctypes.c_ulonglong),
+                ("WriteTransferCount", ctypes.c_ulonglong),
+                ("OtherTransferCount", ctypes.c_ulonglong),
+            ]
+
+        class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        class JOBOBJECT_CPU_RATE_CONTROL_INFORMATION(ctypes.Structure):
+            _fields_ = [("ControlFlags", wintypes.DWORD), ("CpuRate", wintypes.DWORD)]
+
+        self.STARTUPINFOW = STARTUPINFOW
+        self.STARTUPINFOEXW = STARTUPINFOEXW
+        self.SECURITY_CAPABILITIES = SECURITY_CAPABILITIES
+        self.PROCESS_INFORMATION = PROCESS_INFORMATION
+        self.JOBOBJECT_EXTENDED_LIMIT_INFORMATION = JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        self.JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION
+
+    def create_job(self):
+        handle = self._create_job(None, None)
+        if not handle:
+            _raise_last_error("CreateJobObjectW")
+        return handle
+
+    def configure_job(self, job, limits) -> None:
+        ratio = limits.cpu_quota_us / limits.cpu_period_us
+        if ratio <= 0 or ratio > 1:
+            raise SandboxUnavailableError("Windows CPU hard-cap requires 0 < cpu_quota_us <= cpu_period_us.")
+        if limits.max_processes > _MAX_DWORD:
+            raise SandboxUnavailableError("max_processes exceeds the Windows Job Object range.")
+        if limits.memory_bytes > (1 << (ctypes.sizeof(ctypes.c_size_t) * 8)) - 1:
+            raise SandboxUnavailableError("memory_bytes exceeds the native Windows address-size range.")
+
+        info = self.JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = (
+            _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | _JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | _JOB_OBJECT_LIMIT_JOB_MEMORY
+            | _JOB_OBJECT_LIMIT_PROCESS_TIME
+        )
+        info.BasicLimitInformation.ActiveProcessLimit = limits.max_processes
+        info.BasicLimitInformation.PerJobUserTimeLimit = limits.cpu_time_seconds * 10_000_000
+        info.JobMemoryLimit = limits.memory_bytes
+        if not self._set_job(
+            job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            ctypes.byref(info), ctypes.sizeof(info),
+        ):
+            _raise_last_error("SetInformationJobObject(ExtendedLimitInformation)")
+
+        cpu = self.JOBOBJECT_CPU_RATE_CONTROL_INFORMATION()
+        cpu.ControlFlags = _JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | _JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP
+        cpu.CpuRate = int(ratio * 10_000)
+        if not self._set_job(
+            job, _JOB_OBJECT_CPU_RATE_CONTROL_INFORMATION,
+            ctypes.byref(cpu), ctypes.sizeof(cpu),
+        ):
+            _raise_last_error("SetInformationJobObject(CpuRateControlInformation)")
+
+    def verify_job(self, job, limits) -> None:
+        info = self.JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        returned = self.wintypes.DWORD()
+        if not self._query_job(
+            job, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            ctypes.byref(info), ctypes.sizeof(info), ctypes.byref(returned),
+        ):
+            _raise_last_error("QueryInformationJobObject(ExtendedLimitInformation)")
+        required = (
+            _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | _JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | _JOB_OBJECT_LIMIT_JOB_MEMORY
+            | _JOB_OBJECT_LIMIT_PROCESS_TIME
+        )
+        if info.BasicLimitInformation.LimitFlags & required != required:
+            raise SandboxSetupError("Windows Job Object did not retain all mandatory limit flags.")
+        if (
+            info.BasicLimitInformation.ActiveProcessLimit != limits.max_processes
+            or info.BasicLimitInformation.PerJobUserTimeLimit != limits.cpu_time_seconds * 10_000_000
+            or info.JobMemoryLimit != limits.memory_bytes
+        ):
+            raise SandboxSetupError("Windows Job Object limit read-back did not match the requested limits.")
+
+        cpu = self.JOBOBJECT_CPU_RATE_CONTROL_INFORMATION()
+        if not self._query_job(
+            job, _JOB_OBJECT_CPU_RATE_CONTROL_INFORMATION,
+            ctypes.byref(cpu), ctypes.sizeof(cpu), ctypes.byref(returned),
+        ):
+            _raise_last_error("QueryInformationJobObject(CpuRateControlInformation)")
+        expected_rate = int((limits.cpu_quota_us / limits.cpu_period_us) * 10_000)
+        expected_flags = _JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | _JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP
+        if cpu.ControlFlags & expected_flags != expected_flags or cpu.CpuRate != expected_rate:
+            raise SandboxSetupError("Windows Job Object CPU hard-cap read-back did not match.")
+
+    def create_suspended_process(self, executable, command_line, sid, cwd, environment):
+        from ctypes import wintypes
+
+        startup = self.STARTUPINFOEXW()
+        startup.StartupInfo.cb = ctypes.sizeof(self.STARTUPINFOEXW)
+        size = ctypes.c_size_t()
+        self._initialize_attributes(None, 2, 0, ctypes.byref(size))
+        if not size.value:
+            _raise_last_error("InitializeProcThreadAttributeList(size)")
+        storage = ctypes.create_string_buffer(size.value)
+        attributes = ctypes.cast(storage, ctypes.c_void_p)
+        if not self._initialize_attributes(attributes, 2, 0, ctypes.byref(size)):
+            _raise_last_error("InitializeProcThreadAttributeList")
+        startup.lpAttributeList = attributes
+
+        security = self.SECURITY_CAPABILITIES(sid, None, 0, 0)
+        child_policy = wintypes.DWORD(_PROCESS_CREATION_CHILD_PROCESS_RESTRICTED)
+        command = ctypes.create_unicode_buffer(command_line)
+        env = ctypes.create_unicode_buffer(_environment_block(environment))
+        info = self.PROCESS_INFORMATION()
+        try:
+            if not self._update_attribute(
+                attributes, 0, _PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                ctypes.byref(security), ctypes.sizeof(security), None, None,
+            ):
+                _raise_last_error("UpdateProcThreadAttribute(SecurityCapabilities)")
+            if not self._update_attribute(
+                attributes, 0, _PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
+                ctypes.byref(child_policy), ctypes.sizeof(child_policy), None, None,
+            ):
+                _raise_last_error("UpdateProcThreadAttribute(ChildProcessPolicy)")
+            if not self._create_process(
+                executable, command, None, None, False,
+                _CREATE_SUSPENDED | _CREATE_UNICODE_ENVIRONMENT | _EXTENDED_STARTUPINFO_PRESENT,
+                ctypes.cast(env, ctypes.c_void_p), cwd,
+                ctypes.byref(startup), ctypes.byref(info),
+            ):
+                _raise_last_error("CreateProcessW(AppContainer, suspended)")
+            if not info.hProcess or not info.hThread:
+                raise SandboxSetupError("CreateProcessW returned incomplete process handles.")
+            return info.hProcess, info.hThread, int(info.dwProcessId)
+        finally:
+            self._delete_attributes(attributes)
+
+    def assign_process(self, job, process) -> None:
+        if not self._assign(job, process):
+            _raise_last_error("AssignProcessToJobObject")
+
+    def resume_thread(self, thread) -> int:
+        result = int(self._resume(thread))
+        if result == _MAX_DWORD:
+            _raise_last_error("ResumeThread")
+        return result
+
+    def terminate_job(self, job) -> None:
+        if not self._terminate(job, 0xE0000001):
+            _raise_last_error("TerminateJobObject")
+
+    def close_handle(self, handle) -> None:
+        if handle and not self._close(handle):
+            _raise_last_error("CloseHandle")
+
+
+@dataclass
+class WindowsSuspendedWorker:
+    """Owns a suspended AppContainer process and its configured Job Object."""
+
+    job_handle: object
+    process_handle: object
+    thread_handle: object
+    process_id: int
+    profile: WindowsAppContainerProfile = field(repr=False)
+    _api: _WindowsProcessApi = field(repr=False)
+    _resumed: bool = field(default=False, init=False, repr=False)
+    _closed: bool = field(default=False, init=False, repr=False)
+
+    @property
+    def is_resumed(self) -> bool:
+        return self._resumed
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
+    def resume(self) -> None:
+        if self._closed:
+            raise SandboxSetupError("Cannot resume a closed Windows worker.")
+        if self._resumed:
+            raise SandboxSetupError("The Windows worker has already been resumed.")
+        previous_count = self._api.resume_thread(self.thread_handle)
+        if previous_count != 1:
+            try:
+                self._api.terminate_job(self.job_handle)
+            finally:
+                raise SandboxSetupError(
+                    f"Unexpected primary-thread suspend count {previous_count}; worker was terminated."
+                )
+        self._resumed = True
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        errors: list[str] = []
+        try:
+            self._api.terminate_job(self.job_handle)
+        except Exception as exc:
+            errors.append(f"TerminateJobObject failed: {exc}")
+        for handle in (self.thread_handle, self.process_handle, self.job_handle):
+            try:
+                self._api.close_handle(handle)
+            except Exception as exc:
+                errors.append(f"CloseHandle failed: {exc}")
+        self._closed = True
+        if errors:
+            raise SandboxSetupError("Windows worker cleanup was incomplete: " + " ".join(errors))
+
+
+def create_suspended_windows_worker(
+    config: SandboxConfig,
+    profile: WindowsAppContainerProfile,
+    *,
+    arguments: Sequence[str] = (),
+    environment: Mapping[str, str] | None = None,
+    _api: _WindowsProcessApi | None = None,
+) -> WindowsSuspendedWorker:
+    """Create an AppContainer worker, configure/assign its Job, and keep it suspended.
+
+    This function intentionally does not call ResumeThread. Filesystem ACLs and
+    a genuine hard workspace quota are separate mandatory gates still pending.
+    """
+    if sys.platform != "win32" and _api is None:
+        raise SandboxUnavailableError("The Windows worker backend requires Windows.")
+    if not isinstance(config, SandboxConfig):
+        raise TypeError("config must be a SandboxConfig.")
+    if not isinstance(profile, WindowsAppContainerProfile) or profile.is_closed:
+        raise SandboxSetupError("An open, owned AppContainer profile is required.")
+    if config.workspace_root is None or not config.workspace_root.is_dir():
+        raise SandboxSetupError("An existing per-run workspace directory is required.")
+    if not config.worker_entrypoint.is_file():
+        raise SandboxSetupError("The configured worker executable does not exist.")
+
+    api = _api if _api is not None else _CtypesWindowsProcessApi()
+    env = dict(_default_worker_environment(config) if environment is None else environment)
+    command = _command_line(config.worker_entrypoint, arguments)
+    job = process = thread = None
+    try:
+        job = api.create_job()
+        if not job:
+            raise SandboxSetupError("CreateJobObject returned an invalid handle.")
+        api.configure_job(job, config.limits)
+        api.verify_job(job, config.limits)
+        process, thread, process_id = api.create_suspended_process(
+            str(config.worker_entrypoint), command, profile.sid,
+            str(config.workspace_root), env,
+        )
+        if not process or not thread or process_id <= 0:
+            raise SandboxSetupError("The native process creation API returned invalid process information.")
+        api.assign_process(job, process)
+        api.verify_job(job, config.limits)
+        return WindowsSuspendedWorker(
+            job_handle=job, process_handle=process, thread_handle=thread,
+            process_id=process_id, profile=profile, _api=api,
+        )
+    except Exception as exc:
+        cleanup_errors: list[str] = []
+        if job:
+            try:
+                api.terminate_job(job)
+            except Exception as cleanup_exc:
+                cleanup_errors.append(f"TerminateJobObject failed: {cleanup_exc}")
+        for handle in (thread, process, job):
+            if handle:
+                try:
+                    api.close_handle(handle)
+                except Exception as cleanup_exc:
+                    cleanup_errors.append(f"CloseHandle failed: {cleanup_exc}")
+        if cleanup_errors:
+            raise SandboxSetupError(
+                "Windows worker setup failed and cleanup was incomplete: "
+                + " ".join(cleanup_errors)
+            ) from exc
+        if isinstance(exc, (SandboxSetupError, SandboxUnavailableError, TypeError, ValueError)):
+            raise
+        raise SandboxSetupError("Unable to create and assign the suspended Windows worker.") from exc
