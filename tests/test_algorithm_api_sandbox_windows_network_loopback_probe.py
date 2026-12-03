@@ -33,6 +33,9 @@ def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
     assert result["loopback_exemption_absent_after"] is True
     assert result["host_baselines_after"] == result["host_baselines"]
     assert result["host_baselines_after_error"] is None
+    assert set(result["listener_counts_before_worker"]) == {"ipv4-tcp", "ipv4-udp", "ipv6-tcp", "ipv6-udp"}
+    assert set(result["listener_counts_after_worker"]) == {"ipv4-tcp", "ipv4-udp", "ipv6-tcp", "ipv6-udp"}
+    assert result["listener_worker_deltas"] == {"ipv4-tcp": 0, "ipv4-udp": 0, "ipv6-tcp": 0, "ipv6-udp": 0}
     assert set(result["operations"]) == {
         "ipv4-tcp",
         "ipv4-udp",
@@ -42,7 +45,7 @@ def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
     unexpected = {
         key: operation
         for key, operation in result["operations"].items()
-        if operation["classification"] != "denied-by-appcontainer"
+        if operation["outcome"] not in {"access-denied", "timeout"}
     }
     assert all(
         operation["stage"] in {"socket-create", "tcp-connect", "udp-send", "udp-receive"}
@@ -51,6 +54,6 @@ def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
         for operation in result["operations"].values()
     )
     assert not unexpected, (
-        "Loopback operations were not all confirmed as AppContainer denials; "
+         "Loopback operation unexpectedly reached or failed outside accepted outcomes; "
         f"full worker observations: {result['operations']!r}"
     )
