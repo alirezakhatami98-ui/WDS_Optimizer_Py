@@ -38,6 +38,7 @@ class FakeApi:
         self.fail_at = fail_at
         self.wait_completed = True
         self.exit_code = 0
+        self.terminate_completes = True
 
     def _event(self, name):
         self.events.append(name)
@@ -87,6 +88,8 @@ class FakeApi:
     def terminate_job(self, job):
         assert job == "job"
         self._event("terminate_job")
+        if self.terminate_completes:
+            self.wait_completed = True
 
     def terminate_process(self, process):
         assert process == "process"
@@ -322,3 +325,30 @@ def test_wait_for_exit_rejects_closed_worker(tmp_path):
 
     with pytest.raises(SandboxSetupError, match="closed"):
         worker.wait_for_exit(10)
+
+
+def test_terminate_and_wait_proves_process_exit_before_cleanup(tmp_path):
+    api = FakeApi()
+    api.wait_completed = False
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), make_profile(), _api=api
+    )
+    worker.resume()
+
+    assert worker.terminate_and_wait(5000) == 0
+    assert api.events[-4:] == [
+        "wait:0", "terminate_job", "wait:5000", "get_exit_code"
+    ]
+
+
+def test_terminate_and_wait_fails_if_job_termination_does_not_stop_process(tmp_path):
+    api = FakeApi()
+    api.wait_completed = False
+    api.terminate_completes = False
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), make_profile(), _api=api
+    )
+    worker.resume()
+
+    with pytest.raises(SandboxSetupError, match="did not exit"):
+        worker.terminate_and_wait(25)
