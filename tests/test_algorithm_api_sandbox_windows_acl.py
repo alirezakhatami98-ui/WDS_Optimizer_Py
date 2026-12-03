@@ -187,6 +187,11 @@ def test_rejects_file_with_multiple_hard_links():
         )
 
 
-def test_native_backend_fails_closed_off_windows():
+def test_native_backend_fails_closed_off_windows(monkeypatch):
+    monkeypatch.setattr(
+        "wds_optimizer.algorithm_api.sandbox.windows_acl.sys.platform", "linux"
+    )
+    with pytest.raises(SandboxUnavailableError):
+        inspect_trusted_windows_path(r"C:\WDS\runtime")
     with pytest.raises(SandboxUnavailableError):
         inspect_trusted_windows_path(r"C:\WDS\runtime")
