@@ -28,6 +28,7 @@ from .windows_acl_experiment import (
 )
 from .windows_appcontainer import create_run_appcontainer_profile
 from .windows_process import WindowsSuspendedWorker, create_suspended_windows_worker
+from .windows_quota_probe import inspect_created_file_owner_sid, inspect_volume_quota_capability
 
 
 _MAX_RUNTIME_BYTES = 1024 * 1024 * 1024
@@ -44,7 +45,7 @@ import os
 import pathlib
 import sys
 
-def current_appcontainer_sid():
+def current_token_identity():
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.GetCurrentProcess.argtypes = ()
@@ -66,30 +67,47 @@ def current_appcontainer_sid():
         ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)
     )
     advapi.ConvertSidToStringSidW.restype = ctypes.c_int
+
     token = ctypes.c_void_p()
     if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
         raise OSError(ctypes.get_last_error(), "OpenProcessToken")
-    try:
+
+    def read_sid(information_class, label):
         needed = ctypes.c_ulong()
-        advapi.GetTokenInformation(token, 29, None, 0, ctypes.byref(needed))
-        flag = ctypes.c_ulong()
-        if not advapi.GetTokenInformation(token, 29, ctypes.byref(flag), ctypes.sizeof(flag), ctypes.byref(needed)):
-            raise OSError(ctypes.get_last_error(), "GetTokenInformation(TokenIsAppContainer)")
-        if flag.value != 1:
-            raise RuntimeError("process token is not an AppContainer token")
-        buffer = ctypes.create_string_buffer(1024)
-        if not advapi.GetTokenInformation(token, 31, buffer, len(buffer), ctypes.byref(needed)):
-            raise OSError(ctypes.get_last_error(), "GetTokenInformation(TokenAppContainerSid)")
-        class TOKEN_APPCONTAINER_INFORMATION(ctypes.Structure):
-            _fields_ = [("TokenAppContainer", ctypes.c_void_p)]
-        info = ctypes.cast(buffer, ctypes.POINTER(TOKEN_APPCONTAINER_INFORMATION)).contents
+        advapi.GetTokenInformation(token, information_class, None, 0, ctypes.byref(needed))
+        if needed.value <= 0 or needed.value > 65536:
+            raise RuntimeError("invalid token information size for " + label)
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not advapi.GetTokenInformation(
+            token, information_class, buffer, len(buffer), ctypes.byref(needed)
+        ):
+            raise OSError(ctypes.get_last_error(), "GetTokenInformation(" + label + ")")
+        sid = ctypes.c_void_p.from_buffer(buffer).value
+        if not sid:
+            raise RuntimeError("missing SID in " + label)
         sid_text = ctypes.c_wchar_p()
-        if not advapi.ConvertSidToStringSidW(info.TokenAppContainer, ctypes.byref(sid_text)):
-            raise OSError(ctypes.get_last_error(), "ConvertSidToStringSidW")
+        if not advapi.ConvertSidToStringSidW(sid, ctypes.byref(sid_text)):
+            raise OSError(ctypes.get_last_error(), "ConvertSidToStringSidW(" + label + ")")
         try:
             return sid_text.value
         finally:
             kernel.LocalFree(sid_text)
+
+    try:
+        needed = ctypes.c_ulong()
+        advapi.GetTokenInformation(token, 29, None, 0, ctypes.byref(needed))
+        flag = ctypes.c_ulong()
+        if not advapi.GetTokenInformation(
+            token, 29, ctypes.byref(flag), ctypes.sizeof(flag), ctypes.byref(needed)
+        ):
+            raise OSError(ctypes.get_last_error(), "GetTokenInformation(TokenIsAppContainer)")
+        if flag.value != 1:
+            raise RuntimeError("process token is not an AppContainer token")
+        return {
+            "token_user_sid": read_sid(1, "TokenUser"),
+            "token_owner_sid": read_sid(4, "TokenOwner"),
+            "token_appcontainer_sid": read_sid(31, "TokenAppContainerSid"),
+        }
     finally:
         kernel.CloseHandle(token)
 
@@ -113,9 +131,12 @@ protected = pathlib.Path(protected)
 runtime_exe = pathlib.Path(runtime_exe)
 report = pathlib.Path(report)
 
-result = {"token_is_appcontainer": False, "token_sid_matches": False}
-result["token_sid_matches"] = current_appcontainer_sid() == expected_sid
-result["token_is_appcontainer"] = True
+identity = current_token_identity()
+result = {
+    "token_is_appcontainer": True,
+    **identity,
+    "token_sid_matches": identity["token_appcontainer_sid"] == expected_sid,
+}
 
 nested = own / "nested-probe-dir"
 nested.mkdir()
@@ -127,6 +148,10 @@ modified = sample.read_text(encoding="utf-8") == "second"
 sample.unlink()
 nested.rmdir()
 result["own_workspace"] = bool(created and modified and not sample.exists() and not nested.exists())
+
+owner_probe_file = own / "quota-owner-probe.bin"
+owner_probe_file.write_bytes(b"fixed quota identity probe")
+result["owner_probe_file"] = str(owner_probe_file)
 
 result["protected_read"] = denied(lambda: protected.read_bytes())
 result["protected_write"] = denied(lambda: protected.write_bytes(b"must-not-change"))
@@ -349,6 +374,10 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
         required = {
             "token_is_appcontainer",
             "token_sid_matches",
+            "token_user_sid",
+            "token_owner_sid",
+            "token_appcontainer_sid",
+            "owner_probe_file",
             "own_workspace",
             "protected_read",
             "protected_write",
@@ -360,6 +389,36 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
         for key in ("token_is_appcontainer", "token_sid_matches", "own_workspace"):
             if result.get(key) is not True:
                 raise SandboxSetupError(f"The AppContainer probe prerequisite failed: {key}.")
+        for key in ("token_user_sid", "token_owner_sid", "token_appcontainer_sid"):
+            value = result.get(key)
+            if not isinstance(value, str) or not value.startswith("S-1-") or len(value) > 184:
+                raise SandboxSetupError(f"The AppContainer probe returned an invalid {key}.")
+        owner_probe_file = result.get("owner_probe_file")
+        expected_owner_file = str(own_workspace / "quota-owner-probe.bin")
+        if owner_probe_file != expected_owner_file:
+            raise SandboxSetupError("The AppContainer probe reported an unexpected owner-probe path.")
+        file_owner_sid = inspect_created_file_owner_sid(Path(owner_probe_file))
+        result["created_file_owner_sid"] = file_owner_sid
+        result["created_file_owner_matches_token_owner"] = (
+            file_owner_sid.casefold() == result["token_owner_sid"].casefold()
+        )
+        result["created_file_owner_matches_token_user"] = (
+            file_owner_sid.casefold() == result["token_user_sid"].casefold()
+        )
+        result["created_file_owner_matches_appcontainer_sid"] = (
+            file_owner_sid.casefold() == result["token_appcontainer_sid"].casefold()
+        )
+        if result["created_file_owner_matches_token_owner"] is not True:
+            raise SandboxSetupError("The created file owner does not match the token's default owner SID.")
+        quota_capability = inspect_volume_quota_capability(own_workspace)
+        result["volume_quota_capability"] = {
+            "volume_root": quota_capability.volume_root,
+            "filesystem": quota_capability.filesystem,
+            "supports_quotas": quota_capability.supports_quotas,
+            "filesystem_flags": quota_capability.filesystem_flags,
+        }
+        result["quota_state"] = "not_queried"
+        result["quota_entries"] = "not_queried"
         for key in ("protected_read", "protected_write", "other_workspace", "runtime_write"):
             outcome = result.get(key)
             if not isinstance(outcome, dict) or set(outcome) != {"denied", "error"}:
