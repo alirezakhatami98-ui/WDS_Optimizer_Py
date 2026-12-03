@@ -36,6 +36,8 @@ class FakeApi:
         self.events = []
         self.suspend_count = suspend_count
         self.fail_at = fail_at
+        self.wait_completed = True
+        self.exit_code = 0
 
     def _event(self, name):
         self.events.append(name)
@@ -71,6 +73,16 @@ class FakeApi:
         assert thread == "thread"
         self._event("resume_thread")
         return self.suspend_count
+
+    def wait_process(self, process, timeout_ms):
+        assert process == "process"
+        self.events.append(f"wait:{timeout_ms}")
+        return self.wait_completed
+
+    def get_exit_code(self, process):
+        assert process == "process"
+        self.events.append("get_exit_code")
+        return self.exit_code
 
     def terminate_job(self, job):
         assert job == "job"
@@ -260,3 +272,53 @@ def test_default_environment_does_not_copy_user_environment(tmp_path, monkeypatc
     assert "SECRET_TOKEN" not in env
     assert env["PYTHONNOUSERSITE"] == "1"
     assert env["TEMP"] == str(tmp_path / "workspace")
+
+
+
+def test_wait_for_exit_returns_exit_code_only_after_process_signals(tmp_path):
+    api = FakeApi()
+    api.exit_code = 23
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), make_profile(), _api=api
+    )
+    with pytest.raises(SandboxSetupError, match="still suspended"):
+        worker.wait_for_exit(100)
+
+    worker.resume()
+    assert worker.wait_for_exit(1000) == 23
+    assert api.events[-2:] == ["wait:1000", "get_exit_code"]
+
+
+def test_wait_for_exit_reports_timeout_without_reading_exit_code(tmp_path):
+    api = FakeApi()
+    api.wait_completed = False
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), make_profile(), _api=api
+    )
+    worker.resume()
+
+    assert worker.wait_for_exit(25) is None
+    assert api.events[-1] == "wait:25"
+
+
+@pytest.mark.parametrize("timeout", [-1, 0x1_0000_0000, True, 1.5])
+def test_wait_for_exit_rejects_invalid_timeout(tmp_path, timeout):
+    api = FakeApi()
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), make_profile(), _api=api
+    )
+    worker.resume()
+
+    with pytest.raises(ValueError, match="timeout_ms"):
+        worker.wait_for_exit(timeout)
+
+
+def test_wait_for_exit_rejects_closed_worker(tmp_path):
+    api = FakeApi()
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), make_profile(), _api=api
+    )
+    worker.close()
+
+    with pytest.raises(SandboxSetupError, match="closed"):
+        worker.wait_for_exit(10)
