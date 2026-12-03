@@ -186,7 +186,7 @@ def test_acl_update_failure_leaves_original_dacl_and_closes_resources(monkeypatc
     [
         r"\\server\share\workspace",
         r"\\?\C:\workspace",
-        r"C:\",
+        "C:\\\\",
         r"relative\workspace",
         r"C:\workspace:stream",
     ],
