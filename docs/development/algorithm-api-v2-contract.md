@@ -3400,6 +3400,18 @@ The network-result classifier was also tightened: an `access-denied` label is ac
 
 The corresponding unit tests were updated to verify exact profile-SID forwarding and reject unrecognized/missing denial codes. These are source-level corrections and test additions; they have not yet been locally executed by the developer. The previously reported 38-pass result predates these commits and did not include `tests/test_algorithm_api_sandbox_windows_network_probe.py`.
 
+**Local verification update — 2026-12-03**
+
+After correcting the stale test reference to the moved native loopback-exemption query, the developer pulled commit `4b59517b129d014af244dab0028c5e4ec2b6ed35` and ran:
+
+```powershell
+pytest tests/test_algorithm_api_sandbox_windows_network.py tests/test_algorithm_api_sandbox_windows_network_probe.py tests/test_algorithm_api_sandbox_windows_process.py tests/test_algorithm_api_sandbox_windows_appcontainer.py -q
+```
+
+Result: **56 passed** in 8.07 seconds. `git diff --check` reported no errors, and `git status -sb` showed a clean working tree tracking `origin/work/p2-windows-sandbox`.
+
+This confirms the focused unit/mock test suite and existing AppContainer/process test modules pass after the refactor. It is not native network-isolation evidence: the fixed-code worker socket matrix, host baselines, inbound listener tests, configured LAN/public/DNS checks, and before/after native exemption verification remain unimplemented.
+
 ### Baseline Commits
 
 The following commits establish the development baseline:
