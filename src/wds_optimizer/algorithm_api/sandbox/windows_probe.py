@@ -98,7 +98,9 @@ def denied(operation):
         operation()
     except OSError as exc:
         if getattr(exc, "winerror", None) == 5 or exc.errno in (errno.EACCES, errno.EPERM):
-            return {"denied": True, "error": int(getattr(exc, "winerror", None) or exc.errno or 0)}
+            # Normalize Python's errno.EACCES/EPERM mapping to the underlying
+            # Win32 ERROR_ACCESS_DENIED code used by the parent verifier.
+            return {"denied": True, "error": 5}
         return {"denied": False, "error": int(getattr(exc, "winerror", None) or exc.errno or -1)}
     except Exception:
         return {"denied": False, "error": -2}
