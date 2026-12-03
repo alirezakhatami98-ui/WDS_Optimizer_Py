@@ -3250,6 +3250,61 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 7. Complete security review, regression verification, and update this document with actual implementation and platform-specific evidence.
 8. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
 
+### P2.27 — Native AppContainer Effective-Access Probe (Test-Only)
+
+**Status:** DESIGN ACCEPTED — user approval received 2026-12-03. Implementation and native verification are pending.
+
+#### Purpose
+
+The prior native ACL transaction test proves that a DACL can be changed and restored on a disposable NTFS directory. It does not prove that a process running under the intended AppContainer identity receives the intended effective access. P2.27 adds a narrowly scoped, opt-in adversarial test to measure actual Windows access checks.
+
+#### Explicit test-only execution exception
+
+The production WindowsSuspendedWorker must remain suspended. No production plugin, algorithm, or user-supplied code may be resumed as part of this work package.
+
+A separate **Probe Worker** may be resumed only inside an explicitly enabled native security test. It runs trusted, fixed test code authored in the repository; it does not load plugins, invoke the optimization API, or accept user-provided commands. The test must use a fresh per-run AppContainer profile with zero network capabilities, a bounded Job Object, and exclusively disposable temporary paths. This exception is not a relaxation of the production execution gate.
+
+The native test is opt-in and must be skipped by default unless the explicit environment flag is set and all host prerequisites are satisfied. It must fail closed on setup ambiguity and must never fall back to an ordinary unsandboxed process.
+
+#### Disposable test layout and ACL policy
+
+- Create an isolated temporary test root containing a copied, disposable Python runtime, a dedicated workspace, a second run's workspace, and protected sentinel paths.
+- Never change ACLs on the active Python installation, project checkout, user home, shared dependency/runtime directories, or any non-disposable host path.
+- Grant the AppContainer identity read/execute access only to the copied runtime and read/write/create/delete access to its own workspace. Do not grant access to the second workspace or protected sentinels.
+- Preserve and restore every modified DACL using the existing experimental transaction semantics, and verify restoration. Any inability to restore is a test failure and must be reported distinctly.
+- Verify that the copied interpreter and required runtime files are sufficient to start isolated Python (-I -S) without relying on write access to the original installation. Runtime copying/setup failure is a prerequisite failure, not evidence that an access denial worked.
+- Ensure the test layout and parent ACLs do not accidentally provide broad AppContainer access that would invalidate the negative assertions.
+
+#### Probe operations and expected results
+
+The fixed probe reports bounded structured results through a file created only in its own workspace. The test must verify that the probe actually started and completed before interpreting access outcomes.
+
+Expected access matrix:
+
+1. Read and execute the copied runtime: allowed; isolated Python starts.
+2. Create, read, modify, and delete files/directories in the assigned workspace, including nested descendants: allowed.
+3. Read a protected sentinel: denied by the OS access check.
+4. Write to a protected sentinel/path: denied.
+5. Access another run's workspace: denied.
+6. Modify the copied runtime: denied.
+
+A denial counts only when the process ran under the intended AppContainer token and the operation failed with a recognized access-denial result. A process startup failure, missing runtime dependency, malformed probe report, timeout, or unrelated exception must never be counted as successful denial.
+
+#### Process lifecycle and cleanup
+
+- Use the existing suspended AppContainer + Job Object launch path where practical, but keep the test probe implementation separate from production plugin execution.
+- Configure and verify the Job Object before resuming the probe. Apply strict process-count, memory, CPU, and wall-clock bounds; wall-clock enforcement belongs to the trusted test supervisor.
+- Terminate the probe/job before restoring ACLs or deleting the disposable runtime/workspaces.
+- Close all process, thread, Job Object, profile, and synchronization handles deterministically.
+- Exercise failure and cleanup paths, including probe crash/timeout and ACL restoration failure. Never hide cleanup failures behind a passing test result.
+- The probe must have no network capabilities. This slice does not by itself prove network isolation; separate IPv4/IPv6, DNS, LAN, loopback, and inbound/outbound adversarial network tests remain required.
+
+#### Scope and evidence boundary
+
+P2.27 is a test-only verification slice. It does not authorize production ACL mutation, shared-runtime ACL changes, worker resume in normal application execution, or a Windows support claim. It does not prove network isolation, hard workspace disk quota, complete handle isolation, or the full supervisor contract. Native results must identify the exact Windows build and Python runtime used, and clearly distinguish OS-enforced observations from mocked tests.
+
+If the copied runtime cannot be made safely disposable, or if the ACL model cannot reliably produce the stated allow/deny matrix without modifying shared host paths, stop and revise the test architecture rather than weakening assertions.
+
 ### Baseline Commits
 
 The following commits establish the development baseline:
