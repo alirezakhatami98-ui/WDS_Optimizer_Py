@@ -3524,3 +3524,48 @@ The native test's assertions verify the fixed-code worker's exact AppContainer i
 
 **Evidence boundary:** this verifies only worker-to-host loopback outbound behavior for IPv4/IPv6 TCP/UDP on the tested Windows host. It does not complete P2.28: worker bind/listen and host-to-worker inbound behavior, controlled LAN/private endpoints, public IPv4/IPv6 endpoints, DNS, and the remaining native failure/cleanup matrix are still outstanding. It does not prove general network isolation, hard workspace quota, safe shared-runtime ACL management, full supervisor/IPC behavior, or support on other Windows configurations. No production worker may be resumed and no Windows sandbox support claim is authorized.
 
+### P2.26 — Windows Hard Workspace Quota Feasibility: research update (2026-12-04)
+
+**Status: OPEN — no enforceable per-run disk quota mechanism has been demonstrated. The production worker remains suspended.**
+
+#### Findings from Microsoft platform documentation
+
+1. **NTFS per-user quotas charge the file owner SID.** Windows documents that file data streams are charged to the SID in the file's owner security information. Hard quota enforcement can deny additional disk allocation after the owner's limit is reached. Quotas are configured per NTFS volume and per user SID.
+2. **An AppContainer Package SID is not established as the file owner SID.** The AppContainer package SID is an application identity/restricted SID in the token. Windows documents TOKEN_OWNER as the default owner for newly created objects and restricts that owner to a user or group SID already present in the token. This strongly suggests that the unique Package SID cannot simply be assumed to receive NTFS quota charges. It is not yet a substitute for a native observation of the actual worker token and created-file owner.
+3. **A quota against the interactive user's SID would be aggregate, not per-run.** Even if the worker-created files are charged to the interactive user's owner SID, a per-user quota would combine WDS workspaces with that user's other files on the same volume and would not isolate one optimization run from another. Do not silently impose such a broad user-level restriction.
+4. **NTFS quota enforcement is a volume-level configuration.** Windows exposes disabled, tracking-only, and enforced states. The product must not silently enable or change machine/volume-wide quota policy. A preconfigured administrator-managed quota may be investigated as an optional deployment prerequisite, but it is not currently an acceptable default desktop-product solution.
+5. **FSRM folder quotas are not a general Windows desktop solution.** Microsoft documents File Server Resource Manager as a Windows Server role service. Its hard folder quotas apply recursively, but relying on it would narrow the supported product environment to appropriately configured Windows Server installations and require deployment administration.
+6. **VHD/VHDX is not currently an acceptable non-elevated fallback.** The documented `AttachVirtualDisk` API fails unless the caller has `SE_MANAGE_VOLUME_PRIVILEGE`. The project must not request elevation, modify local security policy, or silently depend on an administrator token to attach per-run virtual disks.
+
+#### Required native feasibility probe — design proposal
+
+Before selecting or rejecting NTFS quotas, implement a narrowly scoped, opt-in, fixed-code native probe using the existing trusted Probe Worker pattern. It must:
+- create a fresh capability-free AppContainer and use only a disposable NTFS test root;
+- report the actual worker token's TokenUser, TokenOwner, and exact AppContainer Package SID;
+- create a small file from inside the AppContainer, then have the trusted supervisor inspect that file's owner SID using a documented Windows security API;
+- compare the created-file owner SID with TokenOwner, TokenUser, and Package SID, and fail closed on ambiguity;
+- query (read-only) the test volume's filesystem quota capability and current quota state, and query any existing quota entry for the observed owner SID and Package SID where supported;
+- never enable/disable quota tracking or enforcement, never set/modify quota entries, never write to a non-disposable path, and never attempt privilege escalation or VHD attachment;
+- report host prerequisites and unsupported APIs distinctly from successful quota enforcement.
+
+This probe can determine whether a unique AppContainer Package SID can plausibly be the NTFS quota identity. It does **not** by itself prove that a hard quota can be configured safely or that writes beyond a limit are denied. A separate disposable native adversarial test would still be required before accepting NTFS quotas.
+
+#### Decision gates and fallback policy
+
+- If the created-file owner is the interactive user's SID (or another SID shared across runs), NTFS per-user quotas do not provide per-run isolation. Do not reinterpret an aggregate user quota as a per-run quota.
+- If the file owner is the Package SID, continue only with a separate proof that a hard quota for that SID can be provisioned without changing global volume policy, requiring unacceptable elevation, or affecting unrelated files.
+- FSRM remains a Windows Server-only deployment alternative, not a default Windows 10/11 desktop assumption.
+- VHD/VHDX remains rejected unless a documented, supported non-elevated attach path is demonstrated; do not test by elevating.
+- If no mechanism meets the product's per-run isolation, no-hidden-elevation, and no-global-policy-change requirements, stop and propose an explicit resource-contract revision. A trusted byte counter, periodic directory scan, or best-effort cleanup is not an acceptable replacement for an OS-enforced hard quota.
+
+#### Microsoft references reviewed
+
+- Disk Quota Limits: https://learn.microsoft.com/en-us/windows/win32/fileio/disk-quota-limits
+- Managing Disk Quotas: https://learn.microsoft.com/en-us/windows/win32/fileio/managing-disk-quotas
+- TOKEN_OWNER: https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-token_owner
+- AppContainer overview and token identity: https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer
+- FSRM overview (Windows Server role service): https://learn.microsoft.com/en-us/windows-server/storage/fsrm/fsrm-overview
+- AttachVirtualDisk privilege requirement: https://learn.microsoft.com/en-us/windows/win32/api/virtdisk/nf-virtdisk-attachvirtualdisk
+
+**Current decision:** no quota implementation is authorized yet. The next implementation slice, after user approval of this probe design, is the read-only native identity/ownership feasibility probe. Production worker resume remains prohibited.
+
