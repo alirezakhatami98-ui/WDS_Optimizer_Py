@@ -248,7 +248,7 @@ def test_info_record_does_not_wait_for_inherited_writer_eof(monkeypatch):
         lambda readers, writers, errors, timeout: (readers, [], []),
     )
     try:
-        os.write(write_fd, b'{"child-pid": 4321}\\n')
+        os.write(write_fd, b'{"child-pid": 4321}\n')
         payload = linux_bwrap._read_info_record(
             read_fd,
             process=FakeProcess(),
