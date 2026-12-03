@@ -41,6 +41,8 @@ class LoopbackHostTopology:
         self._stop = threading.Event()
         self._targets: dict[tuple[str, str], LoopbackTarget] = {}
         self._closed = False
+        self._counter_lock = threading.Lock()
+        self._received = {key: 0 for key in ("ipv4-tcp", "ipv4-udp", "ipv6-tcp", "ipv6-udp")}
 
     @property
     def targets(self) -> tuple[LoopbackTarget, ...]:
@@ -50,6 +52,11 @@ class LoopbackHostTopology:
             ("ipv4", "tcp"), ("ipv4", "udp"),
             ("ipv6", "tcp"), ("ipv6", "udp"),
         ))
+
+    def received_counts(self) -> dict[str, int]:
+        """Return listener accept/datagram counters for the four endpoints."""
+        with self._counter_lock:
+            return dict(self._received)
 
     def start(self) -> "LoopbackHostTopology":
         if self._sockets or self._closed:
@@ -80,13 +87,13 @@ class LoopbackHostTopology:
         self._targets[(label, "tcp")] = LoopbackTarget(label, "tcp", address, tcp.getsockname()[1])
         self._targets[(label, "udp")] = LoopbackTarget(label, "udp", address, udp.getsockname()[1])
         self._threads.extend((
-            threading.Thread(target=self._serve_tcp, args=(tcp,), daemon=True),
-            threading.Thread(target=self._serve_udp, args=(udp,), daemon=True),
+            threading.Thread(target=self._serve_tcp, args=(tcp, label), daemon=True),
+            threading.Thread(target=self._serve_udp, args=(udp, label), daemon=True),
         ))
         for thread in self._threads[-2:]:
             thread.start()
 
-    def _serve_tcp(self, listener: socket.socket) -> None:
+    def _serve_tcp(self, listener: socket.socket, family: str) -> None:
         while not self._stop.is_set():
             try:
                 connection, _ = listener.accept()
@@ -94,6 +101,8 @@ class LoopbackHostTopology:
                 continue
             except OSError:
                 return
+            with self._counter_lock:
+                self._received[f"{family}-tcp"] += 1
             with connection:
                 connection.settimeout(_SOCKET_TIMEOUT)
                 try:
@@ -103,7 +112,7 @@ class LoopbackHostTopology:
                 except OSError:
                     pass
 
-    def _serve_udp(self, listener: socket.socket) -> None:
+    def _serve_udp(self, listener: socket.socket, family: str) -> None:
         while not self._stop.is_set():
             try:
                 data, peer = listener.recvfrom(257)
@@ -111,6 +120,8 @@ class LoopbackHostTopology:
                 continue
             except OSError:
                 return
+            with self._counter_lock:
+                self._received[f"{family}-udp"] += 1
             if data == _PAYLOAD:
                 try:
                     listener.sendto(data, peer)
