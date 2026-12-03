@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ctypes
 import os
-import shlex
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +27,7 @@ _PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009
 _PROCESS_CREATION_CHILD_PROCESS_RESTRICTED = 0x00000001
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _JOB_OBJECT_CPU_RATE_CONTROL_INFORMATION = 15
-_JOB_OBJECT_LIMIT_PROCESS_TIME = 0x00000002
+_JOB_OBJECT_LIMIT_JOB_TIME = 0x00000004
 _JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
 _JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
@@ -96,7 +95,7 @@ def _command_line(executable: Path, arguments: Sequence[str]) -> str:
         if not isinstance(value, str) or "\x00" in value:
             raise ValueError("Every worker argument must be a string without NUL.")
         normalized.append(value)
-    return shlex.join(normalized) if os.name != "nt" else __import__("subprocess").list2cmdline(normalized)
+    return __import__("subprocess").list2cmdline(normalized)
 
 
 class _CtypesWindowsProcessApi:
@@ -246,7 +245,7 @@ class _CtypesWindowsProcessApi:
             _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             | _JOB_OBJECT_LIMIT_ACTIVE_PROCESS
             | _JOB_OBJECT_LIMIT_JOB_MEMORY
-            | _JOB_OBJECT_LIMIT_PROCESS_TIME
+            | _JOB_OBJECT_LIMIT_JOB_TIME
         )
         info.BasicLimitInformation.ActiveProcessLimit = limits.max_processes
         info.BasicLimitInformation.PerJobUserTimeLimit = limits.cpu_time_seconds * 10_000_000
