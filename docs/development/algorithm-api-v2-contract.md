@@ -1449,7 +1449,8 @@ The first read-only feasibility slice has been added on the Windows branch:
 - The native wrapper opens each path component with `CreateFileW` using `FILE_FLAG_OPEN_REPARSE_POINT`, then inspects the opened handle using `GetFileInformationByHandle`, `GetFinalPathNameByHandleW`, `GetVolumeInformationByHandleW`, and `GetSecurityInfo`.
 - It rejects UNC/device/extended paths, volume roots as targets, path redirection, reparse points in the inspected component chain, non-NTFS or non-persistent-ACL volumes, volume-boundary changes, absent/null DACLs, invalid ACL metadata, and files with multiple hard links.
 - The operation is strictly read-only: it does not call `SetSecurityInfo`, `SetNamedSecurityInfoW`, or alter any DACL. No production path or workspace permissions have been changed.
-- `tests/test_algorithm_api_sandbox_windows_acl.py` adds fake-API tests for accepted paths, path-chain checks, reparse points, redirection, filesystem/DACL failures, hard links, and non-Windows fail-closed behavior. Local execution is pending.
+- `tests/test_algorithm_api_sandbox_windows_acl.py` adds fake-API tests for accepted paths, path-chain checks, reparse points, redirection, filesystem/DACL failures, hard links, alternate data streams, and non-Windows fail-closed behavior. Local execution is pending.
+- `sandbox/windows.py` diagnostics now report the kernel32 and advapi32 APIs required by this inspection primitive. API presence remains diagnostic only.
 
 **Important limitation:** this inspector is a diagnostic/feasibility primitive, not a race-free authorization to mutate ACLs. Components are opened and inspected sequentially; this does not by itself eliminate replacement races between inspections or between inspection and a future DACL update. Any later mutation design must retain stable handles, revalidate object identity at the point of mutation, and prove safe cleanup/concurrency. If that cannot be established, shared runtime/dependency DACLs must not be modified.
 
@@ -1481,6 +1482,7 @@ Hard workspace quota (P2.26), complete wall-clock/resource supervisor, bounded I
 - Microsoft, AppContainer isolation: https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation
 - Microsoft, Launch an AppContainer (including the dual-principal DACL model and intersection of user/group and AppContainer SID permissions): https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer
 - Microsoft, SetSecurityInfo: https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo
+- Microsoft, GetVolumeInformationByHandleW: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationbyhandlew
 - Microsoft, Creating or Modifying an ACL: https://learn.microsoft.com/en-us/windows/win32/secauthz/creating-or-modifying-an-acl
 - Microsoft, Automatic Propagation of Inheritable ACEs: https://learn.microsoft.com/en-us/windows/win32/secauthz/automatic-propagation-of-inheritable-aces
 - Microsoft, AppContainer loopback troubleshooting: https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/troubleshooting-uwp-firewall
