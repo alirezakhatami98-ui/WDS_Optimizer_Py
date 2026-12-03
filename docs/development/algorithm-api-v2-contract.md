@@ -1259,7 +1259,7 @@ identify it as superseded when newer evidence becomes available.
 
 ### P2.24 — Windows AppContainer and Job Object Backend: Feasibility and Design
 
-**Status: IN PROGRESS — design approved 2026-12-03; read-only API diagnostics and per-run AppContainer profile/SID ownership are locally verified on Windows (16 tests passed). Native suspended process creation and Job Object configuration/assignment are implemented with mocked lifecycle tests; local verification is pending. Filesystem ACLs, network enforcement, hard workspace quota, wall-clock supervision, and Windows adversarial verification remain incomplete.**
+**Status: IN PROGRESS — design approved 2026-12-03; read-only API diagnostics, per-run AppContainer profile/SID ownership, and the suspended process/Job Object lifecycle are locally verified with unit/mocked tests (28 passed across the focused Windows suites). Filesystem ACLs, network enforcement, hard workspace quota, wall-clock supervision, and native Windows adversarial verification remain incomplete.**
 
 **Objective**
 
@@ -1317,12 +1317,20 @@ Design and validate the native Windows sandbox backend before implementing the w
 - The suspended process is assigned to the Job Object before the function returns. The returned `WindowsSuspendedWorker` deliberately does not resume automatically; its explicit `resume()` method is a later gate. Filesystem ACLs and a proven hard workspace quota must be established before that method may be called by the eventual supervisor.
 - Setup failure terminates an unassigned process directly or terminates the Job Object after assignment, then closes owned handles. The AppContainer profile remains owned by the caller and must outlive the worker.
 - The worker receives a deliberately small, explicitly allowlisted environment by default; unapproved variables are rejected, and stdout/stderr handle inheritance is disabled. Python starts with forced `-I -S` flags so environment-based path injection and implicit site initialization are disabled; the trusted bootstrap must explicitly load only approved dependency paths. IPC handle passing is not implemented in this slice.
-- Added `tests/test_algorithm_api_sandbox_windows_process.py` for mocked ordering, explicit resume, suspend-count validation, Job Object/process cleanup, fail-closed behavior, and environment validation. These are mocked lifecycle tests, not evidence that Windows enforces the requested controls. Local execution is pending.
+- Added `tests/test_algorithm_api_sandbox_windows_process.py` for mocked ordering, explicit resume, suspend-count validation, Job Object/process cleanup, fail-closed behavior, and environment validation. The developer ran the focused diagnostics/AppContainer/process suites on Windows 10 Pro build 19045: **28 passed**; `git diff --check` was clean and the working tree was clean/tracking origin. These are unit/mocked lifecycle tests, not evidence that Windows enforces the requested controls.
 - No filesystem ACLs, network policy, hard workspace quota, wall-clock supervisor, bounded IPC transport, or actual Windows adversarial tests are implemented yet. Do not treat this primitive as a complete sandbox.
+
+**Feasibility research — filesystem ACLs, network, and disk quota**
+
+- Microsoft's AppContainer documentation states that network access is denied unless the corresponding network capability is granted. The worker will request no network capabilities. This is the intended default-deny posture, but native adversarial tests must still cover outbound Internet, private/LAN destinations, loopback, and DNS on each supported Windows configuration.
+- AppContainer access checks use both the traditional user/group SIDs and the AppContainer package/capability SID; the effective permission is their intersection. The ACL design must therefore grant the package SID only the required rights and must not rely on the package SID ACE alone. Runtime and dependency trees are read/execute-only; the isolated workspace is the only intended writable location.
+- Microsoft documents NTFS disk quota accounting as charging each file's data streams to the SID that owns the file. The quota system is per-user/per-volume. It is not yet established that files created by a process with a unique AppContainer package SID are owned/charged to that package SID rather than the interactive user's token SID. This must be measured with a native Windows experiment before per-run NTFS quotas can be accepted.
+- Microsoft's `AttachVirtualDisk` documentation lists `SE_MANAGE_VOLUME_PRIVILEGE` as a required access right. A VHD/VHDX-backed bounded workspace therefore cannot currently be treated as a normal non-elevated solution. Do not request elevation or alter machine-wide policy silently; investigate only if a documented, supported non-elevated path can be demonstrated.
+- No hard-quota implementation has been selected. Keep the worker suspended until an OS-enforced per-run quota is demonstrated. If neither NTFS ownership/quota semantics nor a bounded virtual-volume path meets the product's no-hidden-elevation and isolation requirements, revise the resource contract explicitly rather than substituting a trusted byte counter.
 
 **Required feasibility prototypes and tests**
 
-- The diagnostics and AppContainer lifecycle unit tests passed locally (**16 passed**). Next run the new suspended-worker mocked lifecycle suite on Windows, then plan a separate native integration test that exercises real profile creation and cleanup.
+- The developer has locally verified the focused diagnostics, AppContainer, and suspended-process suites on Windows 10 Pro build 19045 (**28 passed**; `git diff --check` clean). This confirms mocked/API-wrapper behavior only. Next plan a separate native integration test that exercises real profile creation and cleanup.
 - Verify a desktop Python worker can start under AppContainer on the target Windows versions.
 - Verify exact read/write ACL behavior for runtime, workspace, user profile, project directory, and secrets.
 - Verify network denial for internet, LAN, loopback, and DNS.
