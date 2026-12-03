@@ -234,7 +234,17 @@ def run_native_appcontainer_outbound_loopback_probe(test_root: Path) -> dict[str
             for key, operation in operations.items():
                 if not isinstance(operation, dict) or set(operation) != {"outcome", "error"}:
                     raise SandboxSetupError(f"The network probe returned malformed operation {key}.")
-                observation = NetworkObservation("reachable", operation["outcome"], operation["error"])
+                if operation["outcome"] not in {
+                    "success", "access-denied", "timeout", "route-error",
+                    "refused", "other-error",
+                }:
+                    raise SandboxSetupError(f"The network probe returned an unknown outcome for {key}.")
+                error_code = operation["error"]
+                if error_code is not None and (
+                    isinstance(error_code, bool) or not isinstance(error_code, int)
+                ):
+                    raise SandboxSetupError(f"The network probe returned an invalid error code for {key}.")
+                observation = NetworkObservation("reachable", operation["outcome"], error_code)
                 operation["classification"] = classify_network_observation(observation)
         except BaseException as exc:
             primary_error = exc
