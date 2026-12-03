@@ -405,6 +405,7 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
             sandbox_args.extend(("--ro-bind", str(runtime_path), str(runtime_path)))
         loader_cache = Path("/etc/ld.so.cache")
         if loader_cache.is_file():
+            sandbox_args.extend(("--dir", "/etc"))
             sandbox_args.extend(("--ro-bind", str(loader_cache), str(loader_cache)))
         sandbox_args.extend(
             (
