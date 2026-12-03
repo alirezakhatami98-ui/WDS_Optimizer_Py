@@ -60,7 +60,19 @@ def make_cgroup(tmp_path):
     path = tmp_path / "run-cgroup"
     path.mkdir()
     (path / "cgroup.procs").write_text("", encoding="ascii")
-    return LinuxRunCgroup(path=path, limits=make_limits())
+    cgroup = LinuxRunCgroup(path=path, limits=make_limits())
+
+    # A regular temporary directory cannot emulate cgroupfs pseudo-files:
+    # remove the fixture file before rmdir when failure cleanup is exercised.
+    def cleanup_fixture():
+        if cgroup._closed:
+            return
+        (path / "cgroup.procs").unlink(missing_ok=True)
+        path.rmdir()
+        cgroup._closed = True
+
+    cgroup.cleanup = cleanup_fixture
+    return cgroup
 
 
 class FakeProcess:
