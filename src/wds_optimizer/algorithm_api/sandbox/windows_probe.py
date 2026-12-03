@@ -23,6 +23,7 @@ from .config import SandboxConfig, SandboxLimits
 from .errors import SandboxSetupError, SandboxUnavailableError
 from .windows_acl_experiment import (
     _apply_experimental_runtime_read_execute_grant,
+    _apply_experimental_workspace_deny,
     _apply_experimental_workspace_grant,
 )
 from .windows_appcontainer import create_run_appcontainer_profile
@@ -238,6 +239,7 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
     profile = None
     runtime_grant = None
     workspace_grant = None
+    protected_deny = None
     worker: WindowsSuspendedWorker | None = None
     result: dict[str, Any] | None = None
     primary_error: BaseException | None = None
@@ -260,6 +262,9 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
         )
         workspace_grant = _apply_experimental_workspace_grant(
             str(own_workspace), profile.sid
+        )
+        protected_deny = _apply_experimental_workspace_deny(
+            str(protected_root), profile.sid
         )
 
         limits = SandboxLimits(
@@ -332,6 +337,7 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
             except Exception as exc:
                 cleanup_errors.append(f"worker cleanup failed: {exc}")
         for label, grant in (
+            ("protected sentinel deny ACL", protected_deny),
             ("workspace ACL", workspace_grant),
             ("runtime ACL", runtime_grant),
         ):
