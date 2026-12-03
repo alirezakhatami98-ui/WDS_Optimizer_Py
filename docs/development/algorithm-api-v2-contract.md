@@ -248,7 +248,6 @@ Rules:
 - Pressure order follows `problem.junction_names`.
 - Velocity order follows `problem.pipe_names`.
 - Units follow `problem.units`.
-
 Failure sentinel:
 
 - `cost = inf`
@@ -498,7 +497,6 @@ result = evaluator.evaluate(
 )
 
 results = evaluator.evaluate_population(population)
-
 better = evaluator.prefers(result_a, result_b)
 ```
 
@@ -747,7 +745,6 @@ Implementation notes:
   after the simulation attempt.
 - Unexpected exceptions propagate without being converted into
   hydraulic nonconvergence.
-
 ### 8.6 Pressure and Numerical Validity
 
 - Non-finite pressure or velocity arrays represent hydraulic failure.
@@ -997,8 +994,7 @@ This section records implementation evidence separately from architectural decis
 | EvaluationResult | IMPLEMENTED | Model tests |
 | ConvergenceHistory | IMPLEMENTED | Model tests |
 | AlgorithmResult | IMPLEMENTED | Model tests |
-| AlgorithmConfig | IMPLEMENTED | `tests/test_algorithm_api_config.py` |
-| AlgorithmContext | IMPLEMENTED | `tests/test_algorithm_api_context.py` |
+| AlgorithmConfig | IMPLEMENTED | `tests/test_algorithm_api_config.py` || AlgorithmContext | IMPLEMENTED | `tests/test_algorithm_api_context.py` |
 | Algorithm Metadata | IMPLEMENTED | `tests/test_algorithm_api_metadata.py` |
 | Plugin Registry | IMPLEMENTED | `tests/test_algorithm_api_registry.py`; Section P1.15 |
 | Single-candidate evaluation | IMPLEMENTED | `tests/test_algorithm_api_evaluator.py` |
@@ -1247,8 +1243,7 @@ After each completed work package:
 - Record actual test results, including the command used.
 - Distinguish focused test results from full-suite results.
 - Record the verified commit SHA.
-- Update the current position and next work package.
-- Add new decisions to the relevant contract section rather than
+- Update the current position and next work package.- Add new decisions to the relevant contract section rather than
   leaving them only in conversation history.
 
 Do not delete historical test evidence. Label it with its date or
@@ -1497,8 +1492,7 @@ Result: **61 passed, 1 skipped** in 9.94 seconds. The skip is the opt-in native 
 
 The developer then enabled `WDS_RUN_WINDOWS_ACL_NATIVE_TESTS=1` and ran:
 
-```powershell
-pytest tests/test_algorithm_api_sandbox_windows_acl_experiment.py -q
+```powershellpytest tests/test_algorithm_api_sandbox_windows_acl_experiment.py -q
 ```
 
 Result: **15 passed** in 5.86 seconds. This opt-in test performed a native DACL mutation and restoration on a disposable temporary NTFS directory using a temporary AppContainer profile. It verifies the native ACL transaction and restoration path on this host; it does not prove effective AppContainer worker access, descendant inheritance behavior, denial of unapproved paths, shared-runtime safety, or network isolation.
@@ -1747,8 +1741,7 @@ unexpected exceptions.
 - `nfe` accounting for every valid evaluation request.
 - `n_sim` accounting for actual candidate solver executions.
 - Run-scoped caching of raw `HydraulicResult` objects only.
-- Independent cost calculation and constraint evaluation.
-- Constraint recomputation on cache hits.
+- Independent cost calculation and constraint evaluation.- Constraint recomputation on cache hits.
 - `return_hydraulics` support without changing cache identity.
 - Read-only hydraulic arrays in returned evaluation results.
 - Caching of known hydraulic failure outcomes.
@@ -1997,8 +1990,7 @@ They have not been migrated to API v2.
   `pytest tests -q -k "algorithm_api"`
   — 320 passed, 369 deselected.
 - Full test suite:
-  `pytest tests -q`
-  — 681 passed, 8 deselected.
+  `pytest tests -q`  — 681 passed, 8 deselected.
 - `git diff --check`: no errors.
 
 **Completion record**
@@ -2247,7 +2239,6 @@ Behavior:
 - Modifying any returned metadata must not modify Registry state.
 
 The order of registration is the authoritative listing order in P1.
-
 #### unregister(short_id)
 
 Removes the algorithm associated with the requested identifier.
@@ -2497,7 +2488,6 @@ P1 is complete. Its implementation and verification evidence are retained above.
 - Squash merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.- Verification evidence: Section P1.15.
 
 P1 is complete. P2 is responsible for sandbox architecture and enforceable process/resource restrictions. P3 remains responsible for standard execution of custom plugins through the Runner.
-
 ---
 
 ## P2 — Sandbox Architecture and Process Isolation
@@ -2747,8 +2737,7 @@ At minimum, tests must cover:
 - Worker cannot write outside its designated temporary workspace.
 - Worker cannot access external network resources.
 - Worker cannot create prohibited child processes.
-- Worker cannot exceed configured memory, CPU, process/task, or wall-clock limits without termination.
-- Oversized and malformed IPC messages are rejected safely.
+- Worker cannot exceed configured memory, CPU, process/task, or wall-clock limits without termination.- Oversized and malformed IPC messages are rejected safely.
 - Worker crash and abnormal exit do not crash the main process.
 - Cancellation and timeout terminate the worker and its descendants.
 - Temporary workspaces and OS resources are cleaned up.
@@ -2998,7 +2987,6 @@ These results verify the Windows-runnable unit and mocked tests, not actual kern
 
 
 ### P2.22 — Linux Seccomp Policy and Installation
-
 **Status: POLICY COMPILER IMPLEMENTED — WINDOWS MOCKED VERIFICATION PASSED; LINUX INTEGRATION PENDING**
 
 The user approved the design on 2026-12-02. Implementation uses the host system libseccomp through Python standard-library ctypes; no Python binding dependency is added.
@@ -3247,12 +3235,24 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 4. Complete the Windows worker supervisor only after filesystem ACLs, network restrictions, hard workspace quota, bounded IPC/diagnostics, deterministic cleanup, timeout/cancellation, and resource enforcement have enforceable implementations. The suspended worker must not execute until all mandatory restrictions are active.
 5. Add Windows-specific adversarial integration tests for filesystem, network, process creation, handles, resource limits, startup failure, termination, and cleanup. Run them on supported Windows configurations and distinguish actual OS enforcement tests from mocks.
 6. Preserve the Linux backend and its tests without advertising Linux support. Resume Linux kernel-enforcement verification only when a suitable real Linux host is available.
-7. Complete security review, regression verification, and update this document with actual implementation and platform-specific evidence.
-8. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
+7. Complete security review, regression verification, and update this document with actual implementation and platform-specific evidence.8. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
 
 ### P2.27 — Native AppContainer Effective-Access Probe (Test-Only)
 
 **Status:** DESIGN ACCEPTED — user approval received 2026-12-03. A first implementation of the test-only Probe Worker and effective-access matrix is now on the branch; local unit and native verification are pending.
+
+**Native effective-access verification update — Windows 10 Pro build 19045, 2026-12-03**
+
+The developer pulled the latest branch update (through commit `0360834`) and reported the following local results:
+
+- Focused process/ACL/probe suite (`tests/test_algorithm_api_sandbox_windows_process.py`, `tests/test_algorithm_api_sandbox_windows_acl_experiment.py`, and `tests/test_algorithm_api_sandbox_windows_probe.py`): **37 passed, 4 skipped** in 6.16 seconds.
+- Opt-in native effective-access probe, with `WDS_RUN_WINDOWS_APPCONTAINER_PROBE_TESTS=1`: **1 passed** in 18.63 seconds.
+- `git diff --check`: no errors; `git status -sb`: clean and tracking `origin/work/p2-windows-sandbox`.
+
+This is the first reported successful completion of the native Probe Worker matrix. Unlike the preceding mocked tests and ACL transaction test, this opt-in test launched the copied Python runtime in the intended AppContainer and completed the repository-authored probe. The probe's assertions cover token AppContainer identity/SID, read/execute access to the copied runtime, nested read/write/create/delete operations in its own workspace, and denial of protected-sentinel read/write, another run workspace, and runtime modification. The test's pass means all assertions in that implemented matrix succeeded on this host.
+
+**Evidence boundary:** this result is native Windows evidence for the specific probe and host configuration only. It does not establish network isolation (including IPv4/IPv6, DNS, LAN, or loopback), hard workspace disk quota, safe shared-runtime ACL management, full supervisor/IPC behavior, complete adversarial coverage, or support across other Windows builds. It does not authorize resuming production plugin workers or advertising Windows sandbox support. The production worker remains suspended until every mandatory P2 gate is implemented and verified.
+
 
 **Latest Windows verification and launch correction (2026-12-03):** After the first Probe implementation was pulled, the focused process/ACL/probe suite reported **37 passed, 4 skipped**; `git diff --check` was clean and the working tree was clean. The opt-in native ACL transaction file reported **19 passed**, including native disposable NTFS grant/deny/runtime ACL restoration tests. The opt-in effective-access probe did not reach worker execution: `CreateProcessW(AppContainer, suspended)` failed with Win32 error 203 (`ERROR_ENVVAR_NOT_FOUND`). This is a startup/environment failure, not an access-denial observation.
 
