@@ -374,23 +374,23 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
         )
     )
 
+    python_executable = "/usr/bin/python3"
+    if not Path(python_executable).is_file():
+        pytest.skip("The system Python executable /usr/bin/python3 is unavailable.")
     replacement_code = (
-        "import errno, os, socket, time; "
-        "s=socket.socket(); "
-        "raise SystemExit(40) if s else None"
-    )
-    replacement_code = (
-        "import errno, os, socket, time; "
-        "try_socket = None; "
-        "exec('try:\\n socket.socket()\\nexcept OSError as e:\\n "
-        " assert e.errno == errno.EPERM\\nelse:\\n raise SystemExit(41)'); "
-        "exec('try:\\n os.fork()\\nexcept OSError as e:\\n "
-        " assert e.errno == errno.EPERM\\nelse:\\n raise SystemExit(42)'); "
-        "time.sleep(0.2)"
+        "import errno, os, socket, time\\n"
+        "try:\\n socket.socket()\\n"
+        "except OSError as exc:\\n assert exc.errno == errno.EPERM\\n"
+        "else:\\n raise SystemExit(41)\\n"
+        "try:\\n os.fork()\\n"
+        "except OSError as exc:\\n assert exc.errno == errno.EPERM\\n"
+        "else:\\n raise SystemExit(42)\\n"
+        "time.sleep(0.2)\\n"
     )
     bootstrap_code = (
-        "import os, sys; "
-        f"os.execve(sys.executable, [sys.executable, '-I', '-c', {replacement_code!r}], {{}})"
+        "import os\\n"
+        f"os.execve({python_executable!r}, "
+        f"[{python_executable!r}, '-I', '-c', {replacement_code!r}], {{}})\\n"
     )
 
     launch = None
@@ -398,7 +398,7 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
         launch = linux_bwrap.launch_bubblewrap_worker(
             bubblewrap_executable=bubblewrap,
             sandbox_args=tuple(sandbox_args),
-            worker_command=(sys.executable, "-I", "-c", bootstrap_code),
+            worker_command=(python_executable, "-I", "-c", bootstrap_code),
             seccomp_filter=seccomp,
             run_cgroup=run_cgroup,
             launch_timeout_seconds=10,
