@@ -18,13 +18,13 @@ class FakeProfileApi:
 
 
 class FakeNetworkApi:
-    def __init__(self, sids):
-        self.sids = tuple(sids)
-        self.calls = 0
+    def __init__(self, exempt):
+        self.exempt = exempt
+        self.calls = []
 
-    def get_loopback_exempt_sids(self):
-        self.calls += 1
-        return self.sids
+    def is_loopback_exempt(self, sid):
+        self.calls.append(sid)
+        return self.exempt
 
 
 @pytest.fixture
@@ -33,20 +33,20 @@ def profile(monkeypatch):
     return windows_appcontainer.create_run_appcontainer_profile(_api=FakeProfileApi())
 
 
-def test_loopback_exemption_inspection_matches_sid_case_insensitively(profile, monkeypatch):
+def test_loopback_exemption_inspection_uses_exact_profile_sid(profile, monkeypatch):
     monkeypatch.setattr(windows_probe, "_sid_to_string", lambda sid: "S-1-15-2-123")
-    api = FakeNetworkApi(("S-1-15-2-999", "s-1-15-2-123"))
+    api = FakeNetworkApi(True)
 
     state = windows_network.inspect_appcontainer_loopback_exemption(profile, _api=api)
 
     assert state.appcontainer_sid == "s-1-15-2-123"
     assert state.exempt is True
-    assert api.calls == 1
+    assert api.calls == [profile.sid]
 
 
 def test_loopback_exemption_inspection_reports_not_exempt(profile, monkeypatch):
     monkeypatch.setattr(windows_probe, "_sid_to_string", lambda sid: "S-1-15-2-123")
-    api = FakeNetworkApi(("S-1-15-2-999",))
+    api = FakeNetworkApi(False)
 
     state = windows_network.inspect_appcontainer_loopback_exemption(profile, _api=api)
 
@@ -55,11 +55,11 @@ def test_loopback_exemption_inspection_reports_not_exempt(profile, monkeypatch):
 
 def test_loopback_exemption_inspection_does_not_mutate_network_policy(profile, monkeypatch):
     monkeypatch.setattr(windows_probe, "_sid_to_string", lambda sid: "S-1-15-2-123")
-    api = FakeNetworkApi(())
+    api = FakeNetworkApi(False)
 
     windows_network.inspect_appcontainer_loopback_exemption(profile, _api=api)
 
-    assert api.calls == 1
+    assert api.calls == [profile.sid]
     assert not hasattr(api, "set_loopback_exempt_sids")
 
 
@@ -69,12 +69,12 @@ def test_loopback_exemption_inspection_requires_open_owned_profile(profile, monk
 
     with pytest.raises(SandboxSetupError, match="open AppContainer"):
         windows_network.inspect_appcontainer_loopback_exemption(
-            profile, _api=FakeNetworkApi(())
+            profile, _api=FakeNetworkApi(False)
         )
 
 
 def test_native_network_inspection_is_windows_only(monkeypatch):
-    monkeypatch.setattr(windows_network.sys, "platform", "linux")
+    monkeypatch.setattr(windows_probe.sys, "platform", "linux")
 
     with pytest.raises(SandboxUnavailableError):
-        windows_network._CtypesNetworkIsolationApi()
+        windows_probe.inspect_appcontainer_loopback_exemption(ctypes.c_void_p(0x1234))
