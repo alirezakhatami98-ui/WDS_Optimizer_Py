@@ -59,6 +59,7 @@ class FakeApi:
         assert Path(executable).is_absolute()
         assert Path(cwd).is_absolute()
         assert "PYTHONNOUSERSITE" in environment
+        assert " -I -S " in f" {command_line} "
         self._event("create_suspended_process")
         return "process", "thread", 4321
 
