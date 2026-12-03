@@ -374,8 +374,14 @@ class _CtypesAclTransactionApi:
         if result == 0x00000000:  # WAIT_OBJECT_0
             return mutex
         if result == 0x00000080:  # WAIT_ABANDONED
-            self._release_mutex(mutex)
+            released = bool(self._release_mutex(mutex))
+            release_error = ctypes.get_last_error() if not released else None
             self.close_handle(mutex)
+            if not released:
+                raise SandboxSetupError(
+                    "The ACL mutex was abandoned and could not be released "
+                    f"(Win32 error {release_error}); refusing mutation."
+                )
             raise SandboxSetupError("The ACL transaction mutex was abandoned; refusing mutation.")
         last_error = ctypes.get_last_error()
         self.close_handle(mutex)
