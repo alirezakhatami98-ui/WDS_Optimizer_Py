@@ -3254,6 +3254,8 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 **Status:** DESIGN ACCEPTED — user approval received 2026-12-03. Implementation and native verification are pending.
 
+**Implementation progress:** The suspended-worker wrapper now has a bounded wait-for-exit operation backed by `WaitForSingleObject` and `GetExitCodeProcess`. It refuses waits while the worker remains suspended, validates the timeout range, distinguishes timeout from process completion, and does not change the default suspended-launch behavior. Focused fake-API tests were added for completion, timeout, invalid timeouts, suspended state, and closed state. These tests have not yet been run by the developer. The native Probe Worker, disposable runtime ACL grant, effective-access matrix, and cleanup adversarial tests remain unimplemented; no native access-control claim is made.
+
 #### Purpose
 
 The prior native ACL transaction test proves that a DACL can be changed and restored on a disposable NTFS directory. It does not prove that a process running under the intended AppContainer identity receives the intended effective access. P2.27 adds a narrowly scoped, opt-in adversarial test to measure actual Windows access checks.
