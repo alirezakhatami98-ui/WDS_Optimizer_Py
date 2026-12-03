@@ -29,7 +29,7 @@ class FakeQuotaProbeApi:
 
     def get_volume_information(self, path):
         self.volume_paths.append(path)
-        return self.filesystem, self.flags
+        return str(Path(path).anchor), self.filesystem, self.flags
 
 
 def test_reads_created_file_owner_sid_without_mutation(tmp_path):
