@@ -91,6 +91,11 @@ def install_fake_launch(monkeypatch, *, info=b'{"child-pid": 4321}\n'):
         return process
 
     monkeypatch.setattr(linux_bwrap.sys, "platform", "linux")
+    # Windows select() cannot wait on anonymous pipes; the mocked info pipe
+    # is immediately readable in these platform-independent unit tests.
+    monkeypatch.setattr(
+        linux_bwrap.select, "select", lambda readers, writers, errors, timeout: (readers, [], [])
+    )
     monkeypatch.setattr(linux_bwrap, "_pid_max", lambda: 100000)
     monkeypatch.setattr(
         linux_bwrap, "_read_proc_parent_pid", lambda pid: process.pid
