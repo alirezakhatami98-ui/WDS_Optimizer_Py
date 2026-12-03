@@ -3537,18 +3537,24 @@ The native test's assertions verify the fixed-code worker's exact AppContainer i
 5. **FSRM folder quotas are not a general Windows desktop solution.** Microsoft documents File Server Resource Manager as a Windows Server role service. Its hard folder quotas apply recursively, but relying on it would narrow the supported product environment to appropriately configured Windows Server installations and require deployment administration.
 6. **VHD/VHDX is not currently an acceptable non-elevated fallback.** The documented `AttachVirtualDisk` API fails unless the caller has `SE_MANAGE_VOLUME_PRIVILEGE`. The project must not request elevation, modify local security policy, or silently depend on an administrator token to attach per-run virtual disks.
 
-#### Required native feasibility probe — design proposal
+#### Native feasibility probe — implementation split
 
-Before selecting or rejecting NTFS quotas, implement a narrowly scoped, opt-in, fixed-code native probe using the existing trusted Probe Worker pattern. It must:
-- create a fresh capability-free AppContainer and use only a disposable NTFS test root;
-- report the actual worker token's TokenUser, TokenOwner, and exact AppContainer Package SID;
-- create a small file from inside the AppContainer, then have the trusted supervisor inspect that file's owner SID using a documented Windows security API;
-- compare the created-file owner SID with TokenOwner, TokenUser, and Package SID, and fail closed on ambiguity;
-- query (read-only) the test volume's filesystem quota capability and current quota state, and query any existing quota entry for the observed owner SID and Package SID where supported;
-- never enable/disable quota tracking or enforcement, never set/modify quota entries, never write to a non-disposable path, and never attempt privilege escalation or VHD attachment;
-- report host prerequisites and unsupported APIs distinctly from successful quota enforcement.
+The user approved a read-only native feasibility probe on 2026-12-04. It is being implemented in two strictly read-only slices so the actual ownership result can be reviewed before adding more Windows quota API surface.
 
-This probe can determine whether a unique AppContainer Package SID can plausibly be the NTFS quota identity. It does **not** by itself prove that a hard quota can be configured safely or that writes beyond a limit are denied. A separate disposable native adversarial test would still be required before accepting NTFS quotas.
+**P2.26a — token identity, created-file owner, and filesystem capability (implemented; local verification pending):**
+- Reuse the existing opt-in, fixed-code Probe Worker path with a fresh capability-free AppContainer, bounded Job Object, and exclusively disposable test root.
+- Inside the worker, read TokenUser, TokenOwner, TokenIsAppContainer, and TokenAppContainerSid from the actual process token.
+- Create one small owner-probe file inside the assigned workspace. The trusted supervisor reads its actual owner SID using GetNamedSecurityInfoW and compares it with TokenOwner, TokenUser, and Package SID.
+- Read the containing volume's filesystem name and FILE_VOLUME_QUOTAS capability bit using GetVolumePathNameW/GetVolumeInformationW.
+- The current slice does not yet query quota state or per-SID quota entries; its report marks both explicitly as `not_queried`. That follow-up will use a documented read-only quota interface only after this identity result is locally verified.
+- No quota state, threshold, limit, or entry is changed. No elevation, VHD attachment, global volume policy change, or non-disposable file access is permitted.
+
+**P2.26b — read-only quota state and per-SID entry inspection (not yet implemented):**
+- Query whether quota tracking is disabled, tracking-only, or enforced.
+- Query any existing quota entry for the observed file-owner SID and the Package SID, without creating an entry or changing thresholds/limits.
+- If the API cannot provide a reliable read-only query on the tested host, report the exact unsupported/prerequisite result rather than infer state.
+
+Neither slice proves that a per-run hard quota can be provisioned or enforced. If the owner SID is shared across runs, per-user NTFS quota does not provide per-run isolation. A separate disposable adversarial test would still be required before accepting any quota mechanism.
 
 #### Decision gates and fallback policy
 
@@ -3567,5 +3573,14 @@ This probe can determine whether a unique AppContainer Package SID can plausibly
 - FSRM overview (Windows Server role service): https://learn.microsoft.com/en-us/windows-server/storage/fsrm/fsrm-overview
 - AttachVirtualDisk privilege requirement: https://learn.microsoft.com/en-us/windows/win32/api/virtdisk/nf-virtdisk-attachvirtualdisk
 
-**Current decision:** no quota implementation is authorized yet. The next implementation slice, after user approval of this probe design, is the read-only native identity/ownership feasibility probe. Production worker resume remains prohibited.
+**Current decision:** no quota implementation is authorized. P2.26a source and focused tests have been added, but no local or native result has yet been reported by the developer. After P2.26a verification, implement P2.26b read-only quota-state/entry inspection. Production worker resume remains prohibited.
 
+**P2.26a implementation update — 2026-12-04 (developer verification pending):**
+
+Added `windows_quota_probe.py` with read-only wrappers for:
+- querying the owner SID of the worker-created probe file via `GetNamedSecurityInfoW`;
+- resolving the containing local volume and reading its filesystem name and `FILE_VOLUME_QUOTAS` capability flag via `GetVolumePathNameW` and `GetVolumeInformationW`.
+
+Extended the fixed trusted worker in `windows_probe.py` to report TokenUser, TokenOwner, TokenIsAppContainer, and TokenAppContainerSid, and to create one bounded owner-probe file in its own workspace. The supervisor validates the exact reported path, reads the file owner SID, and records comparisons against TokenOwner, TokenUser, and Package SID. The report explicitly marks quota state and quota entries as `not_queried`; no quota APIs that change state or entries are called.
+
+Added fake-API tests for owner-SID validation, local-volume quota capability reporting, unsupported-platform fail-closed behavior, and native-test assertions for the new identity fields. These source changes have not been executed by the developer. The next step is focused local tests followed by the opt-in native AppContainer probe on the developer's Windows host.\n
