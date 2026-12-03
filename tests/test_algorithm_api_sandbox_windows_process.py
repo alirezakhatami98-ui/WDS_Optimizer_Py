@@ -70,6 +70,10 @@ class FakeApi:
         assert job == "job"
         self._event("terminate_job")
 
+    def terminate_process(self, process):
+        assert process == "process"
+        self._event("terminate_process")
+
     def close_handle(self, handle):
         self.events.append(f"close:{handle}")
 
@@ -182,7 +186,7 @@ def test_assignment_failure_terminates_and_closes_suspended_worker(tmp_path):
         )
 
     assert api.events[-4:] == [
-        "terminate_job", "close:thread", "close:process", "close:job"
+        "terminate_process", "close:thread", "close:process", "close:job"
     ]
 
 
