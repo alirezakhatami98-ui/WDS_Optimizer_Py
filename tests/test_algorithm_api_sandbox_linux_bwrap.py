@@ -210,7 +210,10 @@ def test_invalid_info_record_fails_closed(tmp_path, monkeypatch, info):
 
     assert process.terminated
     assert seccomp._file.closed
-    assert (cgroup.path / "cgroup.procs").read_text(encoding="ascii") == ""
+    # Failure cleanup removes the temporary cgroup directory itself; unlike
+    # real cgroupfs, this regular-directory fixture cannot retain pseudo-files.
+    assert cgroup._closed
+    assert not cgroup.path.exists()
 
 
 def test_cgroup_attachment_failure_never_releases_worker(
