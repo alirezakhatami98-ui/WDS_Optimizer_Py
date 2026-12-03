@@ -125,7 +125,7 @@ def test_acl_grant_must_be_closed_by_the_mutex_owner_thread(monkeypatch):
     )
     api = FakeAclTransactionApi()
     grant = _apply_experimental_workspace_grant(
-        r"C:\\probe\\run-a", "package-sid-a", _api=api
+        r"C:\probe\run-a", "package-sid-a", _api=api
     )
     errors = []
 
@@ -425,12 +425,12 @@ def test_protected_path_deny_uses_explicit_deny_ace_and_restores_exact_dacl(monk
     )
     api = FakeAclTransactionApi()
     grant = _apply_experimental_workspace_deny(
-        r"C:\\probe\\run-a", "package-sid-probe", _api=api
+        r"C:\probe\run-a", "package-sid-probe", _api=api
     )
 
     assert api.grants == [
         (
-            r"C:\\probe\\run-a",
+            r"C:\probe\run-a",
             "package-sid-probe",
             _PROTECTED_DENY_ACCESS_MASK,
             _WORKSPACE_INHERITANCE,
@@ -438,7 +438,7 @@ def test_protected_path_deny_uses_explicit_deny_ace_and_restores_exact_dacl(monk
         )
     ]
     grant.close()
-    assert api.dacls[r"C:\\probe\\run-a"] == b"original-a"
+    assert api.dacls[r"C:\probe\run-a"] == b"original-a"
 
 def test_runtime_grant_is_read_execute_only_and_restores_exact_dacl(monkeypatch):
     monkeypatch.setattr(
