@@ -274,6 +274,7 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
     workspace_grant = None
     protected_deny = None
     worker: WindowsSuspendedWorker | None = None
+    worker_setup_cleanup_unverified = False
     result: dict[str, Any] | None = None
     primary_error: BaseException | None = None
     cleanup_errors: list[str] = []
@@ -328,7 +329,12 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
             str(report_path),
             expected_sid,
         )
-        worker = create_suspended_windows_worker(config, profile, arguments=arguments)
+        try:
+            worker = create_suspended_windows_worker(config, profile, arguments=arguments)
+        except SandboxSetupError as exc:
+            if "cleanup was incomplete" in str(exc):
+                worker_setup_cleanup_unverified = True
+            raise
         worker.resume()
         exit_code = worker.wait_for_exit(_PROBE_TIMEOUT_MS)
         if exit_code is None:
@@ -364,7 +370,7 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
         primary_error = exc
     finally:
         # Never restore ACLs or delete the test tree until process exit is proven.
-        worker_terminated = worker is None
+        worker_terminated = worker is None and not worker_setup_cleanup_unverified
         if worker is not None:
             try:
                 worker.terminate_and_wait(5_000)
