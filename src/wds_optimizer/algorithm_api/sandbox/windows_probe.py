@@ -363,6 +363,7 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
                 except Exception as exc:
                     cleanup_errors.append(f"worker handle cleanup failed: {exc}")
         if worker_terminated:
+            acl_cleanup_ok = True
             for label, grant in (
                 ("protected sentinel deny ACL", protected_deny),
                 ("workspace ACL", workspace_grant),
@@ -372,16 +373,23 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
                     try:
                         grant.close()
                     except Exception as exc:
+                        acl_cleanup_ok = False
                         cleanup_errors.append(f"{label} restoration failed: {exc}")
-            if profile is not None:
+            if acl_cleanup_ok and profile is not None:
                 try:
                     profile.close()
                 except Exception as exc:
+                    acl_cleanup_ok = False
                     cleanup_errors.append(f"AppContainer profile cleanup failed: {exc}")
-            try:
-                shutil.rmtree(disposable)
-            except Exception as exc:
-                cleanup_errors.append(f"disposable probe tree cleanup failed: {exc}")
+            if acl_cleanup_ok:
+                try:
+                    shutil.rmtree(disposable)
+                except Exception as exc:
+                    cleanup_errors.append(f"disposable probe tree cleanup failed: {exc}")
+            else:
+                cleanup_errors.append(
+                    f"probe tree retained for ACL/profile recovery at {disposable}"
+                )
         else:
             cleanup_errors.append(
                 f"worker may still be alive; ACLs/profile intentionally retained at {disposable}"
