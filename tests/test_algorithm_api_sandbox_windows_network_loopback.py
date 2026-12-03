@@ -36,13 +36,15 @@ def test_loopback_topology_requires_successful_host_baselines():
         topology = LoopbackHostTopology().start()
     except SandboxUnavailableError as exc:
         pytest.skip(str(exc))
-    with topology:
+    try:
         assert topology.verify_host_baselines() == {
             "ipv4-tcp": True,
             "ipv4-udp": True,
             "ipv6-tcp": True,
             "ipv6-udp": True,
         }
+    finally:
+        topology.close()
 
 
 def test_loopback_topology_cannot_be_restarted_after_close():
