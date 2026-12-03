@@ -36,6 +36,8 @@ class FakeAclTransactionApi:
         self.external_edit = False
         self.fail_lock = False
         self.fail_add = False
+        self.fail_read_after_set = False
+        self.fail_next_read = False
 
     def open_directory(self, path):
         if path not in self.dacls:
@@ -51,6 +53,9 @@ class FakeAclTransactionApi:
         return identity
 
     def read_dacl(self, handle):
+        if self.fail_next_read:
+            self.fail_next_read = False
+            raise SandboxSetupError("simulated transient DACL read failure")
         return self.dacls[handle]
 
     def add_workspace_grant(self, handle, sid, original_dacl):
@@ -64,6 +69,9 @@ class FakeAclTransactionApi:
 
     def set_dacl(self, handle, dacl):
         self.dacls[handle] = dacl
+        if self.fail_read_after_set:
+            self.fail_read_after_set = False
+            self.fail_next_read = True
 
     def release_lock(self, lock):
         self.locked.remove(lock)
@@ -124,6 +132,27 @@ def test_cleanup_refuses_to_overwrite_an_intervening_acl_change(monkeypatch):
     api.dacls[r"C:\probe\run-a"] = grant.installed_dacl
     grant.close()
     assert api.dacls[r"C:\probe\run-a"] == grant.original_dacl
+
+
+def test_cleanup_can_retry_after_dacl_was_restored_but_readback_failed(monkeypatch):
+    monkeypatch.setattr(
+        "wds_optimizer.algorithm_api.sandbox.windows_acl_experiment.sys.platform",
+        "win32",
+    )
+    api = FakeAclTransactionApi()
+    grant = _apply_experimental_workspace_grant(
+        r"C:\\probe\\run-a", "package-sid-a", _api=api
+    )
+    api.fail_read_after_set = True
+
+    with pytest.raises(SandboxSetupError, match="transient DACL read failure"):
+        grant.close()
+
+    assert api.dacls[r"C:\\probe\\run-a"] == grant.original_dacl
+    assert not grant.is_closed
+    grant.close()
+    assert grant.is_closed
+    assert api.dacls[r"C:\\probe\\run-a"] == grant.original_dacl
 
 
 def test_two_concurrent_run_grants_have_independent_dacls_and_cleanup(monkeypatch):
