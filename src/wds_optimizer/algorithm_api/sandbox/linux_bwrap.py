@@ -40,6 +40,8 @@ _REQUIRED_SANDBOX_FLAGS = frozenset(
         "--unshare-ipc",
         "--unshare-uts",
         "--clearenv",
+        "--new-session",
+        "--size",
         "--ro-bind",
         "--tmpfs",
         "--proc",
@@ -232,6 +234,17 @@ def _launch_bubblewrap_worker_impl(
         for item in trusted_args
     ):
         raise ValueError("sandbox_args must not override launch-owned Bubblewrap options.")
+    size_positions = [
+        index for index, item in enumerate(trusted_args) if item == "--size"
+    ]
+    if (
+        len(size_positions) != 1
+        or size_positions[0] + 1 >= len(trusted_args)
+        or trusted_args[size_positions[0] + 1] != str(run_cgroup.limits.workspace_bytes)
+    ):
+        raise ValueError(
+            "sandbox_args must set Bubblewrap --size to the configured workspace_bytes."
+        )
     if not Path(command[0]).is_absolute():
         raise ValueError("worker executable must be an absolute path.")
 
