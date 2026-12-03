@@ -3406,3 +3406,15 @@ The following commits establish the development baseline:
 - E6 — Standard Runner Integration: `11c4a18868ce96764b61c7b234b64cdf35d2bcaa`
 - E7 — End-to-End Integration: `f740228ac13344ab5429efe505f2f1593c50abbe`
 - P1 — Plugin Registry squash merge: `6627e1d07adc791b2d6c03767413def64628b351`
+
+#### Initial implementation slice — read-only loopback exemption inspection
+
+Added:
+- `src/wds_optimizer/algorithm_api/sandbox/windows_network.py`
+- `tests/test_algorithm_api_sandbox_windows_network.py`
+
+The initial slice wraps the documented `NetworkIsolationGetAppContainerConfig` API from `FirewallAPI.dll`, converts the returned AppContainer SIDs to strings, and reports whether the exact per-run profile SID appears in the OS-maintained loopback-exemption list. It uses the documented heap ownership cleanup for the returned SID array and individual SID allocations. It is read-only: it does not call `NetworkIsolationSetAppContainerConfig`, change firewall rules, or alter host network policy. Failure to load or query the API is an explicit setup/unavailable error and must never be interpreted as “not exempt.”
+
+The native API is documented by Microsoft as returning the SIDs of AppContainers permitted to send loopback traffic. The implementation therefore provides a direct, machine-readable before/after check for the specific test identity. This is only the exemption-inspection primitive; it does not yet test socket isolation, prove external/LAN/DNS denial, or establish that a probe worker has no network access.
+
+The added tests cover exact SID matching, case normalization, non-exempt reporting, read-only behavior, closed-profile rejection, and non-Windows fail-closed behavior. Native Windows API execution and the full P2.28 socket matrix remain pending developer verification.
