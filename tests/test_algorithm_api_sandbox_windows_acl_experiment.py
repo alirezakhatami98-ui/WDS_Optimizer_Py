@@ -183,7 +183,7 @@ def test_cleanup_can_retry_after_dacl_was_restored_but_readback_failed(monkeypat
     assert not grant.is_closed
     grant.close()
     assert grant.is_closed
-    assert api.dacls[r"C:\\probe\\run-a"] == grant.original_dacl
+    assert api.dacls[r"C:\probe\run-a"] == grant.original_dacl
 
 
 def test_overlapping_run_grants_have_independent_dacls_and_cleanup(monkeypatch):
