@@ -218,10 +218,10 @@ def _launch_bubblewrap_worker_impl(
     """Launch behind Bubblewrap's gate and attach the sandbox PID before release.
 
     sandbox_args must be trusted arguments from the sandbox command builder and
-    include --unshare-pid. The caller retains cgroup ownership after success.
-    On failure this function terminates Bubblewrap and attempts to remove the
-    now-empty run cgroup. The Seccomp descriptor is consumed by this one-shot
-    launch and closed on every path.
+    include the mandatory isolation flags. The caller retains cgroup ownership
+    after success. On failure Bubblewrap is terminated; the public wrapper
+    attempts bounded run-cgroup cleanup. The Seccomp descriptor is consumed by
+    this one-shot launch and closed on every path.
     """
     if not sys.platform.startswith("linux"):
         raise SandboxUnavailableError("Bubblewrap launch requires a Linux host.")
