@@ -4,7 +4,7 @@ import ipaddress
 
 import pytest
 
-from wds_optimizer.algorithm_api.sandbox.errors import SandboxUnavailableError
+from wds_optimizer.algorithm_api.sandbox.errors import SandboxSetupError, SandboxUnavailableError
 from wds_optimizer.algorithm_api.sandbox.windows_network_loopback import (
     LoopbackHostTopology,
 )
@@ -51,5 +51,5 @@ def test_loopback_topology_cannot_be_restarted_after_close():
     except SandboxUnavailableError as exc:
         pytest.skip(str(exc))
     topology.close()
-    with pytest.raises(Exception):
+    with pytest.raises(SandboxSetupError):
         topology.start()
