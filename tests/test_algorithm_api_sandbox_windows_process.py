@@ -8,6 +8,11 @@ from wds_optimizer.algorithm_api.sandbox import windows_process
 from wds_optimizer.algorithm_api.sandbox.windows_appcontainer import WindowsAppContainerProfile
 
 
+@pytest.fixture(autouse=True)
+def provide_fake_windows_system_root(monkeypatch):
+    monkeypatch.setenv("SystemRoot", r"C:\\Windows")
+
+
 class FakeProfileApi:
     def create_profile(self, name, display_name, description):
         raise AssertionError("profile creation is not part of this test")
