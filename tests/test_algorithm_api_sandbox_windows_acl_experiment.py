@@ -90,6 +90,8 @@ def test_grant_restores_exact_original_dacl_and_is_idempotent(monkeypatch):
     ]
     assert _OBJECT_INHERIT_ACE & _WORKSPACE_INHERITANCE
     assert _CONTAINER_INHERIT_ACE & _WORKSPACE_INHERITANCE
+    assert not (_WORKSPACE_ACCESS_MASK & 0x00040000)  # WRITE_DAC
+    assert not (_WORKSPACE_ACCESS_MASK & 0x00080000)  # WRITE_OWNER
 
     grant.close()
     grant.close()
