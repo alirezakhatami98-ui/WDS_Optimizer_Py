@@ -34,6 +34,7 @@ class WindowsPathSecuritySnapshot:
     is_directory: bool
     volume_serial_number: int
     file_index: int
+    link_count: int
     ace_count: int
     acl_bytes_in_use: int
     dacl_protected: bool
@@ -187,7 +188,8 @@ class _CtypesWindowsAclApi:
             return (
                 final_buffer.value, int(info.dwFileAttributes), int(serial.value),
                 (int(info.nFileIndexHigh) << 32) | int(info.nFileIndexLow),
-                filesystem_name.value, bool(present.value), bool(dacl_ptr.value),
+                filesystem_name.value, int(filesystem_flags.value),
+                int(info.nNumberOfLinks), bool(present.value), bool(dacl_ptr.value),
                 ace_count, acl_bytes, bool(control.value & _SE_DACL_PROTECTED),
             )
         finally:
@@ -213,50 +215,101 @@ def _normalize_input_path(value: str) -> str:
     return normalized
 
 
+def _path_prefixes(path: str) -> tuple[str, ...]:
+    drive, tail = ntpath.splitdrive(path)
+    current = drive + "\\"
+    prefixes = [current]
+    for component in tail.split("\\"):
+        if component:
+            current = ntpath.join(current, component)
+            prefixes.append(current)
+    return tuple(prefixes)
+
+
 def inspect_trusted_windows_path(
     path: str,
     *,
     expected_directory: bool | None = None,
     _api: _WindowsAclApi | None = None,
 ) -> WindowsPathSecuritySnapshot:
-    """Inspect one trusted local NTFS path without changing its DACL.
+    """Inspect a trusted local NTFS path and every parent without changing ACLs.
 
     Paths must originate from trusted SandboxConfig data, never plugin input.
-    Reparse points, redirection, non-NTFS volumes, absent/null DACLs,
-    network/device paths, and volume roots are rejected.
+    Every component is opened with OPEN_REPARSE_POINT, and each handle is
+    checked for redirection, reparse points, persistent NTFS ACL support,
+    a non-null DACL, and a consistent volume identity.
     """
     if sys.platform != "win32" and _api is None:
         raise SandboxUnavailableError("Windows ACL inspection requires a Windows host.")
     normalized = _normalize_input_path(path)
     api = _api if _api is not None else _CtypesWindowsAclApi()
-    handle = None
-    try:
-        handle = api.open_path(normalized)
-        (
-            final_path, attributes, volume_serial, file_index, filesystem,
-            dacl_present, dacl_nonnull, ace_count, acl_bytes, dacl_protected,
-        ) = api.inspect_handle(handle)
-        final = final_path[4:] if final_path.startswith(r"\\?\") else final_path
-        final = ntpath.normpath(final)
-        if ntpath.normcase(final) != ntpath.normcase(normalized):
-            raise SandboxSetupError("The opened path resolves differently from the trusted input path.")
-        if attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
-            raise SandboxSetupError("Reparse-point filesystem objects are not allowed.")
-        is_directory = bool(attributes & _FILE_ATTRIBUTE_DIRECTORY)
-        if expected_directory is not None and is_directory is not expected_directory:
-            expected = "directory" if expected_directory else "file"
-            raise SandboxSetupError(f"The trusted path must identify a {expected}.")
-        if filesystem.upper() != "NTFS":
-            raise SandboxUnavailableError("The Windows sandbox currently requires a local NTFS volume.")
-        if not dacl_present or not dacl_nonnull:
-            raise SandboxSetupError("A missing or null DACL is unsafe and cannot be modified.")
-        if ace_count < 0 or acl_bytes < 8:
-            raise SandboxSetupError("The filesystem object returned invalid DACL metadata.")
-        return WindowsPathSecuritySnapshot(
-            path=final, is_directory=is_directory, volume_serial_number=volume_serial,
-            file_index=file_index, ace_count=ace_count, acl_bytes_in_use=acl_bytes,
-            dacl_protected=dacl_protected,
-        )
-    finally:
-        if handle is not None:
-            api.close_handle(handle)
+    expected_volume: int | None = None
+    snapshot: WindowsPathSecuritySnapshot | None = None
+
+    for index, component_path in enumerate(_path_prefixes(normalized)):
+        handle = None
+        try:
+            handle = api.open_path(component_path)
+            (
+                final_path, attributes, volume_serial, file_index, filesystem,
+                filesystem_flags, link_count, dacl_present, dacl_nonnull,
+                ace_count, acl_bytes, dacl_protected,
+            ) = api.inspect_handle(handle)
+
+            final = final_path[4:] if final_path.startswith(r"\\?\") else final_path
+            final = ntpath.normpath(final)
+            if ntpath.normcase(final) != ntpath.normcase(component_path):
+                raise SandboxSetupError(
+                    "A trusted path component resolves differently from its input path."
+                )
+            if attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+                raise SandboxSetupError(
+                    f"Reparse-point path component is not allowed: {component_path}"
+                )
+            is_directory = bool(attributes & _FILE_ATTRIBUTE_DIRECTORY)
+            is_target = index == len(_path_prefixes(normalized)) - 1
+            if not is_target and not is_directory:
+                raise SandboxSetupError("A parent path component is not a directory.")
+            if is_target and expected_directory is not None and is_directory is not expected_directory:
+                expected = "directory" if expected_directory else "file"
+                raise SandboxSetupError(f"The trusted path must identify a {expected}.")
+            if filesystem.upper() != "NTFS" or not (filesystem_flags & 0x8):
+                raise SandboxUnavailableError(
+                    "Every trusted path component must reside on a local NTFS volume with persistent ACL support."
+                )
+            if expected_volume is None:
+                expected_volume = volume_serial
+            elif volume_serial != expected_volume:
+                raise SandboxSetupError(
+                    "Trusted path components cross a volume boundary or mount point."
+                )
+            if not dacl_present or not dacl_nonnull:
+                raise SandboxSetupError(
+                    f"A missing or null DACL is unsafe: {component_path}"
+                )
+            if ace_count < 0 or acl_bytes < 8:
+                raise SandboxSetupError(
+                    f"Invalid DACL metadata was returned for {component_path}."
+                )
+            if is_target:
+                if not is_directory and link_count != 1:
+                    raise SandboxSetupError(
+                        "Files with multiple hard links are not allowed in the trusted path allowlist."
+                    )
+                snapshot = WindowsPathSecuritySnapshot(
+                    path=final,
+                    is_directory=is_directory,
+                    volume_serial_number=volume_serial,
+                    file_index=file_index,
+                    link_count=link_count,
+                    ace_count=ace_count,
+                    acl_bytes_in_use=acl_bytes,
+                    dacl_protected=dacl_protected,
+                )
+        finally:
+            if handle is not None:
+                api.close_handle(handle)
+
+    if snapshot is None:
+        raise SandboxSetupError("The trusted path could not be inspected.")
+    return snapshot
