@@ -349,31 +349,43 @@ def run_native_appcontainer_access_probe(test_root: Path) -> dict[str, Any]:
     except BaseException as exc:
         primary_error = exc
     finally:
-        # Terminate/close the worker before restoring any ACL or deleting paths.
+        # Never restore ACLs or delete the test tree until process exit is proven.
+        worker_terminated = worker is None
         if worker is not None:
             try:
-                worker.close()
+                worker.terminate_and_wait(5_000)
+                worker_terminated = True
             except Exception as exc:
-                cleanup_errors.append(f"worker cleanup failed: {exc}")
-        for label, grant in (
-            ("protected sentinel deny ACL", protected_deny),
-            ("workspace ACL", workspace_grant),
-            ("runtime ACL", runtime_grant),
-        ):
-            if grant is not None:
+                cleanup_errors.append(f"worker termination could not be verified: {exc}")
+            if worker_terminated:
                 try:
-                    grant.close()
+                    worker.close()
                 except Exception as exc:
-                    cleanup_errors.append(f"{label} restoration failed: {exc}")
-        if profile is not None:
+                    cleanup_errors.append(f"worker handle cleanup failed: {exc}")
+        if worker_terminated:
+            for label, grant in (
+                ("protected sentinel deny ACL", protected_deny),
+                ("workspace ACL", workspace_grant),
+                ("runtime ACL", runtime_grant),
+            ):
+                if grant is not None:
+                    try:
+                        grant.close()
+                    except Exception as exc:
+                        cleanup_errors.append(f"{label} restoration failed: {exc}")
+            if profile is not None:
+                try:
+                    profile.close()
+                except Exception as exc:
+                    cleanup_errors.append(f"AppContainer profile cleanup failed: {exc}")
             try:
-                profile.close()
+                shutil.rmtree(disposable)
             except Exception as exc:
-                cleanup_errors.append(f"AppContainer profile cleanup failed: {exc}")
-        try:
-            shutil.rmtree(disposable)
-        except Exception as exc:
-            cleanup_errors.append(f"disposable probe tree cleanup failed: {exc}")
+                cleanup_errors.append(f"disposable probe tree cleanup failed: {exc}")
+        else:
+            cleanup_errors.append(
+                f"worker may still be alive; ACLs/profile intentionally retained at {disposable}"
+            )
 
     if cleanup_errors:
         raise SandboxSetupError(
