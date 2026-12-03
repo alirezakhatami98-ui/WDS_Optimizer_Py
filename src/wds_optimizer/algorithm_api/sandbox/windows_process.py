@@ -468,10 +468,14 @@ def create_suspended_windows_worker(
     env = dict(_default_worker_environment(config) if environment is None else environment)
     allowed_environment = {
         "systemroot", "windir", "path", "temp", "tmp",
-        "pythonno us ersite".replace(" ", ""), "pythondontwritebytecode",
+        "pythonnousersite", "pythondontwritebytecode",
     }
     if any(not isinstance(key, str) or key.casefold() not in allowed_environment for key in env):
         raise ValueError("Worker environment contains a variable outside the explicit allowlist.")
+    normalized_environment_keys = {key.casefold() for key in env}
+    if not {"systemroot", "windir", "path", "temp", "tmp"} <= normalized_environment_keys:
+        raise ValueError("Worker environment is missing a required runtime or workspace variable.")
+    _environment_block(env)  # validate duplicate names and NULs before native setup
     command = _command_line(config.worker_entrypoint, arguments)
     job = process = thread = None
     assigned = False
