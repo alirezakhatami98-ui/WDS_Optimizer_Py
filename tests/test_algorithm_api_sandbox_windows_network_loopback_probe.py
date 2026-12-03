@@ -31,6 +31,8 @@ def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
     }
     assert result["loopback_exemption_absent_before"] is True
     assert result["loopback_exemption_absent_after"] is True
+    assert result["host_baselines_after"] == result["host_baselines"]
+    assert result["host_baselines_after_error"] is None
     assert set(result["operations"]) == {
         "ipv4-tcp",
         "ipv4-udp",
@@ -42,6 +44,12 @@ def test_native_appcontainer_blocks_outbound_loopback_matrix(tmp_path):
         for key, operation in result["operations"].items()
         if operation["classification"] != "denied-by-appcontainer"
     }
+    assert all(
+        operation["stage"] in {"socket-create", "tcp-connect", "udp-send", "udp-receive"}
+        and isinstance(operation["elapsed_ms"], (int, float))
+        and operation["elapsed_ms"] >= 0
+        for operation in result["operations"].values()
+    )
     assert not unexpected, (
         "Loopback operations were not all confirmed as AppContainer denials; "
         f"full worker observations: {result['operations']!r}"
