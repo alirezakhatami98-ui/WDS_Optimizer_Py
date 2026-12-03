@@ -334,6 +334,48 @@ def test_native_acl_transaction_adds_and_restores_workspace_dacl(tmp_path):
 
 
 
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or os.environ.get("WDS_RUN_WINDOWS_ACL_NATIVE_TESTS") != "1",
+    reason="Opt-in native NTFS AppContainer deny-ACE test; set WDS_RUN_WINDOWS_ACL_NATIVE_TESTS=1",
+)
+def test_native_acl_transaction_adds_and_restores_appcontainer_deny_dacl(tmp_path):
+    from wds_optimizer.algorithm_api.sandbox.windows_acl_experiment import (
+        _CtypesAclTransactionApi,
+    )
+    from wds_optimizer.algorithm_api.sandbox.windows_appcontainer import (
+        create_run_appcontainer_profile,
+    )
+
+    api = _CtypesAclTransactionApi()
+    profile = create_run_appcontainer_profile()
+    grant = None
+    try:
+        path = str(tmp_path / "wdsopt-protected-deny-probe")
+        Path(path).mkdir()
+        opened = api.open_directory(path)
+        try:
+            original = api.read_dacl(opened.handle)
+        finally:
+            api.close_handle(opened.handle)
+
+        grant = _apply_experimental_workspace_deny(path, profile.sid)
+        assert grant.original_dacl == original
+        assert grant.installed_dacl != original
+        grant.close()
+        grant = None
+
+        reopened = api.open_directory(path)
+        try:
+            assert api.read_dacl(reopened.handle) == original
+        finally:
+            api.close_handle(reopened.handle)
+    finally:
+        if grant is not None:
+            grant.close()
+        profile.close()
+
 @pytest.mark.skipif(
     sys.platform != "win32" or os.environ.get("WDS_RUN_WINDOWS_ACL_NATIVE_TESTS") != "1",
     reason="Opt-in native NTFS runtime ACL mutation test; set WDS_RUN_WINDOWS_ACL_NATIVE_TESTS=1",
