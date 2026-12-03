@@ -252,13 +252,19 @@ def _launch_bubblewrap_worker_impl(
     size_positions = [
         index for index, item in enumerate(trusted_args) if item == "--size"
     ]
+    tmpfs_positions = [
+        index for index, item in enumerate(trusted_args) if item == "--tmpfs"
+    ]
     if (
         len(size_positions) != 1
-        or size_positions[0] + 1 >= len(trusted_args)
-        or trusted_args[size_positions[0] + 1] != str(run_cgroup.limits.workspace_bytes)
+        or len(tmpfs_positions) != 1
+        or size_positions[0] + 2 != tmpfs_positions[0]
+        or trusted_args[size_positions[0] + 1]
+        != str(run_cgroup.limits.workspace_bytes)
     ):
         raise ValueError(
-            "sandbox_args must set Bubblewrap --size to the configured workspace_bytes."
+            "sandbox_args must place one tmpfs immediately after --size and set "
+            "that size to the configured workspace_bytes."
         )
     if not Path(command[0]).is_absolute():
         raise ValueError("worker executable must be an absolute path.")
