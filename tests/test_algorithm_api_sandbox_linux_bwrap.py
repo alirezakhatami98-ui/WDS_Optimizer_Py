@@ -433,6 +433,9 @@ def test_real_bubblewrap_installs_seccomp_before_exec_and_cgroup_is_applied():
             "try:\n os.fork()\n"
             "except OSError as exc:\n assert exc.errno == errno.EPERM\n"
             "else:\n raise SystemExit(42)\n"
+            "for fd in os.listdir('/proc/self/fd'):\n"
+            " target = os.readlink('/proc/self/fd/' + fd)\n"
+            " if target.startswith('pipe:'): raise SystemExit(43)\n"
             "time.sleep(0.2)\n"
         )
         bootstrap_code = (
