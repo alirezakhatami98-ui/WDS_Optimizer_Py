@@ -22,6 +22,8 @@ _REQUIRED_APIS = {
         "QueryInformationJobObject",
         "AssignProcessToJobObject",
         "TerminateJobObject",
+        "TerminateProcess",
+        "CloseHandle",
         "CreateProcessW",
         "ResumeThread",
         "InitializeProcThreadAttributeList",
