@@ -1354,6 +1354,127 @@ Design and validate the native Windows sandbox backend before implementing the w
 Linux backend completion, macOS, public plugin loading, Registry changes, P3 Runner integration, GUI, built-in algorithm migration, and AI-assisted code review.
 
 
+### P2.25 — Windows Filesystem ACL and Network Isolation
+
+**Status: PROPOSED DESIGN — awaiting user approval; no implementation started.**
+
+**Objective**
+
+Establish and verify the Windows AppContainer's effective filesystem and network restrictions before any worker is resumed. This package covers only filesystem ACL policy, AppContainer network policy, their trusted setup/verification primitives, and native Windows adversarial tests. It does not complete the supervisor or IPC protocol.
+
+**P2.25.1 Accepted constraints carried forward**
+
+- The worker is created suspended and assigned to its Job Object before any worker instruction executes.
+- The worker's AppContainer profile is unique to the execution and requests zero capabilities.
+- No unsandboxed fallback, privilege escalation, machine-wide firewall changes, or hidden host-policy modifications.
+- The worker must remain suspended unless every mandatory P2 security gate has been established and verified.
+- A successful mocked test is not evidence of Windows access-control or network enforcement.
+- Hard workspace quota remains a separate unresolved P2.26 gate. P2.25 must not call `WindowsSuspendedWorker.resume()` in production or represent the complete sandbox as runnable while that gate remains unresolved.
+
+**P2.25.2 Filesystem access policy**
+
+The trusted supervisor will construct an explicit allowlist from the already trusted `SandboxConfig` paths. Plugin-supplied paths must never be accepted as ACL inputs.
+
+| Resource | AppContainer package SID access |
+|---|---|
+| Python executable and required runtime files | Read + execute only |
+| Trusted worker bootstrap | Read + execute only |
+| Explicitly approved dependency roots | Read + execute only |
+| Per-execution workspace | Required directory/file create, read, write, rename and delete rights, limited to this workspace |
+| User home, project checkout, credentials, application secrets, arbitrary temp locations, unrelated application data | No additional access grant |
+| Other executions' workspaces | No access grant |
+
+The design must account for the AppContainer's dual-principal access check: both the traditional user/group identity and the AppContainer package/capability identity participate in the DACL access decision. Adding a package-SID ACE alone must not be assumed to override missing traditional-user access or existing deny ACEs.
+
+**ACL construction and ownership**
+
+- Use native Windows security-descriptor APIs through a narrowly scoped internal wrapper. Prefer handle-based `GetSecurityInfo`/`SetSecurityInfo` for filesystem objects; use `SetEntriesInAclW` to construct/merge explicit ACEs. Avoid path-only security changes where a handle-based operation can close a path-replacement race.
+- Preserve the existing owner, group, unrelated ACEs, explicit deny entries, and unrelated inherited permissions. Never replace a DACL with a permissive or null DACL.
+- Runtime/dependency grants must be read/execute only and must not grant write/delete rights. Workspace grants must be scoped to the one run's package SID and propagate only to descendants of that workspace.
+- Apply inheritable ACEs to directories with explicit container/object inheritance flags, then verify effective access against existing and newly created descendants. Do not assume inheritance or propagation succeeded merely because the root DACL update returned success.
+- Serialize trusted DACL read/modify/write operations when multiple WDS executions can touch the same root. Do not allow concurrent ACL updates to overwrite one another's changes. If safe cross-process serialization and removal of only this run's ACE cannot be proven, do not mutate shared runtime/dependency roots; stop and propose a safer staging or installation-time strategy.
+- Do not broaden access to all AppContainers or all users as a shortcut.
+- Resolve and validate every allowlisted root before changing ACLs. Reject UNC/network paths, unsupported filesystems, volume roots, unexpected device paths, and reparse points in the trusted path chain. Detect path changes between validation and ACL application; fail closed on ambiguity.
+- Workspace creation must be exclusive and per-run. Its parent and workspace DACLs must be inspected; no inherited broad write ACE may make another user's or another run's files accessible to the AppContainer.
+- Keep a reversible record of the exact ACEs introduced by this execution. Cleanup must remove only those ACEs, after the worker is confirmed terminated and all handles are closed. Cleanup failure must be surfaced and must not silently leave a profile/ACL grant behind.
+- The supervisor must retain sufficient rights to inspect and clean the workspace. Do not transfer ownership of trusted runtime roots or the workspace to the plugin.
+
+**Important feasibility gate — shared runtime roots**
+
+A unique package SID is created per run, while Python and approved dependencies may reside in shared installation or virtual-environment directories. Adding and removing per-run inheritable ACEs on shared trees introduces concurrency, inheritance, and cleanup risks. P2.25 must first prototype the exact ACL lifecycle on the actual supported installation layout, including two concurrent runs and failure during cleanup. If a race-free, least-privilege implementation cannot be demonstrated without changing global machine policy or weakening existing ACLs, do not proceed with shared-tree ACL mutation. Bring a revised staging/packaging design for approval before implementation.
+
+**P2.25.3 Network policy**
+
+- Continue to create the worker with an AppContainer `SECURITY_CAPABILITIES` structure containing no network capability SIDs. Do not add `internetClient`, `internetClientServer`, or `privateNetworkClientServer`.
+- Do not create Windows Firewall rules, enable loopback exemptions, modify Windows Filtering Platform policy, or request administrator privileges as part of normal sandbox setup.
+- Treat the AppContainer's built-in network isolation as the enforcement boundary, but verify the actual behavior on supported Windows builds.
+- Explicitly inspect/test that no loopback exemption has been enabled for the per-run identity. The product must not create one.
+- The policy is deny-by-default for outbound and inbound network access. If any required network path is unexpectedly reachable, the backend is unavailable; do not compensate with a broad host firewall rule in this package.
+- Keep local supervisor-worker IPC separate from network access. If later IPC uses named pipes or another kernel object, it needs its own narrowly scoped ACL and must not be treated as permission to use TCP/UDP loopback.
+
+**P2.25.4 Required native Windows verification**
+
+Tests must launch a real suspended AppContainer worker and verify kernel-enforced outcomes, not just inspect requested ACEs or mocked API calls.
+
+Filesystem positive tests:
+- Worker can read and execute the exact Python runtime, trusted bootstrap, and approved dependencies.
+- Worker can create, read, modify, rename, and delete files only inside its own workspace, subject to the later hard-quota gate.
+- Newly created nested files/directories inherit only the intended package-SID rights.
+- The trusted supervisor can still inspect and clean the workspace.
+
+Filesystem negative/adversarial tests:
+- Worker cannot read or modify a sentinel file in the user's home, project checkout, application secrets, unrelated temp directory, another run's workspace, or an unapproved sibling directory.
+- Worker cannot write/delete/replace the Python executable, standard library, bootstrap, or approved dependency files.
+- Test directory traversal, alternate path spellings, case variations, reparse points/junctions, hard links where applicable, and attempts to reach a protected file through an alternate path.
+- Verify explicit deny ACEs and existing unrelated ACL entries remain effective.
+- Run two simultaneous workers with distinct package SIDs; each can access only its own workspace, and cleanup of one run cannot remove the other's grants.
+- Inject failures at each ACL setup and cleanup step; no worker instruction may execute after partial setup, and incomplete cleanup must be reported.
+
+Network tests:
+- Attempt IPv4 and IPv6 TCP and UDP access to public Internet addresses.
+- Attempt DNS resolution and direct-IP access separately.
+- Attempt connections to a private/LAN host and the default gateway.
+- Attempt IPv4 and IPv6 loopback connections, both client and listener/server directions.
+- Verify no network capability SID is present and no loopback exemption was created.
+- Verify failures are attributable to AppContainer isolation, not a disconnected host, unavailable DNS, or unrelated firewall state. Record the host baseline and test prerequisites.
+- Repeat on each Windows version/build included in the eventual official support matrix.
+
+All native tests must be opt-in only when their prerequisites are explicit, must clean up test profiles/ACLs, and must report skips separately. A skipped native test is not a passed security test.
+
+**P2.25.5 Proposed implementation areas**
+
+- `src/wds_optimizer/algorithm_api/sandbox/windows_acl.py`: internal ACL inspection/application/cleanup and trusted-path validation, only after feasibility gate approval.
+- `src/wds_optimizer/algorithm_api/sandbox/windows_network.py`: capability-policy inspection and native network-isolation probes, if a distinct module is justified.
+- `tests/test_algorithm_api_sandbox_windows_acl.py`: mocked API/ACL construction and failure-path tests.
+- `tests/test_algorithm_api_sandbox_windows_isolation.py`: opt-in native Windows adversarial tests for filesystem and network enforcement.
+- Update `windows.py` diagnostics only for APIs genuinely required by the accepted implementation. Diagnostics must distinguish API presence from enforcement evidence.
+
+**Out of scope**
+
+Hard workspace quota (P2.26), complete wall-clock/resource supervisor, bounded IPC transport, P3 Runner integration, Registry, plugin loader, GUI, Linux completion, macOS, built-in algorithm migration, and AI-assisted code review.
+
+**P2.25 acceptance criteria**
+
+1. The ACL strategy is proven on the actual Windows installation layout and is safe under concurrent runs.
+2. Runtime/bootstrap/dependency read-execute grants and workspace-only write grants are applied with preserved existing security descriptors.
+3. No unapproved user/project/secret/temp/other-run path is accessible in native adversarial tests.
+4. AppContainer network access is denied for IPv4/IPv6, DNS, LAN, loopback, inbound and outbound paths in native tests.
+5. No machine-wide policy, firewall configuration, privilege escalation, or loopback exemption is introduced.
+6. Partial setup fails closed before worker resume; cleanup is deterministic and failures are surfaced.
+7. Native enforcement evidence is recorded separately from unit/mocked tests, including exact Windows build and test outcomes.
+8. The worker remains suspended in the product flow until P2.26 hard workspace quota and all remaining mandatory supervisor gates are resolved.
+
+**References**
+
+- Microsoft, AppContainer isolation: https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation
+- Microsoft, Launch an AppContainer: https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer
+- Microsoft, SetSecurityInfo: https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo
+- Microsoft, Creating or Modifying an ACL: https://learn.microsoft.com/en-us/windows/win32/secauthz/creating-or-modifying-an-acl
+- Microsoft, Automatic Propagation of Inheritable ACEs: https://learn.microsoft.com/en-us/windows/win32/secauthz/automatic-propagation-of-inheritable-aces
+- Microsoft, AppContainer loopback troubleshooting: https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/troubleshooting-uwp-firewall
+
+---
+
 ## 18. Work-Package Roadmap
 
 The following packages define the current planned implementation sequence.
