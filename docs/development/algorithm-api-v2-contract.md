@@ -3658,3 +3658,84 @@ Accordingly:
 - WSL advanced settings, including defaultVhdSize: https://learn.microsoft.com/en-us/windows/wsl/wsl-config
 - WSL 2 virtual disk behavior: https://learn.microsoft.com/en-us/windows/wsl/vhd-size
 - WSL import/import-in-place commands: https://learn.microsoft.com/en-us/windows/wsl/basic-commands
+
+### P2.26 — Windows Containers alternative: initial feasibility review (2026-12-04)
+
+**Status: INVESTIGATION IN PROGRESS — no architecture accepted and no implementation authorized.**
+
+The user approved beginning a bounded feasibility review of Windows Containers as a possible distinct deployment profile for the per-run storage quota blocker. This review does not authorize replacing the current AppContainer backend, installing/enabling Windows features, installing a container runtime, changing host policy, or running untrusted plugin code in a container.
+
+#### 1. Isolation mode
+
+Windows Containers provide two relevant isolation modes:
+
+- **Process isolation:** container processes share the host kernel. This is not accepted as the security boundary for untrusted third-party algorithm/penalty plugins.
+- **Hyper-V isolation:** each container runs inside a lightweight VM with its own kernel. This is the only mode considered for a potential untrusted-plugin execution profile.
+
+Microsoft documents Hyper-V isolation as stronger isolation, and states that Windows 10/11 Pro/Enterprise container hosts use Hyper-V isolation by default. Windows client process-isolated containers are limited to development/testing and require an explicit process-isolation request. Do not silently fall back to process isolation.
+
+#### 2. Storage quota evidence — promising but not yet proof of a hard quota
+
+Microsoft's Windows container storage overview documents:
+- each container receives its own ephemeral scratch space;
+- writes to scratch space do not escape to the host filesystem;
+- scratch changes are discarded when the container stops;
+- the container C: drive reports a virtual free-space size (20 GB by default), configurable through Docker's `--storage-opt size=` option.
+
+Microsoft's resource-controls page maps Docker `--storage-opt size=` to HCS `StorageSandboxSize`, but that page explicitly applies to Windows Server 2019, 2022, and 2025. The HCS schema description surfaced during research defines `StorageSandboxSize` as the size to which the container system drive should be expanded **if smaller**. That wording alone does not establish an enforced maximum allocation limit. The virtual free-space value exposed inside the container also does not by itself prove that writes beyond the configured size are rejected by the storage backend.
+
+Therefore, do not yet describe `--storage-opt size=` / `StorageSandboxSize` as a proven hard per-container disk quota. A disposable native test must establish actual write denial at the configured boundary, including through the Hyper-V-isolated scratch path, and must verify whether mapped volumes/bind mounts bypass the limit. The production design must not expose host bind mounts or persistent volumes to untrusted plugin code unless their independent quotas and ACLs are proven.
+
+#### 3. Host prerequisites and support boundary
+
+Microsoft documents:
+- Windows 10/11 Pro or Enterprise and Windows Server 2016+ as container-capable host operating systems.
+- Hyper-V role/feature is required for Hyper-V isolation.
+- On Windows 10/11 client, Microsoft's documented supported configuration requires a physical host, Hyper-V installed, and Docker Desktop; Hyper-V isolation is the default.
+- Windows Server production deployments have a separate runtime/support path; Microsoft's support policy identifies Mirantis Container Runtime for supported Windows Server container deployments.
+- A Windows Server host running inside a VM and also hosting Hyper-V-isolated containers requires nested virtualization.
+- Microsoft explicitly says Windows Server containers on Windows 10/11 work but are not fully supported; process isolation on Windows client is for development/testing.
+
+The resource-controls page that maps per-container storage controls to HCS is scoped to Windows Server 2019/2022/2025, not Windows 10/11. This is a material gap for the current desktop product target.
+
+#### 4. Relevance to the developer's current test host
+
+The previously recorded development environment is Windows 10 Pro build 19045 (Windows 10 22H2). Microsoft states that Windows 10 Home/Pro 22H2 reached end of support on 2025-10-14, unless the device is covered by an applicable Extended Security Updates arrangement. The developer previously attempted to inspect the Hyper-V optional feature and received an elevation-required error. Neither fact proves the current feature state, ESU enrollment, hardware virtualization capability, or whether an administrator can provision the runtime; these must be diagnosed rather than assumed.
+
+The current host therefore cannot be treated as a supported production validation host for a new security boundary without first establishing its servicing status and Hyper-V/runtime prerequisites. Do not ask the developer to enable Hyper-V or install Docker as part of this read-only phase.
+
+#### 5. Required next feasibility slices
+
+**P2.26c — host capability and deployment prerequisites (read-only):**
+- Identify exact Windows edition, version, build, servicing/ESU status where observable.
+- Inspect Hyper-V feature state, hypervisor launch state, firmware virtualization/SLAT capability, and whether the host is physical or virtual.
+- Inspect existing Docker/ContainerD/Mirantis runtime presence and versions without starting or changing services.
+- Record whether administrator intervention would be required for installation/configuration.
+- Do not enable features, install packages, start services, change boot configuration, or alter policy.
+
+**P2.26d — storage semantics and hard-limit proof (disposable native experiment; only after P2.26c and explicit approval):**
+- Use a disposable image and fresh Hyper-V-isolated container only.
+- Set a small per-container storage size through the documented interface.
+- Measure reported free space, actual allocated scratch storage, and write behavior as the boundary is reached and exceeded.
+- Verify that an over-limit write is rejected rather than merely changing reported free space or expanding the backing store.
+- Test concurrent containers for independent limits.
+- Test scratch-only behavior and separately establish whether bind mounts/volumes bypass the sandbox size.
+- Verify cleanup after normal stop, forced termination, and supervisor/runtime crash.
+- Capture runtime, host build, image version, HCS configuration, exit/error codes, and actual storage measurements.
+- No production worker, WDS plugin, user-supplied code, or non-disposable host data may be used.
+
+#### 6. Initial decision
+
+Windows Containers remain a plausible **separate deployment profile**, particularly on Windows Server with Hyper-V isolation and an officially supported container runtime. They are not yet a proven solution for the Windows desktop product: the hard-quota semantics are unverified, the resource-control documentation is Server-scoped, and the runtime/Hyper-V prerequisites may require installation and administrator intervention.
+
+Do not implement a Windows Containers backend, alter the current AppContainer backend, relax the hard per-run storage requirement, or resume the production worker until the read-only host assessment and the separately approved native storage experiment establish a viable path.
+
+#### Microsoft references
+
+- Windows container storage and scratch space: https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/container-storage
+- Windows container resource controls and HCS StorageSandboxSize: https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/resource-controls
+- Windows container host requirements: https://learn.microsoft.com/en-us/virtualization/windowscontainers/deploy-containers/system-requirements
+- Windows container isolation modes: https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/hyperv-container
+- Windows container support policy: https://learn.microsoft.com/en-us/troubleshoot/windows-server/containers/support-for-windows-containers-docker-on-premises-scenarios
+- HCS StorageSandboxSize schema description: https://pkg.go.dev/github.com/Microsoft/hcsshim/internal/hcs/schema1
+- Windows 10 end of support: https://learn.microsoft.com/en-us/lifecycle/announcements/windows-10-end-of-support
