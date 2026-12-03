@@ -2742,7 +2742,7 @@ P2.22 implements Seccomp policy construction and BPF export only. It does not ye
 
 ### P2.23 — Bubblewrap Seccomp Launch Integration and Pre-Execution Cgroup Attachment
 
-**Status: ACCEPTED DESIGN — IMPLEMENTATION NOT STARTED**
+**Status: IMPLEMENTED ON BRANCH — LOCAL VERIFICATION PENDING; LINUX KERNEL ENFORCEMENT NOT YET VERIFIED**
 
 The user approved this architecture on 2026-12-02. This work package connects the existing Linux Seccomp policy compiler (P2.22) and delegated cgroup v2 manager (P2.21) to Bubblewrap through a narrowly scoped, fail-closed launch handshake. It does not implement the complete worker supervisor or P3 Runner integration.
 
@@ -2816,6 +2816,22 @@ On a real supported Linux host with Bubblewrap, libseccomp, namespaces, and dele
 - verify workspace/cgroup cleanup and no leaked Bubblewrap descendants.
 
 Linux-host security tests must be reported separately from Windows mocked/unit tests. A skipped Linux integration test is not a passed enforcement test.
+
+#### Initial implementation on the P2 branch
+
+The first implementation slice is present on `work/p2-sandbox-process-isolation`:
+
+- `src/wds_optimizer/algorithm_api/sandbox/linux_bwrap.py` provides the internal `launch_bubblewrap_worker()` handshake and `LinuxBubblewrapLaunch` result.
+- It explicitly passes only the Seccomp, block-gate, and info descriptors through `Popen(pass_fds=...)`, with `close_fds=True`.
+- Bubblewrap is started with `--die-with-parent`, `--as-pid-1`, `--seccomp`, `--block-fd`, and `--info-fd`. The caller-supplied trusted sandbox arguments must include the accepted user/PID/network/IPC/UTS namespace and filesystem/environment isolation flags.
+- The configured `workspace_bytes` must exactly match the Bubblewrap `--size` value used for the tmpfs workspace. The launcher starts Bubblewrap with a minimal environment and a neutral working directory.
+- The info record is bounded to 4 KiB, parsed as strict UTF-8 JSON with duplicate-key rejection, and the reported PID is range-checked and verified as a child of the outer Bubblewrap launcher. The implementation deliberately recognizes Bubblewrap's complete JSON newline terminator rather than waiting for pipe EOF, because the sandbox child may inherit the info descriptor.
+- The reported host PID is attached to the existing per-run cgroup and membership is read back before the one-byte gate release. The supervisor is verified not to be a member of that worker cgroup.
+- Setup failures terminate the outer Bubblewrap launcher, close owned descriptors, and attempt bounded cgroup cleanup. The Seccomp descriptor is consumed and closed on success and failure.
+- `tests/test_algorithm_api_sandbox_linux_bwrap.py` covers command construction, explicit descriptor passing, PID validation, gate ordering, malformed/oversized info records, cgroup-attachment failure, and cleanup paths. These are unit/mocked tests; no Linux kernel-enforcement claim is made until the real-host integration tests pass.
+- `src/wds_optimizer/algorithm_api/sandbox/linux.py` now includes `--block-fd`, `--info-fd`, and `--as-pid-1` in the required Bubblewrap capability diagnostics.
+
+The caller retains ownership of successful process supervision and the run cgroup. The full timeout/cancellation supervisor, stderr collection, worker protocol integration, and Runner integration remain outside this slice.
 
 #### Scope boundary
 
@@ -2904,7 +2920,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **Branch base:** `6627e1d07adc791b2d6c03767413def64628b351`.
 
-**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user approved strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree with a process-free root and supervisor in a separate child cgroup, and explicit `cpu_quota_us` / `cpu_period_us` configuration. Foundation, Linux diagnostics, and P2.20 Windows-runnable tests have been locally verified (29, 36, and 46 passed respectively; the Linux-only quota integration test was skipped on Windows). P2.21 implements cgroup v2 resource-limit setup and focused tests. The developer verified the combined sandbox suite on Windows: 69 passed, 2 Linux-host integration tests skipped; `git diff --check` was clean. Actual Linux-host enforcement remains unverified. P2.22 has an initial libseccomp-through-ctypes policy compiler, BPF descriptor ownership, architecture-specific allowlists, and host capability diagnostics. Windows-runnable tests passed (15 focused Seccomp tests and 23 combined diagnostics/Seccomp tests); actual Linux installation and kernel enforcement remain unverified. The policy currently disables process/thread creation (clone3 returns ENOSYS and legacy clone is denied) until a safe thread-only rule is demonstrated. Bubblewrap launch integration, pre-worker filter installation, kernel-denial tests, full worker supervision, active cumulative CPU-budget termination, Windows backend/quota feasibility, and complete security verification remain pending. The initial-exec compatibility decision is now resolved: the user approved allowing `execve` with the same filter and sandbox restrictions inherited by any replacement executable. P2.23 design is accepted; implementation of Bubblewrap launch integration and Linux kernel-denial tests remains pending. The user approved using system libseccomp through ctypes without adding a Python binding dependency.
+**P2 status:** Detailed architecture and contract approved by the user on 2026-12-02. The user approved strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree with a process-free root and supervisor in a separate child cgroup, and explicit `cpu_quota_us` / `cpu_period_us` configuration. Foundation, Linux diagnostics, and P2.20 Windows-runnable tests have been locally verified (29, 36, and 46 passed respectively; the Linux-only quota integration test was skipped on Windows). P2.21 implements cgroup v2 resource-limit setup and focused tests. The developer verified the combined sandbox suite on Windows: 69 passed, 2 Linux-host integration tests skipped; `git diff --check` was clean. Actual Linux-host enforcement remains unverified. P2.22 has an initial libseccomp-through-ctypes policy compiler, BPF descriptor ownership, architecture-specific allowlists, and host capability diagnostics. Windows-runnable tests passed (15 focused Seccomp tests and 23 combined diagnostics/Seccomp tests); actual Linux installation and kernel enforcement remain unverified. The policy currently disables process/thread creation (clone3 returns ENOSYS and legacy clone is denied) until a safe thread-only rule is demonstrated. P2.23 Bubblewrap launch handshake implementation is present on the branch, including explicit FD passing, bounded PID discovery, cgroup attachment/read-back, and pre-execution gate release. Local verification, real Linux filter-installation/kernel-denial tests, full worker supervision, active cumulative CPU-budget termination, Windows backend/quota feasibility, and complete security verification remain pending. The initial-exec compatibility decision is now resolved: the user approved allowing `execve` with the same filter and sandbox restrictions inherited by any replacement executable. P2.23 Bubblewrap launch handshake is implemented on the branch, but local unit verification and actual Linux kernel-denial tests remain pending. The user approved using system libseccomp through ctypes without adding a Python binding dependency.
 
 The accepted P2 architecture targets:
 - Windows: AppContainer plus Job Objects.
