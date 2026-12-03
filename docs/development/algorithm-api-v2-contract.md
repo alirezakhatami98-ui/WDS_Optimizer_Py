@@ -1259,7 +1259,7 @@ identify it as superseded when newer evidence becomes available.
 
 ### P2.24 — Windows AppContainer and Job Object Backend: Feasibility and Design
 
-**Status: PROPOSED — Windows-first direction accepted 2026-12-03; detailed backend design awaits user approval.**
+**Status: IN PROGRESS — design approved 2026-12-03; initial read-only API diagnostics implemented; native enforcement implementation and Windows integration verification pending.**
 
 **Objective**
 
