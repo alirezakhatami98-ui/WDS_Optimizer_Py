@@ -181,6 +181,7 @@ def test_launch_attaches_reported_child_before_releasing_gate(tmp_path, monkeypa
 def test_invalid_info_record_fails_closed(tmp_path, monkeypatch, info):
     executable = tmp_path / "bwrap"
     executable.write_text("", encoding="ascii")
+    executable.chmod(0o755)
     cgroup = make_cgroup(tmp_path)
     process, _, fake_popen = install_fake_launch(monkeypatch, info=info)
     seccomp = make_filter()
@@ -205,6 +206,7 @@ def test_cgroup_attachment_failure_never_releases_worker(
 ):
     executable = tmp_path / "bwrap"
     executable.write_text("", encoding="ascii")
+    executable.chmod(0o755)
     cgroup = make_cgroup(tmp_path)
     process, _, fake_popen = install_fake_launch(monkeypatch)
     writes = []
