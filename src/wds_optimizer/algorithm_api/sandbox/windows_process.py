@@ -59,9 +59,14 @@ def _environment_block(environment: Mapping[str, str]) -> str:
     if not isinstance(environment, Mapping):
         raise TypeError("environment must be a mapping of trusted strings.")
     items: list[tuple[str, str]] = []
+    seen: set[str] = set()
     for key, value in environment.items():
         if not isinstance(key, str) or not key or "=" in key or "\x00" in key:
             raise ValueError("Environment variable names must be non-empty strings without '=' or NUL.")
+        normalized_key = key.casefold()
+        if normalized_key in seen:
+            raise ValueError("Environment variable names must be unique case-insensitively.")
+        seen.add(normalized_key)
         if not isinstance(value, str) or "\x00" in value:
             raise ValueError("Environment variable values must be strings without NUL.")
         items.append((key, value))
@@ -461,6 +466,12 @@ def create_suspended_windows_worker(
 
     api = _api if _api is not None else _CtypesWindowsProcessApi()
     env = dict(_default_worker_environment(config) if environment is None else environment)
+    allowed_environment = {
+        "systemroot", "windir", "path", "temp", "tmp",
+        "pythonno us ersite".replace(" ", ""), "pythondontwritebytecode",
+    }
+    if any(not isinstance(key, str) or key.casefold() not in allowed_environment for key in env):
+        raise ValueError("Worker environment contains a variable outside the explicit allowlist.")
     command = _command_line(config.worker_entrypoint, arguments)
     job = process = thread = None
     assigned = False
