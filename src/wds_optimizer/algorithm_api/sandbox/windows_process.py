@@ -458,6 +458,25 @@ class WindowsSuspendedWorker:
             return None
         return self._api.get_exit_code(self.process_handle)
 
+    def terminate_and_wait(self, timeout_ms: int) -> int:
+        """Terminate the Job if needed and prove the primary process has exited."""
+        if self._closed:
+            raise SandboxSetupError("Cannot terminate a closed Windows worker.")
+        if (
+            isinstance(timeout_ms, bool)
+            or not isinstance(timeout_ms, int)
+            or not 0 <= timeout_ms <= _MAX_DWORD
+        ):
+            raise ValueError("timeout_ms must be an integer in the Windows DWORD range.")
+        if self._api.wait_process(self.process_handle, 0):
+            return self._api.get_exit_code(self.process_handle)
+        self._api.terminate_job(self.job_handle)
+        if not self._api.wait_process(self.process_handle, timeout_ms):
+            raise SandboxSetupError(
+                "The Windows worker did not exit after Job Object termination."
+            )
+        return self._api.get_exit_code(self.process_handle)
+
     def close(self) -> None:
         if self._closed:
             return
