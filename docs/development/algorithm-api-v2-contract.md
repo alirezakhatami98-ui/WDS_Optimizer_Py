@@ -1369,7 +1369,7 @@ Result: **47 passed** in 9.40 seconds. The branch was already up to date with `o
 
 This result verifies the diagnostics, AppContainer lifecycle, mocked suspended-process/Job Object sequence, and read-only path/DACL inspection unit tests. It does **not** prove native AppContainer, Job Object, filesystem ACL, or network enforcement. The ACL inspector remains read-only; no production DACL has been changed. Its sequential component inspection does not eliminate TOCTOU races and is not authorization for ACL mutation.
 
-Next P2.25 step: locally verify the newly added experimental handle-stable ACL transaction on disposable temporary roots, then run its opt-in native NTFS DACL mutation/restoration test. This prototype does not authorize shared production runtime/dependency DACL changes. The worker must remain suspended.
+Next P2.25 step: design and implement native adversarial tests using a real suspended AppContainer worker to verify effective access to its approved workspace/runtime and denial of protected external paths, including descendants and alternate path forms. Then address the shared-runtime concurrency/cleanup feasibility gate and implement/verify AppContainer network denial. The current native ACL test only validates a disposable directory DACL mutation/restoration; it does not authorize shared-runtime/dependency DACL changes. The worker must remain suspended.
 
 **Status: ACCEPTED — user approval received 2026-12-03; implementation may proceed subject to the shared-runtime ACL feasibility gate.**
 
@@ -1469,7 +1469,7 @@ The first read-only feasibility slice has been added on the Windows branch:
 
 **Important limitation:** this inspector is a diagnostic/feasibility primitive, not a race-free authorization to mutate ACLs. Components are opened and inspected sequentially; this does not by itself eliminate replacement races between inspections or between inspection and a future DACL update. Any later mutation design must retain stable handles, revalidate object identity at the point of mutation, and prove safe cleanup/concurrency. If that cannot be established, shared runtime/dependency DACLs must not be modified.
 
-**P2.25.5 Experimental handle-stable workspace ACL transaction — IMPLEMENTED ON BRANCH; LOCAL VERIFICATION PENDING**
+**P2.25.5 Experimental handle-stable workspace ACL transaction — IMPLEMENTED AND LOCALLY VERIFIED (MOCKED + OPT-IN NATIVE ACL TEST)**
 
 A deliberately narrow feasibility prototype has now been added:
 
@@ -1485,7 +1485,25 @@ A deliberately narrow feasibility prototype has now been added:
 - An opt-in native NTFS test creates a temporary AppContainer profile, applies the DACL grant to a disposable temporary directory, verifies the DACL changed, restores it, and verifies byte-for-byte restoration. It is enabled only with `WDS_RUN_WINDOWS_ACL_NATIVE_TESTS=1`. This test checks native ACL mutation/restoration only; it does not prove that an AppContainer worker can access the directory or that other host paths are denied.
 - `sandbox/windows.py` diagnostics now include `SetSecurityInfo`, `CreateMutexW`, `WaitForSingleObject`, and `ReleaseMutex` as required API-presence checks. Diagnostics still do not prove enforcement.
 
-No local test result has yet been reported for this new transaction prototype. No native DACL mutation has yet been run. No production, shared-runtime, or dependency ACL has been changed. The worker remains suspended.
+**Local verification update — Windows 10 Pro build 19045, 2026-12-03**
+
+After the final path-normalization assertion fix (branch commit `06e942be`), the developer pulled the update and ran:
+
+```powershell
+pytest tests/test_algorithm_api_sandbox_windows.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_process.py tests/test_algorithm_api_sandbox_windows_acl.py tests/test_algorithm_api_sandbox_windows_acl_experiment.py -q
+```
+
+Result: **61 passed, 1 skipped** in 9.94 seconds. The skip is the opt-in native ACL test, which was run separately.
+
+The developer then enabled `WDS_RUN_WINDOWS_ACL_NATIVE_TESTS=1` and ran:
+
+```powershell
+pytest tests/test_algorithm_api_sandbox_windows_acl_experiment.py -q
+```
+
+Result: **15 passed** in 5.86 seconds. This opt-in test performed a native DACL mutation and restoration on a disposable temporary NTFS directory using a temporary AppContainer profile. It verifies the native ACL transaction and restoration path on this host; it does not prove effective AppContainer worker access, descendant inheritance behavior, denial of unapproved paths, shared-runtime safety, or network isolation.
+
+The developer also reported `git diff --check` clean and `git status -sb` as `work/p2-windows-sandbox...origin/work/p2-windows-sandbox` with no modified/untracked files. No production, shared-runtime, or dependency ACL has been changed. The worker remains suspended.
 
 **Feasibility boundary:** this slice can determine whether a reversible, handle-stable grant works on an isolated workspace. It does not yet satisfy P2.25's shared-runtime concurrency gate, full descendant effective-access tests, AppContainer worker access tests, or network-isolation tests. Those remain open.
 
@@ -3224,7 +3242,7 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 ### Next Actions
 
 1. P2.24 diagnostics, AppContainer profile/SID ownership, and suspended process/Job Object setup are locally verified (**28 passed** across focused Windows diagnostics/AppContainer/process suites); `git diff --check` was clean. These are unit/mocked tests and do not establish native OS enforcement.
-2. P2.25 — Windows Filesystem ACL and Network Isolation — was approved by the user on 2026-12-03. The first read-only path/DACL inspection slice in `windows_acl.py` is locally verified: the focused Windows diagnostics/AppContainer/process/ACL suite reported 47 passed, `git diff --check` was clean, and the working tree was clean/tracking origin. These are fake-API/unit tests, not native ACL enforcement evidence. It checks every path component, NTFS persistent-ACL support, reparse points, volume identity, DACL presence, and hard links, but does not mutate ACLs. The experimental `windows_acl_experiment.py` transaction and its fake-API tests have now been added; local verification and the opt-in native NTFS DACL mutation/restoration test are pending. The prototype is restricted to disposable workspaces and does not prove safe shared-runtime ACL updates or effective AppContainer access. No production DACL has been changed.
+2. P2.25 — Windows Filesystem ACL and Network Isolation — was approved by the user on 2026-12-03. The first read-only path/DACL inspection slice in `windows_acl.py` is locally verified: the focused Windows diagnostics/AppContainer/process/ACL suite reported 47 passed, `git diff --check` was clean, and the working tree was clean/tracking origin. These are fake-API/unit tests, not native ACL enforcement evidence. It checks every path component, NTFS persistent-ACL support, reparse points, volume identity, DACL presence, and hard links, but does not mutate ACLs. The experimental `windows_acl_experiment.py` transaction and fake-API tests are implemented and locally verified on Windows 10 Pro build 19045: the combined focused suite reported **61 passed, 1 skipped**, and the separately enabled native NTFS DACL mutation/restoration test reported **15 passed**. The native test is limited to a disposable temporary directory and proves neither effective AppContainer worker access nor denial of unapproved paths, shared-runtime ACL safety, or network isolation. The prototype remains experimental; no production DACL has been changed.
 3. P2.26 — Windows Hard Workspace Quota Feasibility — remains a separate required gate. Do not treat AppContainer or Job Objects alone as proof of disk quota enforcement; if a hard quota cannot be guaranteed, fail closed or explicitly revise the resource contract before claiming support.
 4. Complete the Windows worker supervisor only after filesystem ACLs, network restrictions, hard workspace quota, bounded IPC/diagnostics, deterministic cleanup, timeout/cancellation, and resource enforcement have enforceable implementations. The suspended worker must not execute until all mandatory restrictions are active.
 5. Add Windows-specific adversarial integration tests for filesystem, network, process creation, handles, resource limits, startup failure, termination, and cleanup. Run them on supported Windows configurations and distinguish actual OS enforcement tests from mocks.
