@@ -78,7 +78,9 @@ def classify_network_observation(observation: NetworkObservation) -> str:
     if observation.worker_outcome == "success":
         return "reachable-security-failure"
     if observation.worker_outcome == "access-denied":
-        return "denied-by-appcontainer"
+        if observation.error_code in (5, 13, 10013):
+            return "denied-by-appcontainer"
+        return "inconclusive-prerequisite-failure"
     return "inconclusive-prerequisite-failure"
 
 
@@ -89,7 +91,7 @@ def normalized_socket_outcome(exc: BaseException) -> tuple[str, int | None]:
     if isinstance(exc, socket.timeout):
         return "timeout", getattr(exc, "errno", None)
     code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
-    if code in (10013, 5):  # WSAEACCES / ERROR_ACCESS_DENIED
+    if code in (10013, 5, 13):  # WSAEACCES / ERROR_ACCESS_DENIED / EACCES
         return "access-denied", int(code)
     if code in (10060,):
         return "timeout", int(code)
