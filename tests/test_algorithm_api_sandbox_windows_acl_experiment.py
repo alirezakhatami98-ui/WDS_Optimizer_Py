@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -108,6 +109,36 @@ def test_grant_restores_exact_original_dacl_and_is_idempotent(monkeypatch):
     assert grant.is_closed
     assert api.released == ["volume-a:file-a"]
     assert api.closed == [r"C:\probe\run-a"]
+
+
+def test_acl_grant_must_be_closed_by_the_mutex_owner_thread(monkeypatch):
+    monkeypatch.setattr(
+        "wds_optimizer.algorithm_api.sandbox.windows_acl_experiment.sys.platform",
+        "win32",
+    )
+    api = FakeAclTransactionApi()
+    grant = _apply_experimental_workspace_grant(
+        r"C:\\probe\\run-a", "package-sid-a", _api=api
+    )
+    errors = []
+
+    def close_from_other_thread():
+        try:
+            grant.close()
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=close_from_other_thread)
+    thread.start()
+    thread.join()
+
+    assert len(errors) == 1
+    assert isinstance(errors[0], SandboxSetupError)
+    assert "thread that acquired" in str(errors[0])
+    assert not grant.is_closed
+    assert not api.released
+    grant.close()
+    assert grant.is_closed
 
 
 def test_cleanup_refuses_to_overwrite_an_intervening_acl_change(monkeypatch):
