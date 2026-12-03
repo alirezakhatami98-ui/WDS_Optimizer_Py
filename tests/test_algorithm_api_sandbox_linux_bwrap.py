@@ -289,6 +289,50 @@ def test_reserved_bubblewrap_options_cannot_be_overridden(
     assert seccomp._file.closed
 
 
+def test_workspace_tmpfs_size_must_match_cgroup_limit(tmp_path, monkeypatch):
+    executable = tmp_path / "bwrap"
+    executable.write_text("", encoding="ascii")
+    executable.chmod(0o755)
+    seccomp = make_filter()
+    cgroup = make_cgroup(tmp_path)
+    monkeypatch.setattr(linux_bwrap.sys, "platform", "linux")
+    wrong_size = tuple(
+        "2097152" if item == "1048576" else item for item in SANDBOX_ARGS
+    )
+
+    with pytest.raises(ValueError, match="workspace_bytes"):
+        linux_bwrap.launch_bubblewrap_worker(
+            bubblewrap_executable=executable,
+            sandbox_args=wrong_size,
+            worker_command=("/usr/bin/python3", "/worker.py"),
+            seccomp_filter=seccomp,
+            run_cgroup=cgroup,
+            popen_factory=lambda *_args, **_kwargs: pytest.fail("must not spawn"),
+        )
+    assert seccomp._file.closed
+
+
+def test_missing_network_namespace_flag_is_rejected(tmp_path, monkeypatch):
+    executable = tmp_path / "bwrap"
+    executable.write_text("", encoding="ascii")
+    executable.chmod(0o755)
+    seccomp = make_filter()
+    cgroup = make_cgroup(tmp_path)
+    monkeypatch.setattr(linux_bwrap.sys, "platform", "linux")
+    unsafe_args = tuple(item for item in SANDBOX_ARGS if item != "--unshare-net")
+
+    with pytest.raises(ValueError, match="mandatory isolation flags"):
+        linux_bwrap.launch_bubblewrap_worker(
+            bubblewrap_executable=executable,
+            sandbox_args=unsafe_args,
+            worker_command=("/usr/bin/python3", "/worker.py"),
+            seccomp_filter=seccomp,
+            run_cgroup=cgroup,
+            popen_factory=lambda *_args, **_kwargs: pytest.fail("must not spawn"),
+        )
+    assert seccomp._file.closed
+
+
 def test_worker_command_and_executable_are_validated(tmp_path, monkeypatch):
     executable = tmp_path / "bwrap"
     executable.write_text("", encoding="ascii")
