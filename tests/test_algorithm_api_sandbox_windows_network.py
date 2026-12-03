@@ -74,7 +74,11 @@ def test_loopback_exemption_inspection_requires_open_owned_profile(profile, monk
 
 
 def test_native_network_inspection_is_windows_only(monkeypatch):
-    monkeypatch.setattr(windows_probe.sys, "platform", "linux")
+    from wds_optimizer.algorithm_api.sandbox import windows_network_probe
+
+    monkeypatch.setattr(windows_network_probe.sys, "platform", "linux")
 
     with pytest.raises(SandboxUnavailableError):
-        windows_probe.inspect_appcontainer_loopback_exemption(ctypes.c_void_p(0x1234))
+        windows_network_probe.inspect_appcontainer_loopback_exemption(
+            ctypes.c_void_p(0x1234)
+        )
