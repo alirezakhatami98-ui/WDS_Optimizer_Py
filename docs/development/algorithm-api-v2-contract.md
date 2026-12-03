@@ -3486,3 +3486,16 @@ The diagnostic refinement now:
 - re-runs all four host-side loopback baselines after the worker has exited, and includes either their results or a separate diagnostic error in the report.
 
 Timeouts remain inconclusive and are never treated as AppContainer denials. This is diagnostic instrumentation, not evidence that loopback isolation works. The focused and opt-in native tests must be rerun by the developer before any conclusion is drawn. P2.28 remains open; the production worker remains suspended and no Windows sandbox support claim is authorized.
+
+
+**Native loopback diagnostic refinement (2026-12-04; implementation pending local verification):**
+
+The native loopback probe now instruments the trusted host-side listeners with per-endpoint TCP-accept and UDP-datagram receive counters. The harness snapshots these counters immediately before the fixed AppContainer worker resumes and again after the worker has terminated and the bounded listener threads have had time to drain queued events. Positive host baselines are separately verified before and after the worker. Unit coverage checks that each host baseline increments its matching listener counter.
+
+Interpretation is deliberately conservative:
+- A worker-side `access-denied` with a recognized OS error remains a directly observed denial under the existing classifier.
+- A worker-side `timeout` is never relabeled as `denied-by-appcontainer`.
+- If the exact AppContainer token/SID is confirmed, the exact loopback exemption is absent before and after, all host baselines succeed, the worker operations end only in access-denied/timeout outcomes, and no corresponding host listener accepts/receives worker traffic, the result is evidence **consistent with AppContainer loopback isolation via silent packet drop**. It is not represented as a direct access-denied observation or as proof of all network isolation.
+- Any host listener counter increment during the worker interval is a reachable-path/security failure for that endpoint. Any unexpected worker outcome, missing counter snapshot, baseline failure, or cleanup issue remains a failure/inconclusive result.
+
+This diagnostic slice covers only worker-to-host loopback TCP/UDP over IPv4/IPv6. It does not cover worker bind/listen, host-to-worker inbound, LAN, public IP, or DNS. The production worker remains suspended. No Windows support claim is authorized. The developer's latest reported local results before this refinement were 59 passed/1 skipped in the focused non-native suite and a native run with four two-second timeouts; the new counter-based implementation has not yet been locally tested.
