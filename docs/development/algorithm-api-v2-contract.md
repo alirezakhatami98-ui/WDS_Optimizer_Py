@@ -3460,3 +3460,6 @@ Added `windows_network_loopback_probe.py` and the opt-in test `tests/test_algori
 - proves worker exit before restoring the disposable runtime/workspace ACLs or deleting the test tree. If termination cannot be verified, resources are retained.
 
 **Current scope limitation:** this slice tests worker-to-host outbound loopback clients only. It does not yet test worker bind/listen behavior or host-to-worker inbound TCP/UDP, nor configured LAN/public endpoints or DNS. The native test is opt-in and has not yet been executed by the developer; the implementation commit is not evidence that Windows denies these paths. P2.28 remains IN PROGRESS, and no Windows sandbox support claim is authorized.
+
+
+A follow-up review tightened the loopback probe's IPC boundary: the parent now rejects unknown operation outcomes, malformed operation objects, and non-integer/non-null error codes before classification. This is a source-level validation change only; local tests and native Windows execution remain pending.
