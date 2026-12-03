@@ -37,11 +37,19 @@ def test_loopback_topology_requires_successful_host_baselines():
     except SandboxUnavailableError as exc:
         pytest.skip(str(exc))
     try:
+        before = topology.received_counts()
         assert topology.verify_host_baselines() == {
             "ipv4-tcp": True,
             "ipv4-udp": True,
             "ipv6-tcp": True,
             "ipv6-udp": True,
+        }
+        after = topology.received_counts()
+        assert {key: after[key] - before[key] for key in before} == {
+            "ipv4-tcp": 1,
+            "ipv4-udp": 1,
+            "ipv6-tcp": 1,
+            "ipv6-udp": 1,
         }
     finally:
         topology.close()
