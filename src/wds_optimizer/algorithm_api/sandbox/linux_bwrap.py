@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, Sequence
 
 from .errors import (
@@ -266,7 +266,7 @@ def _launch_bubblewrap_worker_impl(
             "sandbox_args must place one tmpfs immediately after --size and set "
             "that size to the configured workspace_bytes."
         )
-    if not Path(command[0]).is_absolute():
+    if not PurePosixPath(command[0]).is_absolute():
         raise ValueError("worker executable must be an absolute path.")
 
     executable = Path(bubblewrap_executable)
