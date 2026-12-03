@@ -3173,13 +3173,14 @@ AI-assisted code review is recorded as a possible future advisory capability onl
 
 ### Next Actions
 
-1. Windows diagnostics and AppContainer profile/SID lifecycle are locally verified (**16 passed**). Native suspended process creation and Job Object configuration/assignment are locally verified with mocked lifecycle tests (**28 passed** across the Windows diagnostics, AppContainer, and process suites); `git diff --check` was clean. These tests do not establish native OS enforcement.
-2. Determine a genuine enforceable per-execution workspace quota on Windows. Do not treat AppContainer or Job Objects alone as proof of disk quota enforcement; if a hard quota cannot be guaranteed, fail closed or explicitly revise the resource contract before claiming support.
-3. Complete the Windows worker launch and supervisor lifecycle with filesystem ACLs, bounded IPC/diagnostics, deterministic cleanup, timeout/cancellation, and resource enforcement. The suspended worker must not execute until all mandatory restrictions are active.
-4. Add Windows-specific adversarial integration tests for filesystem, network, process creation, handles, resource limits, startup failure, termination, and cleanup. Run them on supported Windows configurations and distinguish actual OS enforcement tests from mocks.
-5. Preserve the Linux backend and its tests without advertising Linux support. Resume Linux kernel-enforcement verification only when a suitable real Linux host is available.
-6. Complete security review, regression verification, and update this document with actual implementation and platform-specific evidence.
-7. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
+1. P2.24 diagnostics, AppContainer profile/SID ownership, and suspended process/Job Object setup are locally verified (**28 passed** across focused Windows diagnostics/AppContainer/process suites); `git diff --check` was clean. These are unit/mocked tests and do not establish native OS enforcement.
+2. P2.25 — Windows Filesystem ACL and Network Isolation — has a proposed design recorded above and is awaiting explicit user approval. No P2.25 implementation has started. Resolve the shared-runtime ACL feasibility gate before modifying any runtime/dependency DACLs.
+3. P2.26 — Windows Hard Workspace Quota Feasibility — remains a separate required gate. Do not treat AppContainer or Job Objects alone as proof of disk quota enforcement; if a hard quota cannot be guaranteed, fail closed or explicitly revise the resource contract before claiming support.
+4. Complete the Windows worker supervisor only after filesystem ACLs, network restrictions, hard workspace quota, bounded IPC/diagnostics, deterministic cleanup, timeout/cancellation, and resource enforcement have enforceable implementations. The suspended worker must not execute until all mandatory restrictions are active.
+5. Add Windows-specific adversarial integration tests for filesystem, network, process creation, handles, resource limits, startup failure, termination, and cleanup. Run them on supported Windows configurations and distinguish actual OS enforcement tests from mocks.
+6. Preserve the Linux backend and its tests without advertising Linux support. Resume Linux kernel-enforcement verification only when a suitable real Linux host is available.
+7. Complete security review, regression verification, and update this document with actual implementation and platform-specific evidence.
+8. Prepare a pull request. Merge only after explicit user approval, using Squash and merge.
 
 ### Baseline Commits
 
