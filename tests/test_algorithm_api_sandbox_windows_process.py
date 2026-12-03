@@ -1,0 +1,220 @@
+from pathlib import Path
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox.config import SandboxConfig, SandboxLimits
+from wds_optimizer.algorithm_api.sandbox.errors import SandboxSetupError, SandboxUnavailableError
+from wds_optimizer.algorithm_api.sandbox import windows_process
+
+
+class FakeProfile:
+    def __init__(self):
+        self.sid = object()
+        self.is_closed = False
+
+
+class FakeApi:
+    def __init__(self, *, suspend_count=1, fail_at=None):
+        self.events = []
+        self.suspend_count = suspend_count
+        self.fail_at = fail_at
+
+    def _event(self, name):
+        self.events.append(name)
+        if self.fail_at == name:
+            raise OSError(f"{name} failed")
+
+    def create_job(self):
+        self._event("create_job")
+        return "job"
+
+    def configure_job(self, job, limits):
+        assert job == "job"
+        self._event("configure_job")
+
+    def verify_job(self, job, limits):
+        assert job == "job"
+        self._event("verify_job")
+
+    def create_suspended_process(self, executable, command_line, sid, cwd, environment):
+        assert sid is not None
+        assert Path(executable).is_absolute()
+        assert Path(cwd).is_absolute()
+        assert "PYTHONNOUSERSITE" in environment
+        self._event("create_suspended_process")
+        return "process", "thread", 4321
+
+    def assign_process(self, job, process):
+        assert (job, process) == ("job", "process")
+        self._event("assign_process")
+
+    def resume_thread(self, thread):
+        assert thread == "thread"
+        self._event("resume_thread")
+        return self.suspend_count
+
+    def terminate_job(self, job):
+        assert job == "job"
+        self._event("terminate_job")
+
+    def close_handle(self, handle):
+        self.events.append(f"close:{handle}")
+
+
+def make_config(tmp_path):
+    executable = tmp_path / "python.exe"
+    executable.write_bytes(b"test executable placeholder")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    limits = SandboxLimits(
+        wall_clock_timeout_seconds=60,
+        cpu_time_seconds=30,
+        cpu_quota_us=50000,
+        cpu_period_us=100000,
+        memory_bytes=256 * 1024 * 1024,
+        max_processes=1,
+        max_frame_bytes=1024 * 1024,
+        max_stderr_bytes=64 * 1024,
+        workspace_bytes=10 * 1024 * 1024,
+    )
+    return SandboxConfig(
+        limits=limits,
+        worker_entrypoint=executable,
+        runtime_paths=(tmp_path,),
+        workspace_root=workspace,
+    )
+
+
+def test_worker_is_created_suspended_and_assigned_before_return(tmp_path):
+    api = FakeApi()
+    config = make_config(tmp_path)
+
+    worker = windows_process.create_suspended_windows_worker(
+        config, FakeProfile(), arguments=("-I", "worker.py"), _api=api
+    )
+
+    assert worker.process_id == 4321
+    assert worker.is_resumed is False
+    assert api.events == [
+        "create_job",
+        "configure_job",
+        "verify_job",
+        "create_suspended_process",
+        "assign_process",
+        "verify_job",
+    ]
+    assert "resume_thread" not in api.events
+
+
+def test_resume_is_explicit_and_only_allowed_once(tmp_path):
+    api = FakeApi()
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), FakeProfile(), _api=api
+    )
+
+    worker.resume()
+
+    assert worker.is_resumed is True
+    assert api.events[-1] == "resume_thread"
+    with pytest.raises(SandboxSetupError, match="already been resumed"):
+        worker.resume()
+
+
+def test_unexpected_suspend_count_terminates_instead_of_continuing(tmp_path):
+    api = FakeApi(suspend_count=0)
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), FakeProfile(), _api=api
+    )
+
+    with pytest.raises(SandboxSetupError, match="was terminated"):
+        worker.resume()
+
+    assert api.events[-1] == "terminate_job"
+    assert worker.is_resumed is False
+
+
+def test_close_terminates_job_and_closes_all_owned_handles(tmp_path):
+    api = FakeApi()
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), FakeProfile(), _api=api
+    )
+
+    worker.close()
+    worker.close()
+
+    assert worker.is_closed
+    assert api.events[-4:] == [
+        "terminate_job", "close:thread", "close:process", "close:job"
+    ]
+
+
+def test_worker_setup_failure_before_process_creation_closes_job(tmp_path):
+    api = FakeApi(fail_at="configure_job")
+
+    with pytest.raises(SandboxSetupError, match="Unable to create"):
+        windows_process.create_suspended_windows_worker(
+            make_config(tmp_path), FakeProfile(), _api=api
+        )
+
+    assert "create_suspended_process" not in api.events
+    assert api.events[-2:] == ["terminate_job", "close:job"]
+
+
+def test_assignment_failure_terminates_and_closes_suspended_worker(tmp_path):
+    api = FakeApi(fail_at="assign_process")
+
+    with pytest.raises(SandboxSetupError, match="Unable to create"):
+        windows_process.create_suspended_windows_worker(
+            make_config(tmp_path), FakeProfile(), _api=api
+        )
+
+    assert api.events[-4:] == [
+        "terminate_job", "close:thread", "close:process", "close:job"
+    ]
+
+
+def test_worker_requires_existing_workspace_and_executable(tmp_path):
+    config = make_config(tmp_path)
+    config.worker_entrypoint.unlink()
+    api = FakeApi()
+
+    with pytest.raises(SandboxSetupError, match="executable does not exist"):
+        windows_process.create_suspended_windows_worker(config, FakeProfile(), _api=api)
+
+    assert api.events == []
+
+
+def test_worker_rejects_closed_appcontainer_profile(tmp_path):
+    profile = FakeProfile()
+    profile.is_closed = True
+    api = FakeApi()
+
+    with pytest.raises(SandboxSetupError, match="open, owned"):
+        windows_process.create_suspended_windows_worker(make_config(tmp_path), profile, _api=api)
+
+    assert api.events == []
+
+
+def test_non_windows_backend_fails_closed_without_test_api(tmp_path, monkeypatch):
+    monkeypatch.setattr(windows_process.sys, "platform", "linux")
+
+    with pytest.raises(SandboxUnavailableError):
+        windows_process.create_suspended_windows_worker(
+            make_config(tmp_path), FakeProfile()
+        )
+
+
+def test_environment_block_rejects_invalid_keys_and_nul_values():
+    with pytest.raises(ValueError):
+        windows_process._environment_block({"BAD=KEY": "value"})
+    with pytest.raises(ValueError):
+        windows_process._environment_block({"SAFE": "bad\x00value"})
+
+
+def test_default_environment_does_not_copy_user_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECRET_TOKEN", "must-not-leak")
+    env = windows_process._default_worker_environment(make_config(tmp_path))
+
+    assert "SECRET_TOKEN" not in env
+    assert env["PYTHONNOUSERSITE"] == "1"
+    assert env["TEMP"] == str(tmp_path / "workspace")
