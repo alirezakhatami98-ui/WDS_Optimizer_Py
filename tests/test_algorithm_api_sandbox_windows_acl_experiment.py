@@ -172,14 +172,14 @@ def test_cleanup_can_retry_after_dacl_was_restored_but_readback_failed(monkeypat
     )
     api = FakeAclTransactionApi()
     grant = _apply_experimental_workspace_grant(
-        r"C:\\probe\\run-a", "package-sid-a", _api=api
+        r"C:\probe\run-a", "package-sid-a", _api=api
     )
     api.fail_read_after_set = True
 
     with pytest.raises(SandboxSetupError, match="transient DACL read failure"):
         grant.close()
 
-    assert api.dacls[r"C:\\probe\\run-a"] == grant.original_dacl
+    assert api.dacls[r"C:\probe\run-a"] == grant.original_dacl
     assert not grant.is_closed
     grant.close()
     assert grant.is_closed
