@@ -4,7 +4,7 @@
 **Project:** WDS Optimizer  
 **Status:** Living technical specification  
 **Target:** v1.0.0  
-**Last updated:** 2026-12-03
+**Last updated:** 2026-12-05
 
 ---
 
@@ -12,37 +12,37 @@
 
 ### 1.1 Primary Product Goal
 
-The primary goal of this development effort is to provide a secure, transparent, and user-friendly plugin system that allows WDS Optimizer users to create, import, inspect, edit, validate, and execute their own optimization algorithms without modifying the application's core code.
+The primary goal is to provide a secure, transparent, and practical way for users to execute custom optimization algorithms without modifying the WDS Optimizer core.
 
-Users should be able to work with optimization code directly through the GUI.
+The initial custom-algorithm workflow is intentionally simple:
 
-The intended user experience includes:
+1. The user writes and edits Python code in an external editor of their choice (for example, Visual Studio Code).
+2. WDS provides an official single-file algorithm template and the source of the four built-in algorithms (GA, PSO, DE, and SADE) as learning/reference examples.
+3. The user selects one Python entry-point file in the WDS GUI.
+4. WDS snapshots and validates that file, obtains the required execution consent, and executes the snapshot through the supervised worker architecture.
+5. WDS displays progress, validation/execution errors, and optimization results.
 
-- Importing a custom algorithm from a file.
-- Giving the algorithm a name and a meaningful description.
-- Viewing and editing algorithm source code through an integrated code editor.
-- Managing built-in and custom algorithms through clear, dedicated GUI dialogs.
-- Validating custom algorithms before execution.
-- Executing custom code in an isolated environment with appropriate security restrictions.
-- Receiving meaningful validation errors, execution errors, and progress information.
-- Reusing built-in algorithms as reference templates when developing custom algorithms.
+The GUI does not contain a source-code editor. A dedicated VS Code extension is not required for the initial release. The editor remains the user's choice; VS Code is a recommendation, not a runtime dependency.
 
-The code editor should provide a professional editing experience, preferably similar to Monaco Editor, subject to Streamlit integration and implementation feasibility.
+The initial plugin format is one self-contained Python file. User-managed sidecar modules, multi-file plugin projects, and arbitrary dependency installation are outside the initial release scope. The worker may use only the Python runtime and third-party packages explicitly included in or approved for the WDS execution environment. The exact dependency allowlist and packaging policy must be documented before plugin execution is released.
 
-### 1.2 Constraint Handling Is Also Part of the Product Goal
+The application should avoid plugin-management features that do not materially improve the initial workflow. Persistence, richer plugin catalogs, editor integration, and other convenience features may be considered later.
 
-The system must not make optimization algorithms the only user-visible extension point.
+### 1.2 Constraint Handling and Customization Scope
 
-Constraint handling is another important part of the optimization process. Users should be able to understand how constraints and penalties influence the optimization process.
+Constraint handling remains a separate optimization concern and must not be conflated with the algorithm implementation.
 
-The GUI should therefore provide a clear and separate workflow for:
+The initial release supports the following customization boundary:
 
-- Selecting and configuring constraint handling.
-- Selecting and managing optimization algorithms.
-- Inspecting the relevant source code and descriptions.
-- Understanding how algorithms interact with constraint handling.
+- **Optimization algorithm:** user-defined in the selected single-file Python plugin.
+- **Constraint handling policy:** selected from the built-in policies supported by WDS.
+- **Penalty function:** an optional user-defined function may be declared in the same algorithm file. It is not a separate plugin file. Its public signature, inputs, validation rules, and interaction with penalty-based constraint policies must be specified in the P3 plugin-execution contract before implementation.
+- **Initialization and repair:** remain part of the algorithm file; they do not require separate plugin types.
+- **Objective calculation, hydraulic simulation, and authoritative candidate evaluation:** remain owned by the trusted WDS Host and are not user-replaceable in the initial release.
 
-Custom constraint policies are not part of the v1.0.0 public plugin scope. The initial implementation uses the supported built-in constraint policies.
+A penalty function is not required for every constraint policy. In particular, feasibility-rule policies such as deb_prefers do not inherently require a penalty function. Custom constraint-policy plugins remain outside the v1.0.0 scope.
+
+The GUI should expose only the settings needed to select the algorithm file, choose a supported constraint policy, configure the applicable parameters, and select whether the chosen policy uses its supported built-in or custom penalty behavior.
 
 ### 1.3 Engineering Goal
 
@@ -2747,27 +2747,26 @@ The following are outside P2:
 - Defining the full plugin-specific IPC payload contract.
 - Built-in GA, PSO, DE, or SADE migration.
 - Streamlit dialogs or GUI integration.
-- Code editor integration.
+- An integrated source-code editor or a dedicated VS Code extension.
+- Multi-file user plugins or arbitrary user-managed dependency installation.
 - Custom constraint policies.
-- AI-based code review or automatic approval.
+- AI-based code review, automatic approval, or an AI service operated by WDS.
 - A claim that static analysis or AI review makes plugin code safe.
 
 P3 owns the integration of the sandbox with the Standard Runner and the full plugin execution lifecycle.
 
-### P2.12 Future AI-Assisted Code Review
+### P2.12 External AI-Assisted Review — User Advisory Only
 
-AI-assisted plugin review may be considered as a later product capability.
+Users may independently choose to ask an external AI tool or another reviewer to inspect plugin source code before execution. WDS may provide the template and built-in algorithm examples as context for that review.
 
-Its role is advisory: it may identify suspicious patterns, likely defects, unsafe API usage, or code-quality concerns and provide explanations to users.
+Such review is optional and advisory. No AI tool can guarantee that code is harmless or correct. A favorable review:
+- Does not replace the user's decision to execute the code.
+- Does not replace the execution-consent warning.
+- Does not replace OS-enforced sandbox restrictions.
+- Does not authorize additional filesystem, network, process, or resource permissions.
+- Does not change the sandbox policy applied to the plugin.
 
-AI review must not:
-- Replace OS-enforced sandbox restrictions.
-- Authorize execution outside the sandbox.
-- Be treated as proof that code is safe.
-- Weaken or bypass any P2 security control.
-- Automatically grant filesystem, network, process, or resource permissions.
-
-A plugin that receives a favorable AI review must still execute under the same sandbox policy as any other untrusted plugin. AI review is not implemented in P2.
+The initial release does not require, bundle, or operate an AI code-review service.
 
 ### P2.13 Implementation Modules and Tests
 
@@ -3739,3 +3738,123 @@ Do not implement a Windows Containers backend, alter the current AppContainer ba
 - Windows container support policy: https://learn.microsoft.com/en-us/troubleshoot/windows-server/containers/support-for-windows-containers-docker-on-premises-scenarios
 - HCS StorageSandboxSize schema description: https://pkg.go.dev/github.com/Microsoft/hcsshim/internal/hcs/schema1
 - Windows 10 end of support: https://learn.microsoft.com/en-us/lifecycle/announcements/windows-10-end-of-support
+
+
+### P2.29 — User Plugin Product, Trust, and Customization Model (2026-12-05)
+
+**Architectural status: ACCEPTED — USER APPROVED 2026-12-05**  
+**Implementation status: NOT IMPLEMENTED — product and execution integration remain future work packages.**
+
+This section records the user's approved product direction. It refines the product workflow and threat-model scope; it does not by itself authorize production worker execution, relax existing OS-enforced sandbox requirements, or mark P2 complete.
+
+#### 1. Security objective and responsibility boundary
+
+The initial release prioritizes protection of:
+- The WDS Host process and its trusted execution state.
+- WDS internal data, configuration, and application assets.
+- Other optimization runs and their private state.
+- The integrity of the supervisor, IPC boundary, and trusted evaluation path.
+
+The initial release does **not** promise to protect every personal file belonging to the interactive user against arbitrary actions by Python code that the user knowingly selects and authorizes to run. The user is responsible for deciding whether to execute user-authored or third-party code and for the consequences of that code outside the protection boundary that WDS explicitly enforces.
+
+This limitation must be stated plainly in the execution warning and product documentation. It must not be presented as a legal waiver or as proof that WDS has no legal responsibility.
+
+This narrower product promise does not remove the need for least privilege. The worker must receive only the runtime, input snapshot, IPC channel, and temporary workspace required for the run. The implementation must protect WDS assets and other runs through enforceable OS controls and must not claim protection that has not been demonstrated. A separate worker process running under the same user identity is not, by itself, sufficient protection for the Host or its files.
+
+#### 2. Authoring and GUI workflow
+
+- Users write and edit plugin code in an external editor of their choice. VS Code is recommended but is not required.
+- The initial release has no embedded code editor and no dedicated VS Code extension.
+- The WDS GUI provides a clearly identified Python-file selector and the normal optimization configuration/run workflow.
+- WDS supplies one official algorithm template and readable source examples for GA, PSO, DE, and SADE.
+- The initial user plugin is one self-contained Python entry-point file. Sidecar modules, multi-file plugin projects, and arbitrary user dependency installation are not supported.
+- The exact Python runtime and approved third-party dependency set must be fixed and documented before user plugin execution is released.
+- Convenience features such as a plugin catalog, editor integration, or richer persistence are deferred until user feedback demonstrates a concrete need.
+
+#### 3. File snapshot and identity
+
+WDS must not execute a mutable source path directly after checking it.
+
+For each run:
+1. Read the selected file under explicit size and file-type limits.
+2. Create a private, controlled execution snapshot.
+3. Compute SHA-256 over the exact snapshot bytes that will be executed.
+4. Validate and execute that same snapshot; do not reopen the original path as the executable source after consent.
+5. Bind any persistent consent to the snapshot's SHA-256 and a consent-policy version.
+
+If the source content changes, its hash changes and a new consent decision is required. A change to the warning policy that materially affects the user's decision must also invalidate prior persistent consent. The stored consent record should contain only the minimum information required to remember the decision; it must not store a second editable copy of the user's source file.
+
+#### 4. First-run execution warning and consent
+
+Before the first execution of a previously unapproved file hash, WDS displays a clear warning explaining that:
+- The selected Python code was not authored or security-certified by WDS.
+- Python code can perform actions beyond the optimization task.
+- Third-party code should be reviewed before execution.
+- External AI review may help identify suspicious code but cannot guarantee safety.
+- WDS focuses its enforced protection on the Host and WDS internal assets; it does not guarantee protection of all personal user files against code the user authorizes.
+
+The user must be offered three explicit choices:
+1. **Cancel:** do not execute the selected plugin.
+2. **Accept for this run:** execute only this run; ask again on the next run.
+3. **Always accept this file version:** persist acceptance for this exact SHA-256 and consent-policy version. A different file hash requires a new warning.
+
+The user must be able to revoke persistent acceptance. Consent is not a sandbox permission and must never weaken or bypass any OS-enforced restriction. The warning is an informed-consent UX measure, not a substitute for security controls or a guaranteed legal waiver.
+
+#### 5. Customization boundary
+
+The initial customization model is:
+
+| Area | Initial-release rule |
+|---|---|
+| Optimization algorithm | User code in the selected single Python file |
+| Constraint handling | Select from built-in WDS policies |
+| Penalty function | Optional user-defined function in the same Python file; exact callable contract is a P3 design item |
+| Initialization and repair | Implemented inside the algorithm file |
+| Objective and cost calculation | Owned by WDS Host |
+| Hydraulic simulation and authoritative evaluation | Owned by WDS Host |
+| Evaluator, solver, caches, GUI state, and internal objects | Never passed directly to user code |
+
+The penalty function is optional and is relevant only to policies that use penalty-based comparison. A feasibility-rule policy such as deb_prefers does not require it. The P3 contract must define exactly what penalty inputs are exposed and how the returned value is validated; user code must not be allowed to replace authoritative hydraulic or constraint calculations.
+
+All user-authored code in the selected file, including an optional penalty callable, executes in the same isolated Worker. No user-authored callback is invoked directly inside the trusted Host process.
+
+#### 6. Process and execution model
+
+- Every algorithm execution, including built-in algorithms, uses a dedicated Worker process.
+- The Supervisor owns worker creation, OS restrictions, bounded JSON IPC, timeout, cancellation, termination, resource accounting, and cleanup.
+- The Host retains ownership of the Evaluator and authoritative hydraulic/cost evaluation.
+- Worker requests and responses contain only versioned, bounded, validated data; they never transfer live Python objects or executable serialization.
+- Process separation is an architectural boundary, not a complete security boundary. OS-enforced restrictions must be active before any plugin code executes.
+- No unsandboxed fallback is permitted.
+
+#### 7. Resource-limit decision remains separate
+
+The narrowed personal-file responsibility boundary does not automatically remove resource controls needed to protect Host and system availability. Finite wall-clock, CPU, memory, process/task, IPC, output, and temporary-workspace limits remain required.
+
+In particular, the existing hard per-execution workspace quota requirement remains in force until the user explicitly approves a contract revision. Disk exhaustion can affect WDS and host availability even when protection of all personal files is outside the product promise. A byte counter, periodic scan, or best-effort cleanup is not equivalent to an OS-enforced hard quota.
+
+#### 8. Explicitly deferred items
+
+The following are not required for the initial workflow:
+- A VS Code extension.
+- An embedded code editor.
+- A WDS-operated AI code-review service.
+- Multi-file plugins and user-managed dependency installation.
+- Separate plugin files for algorithm, penalty, initialization, or repair.
+- Custom constraint-policy plugins.
+- A plugin marketplace, automatic installer, or broad plugin-management UI.
+
+The exact penalty callable schema, dependency allowlist, consent-record storage location/versioning, and final warning wording must be specified in the relevant P3/GUI integration contract before implementation.
+
+#### 9. Acceptance criteria for this product model
+
+- The GUI selects one Python entry-point file; it does not edit source code.
+- No dedicated VS Code extension is required.
+- A template and four built-in algorithm examples are available to users.
+- The executed source is an immutable per-run snapshot whose SHA-256 is the identity used for consent.
+- The three consent choices behave as specified; persistent acceptance is hash- and policy-version-specific and can be revoked.
+- Consent never bypasses sandbox restrictions.
+- The Host retains Evaluator and hydraulic ownership; user code runs only in the Worker.
+- The product does not claim to protect every personal user file against code the user authorizes.
+- Resource limits needed to protect WDS and host availability remain mandatory, including the unresolved hard workspace quota.
+- No implementation or production execution is implied by acceptance of this product model.
