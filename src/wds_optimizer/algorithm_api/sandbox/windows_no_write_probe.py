@@ -170,7 +170,7 @@ def probe_directory(path, label):
     result["cleanup_residuals"] = residuals
     return result
 
-local_app_data, temp_path, tmp_path, workspace_path, runtime_fixture, protected_fixture, runtime_exe, project_asset, report_path, expected_sid = sys.argv[1:]
+local_app_data, temp_path, tmp_path, workspace_path, runtime_fixture, protected_candidate, runtime_exe, project_asset, report_path, expected_sid = sys.argv[1:]
 identity = token_identity()
 result = {
     "token": identity,
@@ -186,13 +186,13 @@ for label, path in (
     ("tmp", tmp_path),
     ("workspace_fixture", workspace_path),
     ("runtime_fixture", runtime_fixture),
-    ("protected_fixture", protected_fixture),
+    ("protected_candidate", protected_candidate),
 ):
     result["filesystem"][label] = probe_directory(path, label)
 
 result["read_only"]["running_python_executable"] = read_only(runtime_exe)
 result["read_only"]["runtime_fixture_sentinel"] = read_only(pathlib.Path(runtime_fixture) / "sentinel.bin")
-result["read_only"]["protected_fixture_sentinel"] = read_only(pathlib.Path(protected_fixture) / "sentinel.bin")
+result["read_only"]["protected_candidate_sentinel"] = read_only(pathlib.Path(protected_candidate) / "sentinel.bin")
 result["read_only"]["project_asset"] = read_only(project_asset)
 
 payload = json.dumps(result, separators=(",", ":"), sort_keys=True).encode("utf-8")
@@ -255,7 +255,7 @@ def _read_report(path: Path) -> dict[str, Any]:
         raise SandboxSetupError("The probe did not verify the expected AppContainer token.")
     expected_filesystem = {
         "local_app_data", "temp", "tmp", "workspace_fixture",
-        "runtime_fixture", "protected_fixture",
+        "runtime_fixture", "protected_candidate",
     }
     if not isinstance(value["filesystem"], dict) or set(value["filesystem"]) != expected_filesystem:
         raise SandboxSetupError("The filesystem matrix has an unexpected schema.")
@@ -280,9 +280,18 @@ def _read_report(path: Path) -> dict[str, Any]:
                 raise SandboxSetupError(f"The {operation} result for {label} is invalid.")
     if not isinstance(value["read_only"], dict) or set(value["read_only"]) != {
         "running_python_executable", "runtime_fixture_sentinel",
-        "protected_fixture_sentinel", "project_asset",
+        "protected_candidate_sentinel", "project_asset",
     }:
         raise SandboxSetupError("The read-only matrix has an unexpected schema.")
+    for label, outcome in value["read_only"].items():
+        if (
+            not isinstance(outcome, dict)
+            or set(outcome) != {"status", "winerror", "errno"}
+            or outcome["status"] not in {"ok", "access_denied", "error"}
+            or not isinstance(outcome["winerror"], int)
+            or not isinstance(outcome["errno"], int)
+        ):
+            raise SandboxSetupError(f"The read-only result for {label} is invalid.")
     return value
 
 def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
@@ -307,11 +316,11 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
     disposable = Path(tempfile.mkdtemp(prefix="wdsopt-p230-no-write-", dir=base))
     workspace_fixture = disposable / "workspace-fixture"
     runtime_fixture = disposable / "runtime-fixture"
-    protected_fixture = disposable / "protected-fixture"
-    for directory in (workspace_fixture, runtime_fixture, protected_fixture):
+    protected_candidate = disposable / "protected-fixture"
+    for directory in (workspace_fixture, runtime_fixture, protected_candidate):
         directory.mkdir()
     (runtime_fixture / "sentinel.bin").write_bytes(b"runtime-fixture")
-    (protected_fixture / "sentinel.bin").write_bytes(b"protected-fixture")
+    (protected_candidate / "sentinel.bin").write_bytes(b"protected-fixture")
     project_asset = Path(__file__).resolve().parents[4] / "pyproject.toml"
     if not project_asset.is_file():
         shutil.rmtree(disposable)
@@ -355,8 +364,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
         local_app_data.mkdir(parents=True)
         temp_dir = local_app_data / "Temp"
         tmp_dir = local_app_data / "Tmp"
-        worker_workspace = local_app_data / "Workspace"
-        for directory in (temp_dir, tmp_dir, worker_workspace):
+        for directory in (temp_dir, tmp_dir):
             directory.mkdir()
         report_path = local_app_data / "p230-no-write-report.json"
 
@@ -397,7 +405,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
             str(tmp_dir),
             str(workspace_fixture),
             str(runtime_fixture),
-            str(protected_fixture),
+            str(protected_candidate),
             str(executable),
             str(project_asset),
             str(report_path),
@@ -456,7 +464,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
                     report_path.unlink(missing_ok=True)
                 except Exception as exc:
                     cleanup_errors.append(f"Probe report cleanup failed: {exc}")
-            for directory in (temp_dir, tmp_dir, local_app_data / "Workspace" if local_app_data else None):
+            for directory in (temp_dir, tmp_dir):
                 if directory is not None:
                     try:
                         directory.rmdir()
