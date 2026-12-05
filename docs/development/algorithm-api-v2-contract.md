@@ -3141,7 +3141,7 @@ Excluded: complete timeout/cancellation/resource-monitoring supervisor, active c
 - User approved the detailed P2 contract on 2026-12-02, including strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree, and explicit CPU rate quota/period fields. Foundation tests passed locally (29 passed); Linux diagnostics/foundation tests passed locally (36 passed); and the P2.20 Windows-runnable suite passed locally (46 passed, 1 Linux-only integration test skipped). P2.21 cgroup v2 manager and focused tests are locally verified on Windows as part of the combined suite (69 passed, 2 Linux-host integration tests skipped). Actual Linux-host cgroup and tmpfs enforcement evidence is still pending. P2.22 implementation now exists as a policy compiler and diagnostics update. Windows-runnable verification passed (15 focused Seccomp tests; 23 combined Linux diagnostics/Seccomp tests), and source-level review found no issue that blocks proceeding to the next integration slice. These results do not prove kernel enforcement. The developer then ran the combined Windows-runnable sandbox suite (`pytest tests/test_algorithm_api_sandbox_foundation.py tests/test_algorithm_api_sandbox_linux.py tests/test_algorithm_api_sandbox_linux_quota.py tests/test_algorithm_api_sandbox_linux_cgroup.py tests/test_algorithm_api_sandbox_linux_seccomp.py tests/test_algorithm_api_sandbox_linux_bwrap.py -q`): **100 passed, 3 skipped** in 5.65 seconds; `git diff --check` was clean. The three skipped cases are Linux-host integration tests, so actual Bubblewrap/Seccomp/cgroup/tmpfs kernel enforcement remains unverified. Next verify descriptor inheritance, cgroup placement, Seccomp installation ordering, and kernel syscall denial on a real supported Linux host. Also investigate Windows hard-quota feasibility.
 
 
-### P2.30 — No-Write Worker Feasibility (Design Only)
+### P2.30 — No-Write Worker Feasibility (Stage A)
 
 **Status: DESIGN RECORDED — USER APPROVED 2026-12-06; IMPLEMENTATION NOT YET AUTHORIZED.**
 
@@ -3916,16 +3916,16 @@ Measure, separately, whether the Worker can:
 - delete a file;
 - create and remove a directory;
 - open an existing file for read;
-- open an executable/runtime fixture for read/execute.
+- launch the fixed system PowerShell probe executable under the AppContainer and open that executable read-only; Python runtime execution is deferred to Stage B.
 
 Probe these locations/fixtures:
 1. AppContainer LocalAppData.
 2. The actual TEMP and TMP locations configured for the Worker.
 3. A unique disposable per-run workspace.
-4. A disposable runtime fixture with the intended read/execute-only access model.
-5. A controlled disposable protected-directory fixture representing a denied path.
+4. A disposable runtime-candidate fixture with ordinary inherited ACLs; measure its actual read/write behavior without imposing a read/execute-only ACL.
+5. A controlled disposable protected-candidate fixture with ordinary inherited ACLs; record whether access is naturally allowed or denied, without adding a deny ACE.
 
-For the real project tree, WDS internal assets, and user directories, use read-only inspection/open operations only; do not create, rename, delete, or write test files there. Record exact paths, token identity, access masks, operation, result, and native error codes. Distinguish access denied from missing path, unsupported operation, timeout, and inconclusive results.
+For a selected WDS project source asset, use a read-only open only; do not create, rename, delete, or write test files in the real project or WDS paths. This initial slice does not test personal user directories. Record exact tested paths, the actual AppContainer token identity/SID, operation outcomes, and returned HRESULT/Win32 error codes. The current implementation does not query explicit file access masks. Distinguish access denied from other errors, missing paths, timeouts, and inconclusive results.
 
 
 
