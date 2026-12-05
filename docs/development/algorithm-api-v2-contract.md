@@ -4,7 +4,7 @@
 **Project:** WDS Optimizer  
 **Status:** Living technical specification  
 **Target:** v1.0.0  
-**Last updated:** 2026-12-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -3140,9 +3140,26 @@ Excluded: complete timeout/cancellation/resource-monitoring supervisor, active c
 - macOS sandbox execution: not supported in this work package.
 - User approved the detailed P2 contract on 2026-12-02, including strict hard-quota enforcement for `workspace_bytes`, a pre-provisioned delegated cgroup subtree, and explicit CPU rate quota/period fields. Foundation tests passed locally (29 passed); Linux diagnostics/foundation tests passed locally (36 passed); and the P2.20 Windows-runnable suite passed locally (46 passed, 1 Linux-only integration test skipped). P2.21 cgroup v2 manager and focused tests are locally verified on Windows as part of the combined suite (69 passed, 2 Linux-host integration tests skipped). Actual Linux-host cgroup and tmpfs enforcement evidence is still pending. P2.22 implementation now exists as a policy compiler and diagnostics update. Windows-runnable verification passed (15 focused Seccomp tests; 23 combined Linux diagnostics/Seccomp tests), and source-level review found no issue that blocks proceeding to the next integration slice. These results do not prove kernel enforcement. The developer then ran the combined Windows-runnable sandbox suite (`pytest tests/test_algorithm_api_sandbox_foundation.py tests/test_algorithm_api_sandbox_linux.py tests/test_algorithm_api_sandbox_linux_quota.py tests/test_algorithm_api_sandbox_linux_cgroup.py tests/test_algorithm_api_sandbox_linux_seccomp.py tests/test_algorithm_api_sandbox_linux_bwrap.py -q`): **100 passed, 3 skipped** in 5.65 seconds; `git diff --check` was clean. The three skipped cases are Linux-host integration tests, so actual Bubblewrap/Seccomp/cgroup/tmpfs kernel enforcement remains unverified. Next verify descriptor inheritance, cgroup placement, Seccomp installation ordering, and kernel syscall denial on a real supported Linux host. Also investigate Windows hard-quota feasibility.
 
+
+### P2.30 — No-Write Worker Feasibility (Design Only)
+
+**Status: DESIGN RECORDED — USER APPROVED 2026-12-06; IMPLEMENTATION NOT YET AUTHORIZED.**
+
+Investigate whether the Windows AppContainer + Job Object Worker can execute the approved Python runtime and numerical dependencies without arbitrary writable storage. This is a feasibility experiment only. It does not remove or weaken the mandatory hard per-execution workspace quota, authorize production Worker execution, or permit user/plugin code in tests.
+
+The first implementation slice, after a separate user approval, is a native trusted fixed-code Probe Worker that measures actual filesystem access under the real AppContainer token. It must use unique disposable paths; must not modify shared runtime ACLs, real project/WDS assets, host policy, services, registry, Windows features, or machine configuration; and must not require elevation. The probe must distinguish read/execute access from create/write/append/rename/delete/mkdir access across AppContainer LocalAppData, TEMP/TMP, a disposable workspace, a disposable runtime fixture, and controlled protected-path fixtures. Real project and WDS paths are inspection/read-only targets only.
+
+A later, separately gated stage may test the copied Python runtime (-I -S), NumPy import, and trusted representative numerical kernels without running user code. Concurrency, cross-worker isolation, forced termination, crash cleanup, and residual profile/ACL/workspace cleanup must be measured. Unique per-run AppContainer SIDs must receive only narrowly scoped runtime access; blanket ALL APPLICATION PACKAGES grants are not acceptable. The test must not treat environment variables such as PYTHONDONTWRITEBYTECODE as security controls.
+
+A no-write result must not be described as zero OS disk usage: pagefile, logs, crash reporting, and other OS-managed effects are distinct from Worker-controlled persistent files. The anonymous-pipe/explicit-handle-allowlist IPC prototype is a separate future work package and is not included in this approval.
+
+**Acceptance evidence:** actual Worker token and active Job limits; observed filesystem operation outcomes; successful runtime/dependency computation without writable storage; no unauthorized WDS-asset access or modification; per-run concurrency isolation; and cleanup after normal and forced termination. Record host/build/runtime details and all limitations. A failed experiment may motivate narrow write exceptions or a revised quota design, but neither may be adopted without a separate explicit contract decision.
+
+**Non-negotiable boundary:** the hard workspace quota requirement remains unchanged until the user explicitly approves a contract revision. No production Worker resume, untrusted plugin execution, shared-runtime ACL mutation, administrator/elevation, machine-policy/service/registry/feature change, or hidden host-policy change is authorized by this design.
+
 ## 19. Current Development Position
 
-**Last reviewed:** 2026-12-05
+**Last reviewed:** 2026-12-06
 
 The core components of Algorithm API v2 through E7 have been implemented, tested, and merged. P1 — Plugin Registry and Lifecycle — has also been implemented, locally verified, reviewed, and merged.
 
@@ -3204,6 +3221,8 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **P2 status:** The overall sandbox architecture remains ACCEPTED, but the initial official product-support target is Windows only (Windows-first policy accepted 2026-12-03). The existing Linux foundation, cgroup v2, Seccomp, and Bubblewrap implementation is preserved on this branch as deferred development work; it is not an initial-release support commitment because no real Linux kernel-enforcement verification environment is currently available. The Windows backend has initial diagnostics, AppContainer identity ownership, and a suspended process/Job Object setup primitive, but it is incomplete and not approved for production support. Existing Windows-runnable tests (including the combined suite: 100 passed, 3 Linux-host integration tests skipped) are unit/mocked verification of shared primitives and Linux code paths; they do not prove Windows AppContainer or Job Object enforcement. Read-only Windows diagnostics and AppContainer profile/SID lifecycle tests are locally verified (**16 passed**); these are unit/API-wrapper results, not native enforcement evidence. Native suspended process creation and Job Object configuration/assignment are implemented with mocked lifecycle tests. The developer ran the focused Windows suite (`pytest tests/test_algorithm_api_sandbox_windows.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_process.py -q`): **28 passed**; `git diff --check` was clean and the working tree was clean/tracking origin. These tests validate diagnostics, AppContainer ownership logic, and mocked process/Job Object lifecycle sequencing; they do not prove native Windows enforcement. The user approved P2.25 — Windows Filesystem ACL and Network Isolation — on 2026-12-03. The first read-only Windows path/DACL inspection primitive and fake-API tests are locally verified on the developer's Windows 10 Pro build 19045 environment: the focused diagnostics/AppContainer/process/ACL suite reported 47 passed; `git diff --check` was clean and the working tree was clean/tracking origin. These are unit/mock tests only, not native ACL enforcement evidence. It checks each path component and refuses reparse points, non-NTFS/non-persistent-ACL volumes, volume changes, null/absent DACLs, and multiply hard-linked files. It performs no DACL mutation and does not eliminate TOCTOU races; it is not authorization for later ACL changes. The next step is local test verification, followed by a handle-stable ACL feasibility prototype and shared-runtime concurrency/cleanup proof. No production ACL mutation is permitted until that gate is demonstrated. The worker remains suspended and must not be resumed until filesystem ACLs, network restrictions, a hard workspace quota, and all other mandatory controls are proven. Do not claim Windows sandbox support until all mandatory controls and adversarial tests pass.
 
+**P2.30 — No-Write Worker Feasibility:** the user approved recording a design-only feasibility experiment on 2026-12-06. The objective is to determine whether the real AppContainer Worker can run Python computations without arbitrary writable storage. The existing hard per-execution workspace quota remains mandatory and unchanged. The first proposed implementation is a trusted fixed-code native filesystem-access probe using unique disposable paths only; no user/plugin code, production Worker resume, shared-runtime ACL mutation, elevation, or host policy changes. Implementation requires a separate user approval after review of the detailed P2.30 section at the end of this document.
+
 **P2.29 — User Plugin Product, Trust, and Customization Model:** the user approved the narrower security objective (protect WDS Host, internal assets, and other runs; do not promise protection of every personal user file), external-editor workflow without a VS Code extension or embedded editor, a single self-contained Python entry-point file, hash-bound execution consent, built-in constraint-policy selection, and an optional penalty function in the same file. The contract-only update is recorded at the end of this document. The exact penalty callable schema, dependency allowlist, consent persistence details, and final warning copy remain design items for P3/GUI integration. No production execution or implementation was authorized by this product decision.
 
 The accepted P2 architecture and product-support policy:
@@ -3217,6 +3236,7 @@ The accepted P2 architecture and product-support policy:
 AI-assisted code review is recorded as a possible future advisory capability only. It is not a P2 implementation item and must never replace or weaken sandbox enforcement.
 
 ### Next Actions
+- P2.30 design is recorded at the end of this document. Await user review/approval before implementing the native trusted fixed-code probe; keep the hard per-run workspace quota requirement unchanged.
 
 1. P2.24 diagnostics, AppContainer profile/SID ownership, and suspended process/Job Object setup are locally verified (**28 passed** across focused Windows diagnostics/AppContainer/process suites); `git diff --check` was clean. These are unit/mocked tests and do not establish native OS enforcement.
 2. P2.25 — Windows Filesystem ACL and Network Isolation — was approved by the user on 2026-12-03. The first read-only path/DACL inspection slice in `windows_acl.py` is locally verified: the focused Windows diagnostics/AppContainer/process/ACL suite reported 47 passed, `git diff --check` was clean, and the working tree was clean/tracking origin. These are fake-API/unit tests, not native ACL enforcement evidence. It checks every path component, NTFS persistent-ACL support, reparse points, volume identity, DACL presence, and hard links, but does not mutate ACLs. The experimental `windows_acl_experiment.py` transaction and fake-API tests are locally verified on Windows 10 Pro build 19045. The earlier combined focused suite reported **61 passed, 1 skipped**, and its native workspace DACL mutation/restoration test reported **15 passed**. After adding the disposable copied-runtime read/execute-only grant, the user reran `pytest tests/test_algorithm_api_sandbox_windows_acl_experiment.py -q`: **15 passed, 2 skipped**; with `WDS_RUN_WINDOWS_ACL_NATIVE_TESTS=1`, the same file reported **17 passed**. The opt-in native run exercises both workspace and copied-runtime NTFS DACL mutation/restoration on disposable paths. A separate experimental explicit-deny ACE path for protected probe sentinels has since been added, but its local/native tests are pending. Existing native results prove ACL transaction behavior only, not effective AppContainer worker access, successful copied-interpreter execution, denial of unapproved paths, shared-runtime ACL safety, or network isolation. The prototype remains experimental; no production DACL has been changed.
@@ -3860,3 +3880,105 @@ The exact penalty callable schema, dependency allowlist, consent-record storage 
 - The product does not claim to protect every personal user file against code the user authorizes.
 - Resource limits needed to protect WDS and host availability remain mandatory, including the unresolved hard workspace quota.
 - No implementation or production execution is implied by acceptance of this product model.
+
+
+### P2.30 — No-Write Worker Feasibility (Design Only, 2026-12-06)
+
+**Status: DESIGN ACCEPTED FOR RECORDING — USER APPROVED 2026-12-06. NATIVE PROBE IMPLEMENTATION AWAITS A SEPARATE APPROVAL.**
+
+#### 1. Objective and hypothesis
+
+Determine whether a Worker launched under the intended Windows AppContainer + Job Object restrictions can execute the required Python computation while having no arbitrary writable storage. If so, this may reduce or eliminate the need for a writable per-run workspace. This is a hypothesis to test, not an accepted replacement for the existing resource contract.
+
+The experiment must measure actual filesystem access under the real Worker token. Environment variables, Python flags, path conventions, and process separation are not substitutes for OS-enforced access restrictions.
+
+#### 2. Scope and hard boundaries
+
+- Use repository-authored, fixed, trusted probe code only. Never run user-authored or third-party plugin code during this experiment.
+- Do not resume the production Worker or authorize production plugin execution.
+- Do not modify ACLs on shared runtime trees, real WDS assets, user project directories, or other shared paths.
+- Do not modify machine policy, services, registry, Windows features, boot configuration, or global security settings.
+- Do not require administrator privileges or elevation.
+- Use unique, disposable, isolated paths and controlled fixtures. No destructive write attempt may target actual user/project/WDS data.
+- Real project and WDS paths may be inspected read-only or opened read-only only where explicitly safe; write-operation testing must use disposable fixtures.
+- Do not introduce broad ALL APPLICATION PACKAGES access grants. Any runtime access for unique per-run AppContainer SIDs must be narrowly scoped and justified.
+- Keep the existing hard per-execution workspace/disk quota requirement unchanged. No quota waiver or architecture replacement is implied.
+- Do not claim that PYTHONDONTWRITEBYTECODE=1, TEMP/TMP redirection, or similar environment configuration enforces filesystem security.
+
+#### 3. Stage A — native fixed-code filesystem probe
+
+After separate approval to implement, create a trusted native Probe Worker test that verifies its actual AppContainer token identity and performs bounded operations only against dedicated disposable fixtures.
+
+Measure, separately, whether the Worker can:
+- create a file;
+- write and append bytes;
+- rename a file;
+- delete a file;
+- create and remove a directory;
+- open an existing file for read;
+- open an executable/runtime fixture for read/execute.
+
+Probe these locations/fixtures:
+1. AppContainer LocalAppData.
+2. The actual TEMP and TMP locations configured for the Worker.
+3. A unique disposable per-run workspace.
+4. A disposable runtime fixture with the intended read/execute-only access model.
+5. A controlled disposable protected-directory fixture representing a denied path.
+
+For the real project tree, WDS internal assets, and user directories, use read-only inspection/open operations only; do not create, rename, delete, or write test files there. Record exact paths, token identity, access masks, operation, result, and native error codes. Distinguish access denied from missing path, unsupported operation, timeout, and inconclusive results.
+
+#### 4. Stage B — Python runtime and numerical dependencies
+
+Only after Stage A is reviewed and its results support proceeding, use a copied/disposable Python runtime to test:
+- isolated startup using the intended flags (including -I -S where compatible with the packaging design);
+- imports of the exact approved dependencies, initially including NumPy if it remains in the proposed dependency set;
+- deterministic numerical computations representative of algorithm workloads.
+
+Use repository-authored fixed test code only. Representative GA/PSO/DE/SADE-like kernels may be included as trusted computation fixtures, but do not load or execute user plugin files. Record any runtime-generated writes, cache attempts, bytecode, temporary files, or dependency behavior. Confirm whether the runtime can remain read/execute-only for the full tested workload.
+
+The exact Python runtime version and approved dependency set still require their own release decision; this experiment must not silently establish a broader dependency policy.
+
+#### 5. Stage C — concurrency and lifecycle
+
+Verify at least two simultaneous Workers with unique per-run identities and fixtures:
+- one Worker cannot read or modify another Worker's disposable files;
+- no shared writable directory or ACL grant creates cross-run access;
+- normal exit cleans profiles, disposable fixtures, and any per-run ACL state;
+- forced termination and simulated supervisor interruption do not leave unsafe access grants or persistent writable state;
+- cleanup is idempotent and does not remove resources still owned by another active Worker.
+
+The tests must explicitly address how each unique AppContainer SID receives read/execute access to the runtime without granting broad access to unrelated AppContainers. Static broad ACEs are not an acceptable shortcut.
+
+#### 6. Job limits and evidence
+
+Verify the applicable Job Object limits are active for the probe process, including process count, committed job memory, CPU controls, and kill-on-close behavior. Keep the distinction between cumulative Job user-mode CPU time and the independent Supervisor wall-clock deadline. This experiment does not complete the full Supervisor or IPC integration.
+
+Report:
+- Windows edition/version/build and test-host configuration;
+- AppContainer identity and relevant token properties;
+- runtime and dependency versions;
+- exact tested paths and filesystem operation matrix;
+- Job Object settings and observed behavior;
+- concurrency and cleanup outcomes;
+- native error codes, skips, timeouts, and inconclusive results;
+- all paths and OS-managed effects not covered by the experiment.
+
+A successful no-write result means no tested arbitrary Worker-controlled writable storage was available for the specified workload. It does not mean zero OS disk usage: pagefile activity, OS logs, crash reporting, and other OS-managed effects are separate and must not be conflated with persistent files the Worker can directly create or control.
+
+#### 7. Separate IPC work
+
+An anonymous-pipe transport prototype using explicit handle inheritance is not part of this P2.30 approval. If considered later, it must be a separate design and approval gate. The default remains no inherited handles; if pipe handles are eventually required, use a strict PROC_THREAD_ATTRIBUTE_HANDLE_LIST allowlist and verify that no unrelated application handles are inherited.
+
+#### 8. Success, failure, and decision gate
+
+The experiment is successful only if evidence demonstrates:
+- the process is running under the intended AppContainer identity and mandatory Job limits;
+- no arbitrary writable storage path is available to the tested Worker workload;
+- Python and the approved numerical dependencies execute the representative computations without requiring writable storage;
+- WDS internal assets and other runs remain protected according to the accepted policy;
+- concurrent runs are isolated;
+- normal and forced termination leave no unsafe ACL grants, profiles, or writable artifacts.
+
+Any untested or inconclusive path remains unproven. If the experiment fails, consider only narrowly scoped write exceptions or a revised quota architecture in a later proposal. Do not silently relax the hard quota, widen ACLs, or claim Windows sandbox support.
+
+**This design approval authorizes documentation only. Native probe implementation, any ACL changes (even on disposable fixtures), and all subsequent runtime/concurrency stages require the appropriate separate approval. The production Worker remains suspended.**
