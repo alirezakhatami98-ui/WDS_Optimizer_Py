@@ -383,8 +383,11 @@ def _read_report(path: Path) -> dict[str, Any]:
         if (
             not isinstance(outcome, dict)
             or set(outcome) != {"status", "hresult", "win32_error"}
+            or not isinstance(outcome["status"], str)
             or outcome["status"] not in {"ok", "access_denied", "error", "skipped"}
+            or isinstance(outcome["hresult"], bool)
             or not isinstance(outcome["hresult"], int)
+            or isinstance(outcome["win32_error"], bool)
             or not isinstance(outcome["win32_error"], int)
         ):
             raise SandboxSetupError(f"The read-only result for {label} is invalid.")
