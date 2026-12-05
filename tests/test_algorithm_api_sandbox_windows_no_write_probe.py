@@ -105,7 +105,7 @@ def test_powershell_probe_quotes_paths_as_literal_strings(tmp_path):
         "local_app_data": root,
         "temp": root / "temp",
         "tmp": root / "tmp",
-        "workspace": root / "workspace",
+        "workspace_fixture": root / "workspace",
         "runtime_fixture": root / "runtime",
         "protected_candidate": root / "protected",
         "probe_executable": root / "powershell.exe",
