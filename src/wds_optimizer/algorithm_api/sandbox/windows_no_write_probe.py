@@ -154,6 +154,16 @@ $reportName = __REPORT_NAME__
 $result = @{
     filesystem = @{}
     read_only = @{}
+    paths = @{
+        local_app_data = $localAppData
+        temp = $tempPath
+        tmp = $tmpPath
+        workspace_fixture = $workspacePath
+        runtime_fixture = $runtimeFixture
+        protected_candidate = $protectedCandidate
+        probe_executable = $probeExecutable
+        project_asset = $projectAsset
+    }
     report_transport = 'none'
 }
 
@@ -319,13 +329,23 @@ def _read_report(path: Path) -> dict[str, Any]:
         value = json.loads(raw.decode("utf-8", errors="strict"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SandboxSetupError("The no-write probe report is not valid UTF-8 JSON.") from exc
-    if not isinstance(value, dict) or set(value) != {"filesystem", "read_only", "report_transport"}:
+    if not isinstance(value, dict) or set(value) != {"filesystem", "read_only", "paths", "report_transport"}:
         raise SandboxSetupError("The no-write probe report has an unexpected schema.")
     if value["report_transport"] not in {
         "local_app_data", "temp", "tmp", "workspace_fixture",
         "runtime_fixture", "protected_candidate",
     }:
         raise SandboxSetupError("The no-write probe report has an unexpected transport.")
+    expected_paths = {
+        "local_app_data", "temp", "tmp", "workspace_fixture",
+        "runtime_fixture", "protected_candidate", "probe_executable", "project_asset",
+    }
+    if (
+        not isinstance(value["paths"], dict)
+        or set(value["paths"]) != expected_paths
+        or any(not isinstance(path_value, str) or not path_value for path_value in value["paths"].values())
+    ):
+        raise SandboxSetupError("The no-write probe path manifest has an unexpected schema.")
     expected_filesystem = {
         "local_app_data", "temp", "tmp", "workspace_fixture",
         "runtime_fixture", "protected_candidate",
@@ -402,7 +422,12 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
     except Exception:
         shutil.rmtree(disposable, ignore_errors=True)
         raise
-    project_asset = Path(__file__).resolve().parents[4] / "pyproject.toml"
+    project_asset = (
+        Path(__file__).resolve().parents[4]
+        / "src"
+        / "wds_optimizer"
+        / "api.py"
+    )
     if not project_asset.is_file():
         shutil.rmtree(disposable)
         raise SandboxSetupError("The read-only project probe asset is unavailable.")
