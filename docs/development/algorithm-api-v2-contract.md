@@ -3999,7 +3999,7 @@ The mkdir error messages named `C:\\Users` as the denied path even though the op
 
 This corrected run resolves the prior HRESULT-classification uncertainty for the operations above. It does not test arbitrary user directories, all host paths, read/write access masks comprehensively, Python/runtime/dependency behavior, cross-run isolation, ACL crash recovery, or hard disk quota enforcement. No ACL changes, Stage B/C work, production Worker execution, or disk-quota relaxation are authorized. The hard per-execution workspace/disk quota requirement remains unchanged.
 
-#### 3C. Stage A2 — Disposable runtime Read/Execute ACL feasibility (DESIGN ONLY; AWAITING USER APPROVAL)
+#### 3C. Stage A2 — Disposable runtime Read/Execute ACL feasibility (DESIGN ACCEPTED; IMPLEMENTATION NOT AUTHORIZED)
 
 **Purpose:** determine whether a fresh AppContainer SID can receive effective read/execute access to a disposable runtime-like tree while write-capable and ACL-changing operations remain denied. This is an ACL-mechanics feasibility test only. It is not Stage B, does not execute Python or NumPy, and does not authorize a production runtime ACL change.
 
@@ -4046,7 +4046,7 @@ The execute check is deliberately an access-right open, not a process launch: th
 
 **Explicit limitations:** this experiment validates a narrowly scoped ACL policy inside a reachable, per-run AppContainer-owned disposable location. It does not prove that the final installed/shared runtime can be reached from its eventual deployment path, that the runtime can execute under the production Job/process policy, that Python dependencies work, that a hard disk quota is enforced, or that concurrent runs and crash recovery are safe. Those remain separate gates. It does not authorize any ACL change outside the unique disposable fixture.
 
-**Approval boundary:** this document update records the proposed design only. No implementation, native ACL mutation, fixture ACL change, Stage B/C work, IPC change, hard-quota relaxation, or production Worker execution is authorized until the user separately reviews and explicitly approves the Stage A2 implementation scope. The hard per-execution workspace/disk quota remains mandatory and unchanged.
+**Approval boundary (design accepted 2026-12-06):** the user has approved the Stage A2 design described above. This accepts the experiment's scope, fixture boundary, proposed DACL policy, native checks, restoration requirements, and evidence criteria. It does **not** authorize implementation or execution. No native ACL mutation, fixture ACL change, Stage B/C work, IPC change, hard-quota relaxation, or production Worker execution is authorized until the user separately and explicitly approves the Stage A2 implementation scope. The hard per-execution workspace/disk quota remains mandatory and unchanged.
 
 #### 4. Stage B — Python runtime and numerical dependencies
 
