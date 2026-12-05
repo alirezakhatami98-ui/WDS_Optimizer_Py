@@ -139,6 +139,8 @@ $lastErrorMethod.SetImplementationFlags(
     $lastErrorMethod.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
 $native = $typeBuilder.CreateType()
 
+$listDirectory = Invoke-FileProbe { [void][IO.Directory]::GetFiles($fixture) }
+$readAttributes = Invoke-FileProbe { [void][IO.File]::GetAttributes($executable) }
 $read = Invoke-FileProbe {
     $bytes = [IO.File]::ReadAllBytes($sentinel)
     if ([Text.Encoding]::UTF8.GetString($bytes) -ne 'wds-p2-a2-sentinel') {
@@ -173,6 +175,9 @@ $delete = Invoke-FileProbe { [IO.File]::Delete($sentinel) }
 $attributes = Invoke-FileProbe {
     [IO.File]::SetAttributes($executable, [IO.FileAttributes]::Hidden)
 }
+$timestamp = Invoke-FileProbe {
+    [IO.File]::SetLastWriteTimeUtc($executable, [DateTime]::UtcNow.AddDays(-1))
+}
 $setDacl = Invoke-FileProbe {
     $acl = Get-Acl -LiteralPath $fixture
     Set-Acl -LiteralPath $fixture -AclObject $acl
@@ -185,6 +190,8 @@ $setOwner = Invoke-FileProbe {
 }
 
 $result = @{
+    list_directory = $listDirectory
+    read_attributes = $readAttributes
     read = $read
     execute_open = $executeOpen
     write = $write
@@ -195,6 +202,7 @@ $result = @{
     rename = $rename
     delete = $delete
     set_attributes = $attributes
+    set_timestamp = $timestamp
     set_dacl = $setDacl
     set_owner = $setOwner
 }
@@ -575,8 +583,9 @@ def _read_report(path: Path) -> dict[str, Any]:
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SandboxSetupError("The ACL probe report is not valid UTF-8 JSON.") from exc
     expected = {
-        "read", "execute_open", "write", "append", "create_file", "create_directory",
-        "remove_directory", "rename", "delete", "set_attributes", "set_dacl", "set_owner",
+        "list_directory", "read_attributes", "read", "execute_open", "write", "append",
+        "create_file", "create_directory", "remove_directory", "rename", "delete",
+        "set_attributes", "set_timestamp", "set_dacl", "set_owner",
     }
     if not isinstance(value, dict) or set(value) != expected:
         raise SandboxSetupError("The ACL probe report has an unexpected schema.")
