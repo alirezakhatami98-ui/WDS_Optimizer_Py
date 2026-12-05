@@ -655,7 +655,7 @@ def create_suspended_windows_worker(
         raise SandboxSetupError("Unable to create and assign the suspended Windows worker.") from exc
 
 
-def create_suspended_windows_fixed_code_probe(
+def _create_suspended_windows_fixed_code_probe(
     executable: Path,
     arguments: Sequence[str],
     working_directory: Path,
