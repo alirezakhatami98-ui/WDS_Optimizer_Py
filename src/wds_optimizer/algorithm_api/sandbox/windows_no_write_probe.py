@@ -323,6 +323,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
     temp_dir: Path | None = None
     tmp_dir: Path | None = None
     report_path: Path | None = None
+    created_local_app_data_dirs: list[Path] = []
     result: dict[str, Any] | None = None
     primary_error: BaseException | None = None
     cleanup_errors: list[str] = []
@@ -342,6 +343,14 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
         if local_app_data.exists():
             raise SandboxSetupError(
                 "The unique AppContainer LocalAppData path already exists; refusing to reuse it."
+            )
+        cursor = local_app_data
+        while cursor != host_local_app_data and not cursor.exists():
+            created_local_app_data_dirs.append(cursor)
+            cursor = cursor.parent
+        if cursor != host_local_app_data and not cursor.is_relative_to(host_local_app_data):
+            raise SandboxSetupError(
+                "The AppContainer LocalAppData parent chain escaped the user-local root."
             )
         local_app_data.mkdir(parents=True)
         temp_dir = local_app_data / "Temp"
@@ -460,13 +469,15 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
                     profile.close()
                 except Exception as exc:
                     cleanup_errors.append(f"AppContainer profile cleanup failed: {exc}")
-            if local_app_data is not None:
+            for directory in created_local_app_data_dirs:
                 try:
-                    local_app_data.rmdir()
+                    directory.rmdir()
                 except FileNotFoundError:
                     pass
                 except OSError as exc:
-                    cleanup_errors.append(f"AppContainer LocalAppData cleanup failed ({local_app_data}): {exc}")
+                    cleanup_errors.append(
+                        f"AppContainer LocalAppData parent cleanup failed ({directory}): {exc}"
+                    )
             try:
                 shutil.rmtree(disposable)
             except Exception as exc:
