@@ -3884,7 +3884,7 @@ The exact penalty callable schema, dependency allowlist, consent-record storage 
 
 ### P2.30 — No-Write Worker Feasibility (Stage A Probe, 2026-12-06)
 
-**Design status: USER APPROVED 2026-12-06. Stage A implementation: PRESENT ON `work/p2-windows-sandbox`; first native run completed (27 passed), with HRESULT/Win32 classification correction and native rerun pending.**
+**Design status: USER APPROVED 2026-12-06. Stage A implementation and corrected native verification: COMPLETE ON `work/p2-windows-sandbox` (33 passed, including the native run). Stage A2 design: RECORDED BELOW; implementation awaits separate explicit user approval.**
 
 #### 1. Objective and hypothesis
 
