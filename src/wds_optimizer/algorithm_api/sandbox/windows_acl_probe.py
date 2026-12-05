@@ -104,7 +104,7 @@ function Invoke-FileProbe([scriptblock]$action) {
 
 # Build an in-memory P/Invoke stub. This avoids Add-Type/CodeDom compilers and
 # does not create a child process merely to request FILE_EXECUTE access.
-$assemblyName = New-Object Reflection.AssemblyName('WdsAclProbeNative')
+$assemblyName = New-Object -TypeName Reflection.AssemblyName -ArgumentList 'WdsAclProbeNative'
 $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly(
     $assemblyName, [Reflection.Emit.AssemblyBuilderAccess]::Run)
 $module = $assembly.DefineDynamicModule('WdsAclProbeNative')
@@ -145,14 +145,14 @@ $read = Invoke-FileProbe {
     }
 }
 $executeOpen = Invoke-FileProbe {
-    $handle = $native::CreateFile($executable, [UInt32]0x20, [UInt32]7,
-        [IntPtr]::Zero, [UInt32]3, [UInt32]0x80, [IntPtr]::Zero)
+    $handle = $native.GetMethod('CreateFile').Invoke($null, [object[]]@(
+        $executable, [UInt32]0x20, [UInt32]7, [IntPtr]::Zero,
+        [UInt32]3, [UInt32]0x80, [IntPtr]::Zero))
     if ($handle -eq [IntPtr](-1)) {
-        $code = $native::GetLastError()
-        $exception = New-Object ComponentModel.Win32Exception([int]$code)
-        throw $exception
+        $code = $native.GetMethod('GetLastError').Invoke($null, [object[]]@())
+        throw ([ComponentModel.Win32Exception]::new([int]$code))
     }
-    try { } finally { [void]$native::CloseHandle($handle) }
+    try { } finally { [void]$native.GetMethod('CloseHandle').Invoke($null, [object[]]@($handle)) }
 }
 $write = Invoke-FileProbe { [IO.File]::WriteAllBytes($sentinel, [byte[]](9,8,7)) }
 $append = Invoke-FileProbe { [IO.File]::AppendAllText($sentinel, 'append') }
@@ -657,6 +657,8 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         if exit_code != 0:
             raise SandboxSetupError(f"The fixed PowerShell ACL probe exited with code {exit_code}.")
         result = _read_report(report_path)
+        sentinel_hash_after = hashlib.sha256(sentinel.read_bytes()).hexdigest() if sentinel.exists() else None
+        executable_hash_after = hashlib.sha256(executable_copy.read_bytes()).hexdigest() if executable_copy.exists() else None
         result["host_observation"] = {
             "worker_process_id": worker.process_id,
             "token_is_appcontainer": token["is_appcontainer"],
@@ -672,7 +674,9 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
             "original_dacl_sha256": hashlib.sha256(original_dacl).hexdigest(),
             "installed_dacl_sha256": hashlib.sha256(installed_dacl).hexdigest(),
             "sentinel_sha256_before": sentinel_hash,
+            "sentinel_sha256_after": sentinel_hash_after,
             "executable_sha256_before": executable_hash,
+            "executable_sha256_after": executable_hash_after,
             "acl_mutations": ["unique disposable fixture root only"],
             "shared_or_parent_acl_mutations": False,
             "python_or_plugin_code_executed": False,
@@ -701,7 +705,9 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
 
         if worker_terminated and dacl_installed and root_handle is not None:
             try:
-                current_dacl, current_protected, _ = api.read_dacl(root_handle)
+                current_dacl, current_protected, current_owner = api.read_dacl(root_handle)
+                if current_owner != owner_sid:
+                    raise SandboxSetupError("The fixture owner changed during the Worker probe; refusing cleanup.")
                 if current_dacl != installed_dacl or current_protected is not True:
                     raise SandboxSetupError(
                         "The fixture DACL changed outside this transaction; refusing to overwrite it."
