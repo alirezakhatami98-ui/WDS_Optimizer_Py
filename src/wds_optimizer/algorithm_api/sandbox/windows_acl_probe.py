@@ -277,6 +277,15 @@ class _WindowsAclNative:
         self.close_handle.argtypes = (w.HANDLE,)
         self.close_handle.restype = w.BOOL
         self.get_file_info = self.kernel.GetFileInformationByHandle
+        self.get_final_path = self.kernel.GetFinalPathNameByHandleW
+        self.get_final_path.argtypes = (w.HANDLE, w.LPWSTR, w.DWORD, w.DWORD)
+        self.get_final_path.restype = w.DWORD
+        self.get_volume_info = self.kernel.GetVolumeInformationByHandleW
+        self.get_volume_info.argtypes = (
+            w.HANDLE, w.LPWSTR, w.DWORD, ctypes.POINTER(w.DWORD),
+            ctypes.POINTER(w.DWORD), ctypes.POINTER(w.DWORD), w.LPWSTR, w.DWORD,
+        )
+        self.get_volume_info.restype = w.BOOL
         self.kernel.GetCurrentProcess.argtypes = ()
         self.kernel.GetCurrentProcess.restype = w.HANDLE
 
@@ -363,8 +372,33 @@ class _WindowsAclNative:
         if not (info.attributes & _FILE_ATTRIBUTE_DIRECTORY) or info.attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
             self.close_handle(handle)
             raise SandboxSetupError("The fixture root is not a plain directory.")
+        final_buffer = ctypes.create_unicode_buffer(32768)
+        final_length = self.get_final_path(handle, final_buffer, len(final_buffer), 0)
+        if not final_length or final_length >= len(final_buffer):
+            self.close_handle(handle)
+            raise self._last_error("GetFinalPathNameByHandleW")
+        final_path = final_buffer.value
+        if final_path.startswith("\\\\?\\"):
+            final_path = final_path[4:]
+        if os.path.normcase(os.path.normpath(final_path)) != os.path.normcase(os.path.normpath(str(path.resolve()))):
+            self.close_handle(handle)
+            raise SandboxSetupError("The fixture handle resolves to a different path.")
+        volume_name = ctypes.create_unicode_buffer(261)
+        filesystem_name = ctypes.create_unicode_buffer(64)
+        serial, max_component, filesystem_flags = ctypes.c_uint32(), ctypes.c_uint32(), ctypes.c_uint32()
+        if not self.get_volume_info(handle, volume_name, len(volume_name), ctypes.byref(serial),
+                                    ctypes.byref(max_component), ctypes.byref(filesystem_flags),
+                                    filesystem_name, len(filesystem_name)):
+            self.close_handle(handle)
+            raise self._last_error("GetVolumeInformationByHandleW")
+        if filesystem_name.value.upper() != "NTFS" or not (filesystem_flags.value & 0x8):
+            self.close_handle(handle)
+            raise SandboxUnavailableError("The disposable ACL fixture requires local NTFS with persistent ACL support.")
         identity = {
-            "volume_serial": int(info.volume),
+            "final_path": final_path,
+            "filesystem": filesystem_name.value,
+            "persistent_acls": bool(filesystem_flags.value & 0x8),
+            "volume_serial": int(serial.value),
             "file_id": (int(info.index_high) << 32) | int(info.index_low),
         }
         return handle, identity
