@@ -73,6 +73,7 @@ def test_native_appcontainer_no_write_feasibility_matrix(tmp_path):
     for operations in result["filesystem"].values():
         assert operations["cleanup_residuals"] == []
 
+
 def test_probe_refuses_non_windows_hosts(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "wds_optimizer.algorithm_api.sandbox.windows_no_write_probe.sys.platform",
@@ -91,6 +92,7 @@ def test_probe_requires_explicit_opt_in_before_touching_paths(tmp_path, monkeypa
     with pytest.raises(SandboxUnavailableError, match="WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS"):
         run_native_no_write_access_probe(tmp_path)
     assert list(tmp_path.iterdir()) == []
+
 
 def test_powershell_probe_quotes_paths_as_literal_strings(tmp_path):
     root = tmp_path / "folder with ' quote"
