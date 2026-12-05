@@ -94,6 +94,8 @@ def test_acl_semantic_comparison_ignores_unused_header_bytes_but_not_aces():
     assert _acl_aces_equal(left, bytes(right))
     changed = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0, 2, _sid(18))
     assert not _acl_aces_equal(left, _acl(changed))
+    inherited = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0x10, 1, _sid(18))
+    assert not _acl_aces_equal(left, _acl(inherited))
 
 
 def _prepare_acl_builder(native, user_sid):
@@ -170,11 +172,17 @@ def test_root_verifier_requires_exactly_one_explicit_package_rx_ace():
     )
     native.verify_root_package_ace(_acl(valid), package_sid)
 
-    inherited_full = _encode_access_ace(
-        _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x1F01FF, package_sid
+    duplicate_full = _encode_access_ace(
+        _ACCESS_ALLOWED_ACE_TYPE, 0x03, 0x1F01FF, package_sid
     )
     with pytest.raises(SandboxSetupError, match="exactly one"):
-        native.verify_root_package_ace(_acl(valid, inherited_full), package_sid)
+        native.verify_root_package_ace(_acl(valid, duplicate_full), package_sid)
+
+    inherited_other = _encode_access_ace(
+        _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x1F01FF, _sid(3003)
+    )
+    with pytest.raises(SandboxSetupError, match="inherited ACEs"):
+        native.verify_root_package_ace(_acl(valid, inherited_other), package_sid)
 
 
 def test_dacl_builder_rejects_noncanonical_and_unsupported_ace_order():
