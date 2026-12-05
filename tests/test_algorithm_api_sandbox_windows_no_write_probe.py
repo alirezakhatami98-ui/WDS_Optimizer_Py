@@ -9,6 +9,7 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.errors import SandboxUnavailableError
 from wds_optimizer.algorithm_api.sandbox.windows_no_write_probe import (
     _build_powershell_script,
+    _win32_error_from_hresult,
     run_native_no_write_access_probe,
 )
 
@@ -121,3 +122,30 @@ def test_powershell_probe_quotes_paths_as_literal_strings(tmp_path):
     assert "Set-Acl" not in script
     assert "Invoke-Expression" not in script
 
+@pytest.mark.parametrize(
+    ("hresult", "expected"),
+    [
+        (0x80131501, None),
+        (-2146233087, None),
+        (0x80070005, 5),
+        (-2147024891, 5),
+        (0x80070002, 2),
+    ],
+)
+def test_win32_error_is_extracted_only_from_hresult_from_win32(hresult, expected):
+    assert _win32_error_from_hresult(hresult) == expected
+
+
+def test_powershell_probe_does_not_treat_hresult_low_word_as_win32_code():
+    script = _build_powershell_script({
+        "local_app_data": "C:/local",
+        "temp": "C:/temp",
+        "tmp": "C:/tmp",
+        "workspace_fixture": "C:/workspace",
+        "runtime_fixture": "C:/runtime",
+        "protected_candidate": "C:/protected",
+        "probe_executable": "C:/Windows/powershell.exe",
+        "project_asset": "C:/project/api.py",
+        "report_name": "report.json",
+    })
+    assert "candidateHex.StartsWith('8007')" in script
