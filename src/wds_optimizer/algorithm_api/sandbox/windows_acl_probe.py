@@ -232,10 +232,15 @@ $setDacl = Invoke-FileProbe {
     [void]$acl.AddAccessRule($rule)
     $directoryInfo.SetAccessControl($acl)
 }
-$setOwner = Invoke-FileProbe {
-    $acl = $directoryInfo.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Owner)
-    $acl.SetOwner([System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))
-    $directoryInfo.SetAccessControl($acl)
+$setOwner = if ($setDacl.status -eq 'ok') {
+    # Stop touching the fixture if the DACL write unexpectedly succeeds.
+    New-Outcome 'skipped'
+} else {
+    Invoke-FileProbe {
+        $acl = $directoryInfo.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Owner)
+        $acl.SetOwner([System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))
+        $directoryInfo.SetAccessControl($acl)
+    }
 }
 
 $result = @{
@@ -673,7 +678,7 @@ def _read_report(path: Path) -> dict[str, Any]:
         if (
             not isinstance(item, dict)
             or set(item) != {"status", "hresult", "win32_error", "exception_type", "exception_message"}
-            or item["status"] not in {"ok", "access_denied", "error"}
+            or item["status"] not in {"ok", "access_denied", "error", "skipped"}
             or isinstance(item["hresult"], bool) or not isinstance(item["hresult"], int)
             or (item["win32_error"] is not None and (
                 isinstance(item["win32_error"], bool) or not isinstance(item["win32_error"], int)
