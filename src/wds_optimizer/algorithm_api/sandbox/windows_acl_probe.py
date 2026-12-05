@@ -64,6 +64,38 @@ def _win32_error_from_hresult(hresult: int) -> int | None:
     return value & 0xFFFF
 
 
+
+
+def _encode_access_ace(ace_type: int, flags: int, mask: int, sid: bytes) -> bytes:
+    if ace_type not in (_ACCESS_ALLOWED_ACE_TYPE, _ACCESS_DENIED_ACE_TYPE):
+        raise ValueError("Only basic allow/deny ACEs are supported by this probe.")
+    if not isinstance(sid, bytes) or len(sid) < 8 or len(sid) > 68 or len(sid) % 4:
+        raise ValueError("sid must be a valid-sized binary SID.")
+    if not 0 <= flags <= 0xFF or not 0 <= mask <= 0xFFFFFFFF:
+        raise ValueError("ACE flags and mask must fit their Windows fields.")
+    size = 8 + len(sid)
+    return struct.pack("<BBHI", ace_type, flags, size, mask) + sid
+
+
+def _parse_acl_aces(acl: bytes) -> list[bytes]:
+    if not isinstance(acl, bytes) or len(acl) < 8:
+        raise SandboxSetupError("The original DACL is truncated.")
+    acl_size = struct.unpack_from("<H", acl, 2)[0]
+    count = struct.unpack_from("<H", acl, 4)[0]
+    if acl_size < 8 or acl_size > len(acl):
+        raise SandboxSetupError("The original DACL size is invalid.")
+    offset = 8
+    values = []
+    for _ in range(count):
+        if offset + 4 > acl_size:
+            raise SandboxSetupError("An original ACE header is truncated.")
+        size = struct.unpack_from("<H", acl, offset + 2)[0]
+        if size < 8 or offset + size > acl_size:
+            raise SandboxSetupError("An original ACE size is invalid.")
+        values.append(acl[offset:offset + size])
+        offset += size
+    return values
+
 def _ps_quote(value: str) -> str:
     if not isinstance(value, str) or "\x00" in value:
         raise ValueError("PowerShell literals must be strings without NUL.")
@@ -409,26 +441,10 @@ class _WindowsAclNative:
         return ace_type, flags, struct.unpack_from("<I", ace, 4)[0]
 
     def _make_ace(self, ace_type: int, flags: int, mask: int, sid: bytes) -> bytes:
-        size = 8 + len(sid)
-        return struct.pack("<BBHI", ace_type, flags, size, mask) + sid
+        return _encode_access_ace(ace_type, flags, mask, sid)
 
     def _original_aces(self, acl: bytes) -> list[bytes]:
-        if len(acl) < 8:
-            raise SandboxSetupError("The original DACL is truncated.")
-        count = struct.unpack_from("<H", acl, 4)[0]
-        offset = 8
-        values = []
-        for _ in range(count):
-            if offset + 4 > len(acl):
-                raise SandboxSetupError("An original ACE header is truncated.")
-            size = struct.unpack_from("<H", acl, offset + 2)[0]
-            if size < 8 or offset + size > len(acl):
-                raise SandboxSetupError("An original ACE size is invalid.")
-            values.append(acl[offset:offset + size])
-            offset += size
-        if offset > len(acl):
-            raise SandboxSetupError("The original DACL ACE list is invalid.")
-        return values
+        return _parse_acl_aces(acl)
 
     def _build_dacl(self, original: bytes, package_sid: bytes) -> bytes:
         aces = self._original_aces(original)
