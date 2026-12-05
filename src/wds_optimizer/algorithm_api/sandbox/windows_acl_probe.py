@@ -736,6 +736,8 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         local_app_data = Path(_appcontainer_local_app_data_path(profile)).resolve()
         local_app_data.mkdir(parents=True, exist_ok=True)
         fixture = local_app_data / ("p2a2-" + profile.name)
+        # A fresh profile name plus exclusive mkdir gives each transaction a
+        # unique root; no shared DACL is modified or concurrently serialized.
         fixture.mkdir()
         root_handle, identity = api.open_directory(fixture)
         original_dacl, original_protected, owner_sid = api.read_dacl(root_handle)
