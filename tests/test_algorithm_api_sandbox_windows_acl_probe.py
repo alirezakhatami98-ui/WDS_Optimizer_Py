@@ -177,12 +177,14 @@ def test_probe_requires_explicit_opt_in_before_touching_paths(tmp_path, monkeypa
 def test_powershell_script_quotes_fixture_and_report_paths(tmp_path):
     fixture = tmp_path / "folder with ' quote"
     report = tmp_path / "report ' name.json"
-    script = _build_powershell_script(fixture, report)
+    script = _build_powershell_script(fixture, report, "S-1-15-2-123-456")
 
     assert "folder with '' quote" in script
     assert "report '' name.json" in script
     assert "__FIXTURE__" not in script
     assert "__REPORT__" not in script
+    assert "__PACKAGE_SID__" not in script
+    assert "S-1-15-2-123-456" in script
     assert "Add-Type" not in script
     assert "Invoke-Expression" not in script
     assert "DefinePInvokeMethod" in script
