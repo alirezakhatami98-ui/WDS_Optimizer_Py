@@ -193,6 +193,9 @@ def test_dacl_builder_rejects_noncanonical_and_unsupported_ace_order():
     _prepare_acl_builder(native, user_sid)
     with pytest.raises(SandboxUnavailableError, match="canonical"):
         native._build_dacl(_acl(allow, deny), package_sid)
+    package_deny = _encode_access_ace(_ACCESS_DENIED_ACE_TYPE, 0, 2, package_sid)
+    with pytest.raises(SandboxUnavailableError, match="canonical"):
+        native._build_dacl(_acl(allow, package_deny), package_sid)
     unsupported = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0, 1, user_sid)
     unsupported = bytes([5]) + unsupported[1:]
     with pytest.raises(SandboxUnavailableError, match="unsupported ACE"):
