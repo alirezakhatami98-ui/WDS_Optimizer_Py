@@ -82,7 +82,7 @@ def _sid_bytes_from_ace(ace: bytes) -> bytes:
     if len(ace) < 16 or ace[8] != 1:
         raise SandboxSetupError("An access ACE contains an invalid SID header.")
     length = 8 + 4 * ace[9]
-    if length < 8 or length > 68 or 8 + length > len(ace):
+    if length < 8 or length > 68 or 8 + length != len(ace):
         raise SandboxSetupError("An access ACE contains a truncated SID.")
     return ace[8:8 + length]
 
@@ -609,7 +609,7 @@ class _WindowsAclNative:
             kind, flags, mask = self._ace_parts(ace)
             sid_buffer = ctypes.create_string_buffer(ace[8:])
             sid_length = int(self.get_sid_length(ctypes.cast(sid_buffer, ctypes.c_void_p)))
-            if sid_length <= 0 or 8 + sid_length > len(ace):
+            if sid_length <= 0 or 8 + sid_length != len(ace):
                 raise SandboxSetupError("An ACE contains an invalid SID.")
             descriptions.append({
                 "type": "allow" if kind == _ACCESS_ALLOWED_ACE_TYPE else "deny",
