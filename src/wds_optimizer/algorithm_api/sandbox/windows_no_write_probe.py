@@ -200,7 +200,7 @@ def _build_powershell_script(paths: dict[str, Path]) -> str:
     }
     for marker, value in replacements.items():
         script = script.replace(marker, _ps_quote(str(value)))
-    if "__" in script:
+    if any(marker in script for marker in replacements):
         raise SandboxSetupError("The fixed PowerShell probe has an unresolved path marker.")
     return script
 
@@ -392,6 +392,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
     tmp_dir: Path | None = None
     report_path: Path | None = None
     created_local_app_data_dirs: list[Path] = []
+    local_app_data_was_present = False
     result: dict[str, Any] | None = None
     primary_error: BaseException | None = None
     cleanup_errors: list[str] = []
@@ -408,24 +409,25 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
             raise SandboxSetupError(
                 "The AppContainer LocalAppData path is outside the expected user-local root."
             )
-        if local_app_data.exists():
-            raise SandboxSetupError(
-                "The unique AppContainer LocalAppData path already exists; refusing to reuse it."
-            )
-        cursor = local_app_data
-        while cursor != host_local_app_data and not cursor.exists():
-            created_local_app_data_dirs.append(cursor)
-            cursor = cursor.parent
-        if cursor != host_local_app_data and not cursor.is_relative_to(host_local_app_data):
-            raise SandboxSetupError(
-                "The AppContainer LocalAppData parent chain escaped the user-local root."
-            )
-        local_app_data.mkdir(parents=True)
-        temp_dir = local_app_data / "Temp"
-        tmp_dir = local_app_data / "Tmp"
+        local_app_data_was_present = local_app_data.exists()
+        if local_app_data_was_present and not local_app_data.is_dir():
+            raise SandboxSetupError("The AppContainer LocalAppData path is not a directory.")
+        if not local_app_data_was_present:
+            cursor = local_app_data
+            while cursor != host_local_app_data and not cursor.exists():
+                created_local_app_data_dirs.append(cursor)
+                cursor = cursor.parent
+            if cursor != host_local_app_data and not cursor.is_relative_to(host_local_app_data):
+                raise SandboxSetupError(
+                    "The AppContainer LocalAppData parent chain escaped the user-local root."
+                )
+            local_app_data.mkdir(parents=True)
+        unique_suffix = profile.name
+        temp_dir = local_app_data / ("p230-temp-" + unique_suffix)
+        tmp_dir = local_app_data / ("p230-tmp-" + unique_suffix)
         for directory in (temp_dir, tmp_dir):
             directory.mkdir()
-        report_path = local_app_data / "p230-no-write-report.json"
+        report_path = local_app_data / ("p230-report-" + unique_suffix + ".json")
 
         paths = {
             "local_app_data": local_app_data,
