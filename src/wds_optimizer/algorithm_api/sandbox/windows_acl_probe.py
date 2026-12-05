@@ -150,7 +150,7 @@ $executeOpen = Invoke-FileProbe {
         [UInt32]3, [UInt32]0x80, [IntPtr]::Zero))
     if ($handle -eq [IntPtr](-1)) {
         $code = $native.GetMethod('GetLastError').Invoke($null, [object[]]@())
-        throw ([ComponentModel.Win32Exception]::new([int]$code))
+        throw ([System.ComponentModel.Win32Exception]::new([int]$code))
     }
     try { } finally { [void]$native.GetMethod('CloseHandle').Invoke($null, [object[]]@($handle)) }
 }
@@ -177,7 +177,7 @@ $setDacl = Invoke-FileProbe {
 }
 $setOwner = Invoke-FileProbe {
     $acl = Get-Acl -LiteralPath $fixture
-    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
     $acl.SetOwner($identity.User)
     Set-Acl -LiteralPath $fixture -AclObject $acl
 }
@@ -234,8 +234,6 @@ class _WindowsAclNative:
         self.close_handle.argtypes = (w.HANDLE,)
         self.close_handle.restype = w.BOOL
         self.get_file_info = self.kernel.GetFileInformationByHandle
-        self.kernel.GetCurrentProcess.argtypes = ()
-        self.kernel.GetCurrentProcess.restype = w.HANDLE
         self.kernel.GetCurrentProcess.argtypes = ()
         self.kernel.GetCurrentProcess.restype = w.HANDLE
 
@@ -354,7 +352,7 @@ class _WindowsAclNative:
         finally:
             self.local_free(descriptor)
 
-    def read_dacl(self, handle) -> tuple[bytes, bool, int]:
+    def read_dacl(self, handle) -> tuple[bytes, bool, bytes]:
         return self._descriptor(handle)
 
     def _sid_bytes(self, sid) -> bytes:
@@ -607,7 +605,9 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         installed_dacl = api._build_dacl(original_dacl, package_sid)
         api.set_dacl(root_handle, installed_dacl, True)
         dacl_installed = True
-        live_dacl, live_protected, _ = api.read_dacl(root_handle)
+        live_dacl, live_protected, live_owner = api.read_dacl(root_handle)
+        if live_owner != owner_sid:
+            raise SandboxSetupError("The fixture owner changed during DACL installation.")
         if live_dacl != installed_dacl or not live_protected:
             raise SandboxSetupError("The fixture DACL did not read back exactly after installation.")
 
@@ -638,11 +638,6 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
             powershell, ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script),
             Path(system_root), profile, limits, environment,
         )
-        from .windows_no_write_probe import _inspect_process_token, _sid_to_string
-        token = _inspect_process_token(worker.process_handle)
-        expected_package_sid = _sid_to_string(profile.sid)
-        if token["is_appcontainer"] is not True or token["appcontainer_sid"].casefold() != expected_package_sid.casefold():
-            raise SandboxSetupError("The suspended fixed-code process token does not match the fresh AppContainer profile.")
         from .windows_no_write_probe import _inspect_process_token, _sid_to_string
         token = _inspect_process_token(worker.process_handle)
         expected_package_sid = _sid_to_string(profile.sid)
