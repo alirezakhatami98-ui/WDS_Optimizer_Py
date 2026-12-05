@@ -104,7 +104,23 @@ def _parse_acl_aces(acl: bytes) -> list[bytes]:
             raise SandboxSetupError("An original ACE size is invalid.")
         values.append(acl[offset:offset + size])
         offset += size
+    if offset != acl_size:
+        raise SandboxSetupError("The original DACL contains trailing or inconsistent ACE data.")
     return values
+
+
+def _acl_aces_equal(left: bytes, right: bytes) -> bool:
+    """Compare ACL structure and ordered ACEs, excluding unused header bytes."""
+    if not isinstance(left, bytes) or not isinstance(right, bytes):
+        return False
+    if len(left) < 8 or len(right) < 8:
+        return False
+    if left[0] != right[0]:
+        return False
+    try:
+        return _parse_acl_aces(left) == _parse_acl_aces(right)
+    except SandboxSetupError:
+        return False
 
 def _ps_quote(value: str) -> str:
     if not isinstance(value, str) or "\x00" in value:
@@ -147,8 +163,8 @@ function Invoke-FileProbe([scriptblock]$action) {
     }
 }
 
-# Build an in-memory P/Invoke stub. This avoids Add-Type/CodeDom compilers and
-# does not create a child process merely to request FILE_EXECUTE access.
+# Build an in-memory P/Invoke stub without invoking a source compiler or
+# creating a child process merely to request FILE_EXECUTE access.
 $assemblyName = New-Object -TypeName Reflection.AssemblyName -ArgumentList 'WdsAclProbeNative'
 $assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly(
     $assemblyName, [Reflection.Emit.AssemblyBuilderAccess]::Run)
@@ -508,28 +524,8 @@ class _WindowsAclNative:
 
     def _build_dacl(self, original: bytes, package_sid: bytes) -> bytes:
         aces = self._original_aces(original)
-        explicit_denies, explicit_allows, inherited = [], [], []
+        explicit_denies, explicit_allows = [], []
         saw_allow = saw_inherited = False
-        for ace in aces:
-            kind, flags, _ = self._ace_parts(ace)
-            if kind not in (_ACCESS_ALLOWED_ACE_TYPE, _ACCESS_DENIED_ACE_TYPE):
-                raise SandboxUnavailableError(
-                    "The disposable fixture DACL contains an unsupported ACE type."
-                )
-            is_inherited = bool(flags & _INHERITED_ACE)
-            if is_inherited:
-                saw_inherited = True
-                inherited.append(ace)
-            else:
-                if saw_inherited:
-                    raise SandboxUnavailableError("The original DACL is not in canonical ACE order.")
-                if kind == _ACCESS_DENIED_ACE_TYPE:
-                    if saw_allow:
-                        raise SandboxUnavailableError("The original DACL is not in canonical ACE order.")
-                    explicit_denies.append(ace)
-                else:
-                    saw_allow = True
-                    explicit_allows.append(ace)
 
         user_sid = self._current_user_sid()
         allocated_sids = []
@@ -551,19 +547,59 @@ class _WindowsAclNative:
         finally:
             for allocated_sid in allocated_sids:
                 self.local_free(allocated_sid)
+
         if any(_sid_bytes_from_ace(ace) in broad_package_sids for ace in aces):
             raise SandboxUnavailableError(
-                "The inherited fixture DACL contains a broad AppContainer package ACE; refusing to preserve it in this probe."
+                "The fixture DACL contains a broad AppContainer package ACE; refusing to rewrite it."
             )
 
+        for ace in aces:
+            kind, flags, _ = self._ace_parts(ace)
+            if kind not in (_ACCESS_ALLOWED_ACE_TYPE, _ACCESS_DENIED_ACE_TYPE):
+                raise SandboxUnavailableError(
+                    "The disposable fixture DACL contains an unsupported ACE type."
+                )
+            sid = _sid_bytes_from_ace(ace)
+            is_inherited = bool(flags & _INHERITED_ACE)
+            if is_inherited:
+                # The new root DACL is protected. Copying inherited ACEs into
+                # it would turn them into explicit grants (including the
+                # parent's FullControl grant for this exact Package SID).
+                # Supervisor and SYSTEM access are re-added explicitly below.
+                saw_inherited = True
+                continue
+            if saw_inherited:
+                raise SandboxUnavailableError("The original DACL is not in canonical ACE order.")
+            if sid == package_sid:
+                # Replace every prior grant/deny for this run identity with
+                # exactly one controlled Read/Execute ACE.
+                continue
+            if kind == _ACCESS_DENIED_ACE_TYPE:
+                if saw_allow:
+                    raise SandboxUnavailableError("The original DACL is not in canonical ACE order.")
+                explicit_denies.append(ace)
+            else:
+                saw_allow = True
+                explicit_allows.append(ace)
+
         inherit = _OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE
-        additions = [
-            self._make_ace(_ACCESS_DENIED_ACE_TYPE, inherit, _OWNER_RIGHTS_DENY_MASK, owner_rights_sid),
-            self._make_ace(_ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_GENERIC_READ_EXECUTE, package_sid),
-            self._make_ace(_ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_ALL_ACCESS, user_sid),
-            self._make_ace(_ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_ALL_ACCESS, system_sid),
+        owner_deny = self._make_ace(
+            _ACCESS_DENIED_ACE_TYPE, inherit, _OWNER_RIGHTS_DENY_MASK, owner_rights_sid
+        )
+        package_read_execute = self._make_ace(
+            _ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_GENERIC_READ_EXECUTE, package_sid
+        )
+        supervisor_full = self._make_ace(
+            _ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_ALL_ACCESS, user_sid
+        )
+        system_full = self._make_ace(
+            _ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_ALL_ACCESS, system_sid
+        )
+        # Canonical ordering: all explicit denies before all explicit allows.
+        # No inherited ACE is copied into this protected DACL.
+        ordered = explicit_denies + [owner_deny] + explicit_allows + [
+            package_read_execute, supervisor_full, system_full
         ]
-        ordered = explicit_denies + [additions[0]] + [additions[1]] + additions[2:] + explicit_allows + inherited
         size = 8 + sum(len(item) for item in ordered) + 64
         if size > 65535:
             raise SandboxSetupError("The constructed disposable DACL exceeds the Windows ACL size limit.")
@@ -595,6 +631,27 @@ class _WindowsAclNative:
         finally:
             self.local_free(sid)
 
+    def verify_root_package_ace(self, acl: bytes, package_sid: bytes) -> None:
+        package_aces = [
+            (self._ace_parts(ace), bool(self._ace_parts(ace)[1] & _INHERITED_ACE))
+            for ace in self._original_aces(acl)
+            if _sid_bytes_from_ace(ace) == package_sid
+        ]
+        if len(package_aces) != 1:
+            raise SandboxSetupError(
+                "The protected fixture root must contain exactly one Package SID ACE."
+            )
+        (kind, flags, mask), inherited = package_aces[0]
+        if (
+            kind != _ACCESS_ALLOWED_ACE_TYPE
+            or mask != _FILE_GENERIC_READ_EXECUTE
+            or inherited
+            or flags & _INHERITED_ACE
+        ):
+            raise SandboxSetupError(
+                "The protected fixture root Package SID ACE is not exactly explicit Read/Execute."
+            )
+
     def verify_child_package_ace(
         self, path: Path, package_sid: bytes, owner_rights_sid: bytes
     ) -> None:
@@ -606,20 +663,25 @@ class _WindowsAclNative:
             raise self._last_error("CreateFileW(child ACL verification)")
         try:
             acl, _, _ = self._descriptor(handle)
-            package_ace_found = False
+            package_aces = []
             owner_rights_deny_found = False
             for ace in self._original_aces(acl):
                 kind, flags, mask = self._ace_parts(ace)
                 sid = _sid_bytes_from_ace(ace)
-                if sid == package_sid and kind == _ACCESS_ALLOWED_ACE_TYPE:
-                    if mask != _FILE_GENERIC_READ_EXECUTE or not (flags & _INHERITED_ACE):
-                        raise SandboxSetupError("The child has an unexpected package-SID access ACE.")
-                    package_ace_found = True
+                if sid == package_sid:
+                    package_aces.append((kind, flags, mask))
                 if sid == owner_rights_sid and kind == _ACCESS_DENIED_ACE_TYPE:
                     if mask == _OWNER_RIGHTS_DENY_MASK and (flags & _INHERITED_ACE):
                         owner_rights_deny_found = True
-            if not package_ace_found:
-                raise SandboxSetupError("The child did not inherit the expected package Read/Execute ACE.")
+            if len(package_aces) != 1:
+                raise SandboxSetupError("The child must inherit exactly one Package SID ACE.")
+            kind, flags, mask = package_aces[0]
+            if (
+                kind != _ACCESS_ALLOWED_ACE_TYPE
+                or mask != _FILE_GENERIC_READ_EXECUTE
+                or not (flags & _INHERITED_ACE)
+            ):
+                raise SandboxSetupError("The child has an unexpected package-SID access ACE.")
             if not owner_rights_deny_found:
                 raise SandboxSetupError("The child did not inherit the OWNER RIGHTS deny ACE.")
         finally:
@@ -769,8 +831,9 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         live_dacl, live_protected, live_owner = api.read_dacl(root_handle)
         if live_owner != owner_sid:
             raise SandboxSetupError("The fixture owner changed during DACL installation.")
-        if live_dacl != installed_dacl or not live_protected:
-            raise SandboxSetupError("The fixture DACL did not read back exactly after installation.")
+        if not _acl_aces_equal(live_dacl, installed_dacl) or not live_protected:
+            raise SandboxSetupError("The fixture DACL did not read back with the installed ACE policy.")
+        api.verify_root_package_ace(live_dacl, package_sid)
 
         sentinel = fixture / "sentinel.bin"
         executable_copy = fixture / "runtime-probe.exe"
@@ -882,20 +945,20 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
                 if current_owner != owner_sid:
                     raise SandboxSetupError("The fixture owner changed during the probe; refusing cleanup.")
                 if dacl_installed:
-                    if current_dacl != installed_dacl or current_protected is not True:
+                    if not _acl_aces_equal(current_dacl, installed_dacl) or current_protected is not True:
                         raise SandboxSetupError(
-                            "The fixture DACL changed outside this transaction; refusing to overwrite it."
+                            "The fixture DACL ACE policy changed outside this transaction; refusing to overwrite it."
                         )
                     api.set_dacl(root_handle, original_dacl, original_protected)
                     restored_dacl, restored_protected, restored_owner = api.read_dacl(root_handle)
                     if (
-                        restored_dacl != original_dacl
+                        not _acl_aces_equal(restored_dacl, original_dacl)
                         or restored_protected != original_protected
                         or restored_owner != owner_sid
                     ):
                         raise SandboxSetupError("The exact original fixture security state was not restored.")
                     dacl_installed = False
-                elif current_dacl != original_dacl or current_protected != original_protected:
+                elif not _acl_aces_equal(current_dacl, original_dacl) or current_protected != original_protected:
                     raise SandboxSetupError(
                         "The fixture DACL changed despite an unsuccessful/uncommitted install; refusing cleanup."
                     )
