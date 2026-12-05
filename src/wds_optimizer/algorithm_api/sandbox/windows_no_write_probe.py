@@ -149,12 +149,12 @@ $runtimeFixture = __RUNTIME_FIXTURE__
 $protectedCandidate = __PROTECTED_CANDIDATE__
 $probeExecutable = __PROBE_EXECUTABLE__
 $projectAsset = __PROJECT_ASSET__
-$reportPath = __REPORT_PATH__
+$reportName = __REPORT_NAME__
 
 $result = @{
     filesystem = @{}
     read_only = @{}
-    report_transport = 'AppContainer LocalAppData'
+    report_transport = 'none'
 }
 
 $targets = @(
@@ -174,9 +174,24 @@ $result.read_only['runtime_fixture_sentinel'] = Test-ReadOnly ([IO.Path]::Combin
 $result.read_only['protected_candidate_sentinel'] = Test-ReadOnly ([IO.Path]::Combine($protectedCandidate, 'sentinel.bin'))
 $result.read_only['project_asset'] = Test-ReadOnly $projectAsset
 
-$json = ConvertTo-Json -InputObject $result -Depth 8 -Compress
 $encoding = New-Object System.Text.UTF8Encoding($false)
-[IO.File]::WriteAllText($reportPath, $json, $encoding)
+$reportWritten = $false
+foreach ($target in $targets) {
+    $candidateReport = [IO.Path]::Combine($target.path, $reportName)
+    $result.report_transport = $target.label
+    $json = ConvertTo-Json -InputObject $result -Depth 8 -Compress
+    try {
+        [IO.File]::WriteAllText($candidateReport, $json, $encoding)
+        $reportWritten = $true
+        break
+    }
+    catch {
+        if ([IO.File]::Exists($candidateReport)) {
+            try { [IO.File]::Delete($candidateReport) } catch { }
+        }
+    }
+}
+if (-not $reportWritten) { exit 74 }
 exit 0
 """
 
@@ -185,7 +200,7 @@ def _ps_quote(value: str) -> str:
         raise ValueError("PowerShell probe literals must be strings without NUL.")
     return "'" + value.replace("'", "''") + "'"
 
-def _build_powershell_script(paths: dict[str, Path]) -> str:
+def _build_powershell_script(paths: dict[str, str | Path]) -> str:
     script = _POWERSHELL_SOURCE
     replacements = {
         "__LOCAL_APP_DATA__": paths["local_app_data"],
@@ -196,7 +211,7 @@ def _build_powershell_script(paths: dict[str, Path]) -> str:
         "__PROTECTED_CANDIDATE__": paths["protected_candidate"],
         "__PROBE_EXECUTABLE__": paths["probe_executable"],
         "__PROJECT_ASSET__": paths["project_asset"],
-        "__REPORT_PATH__": paths["report"],
+        "__REPORT_NAME__": paths["report_name"],
     }
     for marker, value in replacements.items():
         script = script.replace(marker, _ps_quote(str(value)))
@@ -394,7 +409,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
     local_app_data: Path | None = None
     temp_dir: Path | None = None
     tmp_dir: Path | None = None
-    report_path: Path | None = None
+    report_paths: list[Path] = []
     created_local_app_data_dirs: list[Path] = []
     local_app_data_was_present = False
     result: dict[str, Any] | None = None
@@ -431,7 +446,14 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
         tmp_dir = local_app_data / ("p230-tmp-" + unique_suffix)
         for directory in (temp_dir, tmp_dir):
             directory.mkdir()
-        report_path = local_app_data / ("p230-report-" + unique_suffix + ".json")
+        report_name = "p230-report-" + unique_suffix + ".json"
+        report_paths = [
+            directory / report_name
+            for directory in (
+                local_app_data, temp_dir, tmp_dir, workspace_fixture,
+                runtime_fixture, protected_candidate,
+            )
+        ]
 
         paths = {
             "local_app_data": local_app_data,
@@ -442,7 +464,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
             "protected_candidate": protected_candidate,
             "probe_executable": powershell,
             "project_asset": project_asset,
-            "report": report_path,
+            "report_name": report_name,
         }
         script = _build_powershell_script(paths)
         limits = SandboxLimits(
@@ -480,11 +502,28 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
         exit_code = worker.wait_for_exit(_PROBE_TIMEOUT_MS)
         if exit_code is None:
             raise SandboxSetupError("The no-write fixed-code Worker exceeded its wall-clock timeout.")
-        if exit_code != 0:
+        if exit_code == 74:
+            if any(path.exists() for path in report_paths):
+                raise SandboxSetupError(
+                    "The Worker reported that all report writes failed but a report file exists."
+                )
+            result = {
+                "matrix_available": False,
+                "report_transport": "none",
+                "no_report_path_writable": True,
+            }
+        elif exit_code == 0:
+            existing_reports = [path for path in report_paths if path.is_file()]
+            if len(existing_reports) != 1:
+                raise SandboxSetupError(
+                    "The Worker exited successfully but did not leave exactly one bounded report."
+                )
+            result = _read_report(existing_reports[0])
+            result["matrix_available"] = True
+        else:
             raise SandboxSetupError(
                 f"The fixed-code PowerShell Worker exited with code {exit_code}; no report was accepted."
             )
-        result = _read_report(report_path)
         result["host_observation"] = {
             "worker_process_id": worker.process_id,
             "token_is_appcontainer": token["is_appcontainer"],
@@ -523,11 +562,11 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
             worker_terminated = True
 
         if worker_terminated:
-            if report_path is not None:
+            for report_path in report_paths:
                 try:
                     report_path.unlink(missing_ok=True)
                 except Exception as exc:
-                    cleanup_errors.append(f"Probe report cleanup failed: {exc}")
+                    cleanup_errors.append(f"Probe report cleanup failed ({report_path}): {exc}")
             for directory in (temp_dir, tmp_dir):
                 if directory is not None:
                     try:
