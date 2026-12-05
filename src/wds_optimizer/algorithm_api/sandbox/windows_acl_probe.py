@@ -572,17 +572,15 @@ class _WindowsAclNative:
                 continue
             if saw_inherited:
                 raise SandboxUnavailableError("The original DACL is not in canonical ACE order.")
-            if sid == package_sid:
-                # Replace every prior grant/deny for this run identity with
-                # exactly one controlled Read/Execute ACE.
-                continue
             if kind == _ACCESS_DENIED_ACE_TYPE:
                 if saw_allow:
                     raise SandboxUnavailableError("The original DACL is not in canonical ACE order.")
-                explicit_denies.append(ace)
+                if sid != package_sid:
+                    explicit_denies.append(ace)
             else:
                 saw_allow = True
-                explicit_allows.append(ace)
+                if sid != package_sid:
+                    explicit_allows.append(ace)
 
         inherit = _OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE
         owner_deny = self._make_ace(
