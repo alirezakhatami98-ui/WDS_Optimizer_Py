@@ -285,6 +285,9 @@ class _WindowsAclNative:
         self.set_security.argtypes = (w.HANDLE, ctypes.c_int, w.DWORD, ctypes.c_void_p,
                                       ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
         self.set_security.restype = w.DWORD
+        self.convert_sid_to_string = self.advapi.ConvertSidToStringSidW
+        self.convert_sid_to_string.argtypes = (ctypes.c_void_p, ctypes.POINTER(w.LPWSTR))
+        self.convert_sid_to_string.restype = w.BOOL
         self.get_sid_length = self.advapi.GetLengthSid
         self.get_sid_length.argtypes = (ctypes.c_void_p,)
         self.get_sid_length.restype = w.DWORD
@@ -510,18 +513,50 @@ class _WindowsAclNative:
         finally:
             self.close_handle(handle)
 
+    def sid_to_string(self, sid_bytes: bytes) -> str:
+        buffer = ctypes.create_string_buffer(sid_bytes)
+        value = self.wintypes.LPWSTR()
+        if not self.convert_sid_to_string(ctypes.cast(buffer, ctypes.c_void_p), ctypes.byref(value)):
+            raise self._last_error("ConvertSidToStringSidW")
+        try:
+            return str(value.value)
+        finally:
+            self.local_free(value)
+
+    def describe_acl(self, acl: bytes) -> list[dict[str, Any]]:
+        descriptions = []
+        for ace in self._original_aces(acl):
+            kind, flags, mask = self._ace_parts(ace)
+            sid_buffer = ctypes.create_string_buffer(ace[8:])
+            sid_length = int(self.get_sid_length(ctypes.cast(sid_buffer, ctypes.c_void_p)))
+            if sid_length <= 0 or 8 + sid_length > len(ace):
+                raise SandboxSetupError("An ACE contains an invalid SID.")
+            descriptions.append({
+                "type": "allow" if kind == _ACCESS_ALLOWED_ACE_TYPE else "deny",
+                "flags": flags,
+                "mask": mask,
+                "sid": self.sid_to_string(ace[8:8 + sid_length]),
+            })
+        return descriptions
+
+    def token_user_sid(self, process_handle) -> bytes:
+        return self._token_sid(process_handle, 1, "TokenUser")
+
     def token_owner_sid(self, process_handle) -> bytes:
+        return self._token_sid(process_handle, 4, "TokenOwner")
+
+    def _token_sid(self, process_handle, information_class: int, label: str) -> bytes:
         token = self.wintypes.HANDLE()
         if not self.open_process_token(process_handle, 0x0008, ctypes.byref(token)):
-            raise self._last_error("OpenProcessToken(Worker)")
+            raise self._last_error(f"OpenProcessToken({label})")
         try:
             needed = self.wintypes.DWORD()
-            self.get_token_info(token, 4, None, 0, ctypes.byref(needed))
+            self.get_token_info(token, information_class, None, 0, ctypes.byref(needed))
             if needed.value <= 0 or needed.value > 65536:
-                raise SandboxSetupError("TokenOwner returned an invalid buffer size.")
+                raise SandboxSetupError(f"{label} returned an invalid buffer size.")
             buffer = ctypes.create_string_buffer(needed.value)
-            if not self.get_token_info(token, 4, buffer, len(buffer), ctypes.byref(needed)):
-                raise self._last_error("GetTokenInformation(TokenOwner)")
+            if not self.get_token_info(token, information_class, buffer, len(buffer), ctypes.byref(needed)):
+                raise self._last_error(f"GetTokenInformation({label})")
             sid_ptr = ctypes.c_void_p.from_buffer(buffer).value
             return self._sid_bytes(sid_ptr)
         finally:
@@ -650,7 +685,10 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         if token["is_appcontainer"] is not True or token["appcontainer_sid"].casefold() != expected_package_sid.casefold():
             raise SandboxSetupError("The suspended fixed-code process token does not match the fresh AppContainer profile.")
         token_owner = api.token_owner_sid(worker.process_handle)
+        token_user = api.token_user_sid(worker.process_handle)
+        supervisor_user = api._current_user_sid()
         worker_owner_matches_fixture = token_owner == owner_sid
+        worker_user_matches_supervisor = token_user == supervisor_user
         worker.resume()
         exit_code = worker.wait_for_exit(_PROBE_TIMEOUT_MS)
         if exit_code is None:
@@ -668,6 +706,14 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
             "job_limits_verified_by_launcher": True,
             "token_owner_matches_fixture_owner": worker_owner_matches_fixture,
             "owner_rights_ace_applies_to_worker_owner": worker_owner_matches_fixture,
+            "worker_token_owner_sid": api.sid_to_string(token_owner),
+            "fixture_owner_sid": api.sid_to_string(owner_sid),
+            "worker_token_user_sid": api.sid_to_string(token_user),
+            "worker_user_matches_supervisor": worker_user_matches_supervisor,
+            "original_dacl_hex": original_dacl.hex(),
+            "installed_dacl_hex": installed_dacl.hex(),
+            "original_dacl_aces": api.describe_acl(original_dacl),
+            "installed_dacl_aces": api.describe_acl(installed_dacl),
             "fixture": str(fixture),
             "fixture_identity": identity,
             "original_dacl_protected": original_protected,
