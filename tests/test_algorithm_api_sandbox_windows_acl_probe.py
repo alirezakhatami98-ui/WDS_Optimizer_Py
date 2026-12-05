@@ -39,11 +39,13 @@ def test_native_appcontainer_runtime_read_execute_acl_probe(tmp_path):
     assert host["sentinel_sha256_before"] == host["sentinel_sha256_after"]
     assert host["executable_sha256_before"] == host["executable_sha256_after"]
 
+    assert result["list_directory"]["status"] == "ok"
+    assert result["read_attributes"]["status"] == "ok"
     assert result["read"]["status"] == "ok"
     assert result["execute_open"]["status"] == "ok"
     for operation in (
         "write", "append", "create_file", "create_directory", "remove_directory",
-        "rename", "delete", "set_attributes", "set_dacl", "set_owner",
+        "rename", "delete", "set_attributes", "set_timestamp", "set_dacl", "set_owner",
     ):
         assert result[operation]["status"] == "access_denied", operation
 
