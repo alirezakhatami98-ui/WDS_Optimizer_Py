@@ -119,6 +119,7 @@ $sentinel = [IO.Path]::Combine($fixture, 'sentinel.bin')
 $executable = [IO.Path]::Combine($fixture, 'runtime-probe.exe')
 $lockedDirectory = [IO.Path]::Combine($fixture, 'locked-dir')
 $report = __REPORT__
+$packageSid = __PACKAGE_SID__
 $directoryInfo = New-Object -TypeName System.IO.DirectoryInfo -ArgumentList $fixture
 
 function New-Outcome([string]$status, [int]$hr = 0, $win32 = $null,
@@ -222,13 +223,18 @@ $timestamp = Invoke-FileProbe {
     [IO.File]::SetLastWriteTimeUtc($executable, [DateTime]::UtcNow.AddDays(-1))
 }
 $setDacl = Invoke-FileProbe {
-    $acl = $directoryInfo.GetAccessControl()
+    $acl = $directoryInfo.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Access)
+    $packageIdentity = [System.Security.Principal.SecurityIdentifier]::new($packageSid)
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+        $packageIdentity,
+        [System.Security.AccessControl.FileSystemRights]::FullControl,
+        [System.Security.AccessControl.AccessControlType]::Allow)
+    [void]$acl.AddAccessRule($rule)
     $directoryInfo.SetAccessControl($acl)
 }
 $setOwner = Invoke-FileProbe {
-    $acl = $directoryInfo.GetAccessControl()
-    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-    $acl.SetOwner($identity.User)
+    $acl = $directoryInfo.GetAccessControl([System.Security.AccessControl.AccessControlSections]::Owner)
+    $acl.SetOwner([System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))
     $directoryInfo.SetAccessControl($acl)
 }
 
@@ -257,10 +263,11 @@ exit 0
 """
 
 
-def _build_powershell_script(fixture: Path, report: Path) -> str:
+def _build_powershell_script(fixture: Path, report: Path, package_sid: str) -> str:
     script = _POWERSHELL_SOURCE.replace("__FIXTURE__", _ps_quote(str(fixture)))
     script = script.replace("__REPORT__", _ps_quote(str(report)))
-    if "__FIXTURE__" in script or "__REPORT__" in script:
+    script = script.replace("__PACKAGE_SID__", _ps_quote(package_sid))
+    if "__FIXTURE__" in script or "__REPORT__" in script or "__PACKAGE_SID__" in script:
         raise SandboxSetupError("The fixed PowerShell script has unresolved path markers.")
     return script
 
@@ -744,7 +751,9 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         api.verify_child_package_ace(locked_directory, package_sid)
 
         report_path = local_app_data / ("p2a2-report-" + profile.name + ".json")
-        script = _build_powershell_script(fixture, report_path)
+        from .windows_no_write_probe import _sid_to_string
+        expected_package_sid = _sid_to_string(profile.sid)
+        script = _build_powershell_script(fixture, report_path, expected_package_sid)
         limits = SandboxLimits(
             wall_clock_timeout_seconds=20, cpu_time_seconds=15,
             cpu_quota_us=100_000, cpu_period_us=100_000,
@@ -761,9 +770,8 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
             powershell, ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script),
             Path(system_root), profile, limits, environment,
         )
-        from .windows_no_write_probe import _inspect_process_token, _sid_to_string
+        from .windows_no_write_probe import _inspect_process_token
         token = _inspect_process_token(worker.process_handle)
-        expected_package_sid = _sid_to_string(profile.sid)
         if token["is_appcontainer"] is not True or token["appcontainer_sid"].casefold() != expected_package_sid.casefold():
             raise SandboxSetupError("The suspended fixed-code process token does not match the fresh AppContainer profile.")
         token_owner = api.token_owner_sid(worker.process_handle)
