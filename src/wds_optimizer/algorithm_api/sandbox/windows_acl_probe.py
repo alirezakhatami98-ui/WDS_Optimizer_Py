@@ -689,6 +689,8 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         supervisor_user = api._current_user_sid()
         worker_owner_matches_fixture = token_owner == owner_sid
         worker_user_matches_supervisor = token_user == supervisor_user
+        if not worker_user_matches_supervisor:
+            raise SandboxSetupError("The Worker user SID does not match the supervisor SID used in the fixture DACL.")
         worker.resume()
         exit_code = worker.wait_for_exit(_PROBE_TIMEOUT_MS)
         if exit_code is None:
