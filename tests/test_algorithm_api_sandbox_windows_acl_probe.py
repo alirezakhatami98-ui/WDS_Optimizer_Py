@@ -30,6 +30,7 @@ def test_native_appcontainer_runtime_read_execute_acl_probe(tmp_path):
     host = result["host_observation"]
     assert host["token_is_appcontainer"] is True
     assert host["token_package_sid_matches"] is True
+    assert host["worker_user_matches_supervisor"] is True
     assert host["job_limits_verified_by_launcher"] is True
     assert host["shared_or_parent_acl_mutations"] is False
     assert host["python_or_plugin_code_executed"] is False
