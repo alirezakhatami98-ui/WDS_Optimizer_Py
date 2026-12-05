@@ -104,8 +104,8 @@ def _parse_acl_aces(acl: bytes) -> list[bytes]:
             raise SandboxSetupError("An original ACE size is invalid.")
         values.append(acl[offset:offset + size])
         offset += size
-    if offset != acl_size:
-        raise SandboxSetupError("The original DACL contains trailing or inconsistent ACE data.")
+    # A Windows ACL may reserve unused bytes after the ACEs. AceCount and
+    # each ACE's declared size delimit the used entries; AclSize may be larger.
     return values
 
 
