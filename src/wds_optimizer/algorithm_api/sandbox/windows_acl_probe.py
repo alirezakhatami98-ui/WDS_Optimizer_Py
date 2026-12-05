@@ -414,6 +414,9 @@ class _WindowsAclNative:
                                     filesystem_name, len(filesystem_name)):
             self.close_handle(handle)
             raise self._last_error("GetVolumeInformationByHandleW")
+        if int(serial.value) != int(info.volume):
+            self.close_handle(handle)
+            raise SandboxSetupError("The fixture volume identity changed during inspection.")
         if filesystem_name.value.upper() != "NTFS" or not (filesystem_flags.value & 0x8):
             self.close_handle(handle)
             raise SandboxUnavailableError("The disposable ACL fixture requires local NTFS with persistent ACL support.")
