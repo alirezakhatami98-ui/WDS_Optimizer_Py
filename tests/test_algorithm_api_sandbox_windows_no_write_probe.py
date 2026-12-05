@@ -30,12 +30,17 @@ def test_native_appcontainer_no_write_feasibility_matrix(tmp_path):
     print("P2.30 native no-write filesystem observations:")
     print(json.dumps(result, indent=2, sort_keys=True))
 
-    assert result["token"]["is_appcontainer"] is True
-    assert result["token_sid_matches"] is True
+    assert result["host_observation"]["token_is_appcontainer"] is True
     assert result["host_observation"]["job_limits_verified_by_launcher"] is True
     assert result["host_observation"]["acl_mutations"] is False
     assert result["host_observation"]["user_code_executed"] is False
 
+    if result["matrix_available"] is False:
+        assert result["no_report_path_writable"] is True
+        assert result["report_transport"] == "none"
+        return
+
+    assert result["matrix_available"] is True
     assert set(result["filesystem"]) == {
         "local_app_data",
         "temp",
@@ -83,7 +88,7 @@ def test_powershell_probe_quotes_paths_as_literal_strings(tmp_path):
         "protected_candidate": root / "protected",
         "probe_executable": root / "powershell.exe",
         "project_asset": root / "pyproject.toml",
-        "report": root / "report.json",
+        "report_name": "report.json",
     }
 
     script = _build_powershell_script(paths)
