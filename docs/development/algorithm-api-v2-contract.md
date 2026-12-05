@@ -3143,7 +3143,7 @@ Excluded: complete timeout/cancellation/resource-monitoring supervisor, active c
 
 ### P2.30 — No-Write Worker Feasibility (Stage A)
 
-**Status: DESIGN RECORDED — USER APPROVED 2026-12-06; IMPLEMENTATION NOT YET AUTHORIZED.**
+**Status: Stage A IMPLEMENTED AND NATIVE-VERIFIED; Stage A2 DESIGN PROPOSED — AWAITING USER REVIEW/APPROVAL.**
 
 Investigate whether the Windows AppContainer + Job Object Worker can execute the approved Python runtime and numerical dependencies without arbitrary writable storage. This is a feasibility experiment only. It does not remove or weaken the mandatory hard per-execution workspace quota, authorize production Worker execution, or permit user/plugin code in tests.
 
@@ -3221,7 +3221,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **P2 status:** The overall sandbox architecture remains ACCEPTED, but the initial official product-support target is Windows only (Windows-first policy accepted 2026-12-03). The existing Linux foundation, cgroup v2, Seccomp, and Bubblewrap implementation is preserved on this branch as deferred development work; it is not an initial-release support commitment because no real Linux kernel-enforcement verification environment is currently available. The Windows backend has initial diagnostics, AppContainer identity ownership, and a suspended process/Job Object setup primitive, but it is incomplete and not approved for production support. Existing Windows-runnable tests (including the combined suite: 100 passed, 3 Linux-host integration tests skipped) are unit/mocked verification of shared primitives and Linux code paths; they do not prove Windows AppContainer or Job Object enforcement. Read-only Windows diagnostics and AppContainer profile/SID lifecycle tests are locally verified (**16 passed**); these are unit/API-wrapper results, not native enforcement evidence. Native suspended process creation and Job Object configuration/assignment are implemented with mocked lifecycle tests. The developer ran the focused Windows suite (`pytest tests/test_algorithm_api_sandbox_windows.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_process.py -q`): **28 passed**; `git diff --check` was clean and the working tree was clean/tracking origin. These tests validate diagnostics, AppContainer ownership logic, and mocked process/Job Object lifecycle sequencing; they do not prove native Windows enforcement. The user approved P2.25 — Windows Filesystem ACL and Network Isolation — on 2026-12-03. The first read-only Windows path/DACL inspection primitive and fake-API tests are locally verified on the developer's Windows 10 Pro build 19045 environment: the focused diagnostics/AppContainer/process/ACL suite reported 47 passed; `git diff --check` was clean and the working tree was clean/tracking origin. These are unit/mock tests only, not native ACL enforcement evidence. It checks each path component and refuses reparse points, non-NTFS/non-persistent-ACL volumes, volume changes, null/absent DACLs, and multiply hard-linked files. It performs no DACL mutation and does not eliminate TOCTOU races; it is not authorization for later ACL changes. The next step is local test verification, followed by a handle-stable ACL feasibility prototype and shared-runtime concurrency/cleanup proof. No production ACL mutation is permitted until that gate is demonstrated. The worker remains suspended and must not be resumed until filesystem ACLs, network restrictions, a hard workspace quota, and all other mandatory controls are proven. Do not claim Windows sandbox support until all mandatory controls and adversarial tests pass.
 
-**P2.30 — No-Write Worker Feasibility:** the user approved Stage A implementation on 2026-12-06. The initial test-only implementation now launches a fixed repository-authored PowerShell probe under a fresh AppContainer and verified Job Object, inspects the suspended process token before resume, and measures filesystem operations only on unique disposable paths. It performs no ACL mutation, runs no Python/plugin code, and does not resume the production Worker. The native test has not yet been run by the developer. Stage B (Python/runtime/dependencies), Stage C (concurrency/lifecycle), and any ACL changes remain separate approval gates. The hard per-execution workspace quota remains mandatory and unchanged.
+**P2.30 — No-Write Worker Feasibility:** Stage A fixed-code PowerShell probe implementation and native verification are complete on the active branch. The developer reported `33 passed in 19.14s`, including the corrected native AppContainer/Job Object probe. The report confirmed AppContainer identity and SID match, verified Job limits, successful filesystem operations in AppContainer LocalAppData/TEMP/TMP, and `ERROR_ACCESS_DENIED` for the tested workspace/runtime/protected-candidate fixture create attempts and read-only opens of the tested sentinels/project asset. No ACL mutation or user/plugin code execution occurred; cleanup residuals were empty. These observations are limited to the exact Windows 10 Pro build, paths, and operations recorded in §3B. Stage A2 (disposable runtime Read/Execute ACL feasibility) is now proposed as a contract-only design and awaits explicit approval before implementation. Stage B (Python/runtime/dependencies), Stage C (concurrency/lifecycle), and all production ACL changes remain separate approval gates. The hard per-execution workspace quota remains mandatory and unchanged.
 
 **P2.29 — User Plugin Product, Trust, and Customization Model:** the user approved the narrower security objective (protect WDS Host, internal assets, and other runs; do not promise protection of every personal user file), external-editor workflow without a VS Code extension or embedded editor, a single self-contained Python entry-point file, hash-bound execution consent, built-in constraint-policy selection, and an optional penalty function in the same file. The contract-only update is recorded at the end of this document. The exact penalty callable schema, dependency allowlist, consent persistence details, and final warning copy remain design items for P3/GUI integration. No production execution or implementation was authorized by this product decision.
 
@@ -3998,6 +3998,55 @@ The `protected_candidate` fixture still had only its ordinary inherited ACL and 
 The mkdir error messages named `C:\\Users` as the denied path even though the operation targeted a nested disposable fixture. Record this diagnostic oddity; do not infer a precise failing ACL component from the message alone. The create and read-only sentinel failures independently returned a decoded Win32 access-denied code.
 
 This corrected run resolves the prior HRESULT-classification uncertainty for the operations above. It does not test arbitrary user directories, all host paths, read/write access masks comprehensively, Python/runtime/dependency behavior, cross-run isolation, ACL crash recovery, or hard disk quota enforcement. No ACL changes, Stage B/C work, production Worker execution, or disk-quota relaxation are authorized. The hard per-execution workspace/disk quota requirement remains unchanged.
+
+#### 3C. Stage A2 — Disposable runtime Read/Execute ACL feasibility (DESIGN ONLY; AWAITING USER APPROVAL)
+
+**Purpose:** determine whether a fresh AppContainer SID can receive effective read/execute access to a disposable runtime-like tree while write-capable and ACL-changing operations remain denied. This is an ACL-mechanics feasibility test only. It is not Stage B, does not execute Python or NumPy, and does not authorize a production runtime ACL change.
+
+**Proposed fixture and boundary:**
+
+- Create a unique, disposable fixture beneath the fresh AppContainer profile's OS-managed LocalAppData directory. Stage A demonstrated that this location is reachable by the AppContainer, avoiding any need to change ACLs on `C:\Users`, user-profile ancestors, TEMP parents, project directories, or other shared paths.
+- The supervisor creates the fixture and all initial control files. Only the DACL of the unique fixture root (and the inherited DACLs of children created beneath it) may be changed. Do not change the AppContainer LocalAppData root, any ancestor, the real project, a shared runtime, Program Files, Windows directories, or any personal directory.
+- The fixture must be unique to one test run and contain only disposable sentinels plus a copied, fixed, trusted Windows executable used to test the execute-access right. No user/plugin code, Python runtime, NumPy, or arbitrary dependency is loaded.
+- Keep a supervisor-owned directory handle open without `FILE_SHARE_DELETE` for the entire worker lifetime so the AppContainer cannot rename or remove the fixture root through delete-child rights on its parent. This handle is test containment, not evidence that the fixture-root delete operation was denied by its DACL.
+
+**Proposed DACL policy:**
+
+- Snapshot the fixture root's exact original DACL bytes and whether `SE_DACL_PROTECTED` was set before changing anything.
+- Install a protected DACL on that one fixture root. It must contain only narrowly scoped entries: the exact fresh AppContainer package SID receives `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE` with object/container inheritance; the interactive supervisor identity and SYSTEM retain the access required for fixture creation, verification, restoration, and cleanup. Do not add `Everyone`, `Users`, `ALL APPLICATION PACKAGES`, or any broad package/group grant.
+- Explicitly account for Windows restricted-token and owner-rights semantics. The native probe must verify that the AppContainer cannot obtain supervisor write/DACL rights through the interactive user SID or object ownership. If the observed token/ACL behavior does not establish that separation, stop and report the result as inconclusive; do not weaken the policy or add broad grants to make the test pass.
+- The ACL transaction must hold a stable handle to the fixture root, verify the target identity and NTFS/DACL prerequisites, serialize the transaction, read back the installed DACL/control state, and restore the exact original DACL plus its original protected/unprotected state. Restoration must occur only after the Worker has exited. If the live DACL differs from the exact DACL installed by this transaction, refuse to overwrite the intervening change and preserve the fixture for inspection.
+- Child files/directories used for the native checks must be created after the root policy is installed so inheritance is exercised. The supervisor must verify the resulting child DACLs before starting the Worker.
+
+**Native fixed-code checks:**
+
+Allowed checks:
+- enumerate/traverse the fixture tree and read sentinel contents;
+- open a copied PE test executable with the Windows `FILE_EXECUTE` access right, without launching it as a child process;
+- read file attributes and metadata needed by the probe.
+
+Prohibited checks, each expected to fail with a decoded access-denied result:
+- create a file or subdirectory;
+- write or append to an existing sentinel;
+- rename or delete a child file;
+- create/remove a nested directory;
+- change file attributes or timestamps;
+- change the fixture DACL or owner.
+
+The execute check is deliberately an access-right open, not a process launch: the current test Worker has child-process restrictions and a one-process Job limit. Actual interpreter/process execution remains a separate Stage B concern. A generic failure, timeout, skipped operation, or report-transport failure must not be relabeled as access denied.
+
+**Lifecycle and evidence requirements:**
+
+1. Verify the suspended process's AppContainer flag and exact package SID, plus the active Job limits, before resuming the fixed PowerShell probe.
+2. Record the fixture path, volume/file identity, exact DACL before/after, DACL protection state, ACE principals/masks/inheritance flags, token identity/group facts relevant to restricted-token and owner-rights evaluation, and each operation's HRESULT/Win32 result.
+3. Verify from the supervisor that sentinel hashes and executable hash are unchanged.
+4. Terminate/wait for the Worker and prove it has exited before attempting ACL restoration or fixture cleanup.
+5. Restore and read back the exact original DACL and protection state; then clean the fixture and AppContainer profile. If worker exit, DACL restoration, or cleanup cannot be verified, preserve the affected artifacts and report the exact residuals rather than deleting or broadening access.
+6. Keep the report channel outside the read-only fixture. The report write must not be counted as a Worker filesystem permission success.
+
+**Explicit limitations:** this experiment validates a narrowly scoped ACL policy inside a reachable, per-run AppContainer-owned disposable location. It does not prove that the final installed/shared runtime can be reached from its eventual deployment path, that the runtime can execute under the production Job/process policy, that Python dependencies work, that a hard disk quota is enforced, or that concurrent runs and crash recovery are safe. Those remain separate gates. It does not authorize any ACL change outside the unique disposable fixture.
+
+**Approval boundary:** this document update records the proposed design only. No implementation, native ACL mutation, fixture ACL change, Stage B/C work, IPC change, hard-quota relaxation, or production Worker execution is authorized until the user separately reviews and explicitly approves the Stage A2 implementation scope. The hard per-execution workspace/disk quota remains mandatory and unchanged.
 
 #### 4. Stage B — Python runtime and numerical dependencies
 
