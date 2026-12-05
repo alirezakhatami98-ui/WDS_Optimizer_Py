@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox.windows_no_write_probe import (
+    run_native_no_write_access_probe,
+)
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32"
+    or os.environ.get("WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS") != "1",
+    reason=(
+        "Opt-in native no-ACL AppContainer filesystem probe; "
+        "set WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS=1"
+    ),
+)
+def test_native_appcontainer_no_write_feasibility_matrix(tmp_path):
+    result = run_native_no_write_access_probe(tmp_path)
+
+    # This is feasibility evidence, not an expected-denial test. The actual
+    # access outcomes are emitted for review and must not be generalized beyond
+    # this host/build and these exact disposable paths.
+    print("P2.30 native no-write filesystem observations:")
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+    assert result["token"]["is_appcontainer"] is True
+    assert result["token_sid_matches"] is True
+    assert result["host_observation"]["job_limits_verified_by_launcher"] is True
+    assert result["host_observation"]["acl_mutations"] is False
+    assert result["host_observation"]["user_code_executed"] is False
+
+    assert set(result["filesystem"]) == {
+        "local_app_data",
+        "temp",
+        "tmp",
+        "workspace_fixture",
+        "runtime_fixture",
+        "protected_fixture",
+    }
+    assert set(result["read_only"]) == {
+        "running_python_executable",
+        "runtime_fixture_sentinel",
+        "protected_fixture_sentinel",
+        "project_asset",
+    }
+    for operations in result["filesystem"].values():
+        assert operations["cleanup_residuals"] == []
