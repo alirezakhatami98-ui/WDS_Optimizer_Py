@@ -95,6 +95,8 @@ def test_dacl_builder_places_owner_deny_before_package_and_supervisor_allows():
     native._sid_from_string = lambda value: {
         "S-1-5-18": system_sid,
         "S-1-3-4": owner_rights_sid,
+        "S-1-15-2-1": bytes.fromhex("010200000000000f0200000001000000"),
+        "S-1-15-2-2": bytes.fromhex("010200000000000f0200000002000000"),
     }[value]
     native._sid_bytes = lambda value: value
     native.local_free = lambda value: None
@@ -118,7 +120,12 @@ def test_dacl_builder_rejects_noncanonical_and_unsupported_ace_order():
     deny = _encode_access_ace(_ACCESS_DENIED_ACE_TYPE, 0, 2, user_sid)
     native = object.__new__(_WindowsAclNative)
     native._current_user_sid = lambda: user_sid
-    native._sid_from_string = lambda value: _sid(18) if value == "S-1-5-18" else _sid(4)
+    native._sid_from_string = lambda value: {
+        "S-1-5-18": _sid(18),
+        "S-1-3-4": _sid(4),
+        "S-1-15-2-1": bytes.fromhex("010200000000000f0200000001000000"),
+        "S-1-15-2-2": bytes.fromhex("010200000000000f0200000002000000"),
+    }[value]
     native._sid_bytes = lambda value: value
     native.local_free = lambda value: None
     with pytest.raises(SandboxUnavailableError, match="canonical"):
@@ -127,6 +134,24 @@ def test_dacl_builder_rejects_noncanonical_and_unsupported_ace_order():
     unsupported = bytes([5]) + unsupported[1:]
     with pytest.raises(SandboxUnavailableError, match="unsupported ACE"):
         native._build_dacl(_acl(unsupported), package_sid)
+
+
+
+def test_dacl_builder_rejects_broad_appcontainer_package_aces():
+    user_sid, package_sid = _sid(1001), _sid(2002)
+    all_packages_sid = bytes.fromhex("010200000000000f0200000001000000")
+    broad_allow = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0x03, 0x1F01FF, all_packages_sid)
+    native = object.__new__(_WindowsAclNative)
+    native._current_user_sid = lambda: user_sid
+    native._sid_from_string = lambda value: {
+        "S-1-5-18": _sid(18), "S-1-3-4": _sid(4),
+        "S-1-15-2-1": all_packages_sid,
+        "S-1-15-2-2": bytes.fromhex("010200000000000f0200000002000000"),
+    }[value]
+    native._sid_bytes = lambda value: value
+    native.local_free = lambda value: None
+    with pytest.raises(SandboxUnavailableError, match="broad AppContainer"):
+        native._build_dacl(_acl(broad_allow), package_sid)
 
 
 def test_probe_refuses_non_windows_hosts(tmp_path, monkeypatch):
