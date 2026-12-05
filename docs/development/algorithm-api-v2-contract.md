@@ -4063,6 +4063,29 @@ The following test-only implementation has been added on `work/p2-windows-sandbo
 
 **Verification status:** implementation has been committed to the branch, but no local `py_compile`, pytest, `git diff --check`, or native Windows execution has yet been reported for Stage A2. The native test is opt-in and must be run only after the user pulls the branch. A successful `FILE_EXECUTE` access open proves only that access right on this disposable copy; it does not execute the PE file or prove Python runtime loading. The experiment does not prove shared-runtime reachability, hard disk quota enforcement, concurrency, crash recovery, or production sandbox readiness.
 
+#### 3C.2 Stage A2 first native failure analysis and corrective revision (2026-12-06)
+
+The developer reported the first local Stage A2 run after commit `d516419` as follows:
+
+- Base ACL-probe module: 3 failed, 10 passed, 1 skipped.
+- Opt-in native run: 4 failed, 10 passed.
+- The native probe preserved its fixture and AppContainer profile because the installed DACL did not pass read-back verification and exact restoration could not be verified. The reported fixture path remains on the developer's machine; the repository does not attempt to modify or clean that preserved artifact.
+- The developer's read-only inspection confirmed that the parent AppContainer `AC` directory has an explicit FullControl ACE for the exact Package SID, while SYSTEM, BUILTIN\\Administrators, and the interactive user have inherited FullControl ACEs.
+- The protected fixture root had two explicit ACEs for the same Package SID: one FullControl and one ReadAndExecute. Both were reported as `IsInherited=False`. The fixture had no child entries at the time of inspection.
+
+**Root cause identified:** the initial `_build_dacl` implementation copied inherited ACEs from the newly created fixture into a new protected DACL. When the protected DACL was installed, Windows represented those copied grants as explicit ACEs. This carried the parent's FullControl grant for the exact AppContainer Package SID into the protected fixture, alongside the intended Read/Execute grant. The same inheritance transition also explains why comparing the raw installed ACL bytes against the pre-install buffer was not a sound verification strategy.
+
+**Corrective revision committed after the developer's evidence:**
+
+- Do not copy any inherited ACE from the original fixture DACL into the new protected root DACL. Re-add the supervisor user SID and SYSTEM explicitly with the required fixture-management rights.
+- Remove every pre-existing ACE for the exact current Package SID, regardless of allow/deny or inherited/explicit status, then add exactly one explicit Package SID Read/Execute ACE with object/container inheritance.
+- Continue to reject broad AppContainer package-group ACEs and unsupported/non-canonical source DACLs.
+- Validate that the protected root contains no inherited ACEs and exactly one explicit Package SID Read/Execute ACE. Validate that each child inherits exactly one Package SID Read/Execute ACE and the OWNER RIGHTS deny ACE.
+- Compare the ACL revision and ordered ACE records for installation/restoration checks rather than comparing unused ACL header/reserved bytes. ACE type, flags, mask, SID, and order remain part of the comparison; this does not ignore a changed access grant.
+- Correct the malformed ACL parser test fixtures and make the DACL builder tests provide native ACL-construction stubs instead of depending on uninitialized Windows DLL bindings. Correct the PowerShell static assertion so a comment does not trigger a false positive.
+
+**Verification remains pending:** the developer has not yet pulled or tested this corrective revision. No claim is made that the corrected unit tests or native probe pass. The preserved fixture from the failed run must not be modified manually or subjected to another native test until a separate, controlled recovery plan is reviewed. This corrective revision remains within the approved Stage A2 disposable-fixture implementation scope. It does not authorize Stage B/C, shared-runtime ACL changes, quota relaxation, or production Worker execution.
+
 #### 4. Stage B — Python runtime and numerical dependencies
 
 Only after Stage A is reviewed and its results support proceeding, use a copied/disposable Python runtime to test:
