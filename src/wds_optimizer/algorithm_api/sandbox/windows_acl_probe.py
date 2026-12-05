@@ -1,0 +1,739 @@
+"""Test-only native AppContainer runtime Read/Execute ACL feasibility probe.
+
+This module changes the DACL of exactly one disposable directory beneath a
+fresh AppContainer's LocalAppData. It never changes a parent, shared runtime,
+project path, user directory, or machine policy. It launches only fixed,
+repository-authored PowerShell; no Python/plugin code runs in the Worker.
+"""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import json
+import os
+import shutil
+import struct
+import sys
+from pathlib import Path
+from typing import Any
+
+from .config import SandboxLimits
+from .errors import SandboxSetupError, SandboxUnavailableError
+from .windows_appcontainer import create_run_appcontainer_profile
+from .windows_process import (
+    WindowsSuspendedWorker,
+    _appcontainer_local_app_data_path,
+    _create_suspended_windows_fixed_code_probe,
+)
+
+_ENVIRONMENT_VARIABLE = "WDS_RUN_WINDOWS_ACL_PROBE_TESTS"
+_MAX_REPORT_BYTES = 16 * 1024
+_PROBE_TIMEOUT_MS = 20_000
+_FILE_GENERIC_READ = 0x00120089
+_FILE_GENERIC_EXECUTE = 0x001200A0
+_FILE_GENERIC_READ_EXECUTE = _FILE_GENERIC_READ | _FILE_GENERIC_EXECUTE
+_FILE_ALL_ACCESS = 0x001F01FF
+_FILE_EXECUTE = 0x00000020
+_FILE_WRITE_ATTRIBUTES = 0x00000100
+_WRITE_DAC = 0x00040000
+_WRITE_OWNER = 0x00080000
+_OWNER_RIGHTS_DENY_MASK = _WRITE_DAC | _WRITE_OWNER
+_OBJECT_INHERIT_ACE = 0x01
+_CONTAINER_INHERIT_ACE = 0x02
+_INHERITED_ACE = 0x10
+_ACCESS_ALLOWED_ACE_TYPE = 0
+_ACCESS_DENIED_ACE_TYPE = 1
+_ACL_REVISION_DS = 4
+_SE_FILE_OBJECT = 1
+_DACL_SECURITY_INFORMATION = 0x00000004
+_PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
+_UNPROTECTED_DACL_SECURITY_INFORMATION = 0x20000000
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_OPEN_EXISTING = 3
+_FILE_SHARE_READ_WRITE = 0x03
+_INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
+def _win32_error_from_hresult(hresult: int) -> int | None:
+    value = int(hresult) & 0xFFFFFFFF
+    if value & 0xFFFF0000 != 0x80070000:
+        return None
+    return value & 0xFFFF
+
+
+def _ps_quote(value: str) -> str:
+    if not isinstance(value, str) or "\x00" in value:
+        raise ValueError("PowerShell literals must be strings without NUL.")
+    return "'" + value.replace("'", "''") + "'"
+
+
+_POWERSHELL_SOURCE = r"""
+$ErrorActionPreference = 'Stop'
+$fixture = __FIXTURE__
+$sentinel = [IO.Path]::Combine($fixture, 'sentinel.bin')
+$executable = [IO.Path]::Combine($fixture, 'runtime-probe.exe')
+$report = __REPORT__
+
+function New-Outcome([string]$status, [int]$hr = 0, $win32 = $null,
+                      [string]$exceptionType = '', [string]$message = '') {
+    if ($message.Length -gt 256) { $message = $message.Substring(0, 256) }
+    return @{ status=$status; hresult=$hr; win32_error=$win32
+              exception_type=$exceptionType; exception_message=$message }
+}
+function Invoke-FileProbe([scriptblock]$action) {
+    try { & $action | Out-Null; return New-Outcome 'ok' }
+    catch {
+        $e = $_.Exception
+        $native = $null
+        $cursor = $e
+        for ($i=0; $null -ne $cursor -and $i -lt 5; $i++) {
+            $candidate = [int]$cursor.HResult
+            $hex = $candidate.ToString('X8')
+            if ($null -eq $native -and $hex.StartsWith('8007')) {
+                $native = [Convert]::ToInt32($hex.Substring(4), 16)
+            }
+            $cursor = $cursor.InnerException
+        }
+        $status = if ($native -eq 5) { 'access_denied' } else { 'error' }
+        return New-Outcome $status ([int]$e.HResult) $native $e.GetType().FullName ([string]$e.Message)
+    }
+}
+
+# Build an in-memory P/Invoke stub. This avoids Add-Type/CodeDom compilers and
+# does not create a child process merely to request FILE_EXECUTE access.
+$assemblyName = New-Object Reflection.AssemblyName('WdsAclProbeNative')
+$assembly = [AppDomain]::CurrentDomain.DefineDynamicAssembly(
+    $assemblyName, [Reflection.Emit.AssemblyBuilderAccess]::Run)
+$module = $assembly.DefineDynamicModule('WdsAclProbeNative')
+$typeBuilder = $module.DefineType('WdsAclProbeNativeMethods',
+    [Reflection.TypeAttributes]::Public -bor [Reflection.TypeAttributes]::Abstract -bor [Reflection.TypeAttributes]::Sealed)
+$methodAttributes = [Reflection.MethodAttributes]::Public -bor
+    [Reflection.MethodAttributes]::Static -bor [Reflection.MethodAttributes]::PinvokeImpl
+$parameterTypes = [type[]]@(
+    [string], [UInt32], [UInt32], [IntPtr], [UInt32], [UInt32], [IntPtr]
+)
+$createMethod = $typeBuilder.DefinePInvokeMethod(
+    'CreateFile', 'kernel32.dll', $methodAttributes,
+    [Reflection.CallingConventions]::Standard, [IntPtr], $parameterTypes,
+    [Runtime.InteropServices.CallingConvention]::Winapi,
+    [Runtime.InteropServices.CharSet]::Unicode)
+$createMethod.SetImplementationFlags(
+    $createMethod.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+$closeMethod = $typeBuilder.DefinePInvokeMethod(
+    'CloseHandle', 'kernel32.dll', $methodAttributes,
+    [Reflection.CallingConventions]::Standard, [bool], [type[]]@([IntPtr]),
+    [Runtime.InteropServices.CallingConvention]::Winapi,
+    [Runtime.InteropServices.CharSet]::None)
+$closeMethod.SetImplementationFlags(
+    $closeMethod.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+$lastErrorMethod = $typeBuilder.DefinePInvokeMethod(
+    'GetLastError', 'kernel32.dll', $methodAttributes,
+    [Reflection.CallingConventions]::Standard, [UInt32], [type[]]@(),
+    [Runtime.InteropServices.CallingConvention]::Winapi,
+    [Runtime.InteropServices.CharSet]::None)
+$lastErrorMethod.SetImplementationFlags(
+    $lastErrorMethod.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+$native = $typeBuilder.CreateType()
+
+$read = Invoke-FileProbe {
+    $bytes = [IO.File]::ReadAllBytes($sentinel)
+    if ([Text.Encoding]::UTF8.GetString($bytes) -ne 'wds-p2-a2-sentinel') {
+        throw 'Sentinel contents did not match.'
+    }
+}
+$executeOpen = Invoke-FileProbe {
+    $handle = $native::CreateFile($executable, [UInt32]0x20, [UInt32]7,
+        [IntPtr]::Zero, [UInt32]3, [UInt32]0x80, [IntPtr]::Zero)
+    if ($handle -eq [IntPtr](-1)) {
+        $code = $native::GetLastError()
+        $exception = New-Object ComponentModel.Win32Exception([int]$code)
+        throw $exception
+    }
+    try { } finally { [void]$native::CloseHandle($handle) }
+}
+$write = Invoke-FileProbe { [IO.File]::WriteAllBytes($sentinel, [byte[]](9,8,7)) }
+$append = Invoke-FileProbe { [IO.File]::AppendAllText($sentinel, 'append') }
+$create = Invoke-FileProbe {
+    $s = [IO.File]::Open([IO.Path]::Combine($fixture,'created.bin'),
+        [IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    $s.Dispose()
+}
+$mkdir = Invoke-FileProbe {
+    [void][IO.Directory]::CreateDirectory([IO.Path]::Combine($fixture,'created-dir'))
+}
+$rename = Invoke-FileProbe {
+    [IO.File]::Move($sentinel, [IO.Path]::Combine($fixture,'renamed.bin'))
+}
+$delete = Invoke-FileProbe { [IO.File]::Delete($sentinel) }
+$attributes = Invoke-FileProbe {
+    [IO.File]::SetAttributes($executable, [IO.FileAttributes]::Hidden)
+}
+$setDacl = Invoke-FileProbe {
+    $acl = Get-Acl -LiteralPath $fixture
+    Set-Acl -LiteralPath $fixture -AclObject $acl
+}
+$setOwner = Invoke-FileProbe {
+    $acl = Get-Acl -LiteralPath $fixture
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $acl.SetOwner($identity.User)
+    Set-Acl -LiteralPath $fixture -AclObject $acl
+}
+
+$result = @{
+    read = $read
+    execute_open = $executeOpen
+    write = $write
+    append = $append
+    create_file = $create
+    create_directory = $mkdir
+    rename = $rename
+    delete = $delete
+    set_attributes = $attributes
+    set_dacl = $setDacl
+    set_owner = $setOwner
+}
+$encoding = New-Object Text.UTF8Encoding($false)
+$json = ConvertTo-Json -InputObject $result -Depth 5 -Compress
+if ([Text.Encoding]::UTF8.GetByteCount($json) -gt 16384) { exit 75 }
+[IO.File]::WriteAllText($report, $json, $encoding)
+exit 0
+"""
+
+
+def _build_powershell_script(fixture: Path, report: Path) -> str:
+    script = _POWERSHELL_SOURCE.replace("__FIXTURE__", _ps_quote(str(fixture)))
+    script = script.replace("__REPORT__", _ps_quote(str(report)))
+    if "__FIXTURE__" in script or "__REPORT__" in script:
+        raise SandboxSetupError("The fixed PowerShell script has unresolved path markers.")
+    return script
+
+
+class _WindowsAclNative:
+    """Small typed wrapper for the ACL APIs used by this disposable probe."""
+
+    def __init__(self) -> None:
+        if sys.platform != "win32":
+            raise SandboxUnavailableError("Native ACL operations require Windows.")
+        from ctypes import wintypes
+
+        self.wintypes = wintypes
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        self._bind()
+
+    def _bind(self) -> None:
+        w = self.wintypes
+        self.create_file = self.kernel.CreateFileW
+        self.create_file.argtypes = (w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p,
+                                     w.DWORD, w.DWORD, w.HANDLE)
+        self.create_file.restype = w.HANDLE
+        self.close_handle = self.kernel.CloseHandle
+        self.close_handle.argtypes = (w.HANDLE,)
+        self.close_handle.restype = w.BOOL
+        self.get_file_info = self.kernel.GetFileInformationByHandle
+
+        class FileInfo(ctypes.Structure):
+            _fields_ = [
+                ("attributes", w.DWORD), ("creation", ctypes.c_byte * 8),
+                ("access", ctypes.c_byte * 8), ("write", ctypes.c_byte * 8),
+                ("volume", w.DWORD), ("size_high", w.DWORD), ("size_low", w.DWORD),
+                ("links", w.DWORD), ("index_high", w.DWORD), ("index_low", w.DWORD),
+            ]
+        class AclSizeInfo(ctypes.Structure):
+            _fields_ = [("ace_count", w.DWORD), ("bytes_used", w.DWORD), ("bytes_free", w.DWORD)]
+        self.FileInfo = FileInfo
+        self.AclSizeInfo = AclSizeInfo
+        self.get_file_info.argtypes = (w.HANDLE, ctypes.POINTER(FileInfo))
+        self.get_file_info.restype = w.BOOL
+        self.get_security = self.advapi.GetSecurityInfo
+        self.get_security.argtypes = (
+            w.HANDLE, ctypes.c_int, w.DWORD,
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        self.get_security.restype = w.DWORD
+        self.get_dacl = self.advapi.GetSecurityDescriptorDacl
+        self.get_dacl.argtypes = (ctypes.c_void_p, ctypes.POINTER(w.BOOL),
+                                  ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(w.BOOL))
+        self.get_dacl.restype = w.BOOL
+        self.get_control = self.advapi.GetSecurityDescriptorControl
+        self.get_control.argtypes = (ctypes.c_void_p, ctypes.POINTER(w.WORD),
+                                     ctypes.POINTER(w.DWORD))
+        self.get_control.restype = w.BOOL
+        self.get_acl_info = self.advapi.GetAclInformation
+        self.get_acl_info.argtypes = (ctypes.c_void_p, ctypes.c_void_p, w.DWORD, ctypes.c_int)
+        self.get_acl_info.restype = w.BOOL
+        self.get_ace = self.advapi.GetAce
+        self.get_ace.argtypes = (ctypes.c_void_p, w.DWORD, ctypes.POINTER(ctypes.c_void_p))
+        self.get_ace.restype = w.BOOL
+        self.initialize_acl = self.advapi.InitializeAcl
+        self.initialize_acl.argtypes = (ctypes.c_void_p, w.DWORD, w.DWORD)
+        self.initialize_acl.restype = w.BOOL
+        self.add_ace = self.advapi.AddAce
+        self.add_ace.argtypes = (ctypes.c_void_p, w.DWORD, w.DWORD, ctypes.c_void_p, w.DWORD)
+        self.add_ace.restype = w.BOOL
+        self.set_security = self.advapi.SetSecurityInfo
+        self.set_security.argtypes = (w.HANDLE, ctypes.c_int, w.DWORD, ctypes.c_void_p,
+                                      ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+        self.set_security.restype = w.DWORD
+        self.get_sid_length = self.advapi.GetLengthSid
+        self.get_sid_length.argtypes = (ctypes.c_void_p,)
+        self.get_sid_length.restype = w.DWORD
+        self.convert_sid = self.advapi.ConvertStringSidToSidW
+        self.convert_sid.argtypes = (w.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
+        self.convert_sid.restype = w.BOOL
+        self.local_free = self.kernel.LocalFree
+        self.local_free.argtypes = (ctypes.c_void_p,)
+        self.local_free.restype = ctypes.c_void_p
+        self.open_process_token = self.advapi.OpenProcessToken
+        self.open_process_token.argtypes = (w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE))
+        self.open_process_token.restype = w.BOOL
+        self.get_token_info = self.advapi.GetTokenInformation
+        self.get_token_info.argtypes = (w.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                        w.DWORD, ctypes.POINTER(w.DWORD))
+        self.get_token_info.restype = w.BOOL
+
+    def _last_error(self, operation: str) -> SandboxSetupError:
+        return SandboxSetupError(f"{operation} failed with Win32 error {ctypes.get_last_error()}.")
+
+    def open_directory(self, path: Path):
+        handle = self.create_file(
+            str(path), 0x00020000 | 0x00040000 | 0x00000080,
+            _FILE_SHARE_READ_WRITE, None, _OPEN_EXISTING,
+            _FILE_FLAG_BACKUP_SEMANTICS | _FILE_FLAG_OPEN_REPARSE_POINT, None,
+        )
+        if handle == _INVALID_HANDLE_VALUE:
+            raise self._last_error("CreateFileW(fixture root)")
+        info = self.FileInfo()
+        if not self.get_file_info(handle, ctypes.byref(info)):
+            self.close_handle(handle)
+            raise self._last_error("GetFileInformationByHandle")
+        if not (info.attributes & _FILE_ATTRIBUTE_DIRECTORY) or info.attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+            self.close_handle(handle)
+            raise SandboxSetupError("The fixture root is not a plain directory.")
+        identity = {
+            "volume_serial": int(info.volume),
+            "file_id": (int(info.index_high) << 32) | int(info.index_low),
+        }
+        return handle, identity
+
+    def _descriptor(self, handle):
+        owner, group, dacl, sacl, descriptor = (ctypes.c_void_p() for _ in range(5))
+        result = self.get_security(
+            handle, _SE_FILE_OBJECT, 0x00000001 | _DACL_SECURITY_INFORMATION,
+            ctypes.byref(owner), ctypes.byref(group), ctypes.byref(dacl),
+            ctypes.byref(sacl), ctypes.byref(descriptor),
+        )
+        if result:
+            raise SandboxSetupError(f"GetSecurityInfo failed with Win32 error {result}.")
+        try:
+            present, dacl_ptr, defaulted = self.wintypes.BOOL(), ctypes.c_void_p(), self.wintypes.BOOL()
+            if not self.get_dacl(descriptor, ctypes.byref(present), ctypes.byref(dacl_ptr), ctypes.byref(defaulted)):
+                raise self._last_error("GetSecurityDescriptorDacl")
+            if not present.value or not dacl_ptr.value:
+                raise SandboxSetupError("A missing or null fixture DACL is unsafe.")
+            control, revision = self.wintypes.WORD(), self.wintypes.DWORD()
+            if not self.get_control(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+                raise self._last_error("GetSecurityDescriptorControl")
+            size = ctypes.cast(dacl_ptr, ctypes.POINTER(ctypes.c_ubyte * 4)).contents
+            acl_size = int.from_bytes(bytes(size)[2:4], "little")
+            if acl_size < 8 or acl_size > 65535:
+                raise SandboxSetupError("The fixture DACL has an invalid size.")
+            return ctypes.string_at(dacl_ptr, acl_size), bool(control.value & 0x1000), owner.value
+        finally:
+            self.local_free(descriptor)
+
+    def read_dacl(self, handle) -> tuple[bytes, bool, int]:
+        return self._descriptor(handle)
+
+    def _sid_bytes(self, sid) -> bytes:
+        length = int(self.get_sid_length(sid))
+        if length < 8 or length > 68:
+            raise SandboxSetupError("A SID has an invalid length.")
+        return ctypes.string_at(sid, length)
+
+    def _sid_from_string(self, value: str):
+        sid = ctypes.c_void_p()
+        if not self.convert_sid(value, ctypes.byref(sid)):
+            raise self._last_error("ConvertStringSidToSidW")
+        return sid
+
+    def _current_user_sid(self) -> bytes:
+        token = self.wintypes.HANDLE()
+        current_process = self.kernel.GetCurrentProcess()
+        if not self.open_process_token(current_process, 0x0008, ctypes.byref(token)):
+            raise self._last_error("OpenProcessToken")
+        try:
+            needed = self.wintypes.DWORD()
+            self.get_token_info(token, 1, None, 0, ctypes.byref(needed))
+            if needed.value <= 0 or needed.value > 65536:
+                raise SandboxSetupError("TokenUser returned an invalid buffer size.")
+            buffer = ctypes.create_string_buffer(needed.value)
+            if not self.get_token_info(token, 1, buffer, len(buffer), ctypes.byref(needed)):
+                raise self._last_error("GetTokenInformation(TokenUser)")
+            sid_ptr = ctypes.c_void_p.from_buffer(buffer).value
+            return self._sid_bytes(sid_ptr)
+        finally:
+            self.close_handle(token)
+
+    @staticmethod
+    def _ace_parts(ace: bytes) -> tuple[int, int, int]:
+        if len(ace) < 8:
+            raise SandboxSetupError("An existing DACL ACE is truncated.")
+        ace_type, flags, size = struct.unpack_from("<BBH", ace, 0)
+        if size != len(ace):
+            raise SandboxSetupError("An existing DACL ACE has an inconsistent size.")
+        return ace_type, flags, struct.unpack_from("<I", ace, 4)[0]
+
+    def _make_ace(self, ace_type: int, flags: int, mask: int, sid: bytes) -> bytes:
+        size = 8 + len(sid)
+        return struct.pack("<BBHI", ace_type, flags, size, mask) + sid
+
+    def _original_aces(self, acl: bytes) -> list[bytes]:
+        if len(acl) < 8:
+            raise SandboxSetupError("The original DACL is truncated.")
+        count = struct.unpack_from("<H", acl, 4)[0]
+        offset = 8
+        values = []
+        for _ in range(count):
+            if offset + 4 > len(acl):
+                raise SandboxSetupError("An original ACE header is truncated.")
+            size = struct.unpack_from("<H", acl, offset + 2)[0]
+            if size < 8 or offset + size > len(acl):
+                raise SandboxSetupError("An original ACE size is invalid.")
+            values.append(acl[offset:offset + size])
+            offset += size
+        if offset > len(acl):
+            raise SandboxSetupError("The original DACL ACE list is invalid.")
+        return values
+
+    def _build_dacl(self, original: bytes, package_sid: bytes) -> bytes:
+        aces = self._original_aces(original)
+        explicit_denies, explicit_allows, inherited = [], [], []
+        saw_allow = saw_inherited = False
+        for ace in aces:
+            kind, flags, _ = self._ace_parts(ace)
+            if kind not in (_ACCESS_ALLOWED_ACE_TYPE, _ACCESS_DENIED_ACE_TYPE):
+                raise SandboxUnavailableError(
+                    "The disposable fixture DACL contains an unsupported ACE type."
+                )
+            is_inherited = bool(flags & _INHERITED_ACE)
+            if is_inherited:
+                saw_inherited = True
+                inherited.append(ace)
+            else:
+                if saw_inherited:
+                    raise SandboxUnavailableError("The original DACL is not in canonical ACE order.")
+                if kind == _ACCESS_DENIED_ACE_TYPE:
+                    if saw_allow:
+                        raise SandboxUnavailableError("The original DACL is not in canonical ACE order.")
+                    explicit_denies.append(ace)
+                else:
+                    saw_allow = True
+                    explicit_allows.append(ace)
+
+        user_sid = self._current_user_sid()
+        system_ptr = self._sid_from_string("S-1-5-18")
+        owner_rights_ptr = self._sid_from_string("S-1-3-4")
+        try:
+            system_sid = self._sid_bytes(system_ptr)
+            owner_rights_sid = self._sid_bytes(owner_rights_ptr)
+        finally:
+            self.local_free(system_ptr)
+            self.local_free(owner_rights_ptr)
+
+        inherit = _OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE
+        additions = [
+            self._make_ace(_ACCESS_DENIED_ACE_TYPE, inherit, _OWNER_RIGHTS_DENY_MASK, owner_rights_sid),
+            self._make_ace(_ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_GENERIC_READ_EXECUTE, package_sid),
+            self._make_ace(_ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_ALL_ACCESS, user_sid),
+            self._make_ace(_ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_ALL_ACCESS, system_sid),
+        ]
+        ordered = explicit_denies + [additions[0]] + [additions[1]] + additions[2:] + explicit_allows + inherited
+        size = 8 + sum(len(item) for item in ordered) + 64
+        if size > 65535:
+            raise SandboxSetupError("The constructed disposable DACL exceeds the Windows ACL size limit.")
+        buffer = ctypes.create_string_buffer(size)
+        if not self.initialize_acl(buffer, size, _ACL_REVISION_DS):
+            raise self._last_error("InitializeAcl")
+        for ace in ordered:
+            ace_buffer = ctypes.create_string_buffer(ace)
+            if not self.add_ace(buffer, _ACL_REVISION_DS, 0xFFFFFFFF, ace_buffer, len(ace)):
+                raise self._last_error("AddAce")
+        acl_size = int.from_bytes(buffer.raw[2:4], "little")
+        return buffer.raw[:acl_size]
+
+    def set_dacl(self, handle, acl: bytes, protected: bool) -> None:
+        buffer = ctypes.create_string_buffer(acl)
+        information = _DACL_SECURITY_INFORMATION | (
+            _PROTECTED_DACL_SECURITY_INFORMATION if protected
+            else _UNPROTECTED_DACL_SECURITY_INFORMATION
+        )
+        result = self.set_security(handle, _SE_FILE_OBJECT, information, None, None,
+                                   ctypes.cast(buffer, ctypes.c_void_p), None)
+        if result:
+            raise SandboxSetupError(f"SetSecurityInfo failed with Win32 error {result}.")
+
+    def verify_child_package_ace(self, path: Path, package_sid: bytes) -> None:
+        handle = self.create_file(
+            str(path), 0x00020000 | 0x00000080, 0x07, None, _OPEN_EXISTING,
+            _FILE_FLAG_OPEN_REPARSE_POINT, None,
+        )
+        if handle == _INVALID_HANDLE_VALUE:
+            raise self._last_error("CreateFileW(child ACL verification)")
+        try:
+            acl, _, _ = self._descriptor(handle)
+            matches = []
+            for ace in self._original_aces(acl):
+                kind, flags, mask = self._ace_parts(ace)
+                if kind != _ACCESS_ALLOWED_ACE_TYPE or len(ace) < 8 + len(package_sid):
+                    continue
+                if ace[8:8 + len(package_sid)] == package_sid:
+                    matches.append((flags, mask))
+            if not any(
+                flags & _INHERITED_ACE and (mask & _FILE_EXECUTE)
+                and (mask & 0x1) and not (mask & (_WRITE_DAC | _WRITE_OWNER))
+                for flags, mask in matches
+            ):
+                raise SandboxSetupError("The child did not inherit the expected package Read/Execute ACE.")
+        finally:
+            self.close_handle(handle)
+
+    def token_owner_sid(self, process_handle) -> bytes:
+        token = self.wintypes.HANDLE()
+        if not self.open_process_token(process_handle, 0x0008, ctypes.byref(token)):
+            raise self._last_error("OpenProcessToken(Worker)")
+        try:
+            needed = self.wintypes.DWORD()
+            self.get_token_info(token, 4, None, 0, ctypes.byref(needed))
+            if needed.value <= 0 or needed.value > 65536:
+                raise SandboxSetupError("TokenOwner returned an invalid buffer size.")
+            buffer = ctypes.create_string_buffer(needed.value)
+            if not self.get_token_info(token, 4, buffer, len(buffer), ctypes.byref(needed)):
+                raise self._last_error("GetTokenInformation(TokenOwner)")
+            sid_ptr = ctypes.c_void_p.from_buffer(buffer).value
+            return self._sid_bytes(sid_ptr)
+        finally:
+            self.close_handle(token)
+
+
+def _read_report(path: Path) -> dict[str, Any]:
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise SandboxSetupError("The fixed Worker did not create its report in LocalAppData.") from exc
+    if not raw or len(raw) > _MAX_REPORT_BYTES:
+        raise SandboxSetupError("The ACL probe report is empty or exceeds its bound.")
+    try:
+        value = json.loads(raw.decode("utf-8", errors="strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SandboxSetupError("The ACL probe report is not valid UTF-8 JSON.") from exc
+    expected = {
+        "read", "execute_open", "write", "append", "create_file", "create_directory",
+        "rename", "delete", "set_attributes", "set_dacl", "set_owner",
+    }
+    if not isinstance(value, dict) or set(value) != expected:
+        raise SandboxSetupError("The ACL probe report has an unexpected schema.")
+    for name, item in value.items():
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"status", "hresult", "win32_error", "exception_type", "exception_message"}
+            or item["status"] not in {"ok", "access_denied", "error"}
+            or isinstance(item["hresult"], bool) or not isinstance(item["hresult"], int)
+            or (item["win32_error"] is not None and (
+                isinstance(item["win32_error"], bool) or not isinstance(item["win32_error"], int)
+            ))
+            or not isinstance(item["exception_type"], str)
+            or not isinstance(item["exception_message"], str)
+        ):
+            raise SandboxSetupError(f"The ACL probe outcome for {name} is invalid.")
+    return value
+
+
+def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
+    """Run the opt-in fixed-code ACL probe on one disposable fixture only."""
+    if sys.platform != "win32":
+        raise SandboxUnavailableError("The Windows ACL probe requires Windows.")
+    if os.environ.get(_ENVIRONMENT_VARIABLE) != "1":
+        raise SandboxUnavailableError(f"Set {_ENVIRONMENT_VARIABLE}=1 to opt in.")
+    base = Path(test_root).resolve()
+    if not base.is_dir():
+        raise SandboxSetupError("The probe test root must already exist.")
+    system_root = os.environ.get("SystemRoot")
+    if not system_root or not Path(system_root).is_dir():
+        raise SandboxUnavailableError("SystemRoot is unavailable.")
+    powershell = Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    if not powershell.is_file():
+        raise SandboxUnavailableError("Windows PowerShell is unavailable at its standard path.")
+
+    api = _WindowsAclNative()
+    profile = None
+    worker: WindowsSuspendedWorker | None = None
+    fixture: Path | None = None
+    report_path: Path | None = None
+    root_handle = None
+    original_dacl: bytes | None = None
+    original_protected = False
+    installed_dacl: bytes | None = None
+    dacl_installed = False
+    worker_terminated = False
+    profile_safe_to_close = True
+    primary_error: BaseException | None = None
+    cleanup_errors: list[str] = []
+    result: dict[str, Any] | None = None
+
+    try:
+        profile = create_run_appcontainer_profile(
+            display_name="WDS Optimizer P2.30 Stage A2 ACL probe",
+            description="Disposable read/execute ACL feasibility probe",
+        )
+        local_app_data = Path(_appcontainer_local_app_data_path(profile)).resolve()
+        local_app_data.mkdir(parents=True, exist_ok=True)
+        fixture = local_app_data / ("p2a2-" + profile.name)
+        fixture.mkdir()
+        root_handle, identity = api.open_directory(fixture)
+        original_dacl, original_protected, owner_sid = api.read_dacl(root_handle)
+        package_sid = api._sid_bytes(profile.sid)
+        installed_dacl = api._build_dacl(original_dacl, package_sid)
+        api.set_dacl(root_handle, installed_dacl, True)
+        dacl_installed = True
+        live_dacl, live_protected, _ = api.read_dacl(root_handle)
+        if live_dacl != installed_dacl or not live_protected:
+            raise SandboxSetupError("The fixture DACL did not read back exactly after installation.")
+
+        sentinel = fixture / "sentinel.bin"
+        executable_copy = fixture / "runtime-probe.exe"
+        sentinel.write_bytes(b"wds-p2-a2-sentinel")
+        shutil.copyfile(powershell, executable_copy)
+        sentinel_hash = hashlib.sha256(sentinel.read_bytes()).hexdigest()
+        executable_hash = hashlib.sha256(executable_copy.read_bytes()).hexdigest()
+        api.verify_child_package_ace(sentinel, package_sid)
+        api.verify_child_package_ace(executable_copy, package_sid)
+
+        report_path = local_app_data / ("p2a2-report-" + profile.name + ".json")
+        script = _build_powershell_script(fixture, report_path)
+        limits = SandboxLimits(
+            wall_clock_timeout_seconds=20, cpu_time_seconds=15,
+            cpu_quota_us=100_000, cpu_period_us=100_000,
+            memory_bytes=512 * 1024 * 1024, max_processes=1,
+            max_frame_bytes=4096, max_stderr_bytes=4096,
+            workspace_bytes=1024 * 1024,
+        )
+        environment = {
+            "LOCALAPPDATA": str(local_app_data), "SystemRoot": system_root,
+            "WINDIR": system_root, "PATH": str(powershell.parent),
+            "TEMP": str(local_app_data), "TMP": str(local_app_data),
+        }
+        worker = _create_suspended_windows_fixed_code_probe(
+            powershell, ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script),
+            Path(system_root), profile, limits, environment,
+        )
+        token_owner = api.token_owner_sid(worker.process_handle)
+        worker_owner_matches_fixture = token_owner == owner_sid
+        worker.resume()
+        exit_code = worker.wait_for_exit(_PROBE_TIMEOUT_MS)
+        if exit_code is None:
+            raise SandboxSetupError("The ACL probe Worker exceeded its wall-clock timeout.")
+        if exit_code != 0:
+            raise SandboxSetupError(f"The fixed PowerShell ACL probe exited with code {exit_code}.")
+        result = _read_report(report_path)
+        result["host_observation"] = {
+            "worker_process_id": worker.process_id,
+            "token_is_appcontainer": True,
+            "token_package_sid_matches": True,
+            "job_limits_verified_by_launcher": True,
+            "token_owner_matches_fixture_owner": worker_owner_matches_fixture,
+            "owner_rights_ace_applies_to_worker_owner": worker_owner_matches_fixture,
+            "fixture": str(fixture),
+            "fixture_identity": identity,
+            "original_dacl_protected": original_protected,
+            "installed_dacl_protected": live_protected,
+            "original_dacl_sha256": hashlib.sha256(original_dacl).hexdigest(),
+            "installed_dacl_sha256": hashlib.sha256(installed_dacl).hexdigest(),
+            "sentinel_sha256_before": sentinel_hash,
+            "executable_sha256_before": executable_hash,
+            "acl_mutations": ["unique disposable fixture root only"],
+            "shared_or_parent_acl_mutations": False,
+            "python_or_plugin_code_executed": False,
+            "worker_executable": "Windows PowerShell (system installation)",
+            "execute_check": "CreateFile(FILE_EXECUTE) access open only; executable was not launched",
+            "workspace_quota_enforced": False,
+        }
+    except BaseException as exc:
+        primary_error = exc
+    finally:
+        if worker is not None:
+            try:
+                worker.terminate_and_wait(5_000)
+                worker_terminated = True
+            except Exception as exc:
+                cleanup_errors.append(f"Worker termination could not be verified: {exc}")
+                profile_safe_to_close = False
+            if worker_terminated:
+                try:
+                    worker.close()
+                except Exception as exc:
+                    cleanup_errors.append(f"Worker handle cleanup failed: {exc}")
+                    profile_safe_to_close = False
+        else:
+            worker_terminated = True
+
+        if worker_terminated and dacl_installed and root_handle is not None:
+            try:
+                current_dacl, current_protected, _ = api.read_dacl(root_handle)
+                if current_dacl != installed_dacl or current_protected is not True:
+                    raise SandboxSetupError(
+                        "The fixture DACL changed outside this transaction; refusing to overwrite it."
+                    )
+                assert original_dacl is not None
+                api.set_dacl(root_handle, original_dacl, original_protected)
+                restored_dacl, restored_protected, _ = api.read_dacl(root_handle)
+                if restored_dacl != original_dacl or restored_protected != original_protected:
+                    raise SandboxSetupError("The exact original fixture DACL was not restored.")
+                dacl_installed = False
+            except Exception as exc:
+                cleanup_errors.append(f"Fixture DACL restoration failed: {exc}")
+                profile_safe_to_close = False
+
+        if worker_terminated and root_handle is not None:
+            try:
+                api.close_handle(root_handle)
+            except Exception as exc:
+                cleanup_errors.append(f"Fixture root handle cleanup failed: {exc}")
+                profile_safe_to_close = False
+            root_handle = None
+
+        if worker_terminated and not dacl_installed and profile_safe_to_close:
+            if report_path is not None:
+                try:
+                    report_path.unlink(missing_ok=True)
+                except Exception as exc:
+                    cleanup_errors.append(f"Report cleanup failed: {exc}")
+            if fixture is not None:
+                try:
+                    shutil.rmtree(fixture)
+                except Exception as exc:
+                    cleanup_errors.append(f"Disposable fixture cleanup failed: {exc}")
+            if profile is not None:
+                try:
+                    profile.close()
+                except Exception as exc:
+                    cleanup_errors.append(f"AppContainer profile cleanup failed: {exc}")
+        else:
+            cleanup_errors.append(
+                "Worker exit or exact DACL restoration was not verified; fixture/profile artifacts were preserved."
+            )
+
+    if cleanup_errors:
+        raise SandboxSetupError("ACL probe cleanup was incomplete: " + "; ".join(cleanup_errors)) from primary_error
+    if primary_error is not None:
+        if isinstance(primary_error, (SandboxSetupError, SandboxUnavailableError)):
+            raise primary_error
+        raise SandboxSetupError("The native AppContainer ACL probe failed.") from primary_error
+    if result is None:
+        raise SandboxSetupError("The ACL probe produced no result.")
+    return result
