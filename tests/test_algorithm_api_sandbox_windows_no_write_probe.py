@@ -6,6 +6,7 @@ import sys
 
 import pytest
 
+from wds_optimizer.algorithm_api.sandbox.errors import SandboxUnavailableError
 from wds_optimizer.algorithm_api.sandbox.windows_no_write_probe import (
     run_native_no_write_access_probe,
 )
@@ -40,13 +41,33 @@ def test_native_appcontainer_no_write_feasibility_matrix(tmp_path):
         "tmp",
         "workspace_fixture",
         "runtime_fixture",
-        "protected_fixture",
+        "protected_candidate",
     }
     assert set(result["read_only"]) == {
         "running_python_executable",
         "runtime_fixture_sentinel",
-        "protected_fixture_sentinel",
+        "protected_candidate_sentinel",
         "project_asset",
     }
     for operations in result["filesystem"].values():
         assert operations["cleanup_residuals"] == []
+
+def test_probe_refuses_non_windows_hosts(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "wds_optimizer.algorithm_api.sandbox.windows_no_write_probe.sys.platform",
+        "linux",
+    )
+    with pytest.raises(SandboxUnavailableError, match="requires Windows"):
+        run_native_no_write_access_probe(tmp_path)
+
+
+def test_probe_requires_explicit_opt_in_before_touching_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "wds_optimizer.algorithm_api.sandbox.windows_no_write_probe.sys.platform",
+        "win32",
+    )
+    monkeypatch.delenv("WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS", raising=False)
+    with pytest.raises(SandboxUnavailableError, match="WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS"):
+        run_native_no_write_access_probe(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
