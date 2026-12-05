@@ -28,24 +28,76 @@ _MAX_REPORT_BYTES = 16 * 1024
 _PROBE_TIMEOUT_MS = 20_000
 _ENVIRONMENT_VARIABLE = "WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS"
 
+
+def _win32_error_from_hresult(hresult: int) -> int | None:
+    """Return a Win32 code only for HRESULT_FROM_WIN32 values."""
+    value = hresult & 0xFFFFFFFF
+    if value & 0xFFFF0000 != 0x80070000:
+        return None
+    return value & 0xFFFF
+
 _POWERSHELL_SOURCE = r"""
 $ErrorActionPreference = 'Stop'
+
+function New-ProbeOutcome(
+    [string]$Status,
+    [int]$HResult = 0,
+    [Nullable[int]]$Win32Error = $null,
+    [Nullable[int]]$Win32HResult = $null,
+    [string]$ExceptionType = '',
+    [string]$ExceptionMessage = '',
+    [string[]]$InnerExceptionTypes = @()
+) {
+    return @{
+        status = $Status
+        hresult = $HResult
+        win32_error = $Win32Error
+        win32_hresult = $Win32HResult
+        exception_type = $ExceptionType
+        exception_message = $ExceptionMessage
+        inner_exception_types = @($InnerExceptionTypes)
+    }
+}
 
 function Invoke-Probe([scriptblock]$Action) {
     try {
         & $Action | Out-Null
-        return @{ status = 'ok'; hresult = 0; win32_error = 0 }
+        return New-ProbeOutcome -Status 'ok'
     }
     catch {
-        $hr = [int]$_.Exception.HResult
-        $native = $hr -band 0xFFFF
+        $exception = $_.Exception
+        $hr = [int]$exception.HResult
+        $native = $null
+        $nativeHResult = $null
+        $innerTypes = @()
+        $cursor = $exception
+
+        for ($depth = 0; $null -ne $cursor -and $depth -lt 5; $depth++) {
+            if ($depth -gt 0) {
+                $innerTypes += $cursor.GetType().FullName
+            }
+            $candidateHResult = [int]$cursor.HResult
+            $candidateHex = $candidateHResult.ToString('X8')
+            # HRESULT_FROM_WIN32 values have the 0x8007xxxx form.
+            # Do not treat arbitrary HRESULT low words as Win32 error codes.
+            if ($null -eq $native -and $candidateHex.StartsWith('8007')) {
+                $native = [Convert]::ToInt32($candidateHex.Substring(4), 16)
+                $nativeHResult = $candidateHResult
+            }
+            $cursor = $cursor.InnerException
+        }
+
+        $exceptionMessage = [string]$exception.Message
+        if ($exceptionMessage.Length -gt 256) {
+            $exceptionMessage = $exceptionMessage.Substring(0, 256)
+        }
         $status = if ($native -eq 5) { 'access_denied' } else { 'error' }
-        return @{ status = $status; hresult = $hr; win32_error = $native }
+        return New-ProbeOutcome -Status $status -HResult $hr -Win32Error $native -Win32HResult $nativeHResult -ExceptionType $exception.GetType().FullName -ExceptionMessage $exceptionMessage -InnerExceptionTypes $innerTypes
     }
 }
 
 function Invoke-Skipped {
-    return @{ status = 'skipped'; hresult = 0; win32_error = 0 }
+    return New-ProbeOutcome -Status 'skipped'
 }
 
 function Test-Directory([string]$Root, [string]$Label) {
@@ -365,13 +417,32 @@ def _read_report(path: Path) -> dict[str, Any]:
                 continue
             if (
                 not isinstance(outcome, dict)
-                or set(outcome) != {"status", "hresult", "win32_error"}
+                or set(outcome) != {
+                    "status", "hresult", "win32_error", "win32_hresult",
+                    "exception_type", "exception_message", "inner_exception_types",
+                }
                 or not isinstance(outcome["status"], str)
                 or outcome["status"] not in {"ok", "access_denied", "error", "skipped"}
                 or isinstance(outcome["hresult"], bool)
                 or not isinstance(outcome["hresult"], int)
-                or isinstance(outcome["win32_error"], bool)
-                or not isinstance(outcome["win32_error"], int)
+                or (
+                    outcome["win32_error"] is not None
+                    and (
+                        isinstance(outcome["win32_error"], bool)
+                        or not isinstance(outcome["win32_error"], int)
+                    )
+                )
+                or (
+                    outcome["win32_hresult"] is not None
+                    and (
+                        isinstance(outcome["win32_hresult"], bool)
+                        or not isinstance(outcome["win32_hresult"], int)
+                    )
+                )
+                or not isinstance(outcome["exception_type"], str)
+                or not isinstance(outcome["exception_message"], str)
+                or not isinstance(outcome["inner_exception_types"], list)
+                or any(not isinstance(item, str) for item in outcome["inner_exception_types"])
             ):
                 raise SandboxSetupError(f"The {operation} result for {label} is invalid.")
     if not isinstance(value["read_only"], dict) or set(value["read_only"]) != {
@@ -382,13 +453,32 @@ def _read_report(path: Path) -> dict[str, Any]:
     for label, outcome in value["read_only"].items():
         if (
             not isinstance(outcome, dict)
-            or set(outcome) != {"status", "hresult", "win32_error"}
+            or set(outcome) != {
+                "status", "hresult", "win32_error", "win32_hresult",
+                "exception_type", "exception_message", "inner_exception_types",
+            }
             or not isinstance(outcome["status"], str)
             or outcome["status"] not in {"ok", "access_denied", "error", "skipped"}
             or isinstance(outcome["hresult"], bool)
             or not isinstance(outcome["hresult"], int)
-            or isinstance(outcome["win32_error"], bool)
-            or not isinstance(outcome["win32_error"], int)
+            or (
+                outcome["win32_error"] is not None
+                and (
+                    isinstance(outcome["win32_error"], bool)
+                    or not isinstance(outcome["win32_error"], int)
+                )
+            )
+            or (
+                outcome["win32_hresult"] is not None
+                and (
+                    isinstance(outcome["win32_hresult"], bool)
+                    or not isinstance(outcome["win32_hresult"], int)
+                )
+            )
+            or not isinstance(outcome["exception_type"], str)
+            or not isinstance(outcome["exception_message"], str)
+            or not isinstance(outcome["inner_exception_types"], list)
+            or any(not isinstance(item, str) for item in outcome["inner_exception_types"])
         ):
             raise SandboxSetupError(f"The read-only result for {label} is invalid.")
     return value
