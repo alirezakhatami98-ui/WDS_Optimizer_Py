@@ -3983,7 +3983,21 @@ The Stage A correction therefore:
 - leaves `win32_error` null when no valid Win32 mapping is available;
 - adds unit coverage for generic .NET HRESULTs and known `HRESULT_FROM_WIN32` values.
 
-The corrected native probe must be rerun before interpreting the workspace/runtime/project access failures. No ACL changes, Stage B/C work, production Worker execution, or disk-quota relaxation are authorized by this correction. The hard per-execution workspace/disk quota requirement remains unchanged.
+**Corrected native rerun reported by the developer (2026-12-06): 33 passed in 19.14s.** The developer also reported that `py_compile` completed without error, `git diff --check cbc9bd5a66248304b8414cc1716ed37ef25af269..HEAD` was clean, and the working tree was clean and tracking `origin/work/p2-windows-sandbox`.
+
+The corrected report establishes the following observations for this exact Windows 10 Pro machine/build and the tested paths:
+- `token_is_appcontainer=true`, `token_sid_matches=true`, and `job_limits_verified_by_launcher=true`.
+- No ACL mutation and no user/plugin code execution; the fixed system PowerShell probe was the only worker payload.
+- All eight tested filesystem operations (create, write, append, rename, read, delete, mkdir, rmdir) succeeded in the fresh AppContainer LocalAppData directory and its dedicated TEMP/TMP subdirectories.
+- Create attempts in the workspace, runtime, and protected-candidate fixtures returned `status=access_denied`, with `win32_error=5`, `win32_hresult=-2147024891` (`HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)`), and an inner `System.UnauthorizedAccessException`. Subsequent operations on those fixture roots were skipped because creation did not succeed.
+- Read-only opens of the runtime fixture sentinel, protected-candidate sentinel, and selected WDS project source asset also returned `access_denied` with Win32 error 5. The PowerShell executable used by the probe was readable.
+- All reported fixture cleanup residual lists were empty; the report was transported through AppContainer LocalAppData.
+
+The `protected_candidate` fixture still had only its ordinary inherited ACL and no explicit deny ACE. Its access denial, together with the workspace/runtime fixture denials, is evidence of the tested AppContainer's inability to access those external paths under this setup; it is **not** evidence that a WDS-authored per-path ACL policy has been implemented or verified. The project-source read denial is one read-only observation for the selected file, not a complete audit of WDS assets.
+
+The mkdir error messages named `C:\\Users` as the denied path even though the operation targeted a nested disposable fixture. Record this diagnostic oddity; do not infer a precise failing ACL component from the message alone. The create and read-only sentinel failures independently returned a decoded Win32 access-denied code.
+
+This corrected run resolves the prior HRESULT-classification uncertainty for the operations above. It does not test arbitrary user directories, all host paths, read/write access masks comprehensively, Python/runtime/dependency behavior, cross-run isolation, ACL crash recovery, or hard disk quota enforcement. No ACL changes, Stage B/C work, production Worker execution, or disk-quota relaxation are authorized. The hard per-execution workspace/disk quota requirement remains unchanged.
 
 #### 4. Stage B — Python runtime and numerical dependencies
 
