@@ -3221,7 +3221,7 @@ P1 merge commit: `6627e1d07adc791b2d6c03767413def64628b351`.
 
 **P2 status:** The overall sandbox architecture remains ACCEPTED, but the initial official product-support target is Windows only (Windows-first policy accepted 2026-12-03). The existing Linux foundation, cgroup v2, Seccomp, and Bubblewrap implementation is preserved on this branch as deferred development work; it is not an initial-release support commitment because no real Linux kernel-enforcement verification environment is currently available. The Windows backend has initial diagnostics, AppContainer identity ownership, and a suspended process/Job Object setup primitive, but it is incomplete and not approved for production support. Existing Windows-runnable tests (including the combined suite: 100 passed, 3 Linux-host integration tests skipped) are unit/mocked verification of shared primitives and Linux code paths; they do not prove Windows AppContainer or Job Object enforcement. Read-only Windows diagnostics and AppContainer profile/SID lifecycle tests are locally verified (**16 passed**); these are unit/API-wrapper results, not native enforcement evidence. Native suspended process creation and Job Object configuration/assignment are implemented with mocked lifecycle tests. The developer ran the focused Windows suite (`pytest tests/test_algorithm_api_sandbox_windows.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_process.py -q`): **28 passed**; `git diff --check` was clean and the working tree was clean/tracking origin. These tests validate diagnostics, AppContainer ownership logic, and mocked process/Job Object lifecycle sequencing; they do not prove native Windows enforcement. The user approved P2.25 — Windows Filesystem ACL and Network Isolation — on 2026-12-03. The first read-only Windows path/DACL inspection primitive and fake-API tests are locally verified on the developer's Windows 10 Pro build 19045 environment: the focused diagnostics/AppContainer/process/ACL suite reported 47 passed; `git diff --check` was clean and the working tree was clean/tracking origin. These are unit/mock tests only, not native ACL enforcement evidence. It checks each path component and refuses reparse points, non-NTFS/non-persistent-ACL volumes, volume changes, null/absent DACLs, and multiply hard-linked files. It performs no DACL mutation and does not eliminate TOCTOU races; it is not authorization for later ACL changes. The next step is local test verification, followed by a handle-stable ACL feasibility prototype and shared-runtime concurrency/cleanup proof. No production ACL mutation is permitted until that gate is demonstrated. The worker remains suspended and must not be resumed until filesystem ACLs, network restrictions, a hard workspace quota, and all other mandatory controls are proven. Do not claim Windows sandbox support until all mandatory controls and adversarial tests pass.
 
-**P2.30 — No-Write Worker Feasibility:** the user approved recording a design-only feasibility experiment on 2026-12-06. The objective is to determine whether the real AppContainer Worker can run Python computations without arbitrary writable storage. The existing hard per-execution workspace quota remains mandatory and unchanged. The first proposed implementation is a trusted fixed-code native filesystem-access probe using unique disposable paths only; no user/plugin code, production Worker resume, shared-runtime ACL mutation, elevation, or host policy changes. Implementation requires a separate user approval after review of the detailed P2.30 section at the end of this document.
+**P2.30 — No-Write Worker Feasibility:** the user approved Stage A implementation on 2026-12-06. The initial test-only implementation now launches a fixed repository-authored PowerShell probe under a fresh AppContainer and verified Job Object, inspects the suspended process token before resume, and measures filesystem operations only on unique disposable paths. It performs no ACL mutation, runs no Python/plugin code, and does not resume the production Worker. The native test has not yet been run by the developer. Stage B (Python/runtime/dependencies), Stage C (concurrency/lifecycle), and any ACL changes remain separate approval gates. The hard per-execution workspace quota remains mandatory and unchanged.
 
 **P2.29 — User Plugin Product, Trust, and Customization Model:** the user approved the narrower security objective (protect WDS Host, internal assets, and other runs; do not promise protection of every personal user file), external-editor workflow without a VS Code extension or embedded editor, a single self-contained Python entry-point file, hash-bound execution consent, built-in constraint-policy selection, and an optional penalty function in the same file. The contract-only update is recorded at the end of this document. The exact penalty callable schema, dependency allowlist, consent persistence details, and final warning copy remain design items for P3/GUI integration. No production execution or implementation was authorized by this product decision.
 
@@ -3236,7 +3236,7 @@ The accepted P2 architecture and product-support policy:
 AI-assisted code review is recorded as a possible future advisory capability only. It is not a P2 implementation item and must never replace or weaken sandbox enforcement.
 
 ### Next Actions
-- P2.30 design is recorded at the end of this document. Await user review/approval before implementing the native trusted fixed-code probe; keep the hard per-run workspace quota requirement unchanged.
+- P2.30 Stage A fixed-code PowerShell probe and test-only launcher are implemented on this branch; developer verification is pending. Run the focused mocked/unit tests and the opt-in native test described in the P2.30 section. No ACL changes, Python runtime test, concurrency test, quota waiver, or production Worker execution is authorized by this slice.
 
 1. P2.24 diagnostics, AppContainer profile/SID ownership, and suspended process/Job Object setup are locally verified (**28 passed** across focused Windows diagnostics/AppContainer/process suites); `git diff --check` was clean. These are unit/mocked tests and do not establish native OS enforcement.
 2. P2.25 — Windows Filesystem ACL and Network Isolation — was approved by the user on 2026-12-03. The first read-only path/DACL inspection slice in `windows_acl.py` is locally verified: the focused Windows diagnostics/AppContainer/process/ACL suite reported 47 passed, `git diff --check` was clean, and the working tree was clean/tracking origin. These are fake-API/unit tests, not native ACL enforcement evidence. It checks every path component, NTFS persistent-ACL support, reparse points, volume identity, DACL presence, and hard links, but does not mutate ACLs. The experimental `windows_acl_experiment.py` transaction and fake-API tests are locally verified on Windows 10 Pro build 19045. The earlier combined focused suite reported **61 passed, 1 skipped**, and its native workspace DACL mutation/restoration test reported **15 passed**. After adding the disposable copied-runtime read/execute-only grant, the user reran `pytest tests/test_algorithm_api_sandbox_windows_acl_experiment.py -q`: **15 passed, 2 skipped**; with `WDS_RUN_WINDOWS_ACL_NATIVE_TESTS=1`, the same file reported **17 passed**. The opt-in native run exercises both workspace and copied-runtime NTFS DACL mutation/restoration on disposable paths. A separate experimental explicit-deny ACE path for protected probe sentinels has since been added, but its local/native tests are pending. Existing native results prove ACL transaction behavior only, not effective AppContainer worker access, successful copied-interpreter execution, denial of unapproved paths, shared-runtime ACL safety, or network isolation. The prototype remains experimental; no production DACL has been changed.
@@ -3882,9 +3882,9 @@ The exact penalty callable schema, dependency allowlist, consent-record storage 
 - No implementation or production execution is implied by acceptance of this product model.
 
 
-### P2.30 — No-Write Worker Feasibility (Design Only, 2026-12-06)
+### P2.30 — No-Write Worker Feasibility (Stage A Probe, 2026-12-06)
 
-**Status: DESIGN ACCEPTED FOR RECORDING — USER APPROVED 2026-12-06. NATIVE PROBE IMPLEMENTATION AWAITS A SEPARATE APPROVAL.**
+**Design status: USER APPROVED 2026-12-06. Stage A implementation: PRESENT ON `work/p2-windows-sandbox`; native execution verification: PENDING DEVELOPER TESTING.**
 
 #### 1. Objective and hypothesis
 
@@ -3907,7 +3907,7 @@ The experiment must measure actual filesystem access under the real Worker token
 
 #### 3. Stage A — native fixed-code filesystem probe
 
-After separate approval to implement, create a trusted native Probe Worker test that verifies its actual AppContainer token identity and performs bounded operations only against dedicated disposable fixtures.
+The approved Stage A implementation creates a trusted native Probe Worker test that verifies its actual AppContainer token identity and performs bounded operations only against dedicated disposable fixtures.
 
 Measure, separately, whether the Worker can:
 - create a file;
@@ -3926,6 +3926,40 @@ Probe these locations/fixtures:
 5. A controlled disposable protected-directory fixture representing a denied path.
 
 For the real project tree, WDS internal assets, and user directories, use read-only inspection/open operations only; do not create, rename, delete, or write test files there. Record exact paths, token identity, access masks, operation, result, and native error codes. Distinguish access denied from missing path, unsupported operation, timeout, and inconclusive results.
+
+
+
+#### 3A. Stage A implementation record — native no-ACL probe
+
+The initial code slice is present on `work/p2-windows-sandbox`:
+
+- `src/wds_optimizer/algorithm_api/sandbox/windows_no_write_probe.py` creates a fresh AppContainer profile, resolves its OS-managed LocalAppData path, and launches the system Windows PowerShell executable with a fixed repository-authored command. It does not import or call the experimental ACL mutation module.
+- `src/wds_optimizer/algorithm_api/sandbox/windows_process.py` adds the narrowly scoped `create_suspended_windows_fixed_code_probe()` helper. It creates the Job, verifies limits, creates the AppContainer process suspended, assigns it to the Job, verifies again, and returns it without resuming. It does not add Python interpreter flags and is not a production plugin launcher.
+- The probe parent inspects the suspended process token with `OpenProcessToken` / `GetTokenInformation`, confirms `TokenIsAppContainer`, and compares the exact `TokenAppContainerSid` with the newly created profile SID before resuming the fixed test process.
+- The fixed PowerShell command probes create, write, append, rename, read, delete, mkdir, and rmdir on the AppContainer LocalAppData root, dedicated TEMP/TMP subdirectories, and unique pytest-owned workspace/runtime/protected-candidate fixtures. It opens the running PowerShell executable, disposable fixture sentinels, and `src/wds_optimizer/api.py` read-only.
+- The disposable `protected_candidate` is not given a deny ACE: it tests the access that results from its ordinary inherited ACL. Its name must not be interpreted as proof that an explicit protected-path restriction is active. The real project asset is opened read-only; no write attempt is made against it.
+- The report is written to the first writable path among the tested disposable directories. If none accepts the report, the process returns a dedicated status and the test records that no report-transport path was writable; in that case the detailed per-operation matrix is unavailable. The report itself is a temporary write and its transport location is recorded.
+- The probe verifies the Job configuration through the existing native Job query path. The configured `workspace_bytes` value is not a disk quota and is explicitly not represented as one.
+- The probe uses no inherited handles, no user/plugin code, no Python runtime, no NumPy, no shared runtime ACL changes, no host policy/service/registry/feature changes, and no administrator/elevation requirement. The production Worker remains suspended.
+
+The corresponding tests are:
+- `tests/test_algorithm_api_sandbox_windows_no_write_probe.py`
+- Added fixed-code launcher lifecycle/environment tests in `tests/test_algorithm_api_sandbox_windows_process.py`
+
+**Developer verification is pending.** No native Windows test result is claimed by this contract update. The test is opt-in and should be run from PowerShell after pulling the branch:
+
+```powershell
+python -m py_compile src/wds_optimizer/algorithm_api/sandbox/windows_no_write_probe.py src/wds_optimizer/algorithm_api/sandbox/windows_process.py tests/test_algorithm_api_sandbox_windows_no_write_probe.py tests/test_algorithm_api_sandbox_windows_process.py
+
+$env:WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS = "1"
+pytest tests/test_algorithm_api_sandbox_windows_process.py tests/test_algorithm_api_sandbox_windows_no_write_probe.py -q -s
+Remove-Item Env:WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS
+
+git diff --check
+git status -sb
+```
+
+The test output includes exact disposable path values and the project asset path. Redact the Windows account-folder component before sharing output if desired. A successful test run is evidence only for the exact tested Windows build, paths, PowerShell version, and operations; it is not Windows sandbox support certification.
 
 #### 4. Stage B — Python runtime and numerical dependencies
 
@@ -3981,4 +4015,4 @@ The experiment is successful only if evidence demonstrates:
 
 Any untested or inconclusive path remains unproven. If the experiment fails, consider only narrowly scoped write exceptions or a revised quota architecture in a later proposal. Do not silently relax the hard quota, widen ACLs, or claim Windows sandbox support.
 
-**This design approval authorizes documentation only. Native probe implementation, any ACL changes (even on disposable fixtures), and all subsequent runtime/concurrency stages require the appropriate separate approval. The production Worker remains suspended.**
+**The user-approved implementation authorization covers only the Stage A fixed-code PowerShell probe and its test-only launcher. It does not authorize ACL changes (even on disposable fixtures), Stage B Python/runtime/dependency tests, Stage C concurrency/lifecycle tests, IPC changes, quota relaxation, or production Worker execution. Each remains subject to its own review/approval gate. The production Worker remains suspended.**
