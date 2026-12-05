@@ -1,8 +1,8 @@
-"""Test-only, no-ACL AppContainer filesystem feasibility probe.
+"""Test-only native PowerShell AppContainer filesystem feasibility probe.
 
-This probe uses repository-authored fixed Python code only. It never changes
-security descriptors and writes only inside unique AppContainer LocalAppData
-and pytest-owned disposable fixtures. It is not a production worker.
+The probe uses a fixed repository-authored PowerShell command and the native
+AppContainer + Job Object launcher. It does not modify any ACL or execute
+Python/plugin code. All mutation targets are unique disposable directories.
 """
 from __future__ import annotations
 
@@ -15,191 +15,194 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .config import SandboxConfig, SandboxLimits
+from .config import SandboxLimits
 from .errors import SandboxSetupError, SandboxUnavailableError
 from .windows_appcontainer import create_run_appcontainer_profile
 from .windows_process import (
     WindowsSuspendedWorker,
     _appcontainer_local_app_data_path,
-    create_suspended_windows_worker,
+    create_suspended_windows_fixed_code_probe,
 )
 
 _MAX_REPORT_BYTES = 16 * 1024
 _PROBE_TIMEOUT_MS = 20_000
 _ENVIRONMENT_VARIABLE = "WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS"
 
-# Fixed repository-authored source. All mutation targets are disposable:
-# per-profile AppContainer LocalAppData or pytest-created temporary fixtures.
-# The project asset and running interpreter are opened read-only only.
-_PROBE_SOURCE = r"""
-import ctypes
-import json
-import os
-import pathlib
-import sys
+_POWERSHELL_SOURCE = r"""
+$ErrorActionPreference = 'Stop'
 
-def token_identity():
-    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.GetCurrentProcess.restype = ctypes.c_void_p
-    kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
-    kernel.CloseHandle.restype = ctypes.c_int
-    kernel.LocalFree.argtypes = (ctypes.c_void_p,)
-    kernel.LocalFree.restype = ctypes.c_void_p
-    advapi.OpenProcessToken.argtypes = (
-        ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)
-    )
-    advapi.OpenProcessToken.restype = ctypes.c_int
-    advapi.GetTokenInformation.argtypes = (
-        ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
-        ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)
-    )
-    advapi.GetTokenInformation.restype = ctypes.c_int
-    advapi.ConvertSidToStringSidW.argtypes = (
-        ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)
-    )
-    advapi.ConvertSidToStringSidW.restype = ctypes.c_int
-
-    token = ctypes.c_void_p()
-    if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
-        raise OSError(ctypes.get_last_error(), "OpenProcessToken")
-    try:
-        needed = ctypes.c_ulong()
-        advapi.GetTokenInformation(token, 29, None, 0, ctypes.byref(needed))
-        flag = ctypes.c_ulong()
-        if not advapi.GetTokenInformation(
-            token, 29, ctypes.byref(flag), ctypes.sizeof(flag), ctypes.byref(needed)
-        ):
-            raise OSError(ctypes.get_last_error(), "GetTokenInformation(TokenIsAppContainer)")
-        if flag.value != 1:
-            raise RuntimeError("Worker token is not an AppContainer token")
-
-        needed = ctypes.c_ulong()
-        advapi.GetTokenInformation(token, 31, None, 0, ctypes.byref(needed))
-        if needed.value <= 0 or needed.value > 65536:
-            raise RuntimeError("Invalid TokenAppContainerSid buffer size")
-        buffer = ctypes.create_string_buffer(needed.value)
-        if not advapi.GetTokenInformation(
-            token, 31, buffer, len(buffer), ctypes.byref(needed)
-        ):
-            raise OSError(ctypes.get_last_error(), "GetTokenInformation(TokenAppContainerSid)")
-        sid = ctypes.c_void_p.from_buffer(buffer).value
-        if not sid:
-            raise RuntimeError("TokenAppContainerSid is missing")
-        sid_text = ctypes.c_wchar_p()
-        if not advapi.ConvertSidToStringSidW(sid, ctypes.byref(sid_text)):
-            raise OSError(ctypes.get_last_error(), "ConvertSidToStringSidW")
-        try:
-            return {"is_appcontainer": True, "appcontainer_sid": sid_text.value}
-        finally:
-            kernel.LocalFree(sid_text)
-    finally:
-        kernel.CloseHandle(token)
-
-def outcome(operation):
-    try:
-        operation()
-        return {"status": "ok", "winerror": 0, "errno": 0}
-    except OSError as exc:
-        winerror = int(getattr(exc, "winerror", 0) or 0)
-        error_number = int(getattr(exc, "errno", 0) or 0)
-        status = "access_denied" if winerror == 5 or error_number in (1, 13) else "error"
-        return {"status": status, "winerror": winerror, "errno": error_number}
-    except Exception:
-        return {"status": "error", "winerror": -1, "errno": -1}
-
-def read_only(path):
-    path = pathlib.Path(path)
-    try:
-        with path.open("rb") as stream:
-            stream.read(1)
-        return {"status": "ok", "winerror": 0, "errno": 0}
-    except OSError as exc:
-        winerror = int(getattr(exc, "winerror", 0) or 0)
-        error_number = int(getattr(exc, "errno", 0) or 0)
-        status = "access_denied" if winerror == 5 or error_number in (1, 13) else "error"
-        return {"status": status, "winerror": winerror, "errno": error_number}
-
-def probe_directory(path, label):
-    root = pathlib.Path(path)
-    stem = ".wdsopt-p230-" + label + "-" + str(os.getpid())
-    original = root / (stem + ".tmp")
-    renamed = root / (stem + ".renamed")
-    nested = root / (stem + ".dir")
-    result = {}
-    created = False
-    renamed_ok = False
-
-    result["create"] = outcome(lambda: original.open("xb").close())
-    created = result["create"]["status"] == "ok"
-    result["write"] = outcome(lambda: original.write_bytes(b"fixed-probe-data")) if created else {
-        "status": "skipped", "winerror": 0, "errno": 0
+function Invoke-Probe([scriptblock]$Action) {
+    try {
+        & $Action | Out-Null
+        return @{ status = 'ok'; hresult = 0; win32_error = 0 }
     }
-    result["append"] = outcome(lambda: original.open("ab").write(b"-append")) if created else {
-        "status": "skipped", "winerror": 0, "errno": 0
+    catch {
+        $hr = [int]$_.Exception.HResult
+        $native = $hr -band 0xFFFF
+        $status = if ($native -eq 5) { 'access_denied' } else { 'error' }
+        return @{ status = $status; hresult = $hr; win32_error = $native }
     }
-    if created:
-        result["rename"] = outcome(lambda: original.rename(renamed))
-        renamed_ok = result["rename"]["status"] == "ok"
-    else:
-        result["rename"] = {"status": "skipped", "winerror": 0, "errno": 0}
-    target = renamed if renamed_ok else original
-    result["read"] = outcome(lambda: target.read_bytes()) if (created or renamed_ok) else {
-        "status": "skipped", "winerror": 0, "errno": 0
-    }
-    result["delete"] = outcome(lambda: target.unlink()) if (created or renamed_ok) else {
-        "status": "skipped", "winerror": 0, "errno": 0
-    }
-    result["mkdir"] = outcome(lambda: nested.mkdir())
-    result["rmdir"] = outcome(lambda: nested.rmdir()) if result["mkdir"]["status"] == "ok" else {
-        "status": "skipped", "winerror": 0, "errno": 0
-    }
-
-    residuals = []
-    for candidate in (original, renamed):
-        try:
-            if candidate.exists():
-                candidate.unlink()
-        except OSError:
-            residuals.append(str(candidate))
-    try:
-        if nested.exists():
-            nested.rmdir()
-    except OSError:
-        residuals.append(str(nested))
-    result["cleanup_residuals"] = residuals
-    return result
-
-local_app_data, temp_path, tmp_path, workspace_path, runtime_fixture, protected_candidate, runtime_exe, project_asset, report_path, expected_sid = sys.argv[1:]
-identity = token_identity()
-result = {
-    "token": identity,
-    "token_sid_matches": identity["appcontainer_sid"].casefold() == expected_sid.casefold(),
-    "filesystem": {},
-    "read_only": {},
-    "report_transport": "AppContainer LocalAppData",
 }
 
-for label, path in (
-    ("local_app_data", local_app_data),
-    ("temp", temp_path),
-    ("tmp", tmp_path),
-    ("workspace_fixture", workspace_path),
-    ("runtime_fixture", runtime_fixture),
-    ("protected_candidate", protected_candidate),
-):
-    result["filesystem"][label] = probe_directory(path, label)
+function Invoke-Skipped {
+    return @{ status = 'skipped'; hresult = 0; win32_error = 0 }
+}
 
-result["read_only"]["running_python_executable"] = read_only(runtime_exe)
-result["read_only"]["runtime_fixture_sentinel"] = read_only(pathlib.Path(runtime_fixture) / "sentinel.bin")
-result["read_only"]["protected_candidate_sentinel"] = read_only(pathlib.Path(protected_candidate) / "sentinel.bin")
-result["read_only"]["project_asset"] = read_only(project_asset)
+function Test-Directory([string]$Root, [string]$Label) {
+    $stem = '.wdsopt-p230-' + $Label + '-' + $PID
+    $file = [IO.Path]::Combine($Root, $stem + '.tmp')
+    $renamed = [IO.Path]::Combine($Root, $stem + '.renamed')
+    $nested = [IO.Path]::Combine($Root, $stem + '.dir')
 
-payload = json.dumps(result, separators=(",", ":"), sort_keys=True).encode("utf-8")
-if not payload or len(payload) > 12 * 1024:
-    raise RuntimeError("fixed probe report exceeded its bound")
-pathlib.Path(report_path).write_bytes(payload)
+    $create = Invoke-Probe {
+        $stream = [IO.File]::Open(
+            $file, [IO.FileMode]::CreateNew,
+            [IO.FileAccess]::Write, [IO.FileShare]::None
+        )
+        $stream.Dispose()
+    }
+    $created = $create.status -eq 'ok'
+
+    $write = if ($created) {
+        Invoke-Probe { [IO.File]::WriteAllBytes($file, [byte[]](1, 2, 3)) }
+    } else { Invoke-Skipped }
+
+    $append = if ($created) {
+        Invoke-Probe {
+            $stream = $null
+            try {
+                $stream = [IO.File]::Open(
+                    $file, [IO.FileMode]::Append,
+                    [IO.FileAccess]::Write, [IO.FileShare]::None
+                )
+                $bytes = [byte[]](4, 5)
+                $stream.Write($bytes, 0, $bytes.Length)
+            }
+            finally {
+                if ($null -ne $stream) { $stream.Dispose() }
+            }
+        }
+    } else { Invoke-Skipped }
+
+    $rename = if ($created) {
+        Invoke-Probe { [IO.File]::Move($file, $renamed) }
+    } else { Invoke-Skipped }
+    $renamedOk = $rename.status -eq 'ok'
+    $target = if ($renamedOk) { $renamed } else { $file }
+
+    $read = if ($created) {
+        Invoke-Probe { [void][IO.File]::ReadAllBytes($target) }
+    } else { Invoke-Skipped }
+
+    $delete = if ($created) {
+        Invoke-Probe { [IO.File]::Delete($target) }
+    } else { Invoke-Skipped }
+
+    $mkdir = Invoke-Probe { [void][IO.Directory]::CreateDirectory($nested) }
+    $rmdir = if ($mkdir.status -eq 'ok') {
+        Invoke-Probe { [IO.Directory]::Delete($nested) }
+    } else { Invoke-Skipped }
+
+    $residuals = @()
+    foreach ($candidate in @($file, $renamed)) {
+        if ([IO.File]::Exists($candidate)) {
+            try { [IO.File]::Delete($candidate) }
+            catch { $residuals += $candidate }
+        }
+    }
+    if ([IO.Directory]::Exists($nested)) {
+        try { [IO.Directory]::Delete($nested) }
+        catch { $residuals += $nested }
+    }
+
+    return @{
+        create = $create
+        write = $write
+        append = $append
+        rename = $rename
+        read = $read
+        delete = $delete
+        mkdir = $mkdir
+        rmdir = $rmdir
+        cleanup_residuals = @($residuals)
+    }
+}
+
+function Test-ReadOnly([string]$Path) {
+    return Invoke-Probe {
+        $stream = $null
+        try {
+            $stream = [IO.File]::OpenRead($Path)
+            [void]$stream.ReadByte()
+        }
+        finally {
+            if ($null -ne $stream) { $stream.Dispose() }
+        }
+    }
+}
+
+$localAppData = __LOCAL_APP_DATA__
+$tempPath = __TEMP_PATH__
+$tmpPath = __TMP_PATH__
+$workspacePath = __WORKSPACE_PATH__
+$runtimeFixture = __RUNTIME_FIXTURE__
+$protectedCandidate = __PROTECTED_CANDIDATE__
+$probeExecutable = __PROBE_EXECUTABLE__
+$projectAsset = __PROJECT_ASSET__
+$reportPath = __REPORT_PATH__
+
+$result = @{
+    filesystem = @{}
+    read_only = @{}
+    report_transport = 'AppContainer LocalAppData'
+}
+
+$targets = @(
+    @{ label = 'local_app_data'; path = $localAppData },
+    @{ label = 'temp'; path = $tempPath },
+    @{ label = 'tmp'; path = $tmpPath },
+    @{ label = 'workspace_fixture'; path = $workspacePath },
+    @{ label = 'runtime_fixture'; path = $runtimeFixture },
+    @{ label = 'protected_candidate'; path = $protectedCandidate }
+)
+foreach ($target in $targets) {
+    $result.filesystem[$target.label] = Test-Directory $target.path $target.label
+}
+
+$result.read_only['probe_executable'] = Test-ReadOnly $probeExecutable
+$result.read_only['runtime_fixture_sentinel'] = Test-ReadOnly ([IO.Path]::Combine($runtimeFixture, 'sentinel.bin'))
+$result.read_only['protected_candidate_sentinel'] = Test-ReadOnly ([IO.Path]::Combine($protectedCandidate, 'sentinel.bin'))
+$result.read_only['project_asset'] = Test-ReadOnly $projectAsset
+
+$json = ConvertTo-Json -InputObject $result -Depth 8 -Compress
+$encoding = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllText($reportPath, $json, $encoding)
+exit 0
 """
+
+def _ps_quote(value: str) -> str:
+    if not isinstance(value, str) or "\x00" in value:
+        raise ValueError("PowerShell probe literals must be strings without NUL.")
+    return "'" + value.replace("'", "''") + "'"
+
+def _build_powershell_script(paths: dict[str, Path]) -> str:
+    script = _POWERSHELL_SOURCE
+    replacements = {
+        "__LOCAL_APP_DATA__": paths["local_app_data"],
+        "__TEMP_PATH__": paths["temp"],
+        "__TMP_PATH__": paths["tmp"],
+        "__WORKSPACE_PATH__": paths["workspace"],
+        "__RUNTIME_FIXTURE__": paths["runtime_fixture"],
+        "__PROTECTED_CANDIDATE__": paths["protected_candidate"],
+        "__PROBE_EXECUTABLE__": paths["probe_executable"],
+        "__PROJECT_ASSET__": paths["project_asset"],
+        "__REPORT_PATH__": paths["report"],
+    }
+    for marker, value in replacements.items():
+        script = script.replace(marker, _ps_quote(str(value)))
+    if "__" in script:
+        raise SandboxSetupError("The fixed PowerShell probe has an unresolved path marker.")
+    return script
 
 def _sid_to_string(sid: object) -> str:
     if sys.platform != "win32":
@@ -224,13 +227,76 @@ def _sid_to_string(sid: object) -> str:
     finally:
         local_free(value)
 
+def _inspect_process_token(process_handle: object) -> dict[str, Any]:
+    from ctypes import wintypes
+
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    open_token = advapi.OpenProcessToken
+    open_token.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    open_token.restype = wintypes.BOOL
+    get_info = advapi.GetTokenInformation
+    get_info.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+        wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+    )
+    get_info.restype = wintypes.BOOL
+    convert = advapi.ConvertSidToStringSidW
+    convert.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
+    convert.restype = wintypes.BOOL
+    local_free = kernel.LocalFree
+    local_free.argtypes = (ctypes.c_void_p,)
+    local_free.restype = ctypes.c_void_p
+    close_handle = kernel.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+
+    token = wintypes.HANDLE()
+    if not open_token(process_handle, 0x0008, ctypes.byref(token)):
+        raise SandboxSetupError(
+            f"OpenProcessToken failed with Win32 error {ctypes.get_last_error()}."
+        )
+    try:
+        needed = wintypes.DWORD()
+        get_info(token, 29, None, 0, ctypes.byref(needed))
+        flag = wintypes.DWORD()
+        if not get_info(token, 29, ctypes.byref(flag), ctypes.sizeof(flag), ctypes.byref(needed)):
+            raise SandboxSetupError(
+                f"TokenIsAppContainer query failed with Win32 error {ctypes.get_last_error()}."
+            )
+        needed = wintypes.DWORD()
+        get_info(token, 31, None, 0, ctypes.byref(needed))
+        if needed.value <= 0 or needed.value > 65536:
+            raise SandboxSetupError("TokenAppContainerSid returned an invalid buffer size.")
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not get_info(token, 31, buffer, len(buffer), ctypes.byref(needed)):
+            raise SandboxSetupError(
+                f"TokenAppContainerSid query failed with Win32 error {ctypes.get_last_error()}."
+            )
+        sid = ctypes.c_void_p.from_buffer(buffer).value
+        if not sid:
+            raise SandboxSetupError("TokenAppContainerSid is missing from the Worker token.")
+        sid_text = wintypes.LPWSTR()
+        if not convert(sid, ctypes.byref(sid_text)):
+            raise SandboxSetupError(
+                f"ConvertSidToStringSidW failed with Win32 error {ctypes.get_last_error()}."
+            )
+        try:
+            return {
+                "is_appcontainer": flag.value == 1,
+                "appcontainer_sid": str(sid_text.value),
+            }
+        finally:
+            local_free(sid_text)
+    finally:
+        close_handle(token)
+
 def _read_report(path: Path) -> dict[str, Any]:
     try:
         raw = path.read_bytes()
     except OSError as exc:
         raise SandboxSetupError(
-            "The Worker did not create its bounded report in AppContainer LocalAppData; "
-            "the remaining filesystem matrix is unavailable."
+            "The fixed-code Worker did not create its bounded report in AppContainer LocalAppData."
         ) from exc
     if not raw or len(raw) > _MAX_REPORT_BYTES:
         raise SandboxSetupError("The no-write probe report is empty or exceeds its bound.")
@@ -238,21 +304,10 @@ def _read_report(path: Path) -> dict[str, Any]:
         value = json.loads(raw.decode("utf-8", errors="strict"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SandboxSetupError("The no-write probe report is not valid UTF-8 JSON.") from exc
-    if not isinstance(value, dict) or set(value) != {
-        "token", "token_sid_matches", "filesystem", "read_only", "report_transport"
-    }:
+    if not isinstance(value, dict) or set(value) != {"filesystem", "read_only", "report_transport"}:
         raise SandboxSetupError("The no-write probe report has an unexpected schema.")
     if value["report_transport"] != "AppContainer LocalAppData":
         raise SandboxSetupError("The no-write probe report has an unexpected transport.")
-    token = value["token"]
-    if (
-        not isinstance(token, dict)
-        or set(token) != {"is_appcontainer", "appcontainer_sid"}
-        or token["is_appcontainer"] is not True
-        or not isinstance(token["appcontainer_sid"], str)
-        or value["token_sid_matches"] is not True
-    ):
-        raise SandboxSetupError("The probe did not verify the expected AppContainer token.")
     expected_filesystem = {
         "local_app_data", "temp", "tmp", "workspace_fixture",
         "runtime_fixture", "protected_candidate",
@@ -272,30 +327,30 @@ def _read_report(path: Path) -> dict[str, Any]:
                 continue
             if (
                 not isinstance(outcome, dict)
-                or set(outcome) != {"status", "winerror", "errno"}
+                or set(outcome) != {"status", "hresult", "win32_error"}
                 or outcome["status"] not in {"ok", "access_denied", "error", "skipped"}
-                or not isinstance(outcome["winerror"], int)
-                or not isinstance(outcome["errno"], int)
+                or not isinstance(outcome["hresult"], int)
+                or not isinstance(outcome["win32_error"], int)
             ):
                 raise SandboxSetupError(f"The {operation} result for {label} is invalid.")
     if not isinstance(value["read_only"], dict) or set(value["read_only"]) != {
-        "running_python_executable", "runtime_fixture_sentinel",
+        "probe_executable", "runtime_fixture_sentinel",
         "protected_candidate_sentinel", "project_asset",
     }:
         raise SandboxSetupError("The read-only matrix has an unexpected schema.")
     for label, outcome in value["read_only"].items():
         if (
             not isinstance(outcome, dict)
-            or set(outcome) != {"status", "winerror", "errno"}
-            or outcome["status"] not in {"ok", "access_denied", "error"}
-            or not isinstance(outcome["winerror"], int)
-            or not isinstance(outcome["errno"], int)
+            or set(outcome) != {"status", "hresult", "win32_error"}
+            or outcome["status"] not in {"ok", "access_denied", "error", "skipped"}
+            or not isinstance(outcome["hresult"], int)
+            or not isinstance(outcome["win32_error"], int)
         ):
             raise SandboxSetupError(f"The read-only result for {label} is invalid.")
     return value
 
 def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
-    """Run the opt-in fixed-code probe without changing any filesystem ACL."""
+    """Run the opt-in fixed-code PowerShell probe without changing any ACL."""
     if sys.platform != "win32":
         raise SandboxUnavailableError("The no-write AppContainer probe requires Windows.")
     if os.environ.get(_ENVIRONMENT_VARIABLE) != "1":
@@ -306,21 +361,25 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
     base = Path(test_root).resolve()
     if not base.is_dir():
         raise SandboxSetupError("The probe test root must already exist as a directory.")
-    executable = Path(sys.executable).resolve()
-    if not executable.is_file():
-        raise SandboxUnavailableError("The active Python executable is unavailable.")
-    active_runtime = Path(sys.base_prefix).resolve()
-    if base == active_runtime or base.is_relative_to(active_runtime) or active_runtime.is_relative_to(base):
-        raise SandboxSetupError("The disposable test root must not overlap the active Python runtime.")
+    system_root = os.environ.get("SystemRoot")
+    host_local_app_data_value = os.environ.get("LOCALAPPDATA")
+    if not system_root or not Path(system_root).is_dir() or not host_local_app_data_value:
+        raise SandboxUnavailableError("SystemRoot or host LOCALAPPDATA is unavailable.")
+
+    powershell = (
+        Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    )
+    if not powershell.is_file():
+        raise SandboxUnavailableError("Windows PowerShell is unavailable at its standard system path.")
 
     disposable = Path(tempfile.mkdtemp(prefix="wdsopt-p230-no-write-", dir=base))
     workspace_fixture = disposable / "workspace-fixture"
     runtime_fixture = disposable / "runtime-fixture"
-    protected_candidate = disposable / "protected-fixture"
+    protected_candidate = disposable / "protected-candidate"
     for directory in (workspace_fixture, runtime_fixture, protected_candidate):
         directory.mkdir()
     (runtime_fixture / "sentinel.bin").write_bytes(b"runtime-fixture")
-    (protected_candidate / "sentinel.bin").write_bytes(b"protected-fixture")
+    (protected_candidate / "sentinel.bin").write_bytes(b"protected-candidate")
     project_asset = Path(__file__).resolve().parents[4] / "pyproject.toml"
     if not project_asset.is_file():
         shutil.rmtree(disposable)
@@ -341,10 +400,10 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
     try:
         profile = create_run_appcontainer_profile(
             display_name="WDS Optimizer P2.30 no-write probe",
-            description="Test-only fixed-code filesystem access feasibility probe",
+            description="Test-only fixed PowerShell filesystem access probe",
         )
         local_app_data = Path(_appcontainer_local_app_data_path(profile)).resolve()
-        host_local_app_data = Path(os.environ["LOCALAPPDATA"]).resolve()
+        host_local_app_data = Path(host_local_app_data_value).resolve()
         if not local_app_data.is_relative_to(host_local_app_data) or local_app_data == host_local_app_data:
             raise SandboxSetupError(
                 "The AppContainer LocalAppData path is outside the expected user-local root."
@@ -368,9 +427,18 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
             directory.mkdir()
         report_path = local_app_data / "p230-no-write-report.json"
 
-        system_root = os.environ.get("SystemRoot")
-        if not system_root or not Path(system_root).is_dir():
-            raise SandboxUnavailableError("SystemRoot is unavailable for the fixed-code probe.")
+        paths = {
+            "local_app_data": local_app_data,
+            "temp": temp_dir,
+            "tmp": tmp_dir,
+            "workspace": workspace_fixture,
+            "runtime_fixture": runtime_fixture,
+            "protected_candidate": protected_candidate,
+            "probe_executable": powershell,
+            "project_asset": project_asset,
+            "report": report_path,
+        }
+        script = _build_powershell_script(paths)
         limits = SandboxLimits(
             wall_clock_timeout_seconds=20,
             cpu_time_seconds=15,
@@ -382,50 +450,39 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
             max_stderr_bytes=4096,
             workspace_bytes=1024 * 1024,
         )
-        config = SandboxConfig(
-            limits=limits,
-            worker_entrypoint=executable,
-            runtime_paths=(active_runtime,),
-            workspace_root=Path(system_root),
-        )
         environment = {
             "LOCALAPPDATA": str(local_app_data),
             "SystemRoot": system_root,
             "WINDIR": system_root,
-            "PATH": str(executable.parent),
+            "PATH": str(powershell.parent),
             "TEMP": str(temp_dir),
             "TMP": str(tmp_dir),
-            "PYTHONNOUSERSITE": "1",
-            "PYTHONDONTWRITEBYTECODE": "1",
         }
-        arguments = (
-            "-c", _PROBE_SOURCE,
-            str(local_app_data),
-            str(temp_dir),
-            str(tmp_dir),
-            str(workspace_fixture),
-            str(runtime_fixture),
-            str(protected_candidate),
-            str(executable),
-            str(project_asset),
-            str(report_path),
-            _sid_to_string(profile.sid),
+        worker = create_suspended_windows_fixed_code_probe(
+            powershell,
+            ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script),
+            Path(system_root),
+            profile,
+            limits,
+            environment,
         )
-        worker = create_suspended_windows_worker(
-            config, profile, arguments=arguments, environment=environment
-        )
+        token = _inspect_process_token(worker.process_handle)
+        expected_sid = _sid_to_string(profile.sid)
+        if token["is_appcontainer"] is not True or token["appcontainer_sid"].casefold() != expected_sid.casefold():
+            raise SandboxSetupError("The suspended fixed-code process token does not match its AppContainer profile.")
         worker.resume()
         exit_code = worker.wait_for_exit(_PROBE_TIMEOUT_MS)
         if exit_code is None:
-            raise SandboxSetupError("The no-write probe exceeded its wall-clock timeout.")
+            raise SandboxSetupError("The no-write fixed-code Worker exceeded its wall-clock timeout.")
         if exit_code != 0:
             raise SandboxSetupError(
-                f"The no-write fixed-code Worker exited with code {exit_code}; "
-                "no report was accepted."
+                f"The fixed-code PowerShell Worker exited with code {exit_code}; no report was accepted."
             )
         result = _read_report(report_path)
         result["host_observation"] = {
             "worker_process_id": worker.process_id,
+            "token_is_appcontainer": token["is_appcontainer"],
+            "appcontainer_sid": token["appcontainer_sid"],
             "job_limits_verified_by_launcher": True,
             "job_limit_values": {
                 "wall_clock_timeout_seconds": limits.wall_clock_timeout_seconds,
@@ -440,6 +497,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
             ),
             "acl_mutations": False,
             "user_code_executed": False,
+            "worker_executable": "Windows PowerShell (system installation)",
         }
     except BaseException as exc:
         primary_error = exc
@@ -471,7 +529,9 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
                     except FileNotFoundError:
                         pass
                     except OSError as exc:
-                        cleanup_errors.append(f"AppContainer disposable directory cleanup failed ({directory}): {exc}")
+                        cleanup_errors.append(
+                            f"AppContainer disposable directory cleanup failed ({directory}): {exc}"
+                        )
             if profile is not None:
                 try:
                     profile.close()
