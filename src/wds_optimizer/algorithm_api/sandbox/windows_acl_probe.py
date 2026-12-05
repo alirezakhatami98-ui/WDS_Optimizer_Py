@@ -236,6 +236,8 @@ class _WindowsAclNative:
         self.get_file_info = self.kernel.GetFileInformationByHandle
         self.kernel.GetCurrentProcess.argtypes = ()
         self.kernel.GetCurrentProcess.restype = w.HANDLE
+        self.kernel.GetCurrentProcess.argtypes = ()
+        self.kernel.GetCurrentProcess.restype = w.HANDLE
 
         class FileInfo(ctypes.Structure):
             _fields_ = [
@@ -636,6 +638,11 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
             powershell, ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script),
             Path(system_root), profile, limits, environment,
         )
+        from .windows_no_write_probe import _inspect_process_token, _sid_to_string
+        token = _inspect_process_token(worker.process_handle)
+        expected_package_sid = _sid_to_string(profile.sid)
+        if token["is_appcontainer"] is not True or token["appcontainer_sid"].casefold() != expected_package_sid.casefold():
+            raise SandboxSetupError("The suspended fixed-code process token does not match the fresh AppContainer profile.")
         from .windows_no_write_probe import _inspect_process_token, _sid_to_string
         token = _inspect_process_token(worker.process_handle)
         expected_package_sid = _sid_to_string(profile.sid)
