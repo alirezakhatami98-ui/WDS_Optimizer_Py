@@ -119,6 +119,7 @@ $sentinel = [IO.Path]::Combine($fixture, 'sentinel.bin')
 $executable = [IO.Path]::Combine($fixture, 'runtime-probe.exe')
 $lockedDirectory = [IO.Path]::Combine($fixture, 'locked-dir')
 $report = __REPORT__
+$directoryInfo = New-Object -TypeName System.IO.DirectoryInfo -ArgumentList $fixture
 
 function New-Outcome([string]$status, [int]$hr = 0, $win32 = $null,
                       [string]$exceptionType = '', [string]$message = '') {
@@ -221,14 +222,14 @@ $timestamp = Invoke-FileProbe {
     [IO.File]::SetLastWriteTimeUtc($executable, [DateTime]::UtcNow.AddDays(-1))
 }
 $setDacl = Invoke-FileProbe {
-    $acl = Get-Acl -LiteralPath $fixture
-    Set-Acl -LiteralPath $fixture -AclObject $acl
+    $acl = $directoryInfo.GetAccessControl()
+    $directoryInfo.SetAccessControl($acl)
 }
 $setOwner = Invoke-FileProbe {
-    $acl = Get-Acl -LiteralPath $fixture
+    $acl = $directoryInfo.GetAccessControl()
     $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
     $acl.SetOwner($identity.User)
-    Set-Acl -LiteralPath $fixture -AclObject $acl
+    $directoryInfo.SetAccessControl($acl)
 }
 
 $result = @{
