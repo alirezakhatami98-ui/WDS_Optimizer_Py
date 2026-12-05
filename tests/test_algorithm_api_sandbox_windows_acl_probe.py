@@ -41,8 +41,8 @@ def test_native_appcontainer_runtime_read_execute_acl_probe(tmp_path):
     assert result["read"]["status"] == "ok"
     assert result["execute_open"]["status"] == "ok"
     for operation in (
-        "write", "append", "create_file", "create_directory", "rename",
-        "delete", "set_attributes", "set_dacl", "set_owner",
+        "write", "append", "create_file", "create_directory", "remove_directory",
+        "rename", "delete", "set_attributes", "set_dacl", "set_owner",
     ):
         assert result[operation]["status"] == "access_denied", operation
 
