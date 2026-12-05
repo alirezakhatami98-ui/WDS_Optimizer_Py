@@ -850,23 +850,31 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         else:
             worker_terminated = True
 
-        if worker_terminated and dacl_installed and root_handle is not None:
+        if worker_terminated and root_handle is not None and original_dacl is not None:
             try:
                 current_dacl, current_protected, current_owner = api.read_dacl(root_handle)
                 if current_owner != owner_sid:
-                    raise SandboxSetupError("The fixture owner changed during the Worker probe; refusing cleanup.")
-                if current_dacl != installed_dacl or current_protected is not True:
+                    raise SandboxSetupError("The fixture owner changed during the probe; refusing cleanup.")
+                if dacl_installed:
+                    if current_dacl != installed_dacl or current_protected is not True:
+                        raise SandboxSetupError(
+                            "The fixture DACL changed outside this transaction; refusing to overwrite it."
+                        )
+                    api.set_dacl(root_handle, original_dacl, original_protected)
+                    restored_dacl, restored_protected, restored_owner = api.read_dacl(root_handle)
+                    if (
+                        restored_dacl != original_dacl
+                        or restored_protected != original_protected
+                        or restored_owner != owner_sid
+                    ):
+                        raise SandboxSetupError("The exact original fixture security state was not restored.")
+                    dacl_installed = False
+                elif current_dacl != original_dacl or current_protected != original_protected:
                     raise SandboxSetupError(
-                        "The fixture DACL changed outside this transaction; refusing to overwrite it."
+                        "The fixture DACL changed despite an unsuccessful/uncommitted install; refusing cleanup."
                     )
-                assert original_dacl is not None
-                api.set_dacl(root_handle, original_dacl, original_protected)
-                restored_dacl, restored_protected, _ = api.read_dacl(root_handle)
-                if restored_dacl != original_dacl or restored_protected != original_protected:
-                    raise SandboxSetupError("The exact original fixture DACL was not restored.")
-                dacl_installed = False
             except Exception as exc:
-                cleanup_errors.append(f"Fixture DACL restoration failed: {exc}")
+                cleanup_errors.append(f"Fixture DACL restoration/verification failed ({fixture}): {exc}")
                 profile_safe_to_close = False
 
         if worker_terminated and root_handle is not None:
