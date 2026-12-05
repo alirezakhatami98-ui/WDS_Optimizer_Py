@@ -60,6 +60,16 @@ def test_native_appcontainer_no_write_feasibility_matrix(tmp_path):
         "protected_candidate_sentinel",
         "project_asset",
     }
+    assert set(result["paths"]) == {
+        "local_app_data",
+        "temp",
+        "tmp",
+        "workspace_fixture",
+        "runtime_fixture",
+        "protected_candidate",
+        "probe_executable",
+        "project_asset",
+    }
     for operations in result["filesystem"].values():
         assert operations["cleanup_residuals"] == []
 
