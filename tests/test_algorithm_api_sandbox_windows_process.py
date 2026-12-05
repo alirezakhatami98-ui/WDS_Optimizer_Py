@@ -445,4 +445,3 @@ def test_fixed_code_probe_rejects_unapproved_environment_before_launch(tmp_path)
             _api=api,
         )
     assert api.events == []
-
