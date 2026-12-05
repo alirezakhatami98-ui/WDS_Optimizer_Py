@@ -80,8 +80,8 @@ def test_access_ace_encoder_and_acl_parser_round_trip():
 
 def test_acl_parser_rejects_truncated_or_inconsistent_ace():
     with pytest.raises(SandboxSetupError, match="truncated"):
-        _parse_acl_aces(b"\\x04\\x00\\x08")
-    malformed = struct.pack("<BBHHH", 4, 0, 19, 1, 0) + b"\\x00\\x00\\x14\\x00"
+        _parse_acl_aces(b"\x04\x00\x08")
+    malformed = struct.pack("<BBHHH", 4, 0, 19, 1, 0) + b"\x00\x00\x14\x00" + b"\x00" * 8
     with pytest.raises(SandboxSetupError, match="ACE size"):
         _parse_acl_aces(malformed)
 
@@ -160,6 +160,21 @@ def test_dacl_builder_replaces_inherited_package_full_control_with_one_rx_ace():
     assert aces[4][8:] == user_sid
     assert aces[5][8:] == system_sid
     assert all(not (native._ace_parts(ace)[1] & 0x10) for ace in aces)
+
+
+def test_root_verifier_requires_exactly_one_explicit_package_rx_ace():
+    package_sid = _sid(2002)
+    native = object.__new__(_WindowsAclNative)
+    valid = _encode_access_ace(
+        _ACCESS_ALLOWED_ACE_TYPE, 0x03, _FILE_GENERIC_READ_EXECUTE, package_sid
+    )
+    native.verify_root_package_ace(_acl(valid), package_sid)
+
+    inherited_full = _encode_access_ace(
+        _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x1F01FF, package_sid
+    )
+    with pytest.raises(SandboxSetupError, match="exactly one"):
+        native.verify_root_package_ace(_acl(valid, inherited_full), package_sid)
 
 
 def test_dacl_builder_rejects_noncanonical_and_unsupported_ace_order():
