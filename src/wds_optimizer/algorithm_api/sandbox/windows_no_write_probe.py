@@ -376,10 +376,14 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
     workspace_fixture = disposable / "workspace-fixture"
     runtime_fixture = disposable / "runtime-fixture"
     protected_candidate = disposable / "protected-candidate"
-    for directory in (workspace_fixture, runtime_fixture, protected_candidate):
-        directory.mkdir()
-    (runtime_fixture / "sentinel.bin").write_bytes(b"runtime-fixture")
-    (protected_candidate / "sentinel.bin").write_bytes(b"protected-candidate")
+    try:
+        for directory in (workspace_fixture, runtime_fixture, protected_candidate):
+            directory.mkdir()
+        (runtime_fixture / "sentinel.bin").write_bytes(b"runtime-fixture")
+        (protected_candidate / "sentinel.bin").write_bytes(b"protected-candidate")
+    except Exception:
+        shutil.rmtree(disposable, ignore_errors=True)
+        raise
     project_asset = Path(__file__).resolve().parents[4] / "pyproject.toml"
     if not project_asset.is_file():
         shutil.rmtree(disposable)
@@ -539,6 +543,18 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
                     profile.close()
                 except Exception as exc:
                     cleanup_errors.append(f"AppContainer profile cleanup failed: {exc}")
+            if (
+                local_app_data is not None
+                and local_app_data not in created_local_app_data_dirs
+            ):
+                try:
+                    local_app_data.rmdir()
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    cleanup_errors.append(
+                        f"AppContainer LocalAppData cleanup failed ({local_app_data}): {exc}"
+                    )
             for directory in created_local_app_data_dirs:
                 try:
                     directory.rmdir()
