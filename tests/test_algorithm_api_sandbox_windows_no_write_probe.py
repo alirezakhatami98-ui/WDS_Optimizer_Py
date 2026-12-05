@@ -8,6 +8,7 @@ import pytest
 
 from wds_optimizer.algorithm_api.sandbox.errors import SandboxUnavailableError
 from wds_optimizer.algorithm_api.sandbox.windows_no_write_probe import (
+    _build_powershell_script,
     run_native_no_write_access_probe,
 )
 
@@ -70,4 +71,26 @@ def test_probe_requires_explicit_opt_in_before_touching_paths(tmp_path, monkeypa
     with pytest.raises(SandboxUnavailableError, match="WDS_RUN_WINDOWS_NO_WRITE_PROBE_TESTS"):
         run_native_no_write_access_probe(tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+def test_powershell_probe_quotes_paths_as_literal_strings(tmp_path):
+    root = tmp_path / "folder with ' quote"
+    paths = {
+        "local_app_data": root,
+        "temp": root / "temp",
+        "tmp": root / "tmp",
+        "workspace": root / "workspace",
+        "runtime_fixture": root / "runtime",
+        "protected_candidate": root / "protected",
+        "probe_executable": root / "powershell.exe",
+        "project_asset": root / "pyproject.toml",
+        "report": root / "report.json",
+    }
+
+    script = _build_powershell_script(paths)
+
+    assert "folder with '' quote" in script
+    assert "__LOCAL_APP_DATA__" not in script
+    assert "__PROJECT_ASSET__" not in script
+    assert "Set-Acl" not in script
+    assert "Invoke-Expression" not in script
 
