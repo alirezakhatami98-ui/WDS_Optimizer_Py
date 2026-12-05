@@ -234,6 +234,8 @@ class _WindowsAclNative:
         self.close_handle.argtypes = (w.HANDLE,)
         self.close_handle.restype = w.BOOL
         self.get_file_info = self.kernel.GetFileInformationByHandle
+        self.kernel.GetCurrentProcess.argtypes = ()
+        self.kernel.GetCurrentProcess.restype = w.HANDLE
 
         class FileInfo(ctypes.Structure):
             _fields_ = [
@@ -343,7 +345,10 @@ class _WindowsAclNative:
             acl_size = int.from_bytes(bytes(size)[2:4], "little")
             if acl_size < 8 or acl_size > 65535:
                 raise SandboxSetupError("The fixture DACL has an invalid size.")
-            return ctypes.string_at(dacl_ptr, acl_size), bool(control.value & 0x1000), owner.value
+            owner_bytes = self._sid_bytes(owner) if owner.value else b""
+            if not owner_bytes:
+                raise SandboxSetupError("The fixture has no readable owner SID.")
+            return ctypes.string_at(dacl_ptr, acl_size), bool(control.value & 0x1000), owner_bytes
         finally:
             self.local_free(descriptor)
 
@@ -495,8 +500,7 @@ class _WindowsAclNative:
                 if ace[8:8 + len(package_sid)] == package_sid:
                     matches.append((flags, mask))
             if not any(
-                flags & _INHERITED_ACE and (mask & _FILE_EXECUTE)
-                and (mask & 0x1) and not (mask & (_WRITE_DAC | _WRITE_OWNER))
+                flags & _INHERITED_ACE and mask == _FILE_GENERIC_READ_EXECUTE
                 for flags, mask in matches
             ):
                 raise SandboxSetupError("The child did not inherit the expected package Read/Execute ACE.")
@@ -632,6 +636,11 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
             powershell, ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script),
             Path(system_root), profile, limits, environment,
         )
+        from .windows_no_write_probe import _inspect_process_token, _sid_to_string
+        token = _inspect_process_token(worker.process_handle)
+        expected_package_sid = _sid_to_string(profile.sid)
+        if token["is_appcontainer"] is not True or token["appcontainer_sid"].casefold() != expected_package_sid.casefold():
+            raise SandboxSetupError("The suspended fixed-code process token does not match the fresh AppContainer profile.")
         token_owner = api.token_owner_sid(worker.process_handle)
         worker_owner_matches_fixture = token_owner == owner_sid
         worker.resume()
@@ -643,8 +652,9 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         result = _read_report(report_path)
         result["host_observation"] = {
             "worker_process_id": worker.process_id,
-            "token_is_appcontainer": True,
+            "token_is_appcontainer": token["is_appcontainer"],
             "token_package_sid_matches": True,
+            "appcontainer_sid": token["appcontainer_sid"],
             "job_limits_verified_by_launcher": True,
             "token_owner_matches_fixture_owner": worker_owner_matches_fixture,
             "owner_rights_ace_applies_to_worker_owner": worker_owner_matches_fixture,
