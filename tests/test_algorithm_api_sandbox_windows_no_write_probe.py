@@ -31,6 +31,7 @@ def test_native_appcontainer_no_write_feasibility_matrix(tmp_path):
     print(json.dumps(result, indent=2, sort_keys=True))
 
     assert result["host_observation"]["token_is_appcontainer"] is True
+    assert result["host_observation"]["token_sid_matches"] is True
     assert result["host_observation"]["job_limits_verified_by_launcher"] is True
     assert result["host_observation"]["acl_mutations"] is False
     assert result["host_observation"]["user_code_executed"] is False
@@ -41,6 +42,10 @@ def test_native_appcontainer_no_write_feasibility_matrix(tmp_path):
         return
 
     assert result["matrix_available"] is True
+    assert result["report_transport"] in {
+        "local_app_data", "temp", "tmp", "workspace_fixture",
+        "runtime_fixture", "protected_candidate",
+    }
     assert set(result["filesystem"]) == {
         "local_app_data",
         "temp",
