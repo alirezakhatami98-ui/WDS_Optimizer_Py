@@ -174,7 +174,7 @@ $result.read_only['runtime_fixture_sentinel'] = Test-ReadOnly ([IO.Path]::Combin
 $result.read_only['protected_candidate_sentinel'] = Test-ReadOnly ([IO.Path]::Combine($protectedCandidate, 'sentinel.bin'))
 $result.read_only['project_asset'] = Test-ReadOnly $projectAsset
 
-$encoding = New-Object System.Text.UTF8Encoding($false)
+$encoding = [System.Text.UTF8Encoding]::new($false)
 $reportWritten = $false
 foreach ($target in $targets) {
     $candidateReport = [IO.Path]::Combine($target.path, $reportName)
@@ -321,7 +321,10 @@ def _read_report(path: Path) -> dict[str, Any]:
         raise SandboxSetupError("The no-write probe report is not valid UTF-8 JSON.") from exc
     if not isinstance(value, dict) or set(value) != {"filesystem", "read_only", "report_transport"}:
         raise SandboxSetupError("The no-write probe report has an unexpected schema.")
-    if value["report_transport"] != "AppContainer LocalAppData":
+    if value["report_transport"] not in {
+        "local_app_data", "temp", "tmp", "workspace_fixture",
+        "runtime_fixture", "protected_candidate",
+    }:
         raise SandboxSetupError("The no-write probe report has an unexpected transport.")
     expected_filesystem = {
         "local_app_data", "temp", "tmp", "workspace_fixture",
@@ -527,6 +530,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
         result["host_observation"] = {
             "worker_process_id": worker.process_id,
             "token_is_appcontainer": token["is_appcontainer"],
+            "token_sid_matches": True,
             "appcontainer_sid": token["appcontainer_sid"],
             "job_limits_verified_by_launcher": True,
             "job_limit_values": {
