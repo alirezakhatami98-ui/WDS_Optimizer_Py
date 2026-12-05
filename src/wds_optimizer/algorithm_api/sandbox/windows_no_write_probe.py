@@ -321,7 +321,7 @@ def _read_report(path: Path) -> dict[str, Any]:
         raw = path.read_bytes()
     except OSError as exc:
         raise SandboxSetupError(
-            "The fixed-code Worker did not create its bounded report in AppContainer LocalAppData."
+            "The fixed-code Worker did not create its bounded report in any tested disposable path."
         ) from exc
     if not raw or len(raw) > _MAX_REPORT_BYTES:
         raise SandboxSetupError("The no-write probe report is empty or exceeds its bound.")
