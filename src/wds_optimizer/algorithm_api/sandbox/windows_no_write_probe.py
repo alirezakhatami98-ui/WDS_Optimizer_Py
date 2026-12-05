@@ -92,7 +92,8 @@ function Invoke-Probe([scriptblock]$Action) {
             $exceptionMessage = $exceptionMessage.Substring(0, 256)
         }
         $status = if ($native -eq 5) { 'access_denied' } else { 'error' }
-        return New-ProbeOutcome -Status $status -HResult $hr -Win32Error $native -Win32HResult $nativeHResult -ExceptionType $exception.GetType().FullName -ExceptionMessage $exceptionMessage -InnerExceptionTypes $innerTypes
+        $exceptionType = $exception.GetType().FullName
+        return New-ProbeOutcome -Status $status -HResult $hr -Win32Error $native -Win32HResult $nativeHResult -ExceptionType $exceptionType -ExceptionMessage $exceptionMessage -InnerExceptionTypes $innerTypes
     }
 }
 
