@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Protocol, Sequence
 
-from .config import SandboxConfig
+from .config import SandboxConfig, SandboxLimits
 from .errors import SandboxSetupError, SandboxUnavailableError
 from .windows_appcontainer import WindowsAppContainerProfile
 
@@ -653,3 +653,108 @@ def create_suspended_windows_worker(
         if isinstance(exc, (SandboxSetupError, SandboxUnavailableError, TypeError, ValueError)):
             raise
         raise SandboxSetupError("Unable to create and assign the suspended Windows worker.") from exc
+
+
+def create_suspended_windows_fixed_code_probe(
+    executable: Path,
+    arguments: Sequence[str],
+    working_directory: Path,
+    profile: WindowsAppContainerProfile,
+    limits: SandboxLimits,
+    environment: Mapping[str, str],
+    *,
+    _api: _WindowsProcessApi | None = None,
+) -> WindowsSuspendedWorker:
+    """Create a suspended AppContainer process for a fixed, trusted native probe.
+
+    This narrow test-support entry point does not add Python interpreter flags.
+    It is not a production plugin launcher. The caller must supply repository-
+    authored fixed code, keep the process suspended until the Job is verified,
+    and explicitly own the decision to resume it.
+    """
+    if sys.platform != "win32" and _api is None:
+        raise SandboxUnavailableError(
+            "The Windows fixed-code probe launcher requires a Windows host."
+        )
+    executable = Path(executable)
+    working_directory = Path(working_directory)
+    if not executable.is_absolute() or not executable.is_file():
+        raise SandboxSetupError("The fixed-code probe executable must be an existing absolute file.")
+    if not working_directory.is_absolute() or not working_directory.is_dir():
+        raise SandboxSetupError("The fixed-code probe working directory must be an existing absolute directory.")
+    if not isinstance(profile, WindowsAppContainerProfile) or profile.is_closed:
+        raise SandboxSetupError("An open, owned AppContainer profile is required.")
+    if not isinstance(limits, SandboxLimits):
+        raise TypeError("limits must be a SandboxLimits instance.")
+    if not isinstance(environment, Mapping):
+        raise TypeError("environment must be a mapping of trusted strings.")
+
+    allowed_environment = {
+        "localappdata", "systemroot", "windir", "path", "temp", "tmp",
+    }
+    if any(
+        not isinstance(key, str) or key.casefold() not in allowed_environment
+        for key in environment
+    ):
+        raise ValueError("Fixed-code probe environment contains a variable outside the allowlist.")
+    required = {"localappdata", "systemroot", "windir", "path", "temp", "tmp"}
+    if not required <= {key.casefold() for key in environment}:
+        raise ValueError("Fixed-code probe environment is missing a required variable.")
+    _environment_block(environment)
+    command = _command_line(executable, arguments)
+
+    api = _api if _api is not None else _CtypesWindowsProcessApi()
+    job = process = thread = None
+    assigned = False
+    try:
+        job = api.create_job()
+        if not job:
+            raise SandboxSetupError("CreateJobObject returned an invalid handle.")
+        api.configure_job(job, limits)
+        api.verify_job(job, limits)
+        process, thread, process_id = api.create_suspended_process(
+            str(executable), command, profile.sid, str(working_directory), environment
+        )
+        if not process or not thread or process_id <= 0:
+            raise SandboxSetupError(
+                "The native fixed-code probe process API returned invalid process information."
+            )
+        api.assign_process(job, process)
+        assigned = True
+        api.verify_job(job, limits)
+        return WindowsSuspendedWorker(
+            job_handle=job,
+            process_handle=process,
+            thread_handle=thread,
+            process_id=process_id,
+            profile=profile,
+            _api=api,
+        )
+    except Exception as exc:
+        cleanup_errors: list[str] = []
+        if process and not assigned:
+            try:
+                api.terminate_process(process)
+            except Exception as cleanup_exc:
+                cleanup_errors.append(f"TerminateProcess failed: {cleanup_exc}")
+        elif job:
+            try:
+                api.terminate_job(job)
+            except Exception as cleanup_exc:
+                cleanup_errors.append(f"TerminateJobObject failed: {cleanup_exc}")
+        for handle in (thread, process, job):
+            if handle:
+                try:
+                    api.close_handle(handle)
+                except Exception as cleanup_exc:
+                    cleanup_errors.append(f"CloseHandle failed: {cleanup_exc}")
+        if cleanup_errors:
+            raise SandboxSetupError(
+                "Fixed-code probe setup failed and cleanup was incomplete: "
+                + " ".join(cleanup_errors)
+            ) from exc
+        if isinstance(exc, (SandboxSetupError, SandboxUnavailableError, TypeError, ValueError)):
+            raise
+        raise SandboxSetupError(
+            "Unable to create and assign the suspended fixed-code AppContainer probe."
+        ) from exc
