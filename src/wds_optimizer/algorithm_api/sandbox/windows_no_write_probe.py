@@ -331,7 +331,7 @@ def _read_report(path: Path) -> dict[str, Any]:
         raise SandboxSetupError("The no-write probe report is not valid UTF-8 JSON.") from exc
     if not isinstance(value, dict) or set(value) != {"filesystem", "read_only", "paths", "report_transport"}:
         raise SandboxSetupError("The no-write probe report has an unexpected schema.")
-    if value["report_transport"] not in {
+    if not isinstance(value["report_transport"], str) or value["report_transport"] not in {
         "local_app_data", "temp", "tmp", "workspace_fixture",
         "runtime_fixture", "protected_candidate",
     }:
@@ -366,8 +366,11 @@ def _read_report(path: Path) -> dict[str, Any]:
             if (
                 not isinstance(outcome, dict)
                 or set(outcome) != {"status", "hresult", "win32_error"}
+                or not isinstance(outcome["status"], str)
                 or outcome["status"] not in {"ok", "access_denied", "error", "skipped"}
+                or isinstance(outcome["hresult"], bool)
                 or not isinstance(outcome["hresult"], int)
+                or isinstance(outcome["win32_error"], bool)
                 or not isinstance(outcome["win32_error"], int)
             ):
                 raise SandboxSetupError(f"The {operation} result for {label} is invalid.")
