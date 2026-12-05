@@ -77,6 +77,16 @@ def _encode_access_ace(ace_type: int, flags: int, mask: int, sid: bytes) -> byte
     return struct.pack("<BBHI", ace_type, flags, size, mask) + sid
 
 
+
+def _sid_bytes_from_ace(ace: bytes) -> bytes:
+    if len(ace) < 16 or ace[8] != 1:
+        raise SandboxSetupError("An access ACE contains an invalid SID header.")
+    length = 8 + 4 * ace[9]
+    if length < 8 or length > 68 or 8 + length > len(ace):
+        raise SandboxSetupError("An access ACE contains a truncated SID.")
+    return ace[8:8 + length]
+
+
 def _parse_acl_aces(acl: bytes) -> list[bytes]:
     if not isinstance(acl, bytes) or len(acl) < 8:
         raise SandboxSetupError("The original DACL is truncated.")
@@ -508,12 +518,24 @@ class _WindowsAclNative:
         user_sid = self._current_user_sid()
         system_ptr = self._sid_from_string("S-1-5-18")
         owner_rights_ptr = self._sid_from_string("S-1-3-4")
+        all_packages_ptr = self._sid_from_string("S-1-15-2-1")
+        all_restricted_packages_ptr = self._sid_from_string("S-1-15-2-2")
         try:
             system_sid = self._sid_bytes(system_ptr)
             owner_rights_sid = self._sid_bytes(owner_rights_ptr)
+            broad_package_sids = {
+                self._sid_bytes(all_packages_ptr),
+                self._sid_bytes(all_restricted_packages_ptr),
+            }
         finally:
             self.local_free(system_ptr)
             self.local_free(owner_rights_ptr)
+            self.local_free(all_packages_ptr)
+            self.local_free(all_restricted_packages_ptr)
+        if any(_sid_bytes_from_ace(ace) in broad_package_sids for ace in aces):
+            raise SandboxUnavailableError(
+                "The inherited fixture DACL contains a broad AppContainer package ACE; refusing to preserve it in this probe."
+            )
 
         inherit = _OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE
         additions = [
