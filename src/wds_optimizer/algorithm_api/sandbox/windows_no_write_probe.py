@@ -538,7 +538,12 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
             result = {
                 "matrix_available": False,
                 "report_transport": "none",
-                "no_report_path_writable": True,
+                "no_report_path_accepted_report": True,
+                "paths": {
+                    key: str(value)
+                    for key, value in paths.items()
+                    if key != "report_name"
+                },
             }
         elif exit_code == 0:
             existing_reports = [path for path in report_paths if path.is_file()]
