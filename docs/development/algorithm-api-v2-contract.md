@@ -3884,7 +3884,7 @@ The exact penalty callable schema, dependency allowlist, consent-record storage 
 
 ### P2.30 — No-Write Worker Feasibility (Stage A Probe, 2026-12-06)
 
-**Design status: USER APPROVED 2026-12-06. Stage A implementation: PRESENT ON `work/p2-windows-sandbox`; native execution verification: PENDING DEVELOPER TESTING.**
+**Design status: USER APPROVED 2026-12-06. Stage A implementation: PRESENT ON `work/p2-windows-sandbox`; first native run completed (27 passed), with HRESULT/Win32 classification correction and native rerun pending.**
 
 #### 1. Objective and hypothesis
 
@@ -3960,6 +3960,30 @@ git status -sb
 ```
 
 The test output includes exact disposable path values and the project asset path. Redact the Windows account-folder component before sharing output if desired. A successful test run is evidence only for the exact tested Windows build, paths, PowerShell version, and operations; it is not Windows sandbox support certification.
+
+#### 3B. First Stage A native run and error-classification correction (2026-12-06)
+
+The developer reported the first native Windows run from the local Windows 10 Pro checkout:
+
+- `27 passed in 24.25s`, including the opt-in native fixed-code probe.
+- The process token was reported as AppContainer and its SID matched the fresh profile.
+- The launcher reported the configured Job limits verified.
+- No ACL mutation or user/plugin code execution occurred.
+- All fixture cleanup residual lists were empty.
+- The report was transported through AppContainer LocalAppData.
+- Create/write/append/rename/read/delete/mkdir/rmdir succeeded in AppContainer LocalAppData and the dedicated TEMP/TMP directories.
+- Create and mkdir failed for the workspace, runtime, and protected-candidate fixtures; read-only opens of their sentinels and the selected project asset also failed. The PowerShell report gave outer HRESULT `-2146233087` (`0x80131501`) and displayed `5377` as `win32_error`.
+
+**Important correction:** `0x80131501` is not an `HRESULT_FROM_WIN32` value. The earlier probe incorrectly interpreted its low 16 bits (`0x1501`, decimal 5377) as a Win32 error. Consequently, the reported `5377` is invalid as a Win32 diagnosis, and those failures must currently be classified as generic errors, not `ACCESS_DENIED`. The actual exception type/message and inner-exception chain were not captured in this first run, so the underlying cause remains undetermined. The successful operations and empty cleanup residuals remain valid observations, but this run does not establish that the denied-looking fixture operations failed specifically because of access control.
+
+The Stage A correction therefore:
+- reports the exception type, bounded message, and bounded inner-exception type chain;
+- extracts a Win32 code only when an exception HRESULT has the `0x8007xxxx` `HRESULT_FROM_WIN32` form;
+- records the HRESULT that actually supplied the Win32 code;
+- leaves `win32_error` null when no valid Win32 mapping is available;
+- adds unit coverage for generic .NET HRESULTs and known `HRESULT_FROM_WIN32` values.
+
+The corrected native probe must be rerun before interpreting the workspace/runtime/project access failures. No ACL changes, Stage B/C work, production Worker execution, or disk-quota relaxation are authorized by this correction. The hard per-execution workspace/disk quota requirement remains unchanged.
 
 #### 4. Stage B — Python runtime and numerical dependencies
 
