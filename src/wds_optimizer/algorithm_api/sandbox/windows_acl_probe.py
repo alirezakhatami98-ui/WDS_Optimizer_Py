@@ -738,6 +738,13 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         original_dacl, original_protected, owner_sid = api.read_dacl(root_handle)
         package_sid = api._sid_bytes(profile.sid)
         installed_dacl = api._build_dacl(original_dacl, package_sid)
+        pre_apply_dacl, pre_apply_protected, pre_apply_owner = api.read_dacl(root_handle)
+        if (
+            pre_apply_dacl != original_dacl
+            or pre_apply_protected != original_protected
+            or pre_apply_owner != owner_sid
+        ):
+            raise SandboxSetupError("The fixture security state changed before ACL installation.")
         api.set_dacl(root_handle, installed_dacl, True)
         dacl_installed = True
         live_dacl, live_protected, live_owner = api.read_dacl(root_handle)
