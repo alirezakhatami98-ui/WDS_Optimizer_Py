@@ -21,7 +21,7 @@ from .windows_appcontainer import create_run_appcontainer_profile
 from .windows_process import (
     WindowsSuspendedWorker,
     _appcontainer_local_app_data_path,
-    create_suspended_windows_fixed_code_probe,
+    _create_suspended_windows_fixed_code_probe,
 )
 
 _MAX_REPORT_BYTES = 16 * 1024
@@ -520,7 +520,7 @@ def run_native_no_write_access_probe(test_root: Path) -> dict[str, Any]:
             "TEMP": str(temp_dir),
             "TMP": str(tmp_dir),
         }
-        worker = create_suspended_windows_fixed_code_probe(
+        worker = _create_suspended_windows_fixed_code_probe(
             powershell,
             ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script),
             Path(system_root),
