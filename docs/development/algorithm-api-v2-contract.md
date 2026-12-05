@@ -3946,7 +3946,7 @@ The corresponding tests are:
 - `tests/test_algorithm_api_sandbox_windows_no_write_probe.py`
 - Added fixed-code launcher lifecycle/environment tests in `tests/test_algorithm_api_sandbox_windows_process.py`
 
-**Developer verification is pending.** No native Windows test result is claimed by this contract update. The test is opt-in and should be run from PowerShell after pulling the branch:
+**Initial developer verification was reported: 27 tests passed, including one native Windows run.** That first run exposed an HRESULT/Win32 classification defect described in §3B. The corrected probe must be pulled and rerun before the filesystem failures can be interpreted. The test remains opt-in and should be run from PowerShell:
 
 ```powershell
 python -m py_compile src/wds_optimizer/algorithm_api/sandbox/windows_no_write_probe.py src/wds_optimizer/algorithm_api/sandbox/windows_process.py tests/test_algorithm_api_sandbox_windows_no_write_probe.py tests/test_algorithm_api_sandbox_windows_process.py
