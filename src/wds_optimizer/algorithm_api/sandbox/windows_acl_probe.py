@@ -75,6 +75,7 @@ $ErrorActionPreference = 'Stop'
 $fixture = __FIXTURE__
 $sentinel = [IO.Path]::Combine($fixture, 'sentinel.bin')
 $executable = [IO.Path]::Combine($fixture, 'runtime-probe.exe')
+$lockedDirectory = [IO.Path]::Combine($fixture, 'locked-dir')
 $report = __REPORT__
 
 function New-Outcome([string]$status, [int]$hr = 0, $win32 = $null,
@@ -164,6 +165,7 @@ $create = Invoke-FileProbe {
 $mkdir = Invoke-FileProbe {
     [void][IO.Directory]::CreateDirectory([IO.Path]::Combine($fixture,'created-dir'))
 }
+$removeDirectory = Invoke-FileProbe { [IO.Directory]::Delete($lockedDirectory) }
 $rename = Invoke-FileProbe {
     [IO.File]::Move($sentinel, [IO.Path]::Combine($fixture,'renamed.bin'))
 }
@@ -189,6 +191,7 @@ $result = @{
     append = $append
     create_file = $create
     create_directory = $mkdir
+    remove_directory = $removeDirectory
     rename = $rename
     delete = $delete
     set_attributes = $attributes
@@ -538,7 +541,7 @@ def _read_report(path: Path) -> dict[str, Any]:
         raise SandboxSetupError("The ACL probe report is not valid UTF-8 JSON.") from exc
     expected = {
         "read", "execute_open", "write", "append", "create_file", "create_directory",
-        "rename", "delete", "set_attributes", "set_dacl", "set_owner",
+        "remove_directory", "rename", "delete", "set_attributes", "set_dacl", "set_owner",
     }
     if not isinstance(value, dict) or set(value) != expected:
         raise SandboxSetupError("The ACL probe report has an unexpected schema.")
@@ -617,8 +620,11 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         shutil.copyfile(powershell, executable_copy)
         sentinel_hash = hashlib.sha256(sentinel.read_bytes()).hexdigest()
         executable_hash = hashlib.sha256(executable_copy.read_bytes()).hexdigest()
+        locked_directory = fixture / "locked-dir"
+        locked_directory.mkdir()
         api.verify_child_package_ace(sentinel, package_sid)
         api.verify_child_package_ace(executable_copy, package_sid)
+        api.verify_child_package_ace(locked_directory, package_sid)
 
         report_path = local_app_data / ("p2a2-report-" + profile.name + ".json")
         script = _build_powershell_script(fixture, report_path)
