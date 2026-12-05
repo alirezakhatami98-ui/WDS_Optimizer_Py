@@ -385,7 +385,7 @@ def test_fixed_code_probe_is_created_suspended_and_job_verified_before_return(tm
     }
     api = FakeApi()
 
-    worker = windows_process.create_suspended_windows_fixed_code_probe(
+    worker = windows_process._create_suspended_windows_fixed_code_probe(
         executable,
         ("-NoProfile", "-NonInteractive", "-Command", "fixed trusted script"),
         working_directory,
@@ -435,7 +435,7 @@ def test_fixed_code_probe_rejects_unapproved_environment_before_launch(tmp_path)
     api = FakeApi()
 
     with pytest.raises(ValueError, match="outside the allowlist"):
-        windows_process.create_suspended_windows_fixed_code_probe(
+        windows_process._create_suspended_windows_fixed_code_probe(
             executable,
             ("-NoProfile", "-Command", "fixed trusted script"),
             working_directory,
