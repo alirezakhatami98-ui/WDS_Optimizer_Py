@@ -588,7 +588,16 @@ class _WindowsAclNative:
         if result:
             raise SandboxSetupError(f"SetSecurityInfo failed with Win32 error {result}.")
 
-    def verify_child_package_ace(self, path: Path, package_sid: bytes) -> None:
+    def sid_bytes_for_string(self, value: str) -> bytes:
+        sid = self._sid_from_string(value)
+        try:
+            return self._sid_bytes(sid)
+        finally:
+            self.local_free(sid)
+
+    def verify_child_package_ace(
+        self, path: Path, package_sid: bytes, owner_rights_sid: bytes
+    ) -> None:
         handle = self.create_file(
             str(path), 0x00020000 | 0x00000080, 0x07, None, _OPEN_EXISTING,
             _FILE_FLAG_OPEN_REPARSE_POINT, None,
@@ -597,18 +606,22 @@ class _WindowsAclNative:
             raise self._last_error("CreateFileW(child ACL verification)")
         try:
             acl, _, _ = self._descriptor(handle)
-            matches = []
+            package_ace_found = False
+            owner_rights_deny_found = False
             for ace in self._original_aces(acl):
                 kind, flags, mask = self._ace_parts(ace)
-                if kind != _ACCESS_ALLOWED_ACE_TYPE or len(ace) < 8 + len(package_sid):
-                    continue
-                if ace[8:8 + len(package_sid)] == package_sid:
-                    matches.append((flags, mask))
-            if not any(
-                flags & _INHERITED_ACE and mask == _FILE_GENERIC_READ_EXECUTE
-                for flags, mask in matches
-            ):
+                sid = _sid_bytes_from_ace(ace)
+                if sid == package_sid and kind == _ACCESS_ALLOWED_ACE_TYPE:
+                    if mask != _FILE_GENERIC_READ_EXECUTE or not (flags & _INHERITED_ACE):
+                        raise SandboxSetupError("The child has an unexpected package-SID access ACE.")
+                    package_ace_found = True
+                if sid == owner_rights_sid and kind == _ACCESS_DENIED_ACE_TYPE:
+                    if mask == _OWNER_RIGHTS_DENY_MASK and (flags & _INHERITED_ACE):
+                        owner_rights_deny_found = True
+            if not package_ace_found:
                 raise SandboxSetupError("The child did not inherit the expected package Read/Execute ACE.")
+            if not owner_rights_deny_found:
+                raise SandboxSetupError("The child did not inherit the OWNER RIGHTS deny ACE.")
         finally:
             self.close_handle(handle)
 
@@ -742,6 +755,7 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         root_handle, identity = api.open_directory(fixture)
         original_dacl, original_protected, owner_sid = api.read_dacl(root_handle)
         package_sid = api._sid_bytes(profile.sid)
+        owner_rights_sid = api.sid_bytes_for_string("S-1-3-4")
         installed_dacl = api._build_dacl(original_dacl, package_sid)
         pre_apply_dacl, pre_apply_protected, pre_apply_owner = api.read_dacl(root_handle)
         if (
@@ -766,9 +780,9 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         executable_hash = hashlib.sha256(executable_copy.read_bytes()).hexdigest()
         locked_directory = fixture / "locked-dir"
         locked_directory.mkdir()
-        api.verify_child_package_ace(sentinel, package_sid)
-        api.verify_child_package_ace(executable_copy, package_sid)
-        api.verify_child_package_ace(locked_directory, package_sid)
+        api.verify_child_package_ace(sentinel, package_sid, owner_rights_sid)
+        api.verify_child_package_ace(executable_copy, package_sid, owner_rights_sid)
+        api.verify_child_package_ace(locked_directory, package_sid, owner_rights_sid)
 
         report_path = local_app_data / ("p2a2-report-" + profile.name + ".json")
         from .windows_no_write_probe import _sid_to_string
