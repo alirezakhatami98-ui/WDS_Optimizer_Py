@@ -892,7 +892,9 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
                     cleanup_errors.append(f"AppContainer profile cleanup failed: {exc}")
         else:
             cleanup_errors.append(
-                "Worker exit or exact DACL restoration was not verified; fixture/profile artifacts were preserved."
+                "Worker exit or exact DACL restoration was not verified; preserved artifacts: "
+                f"fixture={fixture!s}, report={report_path!s}, "
+                f"AppContainer profile={getattr(profile, 'name', None)!s}."
             )
 
     if cleanup_errors:
