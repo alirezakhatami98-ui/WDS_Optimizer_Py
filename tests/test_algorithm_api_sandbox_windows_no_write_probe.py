@@ -37,7 +37,12 @@ def test_native_appcontainer_no_write_feasibility_matrix(tmp_path):
     assert result["host_observation"]["user_code_executed"] is False
 
     if result["matrix_available"] is False:
-        assert result["no_report_path_writable"] is True
+        assert result["no_report_path_accepted_report"] is True
+        assert set(result["paths"]) == {
+            "local_app_data", "temp", "tmp", "workspace",
+            "runtime_fixture", "protected_candidate",
+            "probe_executable", "project_asset",
+        }
         assert result["report_transport"] == "none"
         return
 
