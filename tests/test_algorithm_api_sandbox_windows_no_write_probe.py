@@ -44,7 +44,7 @@ def test_native_appcontainer_no_write_feasibility_matrix(tmp_path):
         "protected_candidate",
     }
     assert set(result["read_only"]) == {
-        "running_python_executable",
+        "probe_executable",
         "runtime_fixture_sentinel",
         "protected_candidate_sentinel",
         "project_asset",
