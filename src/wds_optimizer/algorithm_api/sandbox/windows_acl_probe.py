@@ -548,6 +548,12 @@ class _WindowsAclNative:
             for allocated_sid in allocated_sids:
                 self.local_free(allocated_sid)
 
+        for ace in aces:
+            kind, _, _ = self._ace_parts(ace)
+            if kind not in (_ACCESS_ALLOWED_ACE_TYPE, _ACCESS_DENIED_ACE_TYPE):
+                raise SandboxUnavailableError(
+                    "The disposable fixture DACL contains an unsupported ACE type."
+                )
         if any(_sid_bytes_from_ace(ace) in broad_package_sids for ace in aces):
             raise SandboxUnavailableError(
                 "The fixture DACL contains a broad AppContainer package ACE; refusing to rewrite it."
@@ -555,10 +561,6 @@ class _WindowsAclNative:
 
         for ace in aces:
             kind, flags, _ = self._ace_parts(ace)
-            if kind not in (_ACCESS_ALLOWED_ACE_TYPE, _ACCESS_DENIED_ACE_TYPE):
-                raise SandboxUnavailableError(
-                    "The disposable fixture DACL contains an unsupported ACE type."
-                )
             sid = _sid_bytes_from_ace(ace)
             is_inherited = bool(flags & _INHERITED_ACE)
             if is_inherited:
@@ -632,9 +634,14 @@ class _WindowsAclNative:
             self.local_free(sid)
 
     def verify_root_package_ace(self, acl: bytes, package_sid: bytes) -> None:
+        aces = self._original_aces(acl)
+        if any(self._ace_parts(ace)[1] & _INHERITED_ACE for ace in aces):
+            raise SandboxSetupError(
+                "The protected fixture root unexpectedly contains inherited ACEs."
+            )
         package_aces = [
             (self._ace_parts(ace), bool(self._ace_parts(ace)[1] & _INHERITED_ACE))
-            for ace in self._original_aces(acl)
+            for ace in aces
             if _sid_bytes_from_ace(ace) == package_sid
         ]
         if len(package_aces) != 1:
