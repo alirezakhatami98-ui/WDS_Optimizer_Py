@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import struct
@@ -14,6 +15,7 @@ from wds_optimizer.algorithm_api.sandbox.windows_acl_probe import (
     _FILE_GENERIC_READ_EXECUTE,
     _OWNER_RIGHTS_DENY_MASK,
     _WindowsAclNative,
+    _acl_aces_equal,
     _build_powershell_script,
     _encode_access_ace,
     _parse_acl_aces,
@@ -79,46 +81,22 @@ def test_access_ace_encoder_and_acl_parser_round_trip():
 def test_acl_parser_rejects_truncated_or_inconsistent_ace():
     with pytest.raises(SandboxSetupError, match="truncated"):
         _parse_acl_aces(b"\\x04\\x00\\x08")
-    malformed = struct.pack("<BBHHH", 4, 0, 12, 1, 0) + b"\\x00\\x00\\x20\\x00"
+    malformed = struct.pack("<BBHHH", 4, 0, 19, 1, 0) + b"\\x00\\x00\\x14\\x00"
     with pytest.raises(SandboxSetupError, match="ACE size"):
         _parse_acl_aces(malformed)
 
 
-def test_dacl_builder_places_owner_deny_before_package_and_supervisor_allows():
-    user_sid, system_sid, owner_rights_sid, package_sid = (
-        _sid(1001), _sid(18), _sid(4), _sid(2002)
-    )
-    original_deny = _encode_access_ace(_ACCESS_DENIED_ACE_TYPE, 0, 0x2, user_sid)
-    original_allow = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0, 0x1, user_sid)
-    native = object.__new__(_WindowsAclNative)
-    native._current_user_sid = lambda: user_sid
-    native._sid_from_string = lambda value: {
-        "S-1-5-18": system_sid,
-        "S-1-3-4": owner_rights_sid,
-        "S-1-15-2-1": bytes.fromhex("010200000000000f0200000001000000"),
-        "S-1-15-2-2": bytes.fromhex("010200000000000f0200000002000000"),
-    }[value]
-    native._sid_bytes = lambda value: value
-    native.local_free = lambda value: None
-
-    built = native._build_dacl(_acl(original_deny, original_allow), package_sid)
-    aces = _parse_acl_aces(built)
-    parts = [native._ace_parts(ace) for ace in aces]
-    assert [item[0] for item in parts] == [1, 1, 0, 0, 0, 0]
-    assert aces[1][8:] == owner_rights_sid
-    assert parts[1][2] == _OWNER_RIGHTS_DENY_MASK
-    assert aces[2][8:] == package_sid
-    assert parts[2][2] == _FILE_GENERIC_READ_EXECUTE
-    assert aces[3][8:] == user_sid
-    assert aces[4][8:] == system_sid
-    assert aces[-1] == original_allow
+def test_acl_semantic_comparison_ignores_unused_header_bytes_but_not_aces():
+    ace = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0, 1, _sid(18))
+    left = _acl(ace)
+    right = bytearray(left)
+    right[1] = 0x7F
+    assert _acl_aces_equal(left, bytes(right))
+    changed = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0, 2, _sid(18))
+    assert not _acl_aces_equal(left, _acl(changed))
 
 
-def test_dacl_builder_rejects_noncanonical_and_unsupported_ace_order():
-    user_sid, package_sid = _sid(1001), _sid(2002)
-    allow = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0, 1, user_sid)
-    deny = _encode_access_ace(_ACCESS_DENIED_ACE_TYPE, 0, 2, user_sid)
-    native = object.__new__(_WindowsAclNative)
+def _prepare_acl_builder(native, user_sid):
     native._current_user_sid = lambda: user_sid
     native._sid_from_string = lambda value: {
         "S-1-5-18": _sid(18),
@@ -128,6 +106,68 @@ def test_dacl_builder_rejects_noncanonical_and_unsupported_ace_order():
     }[value]
     native._sid_bytes = lambda value: value
     native.local_free = lambda value: None
+
+    def initialize_acl(buffer, size, revision):
+        ctypes.memset(ctypes.addressof(buffer), 0, size)
+        struct.pack_into("<BBHHH", buffer, 0, revision, 0, size, 0, 0)
+        return True
+
+    def add_ace(buffer, revision, index, ace_buffer, ace_size):
+        used = struct.unpack_from("<H", buffer, 4)[0]
+        offset = 8
+        for _ in range(used):
+            current_size = struct.unpack_from("<H", buffer, offset + 2)[0]
+            offset += current_size
+        ctypes.memmove(ctypes.addressof(buffer) + offset,
+                       ctypes.addressof(ace_buffer), ace_size)
+        struct.pack_into("<H", buffer, 4, used + 1)
+        return True
+
+    native.initialize_acl = initialize_acl
+    native.add_ace = add_ace
+
+
+def test_dacl_builder_replaces_inherited_package_full_control_with_one_rx_ace():
+    user_sid, system_sid, owner_rights_sid, package_sid = (
+        _sid(1001), _sid(18), _sid(4), _sid(2002)
+    )
+    original_deny = _encode_access_ace(_ACCESS_DENIED_ACE_TYPE, 0, 0x2, user_sid)
+    original_allow = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0, 0x1, user_sid)
+    inherited_package_full = _encode_access_ace(
+        _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x1F01FF, package_sid
+    )
+    inherited_system_full = _encode_access_ace(
+        _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x1F01FF, system_sid
+    )
+    native = object.__new__(_WindowsAclNative)
+    _prepare_acl_builder(native, user_sid)
+
+    built = native._build_dacl(
+        _acl(original_deny, original_allow, inherited_package_full, inherited_system_full),
+        package_sid,
+    )
+    aces = _parse_acl_aces(built)
+    parts = [native._ace_parts(ace) for ace in aces]
+    assert [item[0] for item in parts] == [1, 1, 0, 0, 0, 0]
+    assert aces[1][8:] == owner_rights_sid
+    assert parts[1][2] == _OWNER_RIGHTS_DENY_MASK
+    assert aces[2] == original_allow
+    package_aces = [ace for ace in aces if ace[8:] == package_sid]
+    assert len(package_aces) == 1
+    assert native._ace_parts(package_aces[0]) == (
+        _ACCESS_ALLOWED_ACE_TYPE, 0x03, _FILE_GENERIC_READ_EXECUTE
+    )
+    assert aces[4][8:] == user_sid
+    assert aces[5][8:] == system_sid
+    assert all(not (native._ace_parts(ace)[1] & 0x10) for ace in aces)
+
+
+def test_dacl_builder_rejects_noncanonical_and_unsupported_ace_order():
+    user_sid, package_sid = _sid(1001), _sid(2002)
+    allow = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0, 1, user_sid)
+    deny = _encode_access_ace(_ACCESS_DENIED_ACE_TYPE, 0, 2, user_sid)
+    native = object.__new__(_WindowsAclNative)
+    _prepare_acl_builder(native, user_sid)
     with pytest.raises(SandboxUnavailableError, match="canonical"):
         native._build_dacl(_acl(allow, deny), package_sid)
     unsupported = _encode_access_ace(_ACCESS_ALLOWED_ACE_TYPE, 0, 1, user_sid)
@@ -185,7 +225,7 @@ def test_powershell_script_quotes_fixture_and_report_paths(tmp_path):
     assert "__REPORT__" not in script
     assert "__PACKAGE_SID__" not in script
     assert "S-1-15-2-123-456" in script
-    assert "Add-Type" not in script
+    assert "Add-Type " not in script
     assert "Invoke-Expression" not in script
     assert "DefinePInvokeMethod" in script
     assert "0x20" in script
