@@ -885,3 +885,19 @@ The user pulled commit `ffb1407` and reported the following Windows 10 Pro nativ
 **Stage 2:** Eligible to proceed with the already approved disposable-fixture-only ACL/access-check experiment.  
 **Real Ledger ACL, production Worker, persistent consent activation:** NOT AUTHORIZED.
 
+### 7.9.2 Stage 2 implementation — disposable capability deny access-check probe
+
+- Extended the existing test-only Windows ACL probe with a separate entry point, `run_native_capability_acl_probe`, gated by `WDS_RUN_WINDOWS_CAPABILITY_ACL_PROBE_TESTS=1`. The earlier P2.30 probe entry point and its opt-in remain separate.
+- The probe derives the same fixed WDS capability SID used in Stage 1. It creates a fresh AppContainer profile and one uniquely named fixture directory beneath that profile's LocalAppData. No shared, parent, project, application, or real Ledger ACL is modified.
+- The fixture DACL is built as a protected DACL. It contains an inheritable explicit FullControl deny ACE for the WDS capability SID, an inheritable Package SID Read/Execute allow ACE, explicit Host-user and LocalSystem FullControl allows, and the existing OWNER RIGHTS deny for WRITE_DAC/WRITE_OWNER. The previous inherited Package SID grants are not copied. `S-1-15-2-1` is not used.
+- Before the Worker is resumed, the probe reads back and validates the fixture owner, protected-DACL state, exact root ACEs and inherited child ACEs. It also verifies the exact WDS capability SID appears enabled in the actual suspended Worker token and that the Package SID matches the fresh profile.
+- Only the repository-authored fixed PowerShell probe is resumed. It attempts directory listing, attribute/read/execute-open, write/append, file/directory creation, directory removal, rename/delete, attribute/timestamp changes, and DACL/owner changes. The bounded report is written outside the protected fixture under the profile's LocalAppData.
+- Host read/write access is checked before and after the Worker. The probe requires every expected Worker operation to return Access Denied (owner change may be skipped if DACL change was denied), unchanged sentinel/runtime hashes, and the original fixture entries to remain.
+- Cleanup is permitted only after Worker termination is confirmed and the fixture DACL is read back as the exact installed DACL. The original DACL/protection state/owner are restored and verified before fixture/profile removal. If exit or restoration cannot be confirmed, artifacts are preserved and an error is raised.
+- Added unit coverage for capability SID validation, deny ACE shape/order and root verification, plus a separately gated native test. No native Stage 2 result has been reported yet.
+- This is a disposable-path access-check experiment only. It does not yet prove the real Ledger directory's full ancestor DACL, temporary/replacement files, recovery/concurrency behavior, or production Worker integration.
+
+**Stage 2 implementation status:** IMPLEMENTED — NOT VERIFIED  
+**Stage 2 native access-check:** NOT RUN  
+**Real Ledger ACL / persistent consent activation / production Worker:** NOT AUTHORIZED
+
