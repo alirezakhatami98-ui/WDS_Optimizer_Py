@@ -511,3 +511,100 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 - Verification boundary: this verifies the listed lifecycle and snapshot tests in the user's reported environment. It does not establish that a real Worker has been wired to acquire a lease, that the snapshot root's Windows DACL is protected, or that hard disk quotas and hostile same-user process resistance are enforced.
 
 **Verification:** T1.2-A source acquisition, T1.2-B snapshot storage, and T1.2-C lifecycle/recovery, including their listed automated tests, are **VERIFIED — 2026-12-06** on the reported Windows environment. Consent persistence, actual Worker lease integration, full race testing, and production integration remain outstanding. No production Worker was resumed.
+
+
+### 5.12 T1.3 — Consent bound to snapshot content and policy version
+
+**Design status:** `APPROVED — 2026-12-07` (technical design selected under the user's explicit delegation for implementation decisions)  
+**Implementation status:** Not started  
+**Execution status:** No Worker integration or production Worker activation.
+
+**Purpose:** A user's approval must authorize only the exact plugin bytes represented by a verified snapshot and only under the security policy version that was shown at the time of approval. A filename, path, plugin display name, or mutable source file is never an authorization identity.
+
+#### A. Consent identity and policy version
+
+- The authorization key is the pair `(sha256, policy_version)`.
+- `sha256` is the lowercase hexadecimal SHA-256 digest of the exact snapshot bytes, including a UTF-8 BOM if present.
+- `policy_version` is a WDS-owned, explicit, monotonically increasing integer constant. It is not supplied by a plugin or user. Any material change to the warning text, consent meaning, or security boundary that could affect the user's decision requires a policy-version increment.
+- The policy version is not the application version. Routine bug fixes that do not change the consent meaning do not automatically require a policy increment.
+- The Host must verify the snapshot immediately before evaluating consent. A missing, malformed, or mismatching snapshot hash fails closed and cannot be approved.
+- A filename/path change with identical bytes and policy version does not invalidate persistent consent. A byte change or policy-version change does.
+
+#### B. User decisions
+
+The consent decision model preserves the three previously agreed choices:
+
+1. **Cancel:** do not authorize the run; no consent record is created.
+2. **Accept this run:** authorize only the current run's verified `(sha256, policy_version)`. The decision is held in Host memory and expires when that run ends or is abandoned. It is not written to persistent storage.
+3. **Always accept this file version:** create a persistent acceptance for exactly the verified `(sha256, policy_version)`. It applies to future runs only while both values match. It does not authorize another content hash or policy version.
+
+A persistent acceptance can be revoked. Revocation removes only the selected `(sha256, policy_version)` record; a separate explicit "revoke all" operation may clear the complete consent ledger. Revocation must not delete plugin files or snapshots.
+
+#### C. Minimal persistent record
+
+The persistent ledger stores only the data required to establish the decision:
+
+- ledger format version;
+- policy version;
+- lowercase SHA-256 digest;
+- decision value identifying persistent acceptance;
+- UTC creation timestamp for audit/debugging only.
+
+Do not store plugin source, source path, filename, arbitrary plugin metadata, environment variables, or unrelated user information in the consent ledger. The timestamp is not part of the authorization key.
+
+The ledger must have a strict size/record-count bound, strict schema validation, duplicate-key rejection, and deterministic serialization. Unknown format versions, malformed records, duplicate or conflicting entries, and partial/corrupt writes fail closed: they must never be interpreted as approval. A corrupt ledger may be preserved for diagnosis; it must not be silently rewritten as an empty trusted ledger.
+
+#### D. Storage and trust boundary
+
+- The ledger is Host-owned private state, outside plugin directories and outside Worker-writable snapshot/workspace locations.
+- A Worker must never receive the ledger path, an open ledger handle, or a consent-store object through IPC or inherited handles.
+- Do not use user-scope DPAPI encryption as a substitute for access control: code running as the same interactive user may be able to invoke the same user's DPAPI protection.
+- **Persistent consent must remain disabled in production until the chosen Windows storage location is proven inaccessible for read/write by the actual restricted Worker token.** The current AppContainer feasibility tests showed writable AppContainer LocalAppData paths, and the snapshot root's Windows DACL is not yet certified. Do not assume that a directory under the user's profile is Host-private merely because WDS created it.
+- The consent engine may be implemented and tested with an in-memory backend first. A persistent backend may be implemented behind an explicit storage interface, but it must not be activated or described as secure until its ACL and Worker-token access tests pass.
+- If the ledger cannot be read and validated, the Host must request fresh consent for the current run or fail closed according to the UI contract; it must never infer prior approval.
+- This stage does not change ACLs, grant privileges, or relax any existing sandbox gate.
+
+#### E. Decision algorithm
+
+For every run, in order:
+
+1. Acquire the bounded source bytes and create/verify the per-run snapshot using T1.2.
+2. Parse static metadata from those exact snapshot bytes.
+3. Read the current WDS policy version.
+4. Look for an in-memory current-run acceptance for the exact pair.
+5. If none exists, consult the persistent ledger only if its storage backend has passed the Host-only access gate.
+6. If an exact persistent acceptance exists, consent is satisfied for this run.
+7. Otherwise show the warning and offer Cancel, Accept this run, or Always accept this file version.
+8. Bind the resulting decision to the already verified snapshot object and exact pair. If the snapshot changes, fails verification, or is replaced before handoff, discard the decision and fail closed.
+9. Re-check the snapshot hash and policy version at the authorization boundary immediately before any future Worker handoff. A mismatch requires new consent; no stale approval is reused.
+
+Consent is necessary but never sufficient for execution. All process-isolation, filesystem, network, resource, IPC, and other accepted sandbox controls remain independently mandatory.
+
+#### F. Approved acceptance tests
+
+1. A verified snapshot's exact digest and current policy version form the consent key.
+2. A filename or path change with identical bytes does not invalidate acceptance.
+3. A one-byte content change produces a different key and requires new consent.
+4. A policy-version increment invalidates prior persistent acceptance even when content is unchanged.
+5. Cancel creates no persistent or in-memory approval.
+6. Accept-this-run applies only to the current run and expires on success, failure, cancellation, or abandoned run.
+7. Always-accept creates only the exact hash/version record and applies to a later run with the same pair.
+8. Revocation invalidates the selected record immediately; revoke-all invalidates every persistent record.
+9. A changed snapshot after consent, failed hash verification, or mismatched snapshot identity fails closed before handoff.
+10. Corrupt, truncated, oversized, duplicate, unknown-version, or schema-invalid ledgers never yield approval.
+11. Concurrent ledger updates do not lose accepted/revoked records or publish partial state.
+12. The actual restricted Worker token cannot read, modify, replace, or delete the persistent ledger before persistent consent is enabled. Until this test passes, production uses no persistent acceptance.
+13. No consent ledger path, handle, or object is exposed to Worker through the process launch or IPC contract.
+14. Consent remains separate from sandbox authorization: a valid acceptance cannot cause a Worker to launch while any mandatory sandbox gate is closed.
+
+#### G. Scope exclusions
+
+T1.3 covers the consent data model, policy-version semantics, decision evaluation, revocation semantics, and a fail-closed persistence contract. It does not implement GUI warning dialogs, production Worker execution, Worker lease handoff, IPC, ACL changes, network controls, hard disk quotas, or a waiver of any security gate. GUI/API/CLI integration will occur only after the underlying consent and Worker architecture is ready.
+
+- T1.3 design: **APPROVED — 2026-12-07**
+- Implementation: **Not started**
+- Acceptance tests: **Defined above**
+- Verification evidence: **None**
+- T1.3 status: **IMPLEMENTATION REQUIRED**
+- Production persistent consent: **DISABLED pending actual Worker-token ACL verification**
+- Production Worker activation: **NOT AUTHORIZED**
