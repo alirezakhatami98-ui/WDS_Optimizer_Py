@@ -1272,6 +1272,7 @@ def _run_native_acl_probe(
     primary_error: BaseException | None = None
     cleanup_errors: list[str] = []
     result: dict[str, Any] | None = None
+    preserve_fixture_on_security_failure = False
 
     try:
         profile = create_run_appcontainer_profile(
@@ -1444,23 +1445,28 @@ def _run_native_acl_probe(
                 or root_after_protected is not True
                 or root_after_owner != owner_sid
             ):
+                preserve_fixture_on_security_failure = True
                 raise SandboxSetupError("Host could not verify the fixture root security descriptor after Worker access checks.")
             from ..plugin_consent_store import JsonFileConsentLedger
             security_ledger = JsonFileConsentLedger(fixture)
-            security_children = [
-                _verify_host_only_child_acl(
-                    api, security_ledger.path, package_sid, owner_rights_sid,
-                    capability_sid, owner_sid,
-                ),
-                _verify_host_only_child_acl(
-                    api, security_ledger.lock_path, package_sid, owner_rights_sid,
-                    capability_sid, owner_sid,
-                ),
-                _verify_host_only_child_acl(
-                    api, fixture / "ledger-temp-probe.bin", package_sid, owner_rights_sid,
-                    capability_sid, owner_sid,
-                ),
-            ]
+            try:
+                security_children = [
+                    _verify_host_only_child_acl(
+                        api, security_ledger.path, package_sid, owner_rights_sid,
+                        capability_sid, owner_sid,
+                    ),
+                    _verify_host_only_child_acl(
+                        api, security_ledger.lock_path, package_sid, owner_rights_sid,
+                        capability_sid, owner_sid,
+                    ),
+                    _verify_host_only_child_acl(
+                        api, fixture / "ledger-temp-probe.bin", package_sid, owner_rights_sid,
+                        capability_sid, owner_sid,
+                    ),
+                ]
+            except Exception:
+                preserve_fixture_on_security_failure = True
+                raise
             host_security_after_worker = {
                 "root_owner_matches_original": True,
                 "root_dacl_matches_installed": True,
@@ -1490,12 +1496,14 @@ def _run_native_acl_probe(
                 if name in expected_denials and item["status"] != "access_denied"
             }
             if unexpected:
+                preserve_fixture_on_security_failure = True
                 raise SandboxSetupError(
-                    "The restricted AppContainer DACL did not block every expected "
+                    "The Host-only AppContainer DACL did not block every expected "
                     f"operation; full native outcomes: {unexpected}"
                 )
             if sentinel_hash_after != sentinel_hash or executable_hash_after != executable_hash:
-                raise SandboxSetupError("The Worker changed a fixture file despite the capability deny ACE.")
+                preserve_fixture_on_security_failure = True
+                raise SandboxSetupError("The Worker changed a fixture file despite the Host-only DACL.")
             expected_fixture_entries = {
                 "locked-dir", "runtime-probe.exe", "sentinel.bin",
             }
@@ -1505,6 +1513,7 @@ def _run_native_acl_probe(
                     "ledger-temp-probe.bin",
                 })
             if {item.name for item in fixture.iterdir()} != expected_fixture_entries:
+                preserve_fixture_on_security_failure = True
                 raise SandboxSetupError("The Worker created, renamed, or removed fixture entries.")
         result["host_observation"] = {
             "worker_process_id": worker.process_id,
@@ -1612,25 +1621,42 @@ def _run_native_acl_probe(
                 profile_safe_to_close = False
             root_handle = None
 
-        if worker_terminated and not dacl_installed and profile_safe_to_close:
+        if (
+            worker_terminated and not dacl_installed and profile_safe_to_close
+            and not preserve_fixture_on_security_failure
+        ):
+            artifacts_removed = True
             if report_path is not None:
                 try:
                     report_path.unlink(missing_ok=True)
+                    if report_path.exists():
+                        raise SandboxSetupError("The ACL probe report still exists after cleanup.")
                 except Exception as exc:
                     cleanup_errors.append(f"Report cleanup failed: {exc}")
+                    artifacts_removed = False
             if fixture is not None:
                 try:
                     shutil.rmtree(fixture)
+                    if fixture.exists():
+                        raise SandboxSetupError("The disposable fixture still exists after cleanup.")
                 except Exception as exc:
                     cleanup_errors.append(f"Disposable fixture cleanup failed: {exc}")
-            if profile is not None:
+                    artifacts_removed = False
+            if profile is not None and artifacts_removed:
                 try:
                     profile.close()
                 except Exception as exc:
+                    profile_safe_to_close = False
                     cleanup_errors.append(f"AppContainer profile cleanup failed: {exc}")
+            elif profile is not None:
+                profile_safe_to_close = False
+                cleanup_errors.append(
+                    "AppContainer profile preserved because probe artifacts could not be fully removed."
+                )
         else:
             cleanup_errors.append(
-                "Worker exit or exact DACL restoration was not verified; preserved artifacts: "
+                "Worker exit, exact DACL restoration, or security observations were not verified; "
+                "preserved artifacts: "
                 f"fixture={fixture!s}, report={report_path!s}, "
                 f"AppContainer profile={getattr(profile, 'name', None)!s}."
             )
