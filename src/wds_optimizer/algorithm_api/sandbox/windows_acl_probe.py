@@ -151,11 +151,16 @@ function Invoke-FileProbe([scriptblock]$action) {
         $e = $_.Exception
         $native = $null
         $cursor = $e
-        for ($i=0; $null -ne $cursor -and $i -lt 5; $i++) {
-            $candidate = [int]$cursor.HResult
-            $hex = $candidate.ToString('X8')
-            if ($null -eq $native -and $hex.StartsWith('8007')) {
-                $native = [Convert]::ToInt32($hex.Substring(4), 16)
+        for ($i = 0; $null -ne $cursor -and $i -lt 8; $i++) {
+            if ($null -eq $native -and $cursor -is [System.ComponentModel.Win32Exception]) {
+                $native = [int]$cursor.NativeErrorCode
+            }
+            if ($null -eq $native) {
+                $candidate = [int]$cursor.HResult
+                $hex = $candidate.ToString('X8')
+                if ($hex.StartsWith('8007')) {
+                    $native = [Convert]::ToInt32($hex.Substring(4), 16)
+                }
             }
             $cursor = $cursor.InnerException
         }
@@ -198,6 +203,13 @@ $lastErrorMethod = $typeBuilder.DefinePInvokeMethod(
     [Runtime.InteropServices.CharSet]::None)
 $lastErrorMethod.SetImplementationFlags(
     $lastErrorMethod.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+$moveMethod = $typeBuilder.DefinePInvokeMethod(
+    'MoveFileEx', 'kernel32.dll', $methodAttributes,
+    [Reflection.CallingConventions]::Standard, [bool], [type[]]@([string], [string], [UInt32]),
+    [Runtime.InteropServices.CallingConvention]::Winapi,
+    [Runtime.InteropServices.CharSet]::Unicode)
+$moveMethod.SetImplementationFlags(
+    $moveMethod.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
 $native = $typeBuilder.CreateType()
 
 $listDirectory = Invoke-FileProbe { [void][IO.Directory]::GetFiles($fixture) }
@@ -230,7 +242,12 @@ $mkdir = Invoke-FileProbe {
 }
 $removeDirectory = Invoke-FileProbe { [IO.Directory]::Delete($lockedDirectory) }
 $rename = Invoke-FileProbe {
-    [IO.File]::Move($sentinel, [IO.Path]::Combine($fixture,'renamed.bin'))
+    $moved = $native.GetMethod('MoveFileEx').Invoke($null, [object[]]@(
+        $sentinel, [IO.Path]::Combine($fixture,'renamed.bin'), [UInt32]0))
+    if (-not $moved) {
+        $code = $native.GetMethod('GetLastError').Invoke($null, [object[]]@())
+        throw ([System.ComponentModel.Win32Exception]::new([int]$code))
+    }
 }
 $delete = Invoke-FileProbe { [IO.File]::Delete($sentinel) }
 $attributes = Invoke-FileProbe {
