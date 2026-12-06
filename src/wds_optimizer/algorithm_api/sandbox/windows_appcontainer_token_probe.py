@@ -144,6 +144,11 @@ def run_native_token_sid_probe(test_root: Path) -> dict[str, Any]:
             raise SandboxSetupError("The AppContainer LocalAppData path escaped the user-local root.")
         local_app_data.mkdir(parents=True, exist_ok=True)
         capability_sid = derive_wds_probe_capability_sid()
+        repeated_capability_sid = derive_wds_probe_capability_sid()
+        if repeated_capability_sid.casefold() != capability_sid.casefold():
+            raise SandboxSetupError(
+                "Repeated capability SID derivation returned different values."
+            )
         limits = SandboxLimits(
             wall_clock_timeout_seconds=10,
             cpu_time_seconds=5,
@@ -203,6 +208,7 @@ def run_native_token_sid_probe(test_root: Path) -> dict[str, Any]:
             "appcontainer_package_sid": appcontainer["appcontainer_sid"],
             "wds_probe_capability_name": "WDS.Optimizer.PluginWorker.LocalProbe",
             "wds_probe_capability_sid": capability_sid,
+            "wds_probe_capability_derivation_stable": True,
             "wds_probe_capability_attributes": capability_matches[0]["attributes"],
             "all_application_packages": sid_sets["all_application_packages"],
             "token_groups": sid_sets["token_groups"],
