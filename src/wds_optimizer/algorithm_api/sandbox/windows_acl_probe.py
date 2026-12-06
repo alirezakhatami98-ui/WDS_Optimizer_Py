@@ -882,7 +882,8 @@ def _run_native_acl_probe(
         )
         local_app_data = Path(_appcontainer_local_app_data_path(profile)).resolve()
         local_app_data.mkdir(parents=True, exist_ok=True)
-        fixture = local_app_data / ("p2a2-" + profile.name)
+        fixture_prefix = "t13c-capability-" if capability_sid is not None else "p2a2-"
+        fixture = local_app_data / (fixture_prefix + profile.name)
         # A fresh profile name plus exclusive mkdir gives each transaction a
         # unique root; no shared DACL is modified or concurrently serialized.
         fixture.mkdir()
@@ -937,7 +938,10 @@ def _run_native_acl_probe(
         if sentinel.read_bytes() != host_initial_bytes:
             raise SandboxSetupError("Host could not verify read/write access to the disposable fixture.")
 
-        report_path = local_app_data / ("p2a2-report-" + profile.name + ".json")
+        report_prefix = (
+            "t13c-capability-report-" if capability_sid is not None else "p2a2-report-"
+        )
+        report_path = local_app_data / (report_prefix + profile.name + ".json")
         from .windows_no_write_probe import _sid_to_string
         expected_package_sid = _sid_to_string(profile.sid)
         script = _build_powershell_script(fixture, report_path, expected_package_sid)
