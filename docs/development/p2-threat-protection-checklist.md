@@ -94,8 +94,13 @@ These are potential impacts to validate against the actual WDS architecture; the
 
 Included in T1:
 
-- Direct termination or fatal in-process failure of the Host caused by executing algorithm code in the Host process.
-- Host unresponsiveness caused by algorithm code running synchronously on a Host execution thread.
+- Execution of user-controlled module-level code while importing/loading a plugin.
+- Execution of the plugin's algorithm entry point.
+- Execution of user-authored callbacks that are part of the algorithm, such as a penalty callback.
+- Direct termination or fatal in-process failure of the Host caused by any of the above code executing in the Host process.
+- Host unresponsiveness caused by any of the above code running synchronously on a Host execution thread.
+
+The process boundary must therefore exist before importing or otherwise executing any user-controlled plugin code. Moving only the algorithm's `run()` call to a Worker is insufficient if the plugin was already imported in the Host.
 
 Not included in T1; these have separate proposed entries or need separate review:
 
@@ -116,24 +121,29 @@ This is a high-level protection decision only. It does not yet approve a particu
 
 Read-only inspection of the `work/p2-windows-sandbox` branch found the following:
 
-- The public `run_optimization()` path calls `run_experiment()` directly.
+- The GUI calls `discover_plugins()` during application startup. Plugin discovery calls `load_plugin_from_file()`, which imports the user's Python file through `_import_module_from_path()` and `exec_module()`. Module-level user code therefore executes in the Host process before an optimization run starts.
+- The GUI's explicit plugin reload and file-load paths also call plugin discovery/loading in the Host process.
+- GUI experiment execution uses `BackgroundJob`, whose implementation creates a `threading.Thread`. The thread runs `run_experiment()`; it is not a separate OS process.
+- The public `run_optimization()` path calls `run_experiment()` directly. The CLI calls this public API.
+- GUI sensitivity execution calls `run_batch_sweep()`, which in turn calls `run_experiment()`. The CLI sensitivity path uses the same batch runner. The single-sweep runner also calls `run_experiment()`.
 - `experiments/runner.py` resolves the selected algorithm function from the in-process algorithm registry and invokes it directly as `algo_fn(...)`.
 - The API v2 `algorithm_api/runner.py` also invokes the supplied algorithm callable directly in its current process.
-- `algorithm_api/registry.py` stores and validates algorithm metadata; it does not load or execute algorithms and does not provide process isolation.
+- `algorithm_api/registry.py` stores and validates algorithm metadata; it does not provide process isolation. The legacy plugin loader executes module code while loading and registers the resulting callable in-process.
 - `algorithm_api/sandbox/windows_process.py` can create a separate Windows AppContainer process and assign it to a Job Object, but the production algorithm execution paths inspected above are not connected to it. Its production worker creation path deliberately returns a suspended Worker; the code documentation states that it must not be resumed until the filesystem ACL and hard-workspace-quota gates are satisfied.
 
-**Assessment:** The agreed process boundary is not present in either inspected production algorithm execution path. The Windows process component is currently infrastructure, not an integrated algorithm execution route. Therefore T1 requires implementation.
+**Assessment:** Both plugin import and algorithm execution currently occur inside the Host process. GUI background threads do not create an OS process boundary. The public API/CLI, GUI experiment, sensitivity, and API v2 Runner paths inspected are not integrated with a production Worker. Therefore T1 requires implementation, and the boundary must be established before any user-controlled plugin module code is imported or executed.
 
-The GUI's exact threading and responsiveness behavior, and whether every other algorithm entry path is covered, still require separate inspection before the final design and acceptance test are approved. This assessment is limited to the inspected branch and files; it is not a claim that every possible execution path has been exhaustively audited.
+This was a read-only inspection of the named files and paths on the inspected branch. It is not a claim that every possible application entry path or indirect user-code callback has been exhaustively audited.
 
 ### 5.6 Acceptance test
 
-Not yet approved. Candidate scenarios for review:
+**Approved — 2026-12-06.** The acceptance test must exercise the real application execution paths, not merely launch an isolated Worker test.
 
-1. An algorithm abruptly terminates its Worker process (for example, using `os._exit()`); the Host remains alive, reports the failed run, and can execute a subsequent valid run.
-2. An algorithm blocks indefinitely; the Host and GUI remain responsive, and the run can be cancelled or terminated without freezing the Host.
+1. **Forced exit during plugin import:** A test plugin executes `os._exit()` at module scope. The Host remains alive, reports the plugin/run failure appropriately, and can subsequently load and execute a valid plugin.
+2. **Forced exit during algorithm execution:** A plugin imports successfully, but its `run()` function executes `os._exit()`. The Host remains alive, reports the failed run, and can execute a subsequent valid run.
+3. **Indefinite blocking:** A plugin blocks indefinitely during module import or algorithm execution. The Host and GUI remain responsive, and the operation can be cancelled and the responsible Worker terminated without freezing or terminating the Host.
 
-Host liveness and responsiveness must be verified independently of the Worker exit status. These scenarios are proposals for the acceptance test, not yet approved criteria.
+Host liveness and GUI responsiveness must be verified independently of the Worker exit status. The tests must cover the actual GUI and public API/CLI routes as applicable; a standalone Worker test alone is insufficient. Exact test harness details, time limits, and route-specific assertions remain to be designed before implementation.
 
 ### 5.7 Decision record
 
@@ -141,8 +151,8 @@ Host liveness and responsiveness must be verified independently of the Worker ex
 - Responsibility boundary accepted: **Yes — direct Host termination/unresponsiveness caused by in-process algorithm execution is WDS's concern**
 - Required protection accepted: **Yes — separate OS process for user algorithm execution, with a deliberate Host/algorithm boundary**
 - Specific implementation mechanism: **Not decided**
-- Existing implementation assessment: **Inspected partially; direct in-process calls confirmed in the public API and API v2 Runner paths; production Worker integration absent from the inspected paths**
-- Acceptance test approved: **No**
+- Existing implementation assessment: **Inspected partially; module import and algorithm execution confirmed in-process; GUI BackgroundJob is a thread; public API/CLI, GUI experiment/sensitivity, and API v2 Runner paths inspected have no production Worker integration**
+- Acceptance test approved: **Yes — 2026-12-06; three scenarios covering module import termination, algorithm termination, and indefinite blocking**
 - Verification evidence: **None**
 - Status: **IMPLEMENTATION REQUIRED** (not implemented or verified)
 
