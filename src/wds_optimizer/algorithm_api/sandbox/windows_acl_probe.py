@@ -833,12 +833,14 @@ def _read_report(path: Path) -> dict[str, Any]:
     return value
 
 
-def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
-    """Run the opt-in fixed-code ACL probe on one disposable fixture only."""
+def _run_native_acl_probe(
+    test_root: Path, *, capability_sid: str | None, environment_variable: str
+) -> dict[str, Any]:
+    """Run a fixed-code ACL probe against one unique disposable fixture."""
     if sys.platform != "win32":
         raise SandboxUnavailableError("The Windows ACL probe requires Windows.")
-    if os.environ.get(_ENVIRONMENT_VARIABLE) != "1":
-        raise SandboxUnavailableError(f"Set {_ENVIRONMENT_VARIABLE}=1 to opt in.")
+    if os.environ.get(environment_variable) != "1":
+        raise SandboxUnavailableError(f"Set {environment_variable}=1 to opt in.")
     base = Path(test_root).resolve()
     if not base.is_dir():
         raise SandboxSetupError("The probe test root must already exist.")
@@ -867,8 +869,16 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
 
     try:
         profile = create_run_appcontainer_profile(
-            display_name="WDS Optimizer P2.30 Stage A2 ACL probe",
-            description="Disposable read/execute ACL feasibility probe",
+            display_name=(
+                "WDS Optimizer T1.3-C capability ACL probe"
+                if capability_sid is not None
+                else "WDS Optimizer P2.30 Stage A2 ACL probe"
+            ),
+            description=(
+                "Disposable capability deny access-check probe"
+                if capability_sid is not None
+                else "Disposable read/execute ACL feasibility probe"
+            ),
         )
         local_app_data = Path(_appcontainer_local_app_data_path(profile)).resolve()
         local_app_data.mkdir(parents=True, exist_ok=True)
@@ -880,7 +890,13 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         original_dacl, original_protected, owner_sid = api.read_dacl(root_handle)
         package_sid = api._sid_bytes(profile.sid)
         owner_rights_sid = api.sid_bytes_for_string("S-1-3-4")
-        installed_dacl = api._build_dacl(original_dacl, package_sid)
+        denied_capability_bytes = (
+            api.sid_bytes_for_string(capability_sid)
+            if capability_sid is not None else None
+        )
+        installed_dacl = api._build_dacl(
+            original_dacl, package_sid, denied_capability_sid=denied_capability_bytes
+        )
         pre_apply_dacl, pre_apply_protected, pre_apply_owner = api.read_dacl(root_handle)
         if (
             pre_apply_dacl != original_dacl
@@ -895,7 +911,9 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
             raise SandboxSetupError("The fixture owner changed during DACL installation.")
         if not _acl_aces_equal(live_dacl, installed_dacl) or not live_protected:
             raise SandboxSetupError("The fixture DACL did not read back with the installed ACE policy.")
-        api.verify_root_package_ace(live_dacl, package_sid)
+        api.verify_root_package_ace(
+            live_dacl, package_sid, denied_capability_sid=denied_capability_bytes
+        )
 
         sentinel = fixture / "sentinel.bin"
         executable_copy = fixture / "runtime-probe.exe"
@@ -905,9 +923,19 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         executable_hash = hashlib.sha256(executable_copy.read_bytes()).hexdigest()
         locked_directory = fixture / "locked-dir"
         locked_directory.mkdir()
-        api.verify_child_package_ace(sentinel, package_sid, owner_rights_sid)
-        api.verify_child_package_ace(executable_copy, package_sid, owner_rights_sid)
-        api.verify_child_package_ace(locked_directory, package_sid, owner_rights_sid)
+        api.verify_child_package_ace(
+            sentinel, package_sid, owner_rights_sid, denied_capability_sid=denied_capability_bytes
+        )
+        api.verify_child_package_ace(
+            executable_copy, package_sid, owner_rights_sid, denied_capability_sid=denied_capability_bytes
+        )
+        api.verify_child_package_ace(
+            locked_directory, package_sid, owner_rights_sid, denied_capability_sid=denied_capability_bytes
+        )
+        host_initial_bytes = sentinel.read_bytes()
+        sentinel.write_bytes(host_initial_bytes)
+        if sentinel.read_bytes() != host_initial_bytes:
+            raise SandboxSetupError("Host could not verify read/write access to the disposable fixture.")
 
         report_path = local_app_data / ("p2a2-report-" + profile.name + ".json")
         from .windows_no_write_probe import _sid_to_string
@@ -928,6 +956,7 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         worker = _create_suspended_windows_fixed_code_probe(
             powershell, ("-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script),
             Path(system_root), profile, limits, environment,
+            capability_sids=(capability_sid,) if capability_sid is not None else (),
         )
         from .windows_no_write_probe import _inspect_process_token
         token = _inspect_process_token(worker.process_handle)
@@ -940,6 +969,22 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         worker_user_matches_supervisor = token_user == supervisor_user
         if not worker_user_matches_supervisor:
             raise SandboxSetupError("The Worker user SID does not match the supervisor SID used in the fixture DACL.")
+        capability_token_match = False
+        if capability_sid is not None:
+            from .windows_appcontainer_token_probe import _inspect_token_sid_sets
+            sid_sets = _inspect_token_sid_sets(api, worker.process_handle)
+            capability_entries = [
+                item for item in sid_sets["capabilities"]
+                if item["sid"].casefold() == capability_sid.casefold()
+            ]
+            capability_token_match = (
+                len(capability_entries) == 1
+                and bool(capability_entries[0]["attributes"] & 0x00000004)
+            )
+            if not capability_token_match:
+                raise SandboxSetupError(
+                    "The ACL probe Worker token does not contain the exact enabled WDS capability."
+                )
         worker.resume()
         exit_code = worker.wait_for_exit(_PROBE_TIMEOUT_MS)
         if exit_code is None:
@@ -949,6 +994,32 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
         result = _read_report(report_path)
         sentinel_hash_after = hashlib.sha256(sentinel.read_bytes()).hexdigest() if sentinel.exists() else None
         executable_hash_after = hashlib.sha256(executable_copy.read_bytes()).hexdigest() if executable_copy.exists() else None
+        host_after_bytes = sentinel.read_bytes()
+        sentinel.write_bytes(host_after_bytes)
+        if sentinel.read_bytes() != host_after_bytes:
+            raise SandboxSetupError("Host lost read/write access to the fixture after the Worker probe.")
+        if capability_sid is not None:
+            expected_denials = {
+                "list_directory", "read_attributes", "read", "execute_open", "write", "append",
+                "create_file", "create_directory", "remove_directory", "rename", "delete",
+                "set_attributes", "set_timestamp", "set_dacl",
+            }
+            unexpected = {
+                name: item["status"] for name, item in result.items()
+                if name in expected_denials and item["status"] != "access_denied"
+            }
+            if result["set_owner"]["status"] not in {"access_denied", "skipped"}:
+                unexpected["set_owner"] = result["set_owner"]["status"]
+            if unexpected:
+                raise SandboxSetupError(
+                    f"The WDS capability deny ACE did not block every expected operation: {unexpected}"
+                )
+            if sentinel_hash_after != sentinel_hash or executable_hash_after != executable_hash:
+                raise SandboxSetupError("The Worker changed a fixture file despite the capability deny ACE.")
+            if sorted(item.name for item in fixture.iterdir()) != [
+                "locked-dir", "runtime-probe.exe", "sentinel.bin"
+            ]:
+                raise SandboxSetupError("The Worker created, renamed, or removed fixture entries.")
         result["host_observation"] = {
             "worker_process_id": worker.process_id,
             "token_is_appcontainer": token["is_appcontainer"],
@@ -961,6 +1032,10 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
             "fixture_owner_sid": api.sid_to_string(owner_sid),
             "worker_token_user_sid": api.sid_to_string(token_user),
             "worker_user_matches_supervisor": worker_user_matches_supervisor,
+            "wds_capability_sid": capability_sid,
+            "wds_capability_present_enabled_in_token": capability_token_match,
+            "host_read_write_before_worker": True,
+            "host_read_write_after_worker": True,
             "original_dacl_hex": original_dacl.hex(),
             "installed_dacl_hex": installed_dacl.hex(),
             "original_dacl_aces": api.describe_acl(original_dacl),
@@ -1068,3 +1143,21 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
     if result is None:
         raise SandboxSetupError("The ACL probe produced no result.")
     return result
+
+def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
+    return _run_native_acl_probe(
+        test_root, capability_sid=None, environment_variable=_ENVIRONMENT_VARIABLE
+    )
+
+
+def run_native_capability_acl_probe(test_root: Path) -> dict[str, Any]:
+    """Prove whether the WDS capability deny ACE blocks a suspended AppContainer Worker."""
+    from .windows_capability import derive_wds_probe_capability_sid
+
+    capability_sid = derive_wds_probe_capability_sid()
+    return _run_native_acl_probe(
+        test_root,
+        capability_sid=capability_sid,
+        environment_variable=_CAPABILITY_ENVIRONMENT_VARIABLE,
+    )
+
