@@ -83,13 +83,8 @@ def _validate_path(path: str | os.PathLike[str]) -> Path:
             f"Plugin source exceeds the {MAX_PLUGIN_SOURCE_BYTES}-byte limit."
         )
 
-    # Resolve the already-checked final component so the opened path is stable
-    # with respect to ordinary relative-path and '..' aliases.
-    try:
-        resolved = candidate.resolve(strict=True)
-    except OSError as exc:
-        raise PluginSourceError("Plugin source path could not be resolved.") from exc
-    return resolved
+    # Normalize lexical aliases without resolving/following filesystem links.
+    return Path(os.path.abspath(candidate))
 
 
 def _open_windows_source(path: Path) -> BinaryIO:
@@ -217,6 +212,10 @@ def read_plugin_source(
     """
     if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
         raise ValueError("max_bytes must be a positive integer.")
+    if max_bytes > MAX_PLUGIN_SOURCE_BYTES:
+        raise ValueError(
+            f"max_bytes cannot exceed the fixed {MAX_PLUGIN_SOURCE_BYTES}-byte limit."
+        )
 
     source_path = _validate_path(path)
     try:
