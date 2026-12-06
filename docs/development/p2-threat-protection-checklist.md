@@ -65,7 +65,7 @@ All entries below are **PROPOSED** until individually reviewed.
 
 ## 5. T1 — Direct Host crash or unresponsiveness
 
-**Status:** ACCEPTED — threat and high-level protection agreed  
+**Status:** IMPLEMENTATION REQUIRED — agreed protection is not present in the inspected production execution paths  
 **Category:** Process isolation / availability
 
 ### 5.1 Agreed threat scenario
@@ -114,11 +114,26 @@ This is a high-level protection decision only. It does not yet approve a particu
 
 ### 5.5 Existing implementation assessment
 
-Not started. The project has previously developed process-launching and sandbox components, but their existence must not be treated as proof that the production algorithm execution path is isolated. The current production integration, Host responsiveness, and failure recovery must be inspected.
+Read-only inspection of the `work/p2-windows-sandbox` branch found the following:
+
+- The public `run_optimization()` path calls `run_experiment()` directly.
+- `experiments/runner.py` resolves the selected algorithm function from the in-process algorithm registry and invokes it directly as `algo_fn(...)`.
+- The API v2 `algorithm_api/runner.py` also invokes the supplied algorithm callable directly in its current process.
+- `algorithm_api/registry.py` stores and validates algorithm metadata; it does not load or execute algorithms and does not provide process isolation.
+- `algorithm_api/sandbox/windows_process.py` can create a separate Windows AppContainer process and assign it to a Job Object, but the production algorithm execution paths inspected above are not connected to it. Its production worker creation path deliberately returns a suspended Worker; the code documentation states that it must not be resumed until the filesystem ACL and hard-workspace-quota gates are satisfied.
+
+**Assessment:** The agreed process boundary is not present in either inspected production algorithm execution path. The Windows process component is currently infrastructure, not an integrated algorithm execution route. Therefore T1 requires implementation.
+
+The GUI's exact threading and responsiveness behavior, and whether every other algorithm entry path is covered, still require separate inspection before the final design and acceptance test are approved. This assessment is limited to the inspected branch and files; it is not a claim that every possible execution path has been exhaustively audited.
 
 ### 5.6 Acceptance test
 
-Not yet designed or approved. It must eventually demonstrate, in a controlled test harness or disposable process, that abrupt algorithm-process termination and a blocked algorithm execution do not terminate or freeze the WDS Host, and that the Host can report the failed run and proceed with a subsequent valid run. Host liveness must be verified independently of the Worker exit status.
+Not yet approved. Candidate scenarios for review:
+
+1. An algorithm abruptly terminates its Worker process (for example, using `os._exit()`); the Host remains alive, reports the failed run, and can execute a subsequent valid run.
+2. An algorithm blocks indefinitely; the Host and GUI remain responsive, and the run can be cancelled or terminated without freezing the Host.
+
+Host liveness and responsiveness must be verified independently of the Worker exit status. These scenarios are proposals for the acceptance test, not yet approved criteria.
 
 ### 5.7 Decision record
 
@@ -126,10 +141,10 @@ Not yet designed or approved. It must eventually demonstrate, in a controlled te
 - Responsibility boundary accepted: **Yes — direct Host termination/unresponsiveness caused by in-process algorithm execution is WDS's concern**
 - Required protection accepted: **Yes — separate OS process for user algorithm execution, with a deliberate Host/algorithm boundary**
 - Specific implementation mechanism: **Not decided**
-- Existing implementation assessment: **Not started**
+- Existing implementation assessment: **Inspected partially; direct in-process calls confirmed in the public API and API v2 Runner paths; production Worker integration absent from the inspected paths**
 - Acceptance test approved: **No**
 - Verification evidence: **None**
-- Status: **ACCEPTED** (not implemented or verified)
+- Status: **IMPLEMENTATION REQUIRED** (not implemented or verified)
 
 ## 6. Review workflow
 
