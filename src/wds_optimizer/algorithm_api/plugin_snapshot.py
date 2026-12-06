@@ -1,8 +1,9 @@
-"""Bounded, non-executing acquisition of user plugin source bytes.
+"""Bounded plugin source acquisition and per-execution snapshot storage.
 
-This module reads a single .py file into immutable in-memory bytes. It does not
-create a disk snapshot, grant filesystem permissions, or make the bytes safe to
-execute. Disk snapshot lifecycle is implemented separately.
+This module does not execute plugin code, establish a complete OS sandbox, or
+make source bytes safe to execute. Windows snapshot directories inherit their
+parent DACL; this module does not modify or certify that security descriptor.
+Snapshot cleanup and crash recovery are handled separately.
 """
 
 from __future__ import annotations
@@ -304,15 +305,15 @@ class PluginSnapshot:
 
 
 class PluginSnapshotStore:
-    """Create and verify one-shot snapshots beneath a trusted Host-owned root.
+    """Create and verify one-shot snapshots beneath a configured Host root.
 
     The caller must choose a root outside the plugin directory. This class
-    creates a unique per-snapshot directory and an exclusive source file.
-    On POSIX it requests owner-only directory/file permissions. On Windows
-    the new directory inherits its parent's DACL; this class does not modify
-    or certify that DACL. Production Worker handoff must remain disabled until
-    the selected root's access controls and workspace quota are independently
-    validated.
+    creates a unique per-snapshot directory and publishes the completed file
+    through an exclusive hard link. On POSIX it requests owner-only directory
+    and file permissions. On Windows the new directory inherits its parent's
+    DACL; this class does not modify or certify that DACL. Production Worker
+    handoff must remain disabled until the selected root's access controls and
+    workspace quota are independently validated.
     """
 
     def __init__(self, root: str | os.PathLike[str]) -> None:
@@ -360,7 +361,7 @@ class PluginSnapshotStore:
                 continue
             except OSError as exc:
                 raise PluginSourceError(
-                    "A private per-run snapshot directory could not be created."
+                    "A per-run snapshot directory could not be created."
                 ) from exc
             try:
                 if os.name != "nt":
@@ -395,6 +396,14 @@ class PluginSnapshotStore:
         """Persist exactly the already-read source bytes; never reopen original_path."""
         if not isinstance(source, PluginSource):
             raise TypeError("source must be a PluginSource instance.")
+        if not isinstance(source.source_bytes, bytes) or not isinstance(source.source_text, str):
+            raise PluginSourceError("PluginSource must contain bytes and decoded text.")
+        try:
+            original_path = Path(source.original_path)
+        except (TypeError, ValueError, OSError) as exc:
+            raise PluginSourceError("PluginSource original path is invalid.") from exc
+        if not original_path.is_absolute():
+            raise PluginSourceError("PluginSource original path must be absolute.")
         if len(source.source_bytes) > MAX_PLUGIN_SOURCE_BYTES:
             raise PluginSourceError("Plugin source exceeds the fixed 1 MiB limit.")
         actual_hash = hashlib.sha256(source.source_bytes).hexdigest()
@@ -403,7 +412,7 @@ class PluginSnapshotStore:
         if decode_plugin_source(source.source_bytes) != source.source_text:
             raise PluginSourceError("PluginSource decoded text does not match its bytes.")
 
-        original_parent = source.original_path.parent
+        original_parent = original_path.parent
         if self._is_inside(self.root, original_parent):
             raise PluginSourceError(
                 "Snapshot root must be outside the selected plugin directory."
