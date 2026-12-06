@@ -973,11 +973,29 @@ Before mutation, record the exact original fixture-root owner, DACL bytes/ACE or
 - The test must run opt-in on the supported Windows test host. Cross-version claims require separate evidence.
 - Passing proves only the tested token and disposable-fixture behavior on the recorded Windows configuration. It does not prove protection against another same-user non-AppContainer process, administrators, kernel compromise, or all Windows configurations.
 
-#### Implementation disposition
+#### Implementation disposition and evidence
 
-The previous capability-deny / package-allow implementation is **superseded and must not be treated as a valid protection design**. Its native failure is retained as evidence that the original DACL did not deny the tested operations. Implement the revised DACL and acceptance assertions before rerunning the opt-in native test.
+The first capability-deny / package-allow implementation is superseded. Its native run demonstrated successful Worker listing and read/execute-open operations and therefore failed the original denial criteria. It is not accepted as a protection.
+
+The revised implementation now uses the following policy for the Stage 2 disposable fixture:
+
+- The fixture root DACL is protected from parent inheritance.
+- The builder removes inherited Package SID grants and does not add any allow or deny ACE for the unique Package SID or the WDS capability SID.
+- The builder does not preserve unrelated explicit allow ACEs in this restricted test mode. The only allow ACEs it emits are inheritable FullControl entries for the interactive Host user SID and LocalSystem.
+- The existing narrowly scoped inheritable OWNER RIGHTS deny for WRITE_DAC/WRITE_OWNER is retained so the Worker cannot use the shared owner SID to rewrite the fixture security descriptor. This is not treated as evidence for content/listing denial.
+- Root and child verification reject Package SID or WDS capability SID ACEs and verify that only Host-user and LocalSystem allow ACEs are present/inherited.
+- The fixed-code PowerShell probe continues to attempt listing, attribute/read/execute-open, write/append, creation, rename/delete, directory removal, attribute/timestamp changes, and DACL/owner changes. No Python or plugin code runs.
+- The report records whether Package/capability ACEs are present and records cleanup evidence. A successful native test must independently confirm Worker exit, exact DACL restoration, fixture/report removal, and AppContainer profile cleanup.
+- Automated tests cover the revised DACL builder, root/child verification, absence of Package/capability ACEs, Host/System-only allow principals, explicit opt-in, and native result/cleanup assertions.
+
+Implementation files:
+- `src/wds_optimizer/algorithm_api/sandbox/windows_acl_probe.py`
+- `tests/test_algorithm_api_sandbox_windows_acl_probe.py`
+
+No automated tests or native Windows probe have been run by the assistant. The implementation is therefore **not verified** until the user runs the focused regression suite and the opt-in native test on the target Windows host and reports the complete output.
 
 **Stage 2 revised design:** APPROVED — 2026-12-07  
-**Stage 2 implementation:** REQUIRED  
-**Stage 2 native access-check:** NOT VERIFIED  
+**Stage 2 implementation:** IMPLEMENTED — NOT VERIFIED  
+**Stage 2 focused regression:** NOT RUN BY ASSISTANT / USER RESULT PENDING  
+**Stage 2 native access-check:** NOT RUN / USER RESULT PENDING  
 **Real Ledger ACL / persistent consent activation / production Worker:** NOT AUTHORIZED
