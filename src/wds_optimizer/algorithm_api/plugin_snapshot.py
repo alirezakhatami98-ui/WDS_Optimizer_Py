@@ -650,7 +650,10 @@ class PluginSnapshotStore:
         if (
             not isinstance(manifest, dict)
             or set(manifest) != {"format_version", "snapshot_id", "sha256", "size_bytes"}
+            or isinstance(manifest.get("format_version"), bool)
             or manifest.get("format_version") != 1
+            or len(expected_id) != 32
+            or any(ch not in "0123456789abcdef" for ch in expected_id)
             or manifest.get("snapshot_id") != expected_id
             or not isinstance(manifest.get("sha256"), str)
             or len(manifest["sha256"]) != 64
@@ -665,7 +668,13 @@ class PluginSnapshotStore:
     def acquire_worker_lease(self, directory: str | os.PathLike[str]) -> SnapshotLease:
         """Acquire a shared lease before a Worker opens or imports a snapshot."""
         candidate = Path(os.path.abspath(Path(directory)))
-        if candidate.parent != self.root or not candidate.name.startswith("wds-plugin-"):
+        snapshot_id = candidate.name.removeprefix("wds-plugin-")
+        if (
+            candidate.parent != self.root
+            or not candidate.name.startswith("wds-plugin-")
+            or len(snapshot_id) != 32
+            or any(ch not in "0123456789abcdef" for ch in snapshot_id)
+        ):
             raise PluginSourceError("Snapshot directory does not belong to this store.")
         info = candidate.lstat()
         if (
@@ -714,7 +723,7 @@ class PluginSnapshotStore:
         final_path = directory / "plugin.py"
         partial_path = directory / ".plugin.py.partial"
 
-        if final_path.exists():
+        if "plugin.py" in entries:
             final_bytes = self._read_snapshot_candidate(final_path)
             if (
                 len(final_bytes) != expected_size
@@ -723,16 +732,16 @@ class PluginSnapshotStore:
                 return False
             decode_plugin_source(final_bytes)
 
-        if partial_path.exists():
+        if ".plugin.py.partial" in entries:
             partial_bytes = self._read_snapshot_candidate(partial_path)
-            if final_path.exists() and partial_bytes != final_bytes:
+            if "plugin.py" in entries and partial_bytes != final_bytes:
                 return False
             # A partial-only artifact is a known interrupted write. The
             # exclusive lease proves no conforming Host/Worker still uses it.
 
-        if final_path.exists():
+        if "plugin.py" in entries:
             final_path.unlink()
-        if partial_path.exists():
+        if ".plugin.py.partial" in entries:
             partial_path.unlink()
         (directory / ".owner.json").unlink()
         lease.close()
