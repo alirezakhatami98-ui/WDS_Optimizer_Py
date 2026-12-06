@@ -418,7 +418,9 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 
 ### 5.11 T1.2 — Plugin Snapshot and Content Identity
 
-**Status:** `APPROVED — 2026-12-06` (design and acceptance tests only; implementation not started).
+**Design status:** `APPROVED — 2026-12-06`  
+**Implementation status:** `IN PROGRESS — T1.2-A source acquisition implemented; local verification pending`  
+**Execution status:** No Worker integration or production Worker activation.
 
 **Purpose:** Ensure that the exact plugin bytes reviewed and approved by the user are the bytes parsed for metadata and later supplied to the Worker. The original user-selected path must not be reopened as executable source after snapshot creation.
 
@@ -457,5 +459,14 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 
 **Scope boundary:** T1.2 covers snapshot creation, content identity, consent binding, handoff integrity, and snapshot lifecycle design. It does not implement Worker execution, IPC, GUI/API/CLI integration, ACL hardening, network restrictions, disk quota, or production Worker activation. The existing unresolved ACL and hard-quota gates remain unresolved. No production Worker may be resumed as a result of this approval.
 
-**Verification:** None yet. Approval of this design and its tests is not implementation or verification.
+**Implementation record — T1.2-A (2026-12-06):**
 
+- Added `algorithm_api/plugin_snapshot.py` with bounded source acquisition, strict UTF-8 decoding (optional UTF-8 BOM), exact-byte SHA-256, absolute `.py` path validation, regular-file checks, and reparse-point rejection.
+- Windows opens the selected file with `CreateFileW`, `FILE_FLAG_OPEN_REPARSE_POINT`, and read-only sharing. POSIX uses `O_NOFOLLOW` where available. File metadata is compared before/after the read to detect ordinary concurrent changes.
+- Added `parse_plugin_metadata_bytes()` so the static metadata parser consumes bytes under the same UTF-8/BOM policy.
+- Added `tests/test_algorithm_api_plugin_snapshot.py` for size limits, paths, file types, UTF-8/BOM, exact-byte hashing, parser integration, and source-byte independence.
+- This stage reads the original file into bounded immutable memory; it does **not** yet create a disk snapshot, implement consent persistence, provide same-user tamper resistance, or integrate with a Worker.
+- Path and handle checks reduce common replacement/reparse races but are not a guarantee against a hostile process with the same user identity. Intermediate path-component checks are preflight checks and do not constitute an OS-level directory-handle confinement guarantee.
+- Local test results: **pending user execution**.
+
+**Verification:** T1.2-A implementation and tests are added but not yet locally verified. T1.2-B/C, consent persistence, Worker handoff, cleanup/recovery, and production integration remain outstanding.
