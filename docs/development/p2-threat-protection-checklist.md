@@ -467,6 +467,11 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 - Added `tests/test_algorithm_api_plugin_snapshot.py` for size limits, paths, file types, UTF-8/BOM, exact-byte hashing, parser integration, and source-byte independence.
 - This stage reads the original file into bounded immutable memory; it does **not** yet create a disk snapshot, implement consent persistence, provide same-user tamper resistance, or integrate with a Worker.
 - Path and handle checks reduce common replacement/reparse races but are not a guarantee against a hostile process with the same user identity. Intermediate path-component checks are preflight checks and do not constitute an OS-level directory-handle confinement guarantee.
-- Local test results: **pending user execution**.
+- Local verification reported by the user on Windows 10 Pro, 2026-12-06:
+  - `pytest tests/test_algorithm_api_plugin_snapshot.py tests/test_algorithm_api_plugin_metadata.py tests/test_plugins.py -q`: **51 passed, 1 skipped in 13.93s**
+  - `git diff --check`: completed with no reported errors
+  - `git status -sb`: clean and synchronized with `origin/work/p2-windows-sandbox`
+  - The captured pytest output did not include the skip reason; it is therefore not characterized further here.
+- Verification boundary: this confirms the listed automated tests in the user's reported environment. It does not establish resistance to a hostile same-user process, eliminate every path-component race, or verify native Windows race behavior beyond the exercised tests.
 
-**Verification:** T1.2-A implementation and tests are added but not yet locally verified. T1.2-B/C, consent persistence, Worker handoff, cleanup/recovery, and production integration remain outstanding.
+**Verification:** T1.2-A source acquisition and its listed automated tests are **VERIFIED — 2026-12-06** on the reported Windows environment. T1.2-B/C, consent persistence, Worker handoff, cleanup/recovery, full race testing, and production integration remain outstanding. No production Worker was resumed.
