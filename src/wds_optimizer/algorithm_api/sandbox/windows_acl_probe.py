@@ -574,7 +574,7 @@ class _WindowsAclNative:
                 or len(appcontainer_capability_sid) != 8 + 4 * appcontainer_capability_sid[1]
                 or appcontainer_capability_sid == package_sid
             ):
-                raise SandboxSetupError("The denied principal must be a distinct AppContainer capability SID.")
+                raise SandboxSetupError("The optional marker must be a distinct AppContainer capability SID.")
             if any(_sid_bytes_from_ace(ace) == appcontainer_capability_sid for ace in aces):
                 raise SandboxUnavailableError(
                     "The original fixture DACL already contains the capability SID; refusing to rewrite it."
@@ -600,7 +600,7 @@ class _WindowsAclNative:
                     explicit_denies.append(ace)
             else:
                 saw_allow = True
-                if sid != package_sid:
+                if sid != package_sid and appcontainer_capability_sid is None:
                     explicit_allows.append(ace)
 
         inherit = _OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE
@@ -685,6 +685,17 @@ class _WindowsAclNative:
             if capability_aces:
                 raise SandboxSetupError(
                     "The restricted fixture root must not contain a capability SID ACE."
+                )
+            system_sid = self.sid_bytes_for_string("S-1-5-18")
+            expected_allow_sids = {self._current_user_sid(), system_sid}
+            actual_allow_sids = {
+                _sid_bytes_from_ace(ace)
+                for ace in aces
+                if self._ace_parts(ace)[0] == _ACCESS_ALLOWED_ACE_TYPE
+            }
+            if actual_allow_sids != expected_allow_sids:
+                raise SandboxSetupError(
+                    "The restricted fixture root must allow only the Host user and LocalSystem."
                 )
             return
 
