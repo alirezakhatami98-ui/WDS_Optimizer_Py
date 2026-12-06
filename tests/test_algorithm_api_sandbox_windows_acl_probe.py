@@ -21,6 +21,7 @@ from wds_optimizer.algorithm_api.sandbox.windows_acl_probe import (
     _parse_acl_aces,
     _win32_error_from_hresult,
     run_native_runtime_acl_probe,
+    run_native_capability_acl_probe,
 )
 
 
@@ -59,6 +60,103 @@ def test_native_appcontainer_runtime_read_execute_acl_probe(tmp_path):
     ):
         assert result[operation]["status"] == "access_denied", operation
 
+
+
+
+
+def test_dacl_builder_adds_inheritable_full_control_deny_for_wds_capability():
+    user_sid, package_sid = _sid(1001), _sid(2002)
+    capability_sid = bytes.fromhex("010200000000000f0300000001000000")
+    inherited_package = _encode_access_ace(
+        _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x1F01FF, package_sid
+    )
+    native = object.__new__(_WindowsAclNative)
+    _prepare_acl_builder(native, user_sid)
+
+    built = native._build_dacl(
+        _acl(inherited_package), package_sid,
+        denied_capability_sid=capability_sid,
+    )
+    aces = _parse_acl_aces(built)
+    capability_aces = [ace for ace in aces if ace[8:] == capability_sid]
+    assert len(capability_aces) == 1
+    assert native._ace_parts(capability_aces[0]) == (
+        _ACCESS_DENIED_ACE_TYPE, 0x03, 0x001F01FF
+    )
+    assert aces.index(capability_aces[0]) < next(
+        index for index, ace in enumerate(aces)
+        if ace[8:] == package_sid
+    )
+    native.verify_root_package_ace(
+        built, package_sid, denied_capability_sid=capability_sid
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid_sid",
+    [
+        b"not-a-sid",
+        bytes.fromhex("010200000000000f0200000001000000"),
+        bytes.fromhex("010200000000000f0300000001000000") + b"extra",
+    ],
+)
+def test_dacl_builder_rejects_invalid_or_non_capability_sid(invalid_sid):
+    package_sid = _sid(2002)
+    native = object.__new__(_WindowsAclNative)
+    _prepare_acl_builder(native, _sid(1001))
+    with pytest.raises(SandboxSetupError, match="capability SID"):
+        native._build_dacl(
+            _acl(), package_sid, denied_capability_sid=invalid_sid
+        )
+
+
+def test_capability_probe_requires_its_own_explicit_opt_in_before_touching_paths(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        "wds_optimizer.algorithm_api.sandbox.windows_acl_probe.sys.platform",
+        "win32",
+    )
+    monkeypatch.delenv("WDS_RUN_WINDOWS_CAPABILITY_ACL_PROBE_TESTS", raising=False)
+    with pytest.raises(
+        SandboxUnavailableError, match="WDS_RUN_WINDOWS_CAPABILITY_ACL_PROBE_TESTS"
+    ):
+        run_native_capability_acl_probe(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32"
+    or os.environ.get("WDS_RUN_WINDOWS_CAPABILITY_ACL_PROBE_TESTS") != "1",
+    reason=(
+        "Opt-in native disposable WDS capability ACL access-check probe; "
+        "set WDS_RUN_WINDOWS_CAPABILITY_ACL_PROBE_TESTS=1"
+    ),
+)
+def test_native_wds_capability_deny_acl_blocks_worker_access(tmp_path):
+    result = run_native_capability_acl_probe(tmp_path)
+    print("T1.3-C Stage 2 native capability ACL observations:")
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+    host = result["host_observation"]
+    assert host["token_is_appcontainer"] is True
+    assert host["token_package_sid_matches"] is True
+    assert host["wds_capability_present_enabled_in_token"] is True
+    assert host["worker_user_matches_supervisor"] is True
+    assert host["host_read_write_before_worker"] is True
+    assert host["host_read_write_after_worker"] is True
+    assert host["shared_or_parent_acl_mutations"] is False
+    assert host["python_or_plugin_code_executed"] is False
+    assert host["sentinel_sha256_before"] == host["sentinel_sha256_after"]
+    assert host["executable_sha256_before"] == host["executable_sha256_after"]
+
+    for operation in (
+        "list_directory", "read_attributes", "read", "execute_open", "write", "append",
+        "create_file", "create_directory", "remove_directory", "rename", "delete",
+        "set_attributes", "set_timestamp", "set_dacl",
+    ):
+        assert result[operation]["status"] == "access_denied", operation
+    assert result["set_owner"]["status"] in {"access_denied", "skipped"}
 
 
 def _sid(last_rid: int) -> bytes:
