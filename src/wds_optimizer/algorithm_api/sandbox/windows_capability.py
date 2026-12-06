@@ -40,8 +40,9 @@ def derive_wds_probe_capability_sid(*, _api=None) -> str:
         raise SandboxUnavailableError("Capability SID derivation requires Windows.")
 
     api = _api if _api is not None else _CtypesCapabilityApi()
-    group_array = ctypes.c_void_p()
-    capability_array = ctypes.c_void_p()
+    sid_array_type = ctypes.POINTER(ctypes.c_void_p)
+    group_array = sid_array_type()
+    capability_array = sid_array_type()
     group_count = ctypes.c_uint32()
     capability_count = ctypes.c_uint32()
     allocated_groups: list[int] = []
@@ -66,17 +67,13 @@ def derive_wds_probe_capability_sid(*, _api=None) -> str:
             raise SandboxSetupError("Capability derivation returned a null capability SID array.")
 
         for index in range(group_count.value):
-            sid = ctypes.c_void_p.from_address(
-                group_array.value + index * ctypes.sizeof(ctypes.c_void_p)
-            ).value
+            sid = group_array[index]
             if not sid:
                 raise SandboxSetupError("Capability derivation returned a null group SID.")
             allocated_groups.append(sid)
 
         for index in range(capability_count.value):
-            sid = ctypes.c_void_p.from_address(
-                capability_array.value + index * ctypes.sizeof(ctypes.c_void_p)
-            ).value
+            sid = capability_array[index]
             if not sid:
                 raise SandboxSetupError("Capability derivation returned a null capability SID.")
             allocated_capabilities.append(sid)
@@ -93,10 +90,11 @@ def derive_wds_probe_capability_sid(*, _api=None) -> str:
                 api.local_free(sid)
             except Exception as exc:
                 cleanup_errors.append(f"LocalFree(SID) failed: {exc}")
-        for array in (group_array.value, capability_array.value):
-            if array:
+        for array in (group_array, capability_array):
+            array_address = ctypes.cast(array, ctypes.c_void_p).value
+            if array_address:
                 try:
-                    api.local_free(array)
+                    api.local_free(array_address)
                 except Exception as exc:
                     cleanup_errors.append(f"LocalFree(SID array) failed: {exc}")
 
@@ -131,9 +129,9 @@ class _CtypesCapabilityApi:
 
         self._derive.argtypes = (
             ctypes.c_wchar_p,
-            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)),
             ctypes.POINTER(ctypes.c_uint32),
-            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)),
             ctypes.POINTER(ctypes.c_uint32),
         )
         self._derive.restype = ctypes.c_int
