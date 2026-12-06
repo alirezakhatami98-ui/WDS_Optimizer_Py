@@ -1349,7 +1349,7 @@ def _run_native_acl_probe(
             final_ledger_hash = hashlib.sha256(final_ledger_bytes).hexdigest()
             if final_ledger_hash != host_ledger_probe["final_ledger_sha256"]:
                 raise SandboxSetupError("The Worker changed the final consent ledger bytes.")
-            if host_ledger.records() or host_ledger.lock_path.read_bytes() != b"\\x00":
+            if host_ledger.records() or host_ledger.lock_path.read_bytes() != b"\x00":
                 raise SandboxSetupError("Host could not validate ledger/lock state after Worker exit.")
             host_ledger_after_worker = {
                 "ledger_sha256_unchanged": True,
