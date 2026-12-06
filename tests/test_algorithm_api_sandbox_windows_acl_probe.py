@@ -186,14 +186,21 @@ def test_native_host_only_allow_acl_denies_appcontainer_worker_access(tmp_path):
     assert ledger["revoke"] is True
     assert ledger["contains_after_revoke"] is False
     assert ledger["final_record_count"] == 0
+    assert ledger["initial_contains"] is False
     assert ledger["lock_file_used"] is True
     assert ledger["atomic_replace_temp_captured_before_replace"] is True
     assert len(ledger["atomic_replace_temp_names"]) >= 2
+    assert len(ledger["temp_security_before_replace"]) >= 2
     assert len(ledger["children"]) == 3
-    for child in ledger["children"]:
+    for child in [*ledger["temp_security_before_replace"], *ledger["children"]]:
         assert child["owner_matches_host"] is True
         assert child["dacl_protected"] is False
         assert child["package_or_capability_ace_present"] is False
+    assert host["host_ledger_after_worker"] == {
+        "ledger_sha256_unchanged": True,
+        "ledger_records_empty": True,
+        "lock_file_readable": True,
+    }
     assert host["python_or_plugin_code_executed"] is False
     assert host["sentinel_sha256_before"] == host["sentinel_sha256_after"]
     assert host["executable_sha256_before"] == host["executable_sha256_after"]
