@@ -61,22 +61,25 @@ def derive_wds_probe_capability_sid(*, _api=None) -> str:
         if not succeeded:
             raise api.last_error("DeriveCapabilitySidsFromName")
         _validate_derived_counts(int(group_count.value), int(capability_count.value))
-        if group_count.value and not group_array.value:
-            raise SandboxSetupError("Capability derivation returned a null group SID array.")
-        if not capability_array.value:
-            raise SandboxSetupError("Capability derivation returned a null capability SID array.")
-
-        for index in range(group_count.value):
-            sid = group_array[index]
-            if not sid:
-                raise SandboxSetupError("Capability derivation returned a null group SID.")
-            allocated_groups.append(sid)
-
-        for index in range(capability_count.value):
-            sid = capability_array[index]
-            if not sid:
-                raise SandboxSetupError("Capability derivation returned a null capability SID.")
-            allocated_capabilities.append(sid)
+        invalid_sid_entry = False
+        if group_array:
+            for index in range(group_count.value):
+                sid = group_array[index]
+                if sid:
+                    allocated_groups.append(sid)
+                else:
+                    invalid_sid_entry = True
+        if capability_array:
+            for index in range(capability_count.value):
+                sid = capability_array[index]
+                if sid:
+                    allocated_capabilities.append(sid)
+                else:
+                    invalid_sid_entry = True
+        if (group_count.value and not group_array) or (
+            capability_count.value and not capability_array
+        ) or invalid_sid_entry:
+            raise SandboxSetupError("Capability derivation returned an incomplete SID array.")
 
         result = api.sid_to_string(allocated_capabilities[0])
         if not isinstance(result, str) or not _CAPABILITY_SID_PATTERN.fullmatch(result):
