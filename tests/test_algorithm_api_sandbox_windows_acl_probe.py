@@ -93,7 +93,7 @@ def test_restricted_dacl_omits_package_and_capability_aces_and_allows_only_host_
     assert any(
         native._ace_parts(ace) == (
             _ACCESS_DENIED_ACE_TYPE, 0x03, _OWNER_RIGHTS_DENY_MASK
-        ) and ace[8:] == bytes.fromhex("010100000000000304000000")
+        ) and ace[8:] == _sid(4)
         for ace in aces
     )
     native.verify_root_package_ace(
@@ -167,8 +167,8 @@ def test_native_host_only_allow_acl_denies_appcontainer_worker_access(tmp_path):
         "set_attributes", "set_timestamp",
     ):
         assert result[operation]["status"] == "access_denied", operation
-    # DACL/owner changes are independently blocked by the OWNER RIGHTS ACE;
-    # they are reported but are not used as evidence for the capability deny.
+    assert result["set_dacl"]["status"] == "access_denied"
+    assert result["set_owner"]["status"] == "access_denied"
 
 
 def _sid(last_rid: int) -> bytes:
@@ -297,9 +297,7 @@ def test_child_acl_verification_opens_directory_with_backup_semantics(tmp_path):
 
     child = tmp_path / "locked-dir"
     child.mkdir()
-    native.verify_child_package_ace(
-        child, package_sid, owner_rights_sid, capability_sid
-    )
+    native.verify_child_package_ace(child, package_sid, owner_rights_sid)
 
     flags = calls["args"][5]
     assert flags & _FILE_FLAG_OPEN_REPARSE_POINT
