@@ -658,3 +658,114 @@ T1.3 covers the consent data model, policy-version semantics, decision evaluatio
 - T1.3 overall status: **IMPLEMENTATION REQUIRED**
 - Production persistent consent: **DISABLED pending actual Worker-token ACL verification**
 - Production Worker activation: **NOT AUTHORIZED**
+
+
+## 7. T1.3-C — Host-only access to the persistent consent ledger
+
+**Design status:** Defined by delegated technical judgment — 2026-12-07  
+**Implementation status:** Not started  
+**Native test status:** Not run  
+**Production activation:** Not authorized
+
+### 7.1 Objective and boundary
+
+The persistent consent ledger, its lock file, and every temporary/replacement file must be accessible to the WDS Host but inaccessible to any WDS AppContainer Worker. The protection must apply to future per-run Worker identities, not only to the package SID of the Worker used in one test.
+
+This work item is limited to a disposable test fixture. It does not change the ACL of the real ledger directory, application directories, user directories, or machine policy. It does not resume a production Worker and does not enable persistent consent.
+
+### 7.2 Key architecture constraint
+
+WDS creates a fresh AppContainer profile for each run. Therefore, a DACL that denies only one test Worker’s unique package SID is not a valid persistent-ledger policy: a later Worker would have a different package SID.
+
+The candidate stable principal is the Windows **ALL APPLICATION PACKAGES** SID, `S-1-15-2-1`. The test must inspect the actual restricted Worker token and prove that this SID is present in the relevant enabled/restricted SID sets and participates in the access check. The implementation must not assume membership from documentation or from the existence of an AppContainer flag.
+
+If the actual Worker token does not contain this stable SID in a way that causes the deny ACE to apply, this design fails. Do not fall back silently to the one-run package SID. Return to architecture review for a stable shared Worker identity or another enforceable design.
+
+### 7.3 Candidate disposable-fixture DACL
+
+On one newly created, uniquely named, local NTFS fixture directory only:
+
+- Protect the fixture DACL from inheriting broad parent permissions.
+- Add an explicit deny ACE for `S-1-15-2-1` (ALL APPLICATION PACKAGES), with full file/directory access denied and object/container inheritance enabled. This must cover directory listing/traversal, reading, writing, creating, renaming, deleting, changing attributes, reading/changing the DACL, and changing owner.
+- Add explicit full-control allow ACEs for the interactive Host user SID and LocalSystem (`S-1-5-18`), ordered canonically after deny ACEs. Do not add broad allow entries for Everyone, Users, or Authenticated Users.
+- Preserve the fixture owner as observed; do not attempt to change ownership as part of setup.
+- Create the ledger, lock, and temporary-file fixtures through the Host after installing the directory DACL, so their inherited security descriptors can be inspected.
+- Read back the DACL from opened handles and validate the exact ACE identities, masks, inheritance flags, order, owner, and protected-DACL state before starting the Worker.
+
+The package-wide deny is deliberately broader than a per-run package SID: it denies all AppContainer applications access to this one private fixture. It does not change access to any other directory. The Host is expected to retain access through its explicit user SID allow ACE.
+
+### 7.4 Test topology
+
+- Use the existing test-only fixed-code AppContainer probe launcher and a fresh per-run AppContainer profile.
+- The Worker runs only repository-authored fixed PowerShell/native probe code. It must not import Python, load a plugin, or execute user-authored code.
+- The external pytest process records the Host PID. The probe records its process ID, token user SID, AppContainer flag, unique package SID, and token group/restricted-SID membership relevant to `S-1-15-2-1`.
+- The test must confirm the Worker’s user SID matches the Host user SID and that the package SID is unique to this run.
+- The test intentionally gives the fixed probe the fixture path so it can attempt operations. This exception is test-only; the production Worker must not receive the real ledger path, file handle, or ledger object.
+- The fixture must be outside the repository, plugin directory, real WDS private-state directory, and any shared runtime directory.
+- Do not use Administrator elevation, modify parent ACLs, or change Windows policy.
+
+### 7.5 Required acceptance scenarios
+
+**T1.3-C1 — Stable AppContainer principal**
+
+Prove from the actual Worker token that `S-1-15-2-1` is present in the effective SID sets used by the Windows access check. Record the SID attributes and package SID. If this cannot be established, stop; no ACL success may be claimed.
+
+**T1.3-C2 — Worker denied on protected directory and artifacts**
+
+With the DACL installed and read back, Worker attempts each of the following against the fixture root and Host-created artifacts:
+
+- Enumerate/list the protected directory and read its attributes/security descriptor.
+- Read the ledger and lock file.
+- Open files for write/append and modify their contents.
+- Create files and subdirectories, including a uniquely named temporary file.
+- Rename/replace existing artifacts and rename new artifacts into their place.
+- Delete ledger, lock, temporary file, and test subdirectory.
+- Change file attributes and timestamps.
+- Read or change DACL and attempt to change owner.
+
+Every operation that would disclose or mutate protected state must fail with a positively identified access-denied result. Generic errors, timeouts, missing paths, unsupported APIs, and inconclusive HRESULTs do not count as denial.
+
+**T1.3-C3 — Host retains required ledger functionality**
+
+While the fixture DACL is active, the Host must successfully:
+- Read the ledger through `JsonFileConsentLedger`.
+- Accept a consent key and read it back.
+- Revoke that key and verify its absence.
+- Create/use the lock file and perform the same-directory temporary-file plus atomic-replacement workflow.
+- Read back the final content and verify the expected hash/schema.
+
+The Host test must use the actual ledger implementation, not a mock.
+
+**T1.3-C4 — Inheritance and replacement coverage**
+
+Verify that the ledger file, lock file, and newly created temporary/replacement file all carry the intended deny ACE (including inheritance semantics). After atomic replacement, inspect the replacement file’s owner and DACL; a successful Host replace must not result in a Worker-accessible file.
+
+**T1.3-C5 — DACL and owner tampering resistance**
+
+Worker attempts to change the protected directory DACL, change the ledger/lock DACL, and change owner. All must be denied. The test must separately verify that the Host can read the resulting security descriptors. A deny on file contents alone is insufficient.
+
+**T1.3-C6 — Cleanup and exact restoration**
+
+Before mutation, record the exact original fixture-root owner, DACL bytes/ACE order, and protected-DACL flag. After Worker exit is independently confirmed:
+- Restore the original security descriptor exactly.
+- Read it back and compare owner, DACL ACE sequence, and protected flag.
+- Remove only the uniquely created fixture and probe artifacts.
+- If Worker termination, DACL restoration, or verification is uncertain, preserve the fixture and all evidence; never force cleanup by broadening permissions or deleting the directory.
+
+### 7.6 Failure rules and evidence
+
+- Any unexpected token shape, missing stable SID, ambiguous access result, DACL read-back mismatch, Host access failure, Worker success on a forbidden operation, or cleanup uncertainty is a failed/inconclusive test.
+- Record Windows edition/build, filesystem, volume type, Host and Worker SIDs, package SID, token group/restricted SID evidence, exact DACL ACEs, per-operation HRESULT/Win32 outcomes, Host ledger results, and cleanup/restoration results. Omit private user identifiers from committed documentation; retain only non-identifying evidence needed to reproduce the conclusion.
+- The test must run opt-in on the supported Windows test host. Cross-version claims require separate evidence.
+- Passing this test proves only the tested AppContainer token and fixture behavior on the recorded Windows configuration. It does not prove protection against another same-user non-AppContainer process, administrators, kernel compromise, or all Windows configurations.
+
+### 7.7 Activation gate
+
+Even after T1.3-C passes, persistent consent remains disabled until a later integration review proves that:
+1. The actual production Worker uses the same restricted token policy.
+2. The real Host-only state directory has a verified DACL and safe ancestor chain.
+3. No ledger path, handle, or object is exposed through Worker arguments, environment, IPC, or inherited handles.
+4. Ledger writes, lock files, temporary files, replacement, recovery, and concurrent runs preserve the same access boundary.
+5. The production integration and its failure/cleanup behavior have passed separate tests.
+
+**Current conclusion:** T1.3-C is a design/feasibility gate only. No production ACL has been changed; no Worker has been resumed; persistent consent remains disabled.
