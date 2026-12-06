@@ -153,6 +153,13 @@ def test_native_host_only_allow_acl_denies_appcontainer_worker_access(tmp_path):
     assert host["wds_capability_present_enabled_in_token"] is True
     assert host["appcontainer_package_allow_ace_present"] is False
     assert host["appcontainer_capability_ace_present"] is False
+    allow_aces = [
+        ace for ace in host["installed_dacl_aces"] if ace["type"] == "allow"
+    ]
+    assert len(allow_aces) == 2
+    assert {ace["sid"] for ace in allow_aces} == {
+        host["worker_token_user_sid"], "S-1-5-18"
+    }
     assert host["worker_user_matches_supervisor"] is True
     assert host["host_read_write_before_worker"] is True
     assert host["host_read_write_after_worker"] is True
@@ -169,6 +176,14 @@ def test_native_host_only_allow_acl_denies_appcontainer_worker_access(tmp_path):
         assert result[operation]["status"] == "access_denied", operation
     assert result["set_dacl"]["status"] == "access_denied"
     assert result["set_owner"]["status"] == "access_denied"
+    cleanup = result["cleanup_observation"]
+    assert cleanup == {
+        "worker_exit_confirmed": True,
+        "fixture_dacl_restored": True,
+        "fixture_removed": True,
+        "report_removed": True,
+        "appcontainer_profile_closed": True,
+    }
 
 
 def _sid(last_rid: int) -> bytes:
