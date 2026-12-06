@@ -27,6 +27,7 @@ from .windows_process import (
 )
 
 _ENVIRONMENT_VARIABLE = "WDS_RUN_WINDOWS_ACL_PROBE_TESTS"
+_CAPABILITY_ENVIRONMENT_VARIABLE = "WDS_RUN_WINDOWS_CAPABILITY_ACL_PROBE_TESTS"
 _MAX_REPORT_BYTES = 16 * 1024
 _PROBE_TIMEOUT_MS = 20_000
 _FILE_GENERIC_READ = 0x00120089
@@ -522,7 +523,10 @@ class _WindowsAclNative:
     def _original_aces(self, acl: bytes) -> list[bytes]:
         return _parse_acl_aces(acl)
 
-    def _build_dacl(self, original: bytes, package_sid: bytes) -> bytes:
+    def _build_dacl(
+        self, original: bytes, package_sid: bytes,
+        denied_capability_sid: bytes | None = None,
+    ) -> bytes:
         aces = self._original_aces(original)
         explicit_denies, explicit_allows = [], []
         saw_allow = saw_inherited = False
@@ -558,6 +562,21 @@ class _WindowsAclNative:
             raise SandboxUnavailableError(
                 "The fixture DACL contains a broad AppContainer package ACE; refusing to rewrite it."
             )
+        if denied_capability_sid is not None:
+            if (
+                not isinstance(denied_capability_sid, bytes)
+                or len(denied_capability_sid) < 12
+                or denied_capability_sid[0] != 1
+                or denied_capability_sid[1] < 1
+                or denied_capability_sid[1] > 15
+                or denied_capability_sid[7] != 3
+                or denied_capability_sid == package_sid
+            ):
+                raise SandboxSetupError("The denied principal must be a distinct AppContainer capability SID.")
+            if any(_sid_bytes_from_ace(ace) == denied_capability_sid for ace in aces):
+                raise SandboxUnavailableError(
+                    "The original fixture DACL already contains the capability SID; refusing to rewrite it."
+                )
 
         for ace in aces:
             kind, flags, _ = self._ace_parts(ace)
@@ -586,6 +605,12 @@ class _WindowsAclNative:
         owner_deny = self._make_ace(
             _ACCESS_DENIED_ACE_TYPE, inherit, _OWNER_RIGHTS_DENY_MASK, owner_rights_sid
         )
+        capability_deny = (
+            self._make_ace(
+                _ACCESS_DENIED_ACE_TYPE, inherit, _FILE_ALL_ACCESS, denied_capability_sid
+            )
+            if denied_capability_sid is not None else None
+        )
         package_read_execute = self._make_ace(
             _ACCESS_ALLOWED_ACE_TYPE, inherit, _FILE_GENERIC_READ_EXECUTE, package_sid
         )
@@ -597,9 +622,10 @@ class _WindowsAclNative:
         )
         # Canonical ordering: all explicit denies before all explicit allows.
         # No inherited ACE is copied into this protected DACL.
-        ordered = explicit_denies + [owner_deny] + explicit_allows + [
-            package_read_execute, supervisor_full, system_full
-        ]
+        ordered = explicit_denies + [owner_deny]
+        if capability_deny is not None:
+            ordered.append(capability_deny)
+        ordered += explicit_allows + [package_read_execute, supervisor_full, system_full]
         size = 8 + sum(len(item) for item in ordered) + 64
         if size > 65535:
             raise SandboxSetupError("The constructed disposable DACL exceeds the Windows ACL size limit.")
@@ -631,7 +657,10 @@ class _WindowsAclNative:
         finally:
             self.local_free(sid)
 
-    def verify_root_package_ace(self, acl: bytes, package_sid: bytes) -> None:
+    def verify_root_package_ace(
+        self, acl: bytes, package_sid: bytes,
+        denied_capability_sid: bytes | None = None,
+    ) -> None:
         aces = self._original_aces(acl)
         if any(self._ace_parts(ace)[1] & _INHERITED_ACE for ace in aces):
             raise SandboxSetupError(
@@ -656,9 +685,25 @@ class _WindowsAclNative:
             raise SandboxSetupError(
                 "The protected fixture root Package SID ACE is not exactly explicit Read/Execute."
             )
+        capability_aces = [
+            (self._ace_parts(ace), bool(self._ace_parts(ace)[1] & _INHERITED_ACE))
+            for ace in aces
+            if denied_capability_sid is not None
+            and _sid_bytes_from_ace(ace) == denied_capability_sid
+        ]
+        if denied_capability_sid is not None:
+            if len(capability_aces) != 1:
+                raise SandboxSetupError("The protected fixture root must contain exactly one capability deny ACE.")
+            (kind, flags, mask), inherited = capability_aces[0]
+            if (
+                kind != _ACCESS_DENIED_ACE_TYPE or mask != _FILE_ALL_ACCESS
+                or inherited or flags & _INHERITED_ACE
+            ):
+                raise SandboxSetupError("The capability SID root ACE is not an explicit FullControl deny.")
 
     def verify_child_package_ace(
-        self, path: Path, package_sid: bytes, owner_rights_sid: bytes
+        self, path: Path, package_sid: bytes, owner_rights_sid: bytes,
+        denied_capability_sid: bytes | None = None,
     ) -> None:
         handle = self.create_file(
             str(path), 0x00020000 | 0x00000080, 0x07, None, _OPEN_EXISTING,
@@ -689,6 +734,16 @@ class _WindowsAclNative:
                 raise SandboxSetupError("The child has an unexpected package-SID access ACE.")
             if not owner_rights_deny_found:
                 raise SandboxSetupError("The child did not inherit the OWNER RIGHTS deny ACE.")
+            if denied_capability_sid is not None:
+                capability_denies = []
+                for ace in self._original_aces(acl):
+                    kind, flags, mask = self._ace_parts(ace)
+                    if _sid_bytes_from_ace(ace) == denied_capability_sid:
+                        capability_denies.append((kind, flags, mask))
+                if len(capability_denies) != 1 or capability_denies[0] != (
+                    _ACCESS_DENIED_ACE_TYPE, 0x13, _FILE_ALL_ACCESS
+                ):
+                    raise SandboxSetupError("The child did not inherit exactly one capability FullControl deny ACE.")
         finally:
             self.close_handle(handle)
 
