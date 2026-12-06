@@ -765,7 +765,10 @@ class PluginSnapshotStore:
         except OSError:
             return False
         try:
-            return self._cleanup_locked_directory(snapshot.directory, exclusive_lease)
+            cleaned = self._cleanup_locked_directory(snapshot.directory, exclusive_lease)
+            if not cleaned and not exclusive_lease._closed:
+                exclusive_lease.close()
+            return cleaned
         except (OSError, PluginSourceError):
             if not exclusive_lease._closed:
                 exclusive_lease.close()
