@@ -1152,6 +1152,12 @@ def run_native_runtime_acl_probe(test_root: Path) -> dict[str, Any]:
 
 def run_native_capability_acl_probe(test_root: Path) -> dict[str, Any]:
     """Prove whether the WDS capability deny ACE blocks a suspended AppContainer Worker."""
+    if sys.platform != "win32":
+        raise SandboxUnavailableError("The Windows ACL probe requires Windows.")
+    if os.environ.get(_CAPABILITY_ENVIRONMENT_VARIABLE) != "1":
+        raise SandboxUnavailableError(
+            f"Set {_CAPABILITY_ENVIRONMENT_VARIABLE}=1 to opt in."
+        )
     from .windows_capability import derive_wds_probe_capability_sid
 
     capability_sid = derive_wds_probe_capability_sid()
