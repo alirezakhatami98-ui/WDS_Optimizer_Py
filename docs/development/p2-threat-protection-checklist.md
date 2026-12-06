@@ -1022,9 +1022,51 @@ The Stage 2 acceptance text was revised to match the approved Host-only allow DA
 
 These changes are **IMPLEMENTED — NOT VERIFIED**. No automated tests or native Windows probe have been run by the assistant. The user must run the focused regression suite and the opt-in native test on the target Windows host and report the complete output. The test remains disposable-fixture-only; it does not modify the real ledger or activate persistent consent.
 
+#### Stage 2 user-run verification evidence — 2026-12-07
+
+The user reported running the revised Stage 2 checks on Windows 10 Pro, build 19045, against the disposable local NTFS fixture. The evidence is limited to this tested host and this test-only fixture.
+
+**Focused regression command:**
+
+```powershell
+pytest tests/test_algorithm_api_sandbox_windows_acl_probe.py tests/test_algorithm_api_sandbox_windows_acl.py tests/test_algorithm_api_sandbox_windows_capability.py tests/test_algorithm_api_sandbox_windows_appcontainer_token_probe.py tests/test_algorithm_api_sandbox_windows_process.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_plugin_consent_store.py tests/test_algorithm_api_plugin_consent.py -q
+```
+
+The user-reported output reached completion and returned to the PowerShell prompt without a reported failure or error. The pasted output did not include pytest's final numeric summary, so no aggregate pass count is recorded here.
+
+**Opt-in native access-check command:**
+
+```powershell
+$env:WDS_RUN_WINDOWS_CAPABILITY_ACL_PROBE_TESTS = "1"
+try {
+    pytest tests/test_algorithm_api_sandbox_windows_acl_probe.py -q -s -k "native_host_only_allow_acl_denies_appcontainer_worker_access"
+}
+finally {
+    Remove-Item Env:WDS_RUN_WINDOWS_CAPABILITY_ACL_PROBE_TESTS -ErrorAction SilentlyContinue
+}
+```
+
+**Native result:** `1 passed, 24 deselected in 9.42s`.
+
+The reported native observation confirms:
+
+- The fixed-code AppContainer Worker token was an AppContainer token, retained the fresh per-run Package SID, and contained the expected enabled WDS capability SID. The Host and Worker user SIDs matched.
+- The restricted fixture DACL had only the explicit Host-user and LocalSystem FullControl allow principals; no Package SID or WDS capability SID ACE was present. The narrowly scoped OWNER RIGHTS WRITE_DAC/WRITE_OWNER deny remained and is not counted as evidence of content/listing denial.
+- Every tested Worker access attempt returned positively identified `access_denied` with Win32 error 5. This included directory listing, metadata/attributes, read and execute-open, write/append, create, rename/replace, delete, directory removal, timestamp/attribute changes, and the ledger/lock/temporary-artifact operations.
+- Direct native DACL and owner changes against the fixture root and ledger also returned Win32 `ERROR_ACCESS_DENIED`.
+- The Host operation matrix succeeded, including file and directory operations, and the disposable `JsonFileConsentLedger` read/accept/read-back/revoke flow, lock-file use, and atomic replacement.
+- Host-created ledger, lock, and temporary/replacement artifacts had the expected inherited Host/System allow policy; no Package/capability ACE was present. The native report recorded the temporary file before atomic replacement.
+- After Worker exit, the Host could still read/write its sentinel, re-read the ledger and lock, and inspect root/child security descriptors. The ledger was empty after revoke and its hash remained unchanged across the Worker probe.
+- The fixture root owner, protected-DACL state, and DACL matched the recorded original state after restoration. Worker exit, AppContainer profile closure, fixture removal, and report removal were all positively confirmed.
+- The report recorded `python_or_plugin_code_executed: false` and `shared_or_parent_acl_mutations: false`. No user algorithm, plugin, or Python code was executed.
+
+No private user SID values are copied into this checklist.
+
+**Verification conclusion:** The revised Stage 2 Host-only allow DACL passed the reported native access-check matrix on the user's Windows 10 Pro build 19045, using only the disposable fixture. This does not establish the same behavior on other Windows versions or filesystems, does not protect against arbitrary same-user non-AppContainer processes, administrators, or kernel compromise, and is not evidence that the production consent ledger is protected.
+
 **Stage 2 revised design:** APPROVED — 2026-12-07  
-**Stage 2 C2–C5 implementation:** IMPLEMENTED — NOT VERIFIED  
-**Stage 2 focused regression:** NOT RUN BY ASSISTANT / USER RESULT PENDING  
-**Stage 2 native access-check:** NOT RUN / USER RESULT PENDING  
+**Stage 2 C2–C5 implementation:** VERIFIED — on the tested Windows 10 Pro build 19045 and disposable fixture only  
+**Stage 2 focused regression:** USER-REPORTED COMPLETE — no failure reported; numeric summary not present in the supplied output  
+**Stage 2 native access-check:** VERIFIED — 1 passed, 24 deselected; tested host/fixture only  
 **Hard workspace quota:** NOT ENFORCED — REQUIRED OPEN GATE  
-**Real Ledger ACL / persistent consent activation / production Worker:** NOT AUTHORIZED
+**Production Ledger ACL / persistent consent activation / production Worker:** NOT AUTHORIZED
