@@ -699,7 +699,7 @@ class _WindowsAclNative:
             (kind, flags, mask), inherited = capability_aces[0]
             if (
                 kind != _ACCESS_DENIED_ACE_TYPE or mask != _FILE_ALL_ACCESS
-                or inherited or flags & _INHERITED_ACE
+                or inherited or flags != (_OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE)
             ):
                 raise SandboxSetupError("The capability SID root ACE is not an explicit FullControl deny.")
 
