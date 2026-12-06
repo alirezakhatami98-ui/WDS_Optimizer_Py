@@ -315,3 +315,95 @@ For each threat, follow this sequence:
 10. Move to the next threat.
 
 No threat is accepted, implemented, or verified by implication from another threat's status.
+
+
+### 5.10 T1.1 — Static Plugin Metadata Catalog and AST Parser
+
+**Design status: APPROVED — 2026-12-06**  
+**Implementation status: Not started**  
+**Execution status: No plugin code is to be imported or executed by the Host.**
+
+The user explicitly approved the T1.1 design and its ten acceptance-test categories on 2026-12-06.
+
+#### A. Purpose and boundary
+
+The Host must be able to discover plugin metadata for listing, selection, and configuration without importing the plugin module or executing any user-controlled Python code.
+
+T1.1 introduces a static metadata parser using Python's `ast.parse` and `ast.literal_eval`. The parser is an extraction and validation mechanism, not a malware detector or sandbox. It does not establish that the plugin is safe. Actual plugin import and execution remain Worker responsibilities under the separately approved T1 architecture, and production Worker activation remains blocked by the outstanding security gates.
+
+#### B. Metadata compatibility
+
+- Preserve the existing legacy Plugin API v1 metadata contract for this T1.1 work item.
+- Do not silently replace it with Algorithm API v2 metadata validation or change the plugin API version.
+- Existing plugin metadata, including `plugins/sample_plugin.py`, must remain compatible where it follows the currently supported v1 schema.
+- Migration of legacy plugins to Algorithm API v2 is a separate work item.
+
+#### C. Accepted static declaration form
+
+The parser accepts exactly one direct, module-level, simple assignment to the name `ALGORITHM_META`, whose right-hand side is a literal value successfully decoded by `ast.literal_eval`.
+
+The parser may accept ordinary formatting variations that preserve this AST form, including multiline dictionaries, parentheses, comments, and literal strings/containers.
+
+The parser rejects, without executing code:
+
+- a missing `ALGORITHM_META` assignment;
+- more than one assignment/declaration of `ALGORITHM_META`;
+- assignment inside a conditional, loop, function, class, or other nested scope;
+- annotated assignment such as `ALGORITHM_META: dict = {...}`;
+- chained/multiple-target assignment such as `ALGORITHM_META = OTHER = {...}`;
+- dynamic expressions, function calls, imported names, attribute references, or any value not accepted by `ast.literal_eval`;
+- Python syntax errors.
+
+The parser must not attempt to resolve names, evaluate expressions, import modules, execute statements, or infer dynamic metadata.
+
+#### D. Validation and output
+
+- The extracted literal is validated using the existing legacy Plugin API v1 validation rules, including the plugin-specific `api_version`, metadata fields, and `maps_to=None` requirement for plugin parameters.
+- Existing compatibility behavior for unsupported API versions (currently reported as skipped rather than loaded) must be preserved unless a separate approved decision changes it.
+- Return an independent normalized metadata value suitable for the Host-side Plugin Catalog; do not retain AST nodes or mutable objects owned by the parser input.
+- Duplicate short IDs and collisions with built-in algorithms remain Catalog/registry concerns, not AST extraction concerns.
+- The parser must not create a callable, module object, or executable registry entry in the Host.
+
+#### E. Worker-side consistency
+
+The Worker will import the exact approved per-run source snapshot and inspect the actual runtime `ALGORITHM_META`. It must compare the runtime metadata against the Host's statically parsed metadata and fail closed if they differ or if runtime metadata is invalid.
+
+This check detects divergence between the static declaration and the imported module value; it is not a substitute for process isolation. Module-level code may execute during Worker import, never during Host parsing.
+
+The source snapshot identity and binding between Host parsing and Worker import are specified in T1.2, not implemented by T1.1.
+
+#### F. Acceptance tests
+
+The T1.1 parser test suite must cover all of the following:
+
+1. Successful extraction of the existing `plugins/sample_plugin.py` metadata.
+2. Successful extraction from a multiline literal declaration containing comments and parentheses.
+3. Rejection of invalid Python syntax with a controlled parse error.
+4. Rejection of dynamic metadata expressions without evaluating them.
+5. Rejection when `ALGORITHM_META` is missing.
+6. Rejection of multiple declarations/assignments of `ALGORITHM_META`.
+7. Rejection when the declaration is nested inside a conditional, function, class, or other non-module scope.
+8. Rejection of annotated and chained/multiple-target assignments.
+9. Rejection of literal metadata that fails the existing legacy Plugin API v1 validation rules, including plugin-specific parameter rules.
+10. A non-execution proof: a fixture containing a module-level side effect (for example, creating a marker file) must not create that marker when parsed. The test must establish that parsing does not import or execute the plugin.
+
+Tests must also ensure that the parser does not insert a plugin module into `sys.modules` or register a callable in the legacy Host registry.
+
+#### G. Scope exclusions and sequencing
+
+T1.1 covers the static metadata parser and its contract only. It does not authorize or include:
+
+- per-run source snapshot creation, hashing, or consent binding (T1.2);
+- Worker creation, resumption, or production execution;
+- IPC protocol implementation;
+- GUI, CLI, public API, or sensitivity execution-route integration;
+- legacy plugin API migration to API v2;
+- built-in algorithm migration;
+- changes to filesystem ACLs, network restrictions, disk quota, or other sandbox gates.
+
+The existing Host-side plugin import paths remain a known T1 gap until the later approved integration work replaces them. T1.1 approval does not authorize running user plugin code in the current production process or resuming the suspended production Worker.
+
+- T1.1 design: **APPROVED — 2026-12-06**
+- Implementation: **Not started**
+- Tests: **Approved as listed above; not implemented or run**
+- Verification evidence: **None**
