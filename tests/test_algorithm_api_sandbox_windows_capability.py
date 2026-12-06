@@ -47,9 +47,13 @@ def test_derivation_returns_capability_sid_and_frees_all_allocations():
 
         def derive(self, name, group_array, group_count, capability_array, capability_count):
             assert name == WDS_PROBE_CAPABILITY_NAME
-            ctypes.cast(group_array, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(self.group_array)
+            ctypes.cast(
+                group_array, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
+            )[0] = ctypes.cast(self.group_array, ctypes.POINTER(ctypes.c_void_p))
             ctypes.cast(group_count, ctypes.POINTER(ctypes.c_uint32))[0] = 1
-            ctypes.cast(capability_array, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(self.capability_array)
+            ctypes.cast(
+                capability_array, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
+            )[0] = ctypes.cast(self.capability_array, ctypes.POINTER(ctypes.c_void_p))
             ctypes.cast(capability_count, ctypes.POINTER(ctypes.c_uint32))[0] = 1
             return True
 
@@ -82,7 +86,9 @@ def test_derivation_rejects_unexpected_capability_count_and_frees_arrays():
             self.freed = []
 
         def derive(self, name, group_array, group_count, capability_array, capability_count):
-            ctypes.cast(capability_array, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(self.capability_array)
+            ctypes.cast(
+                capability_array, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))
+            )[0] = ctypes.cast(self.capability_array, ctypes.POINTER(ctypes.c_void_p))
             ctypes.cast(capability_count, ctypes.POINTER(ctypes.c_uint32))[0] = 2
             return True
 
