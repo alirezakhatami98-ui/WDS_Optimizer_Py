@@ -551,10 +551,38 @@ class PluginSnapshotStore:
             )
 
         directory = self._create_run_directory()
+        snapshot_id = directory.name.removeprefix("wds-plugin-")
         path = directory / "plugin.py"
         partial_path = directory / ".plugin.py.partial"
+        manifest_path = directory / ".owner.json"
+        lease_path = directory / ".lease"
         fd: int | None = None
+        lease: SnapshotLease | None = None
         try:
+            # The shared lease is held by the creating Host for the complete
+            # lifetime of the returned snapshot. A future Worker must acquire
+            # its own shared lease before it may open/import the snapshot.
+            lease = SnapshotLease.acquire(lease_path, exclusive=False, create=True)
+            manifest = {
+                "format_version": 1,
+                "snapshot_id": snapshot_id,
+                "sha256": actual_hash,
+                "size_bytes": len(source.source_bytes),
+            }
+            manifest_bytes = json.dumps(
+                manifest, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            manifest_fd = os.open(
+                manifest_path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+                0o600,
+            )
+            try:
+                self._write_all(manifest_fd, manifest_bytes)
+                os.fsync(manifest_fd)
+            finally:
+                os.close(manifest_fd)
+
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             flags |= getattr(os, "O_BINARY", 0)
             fd = os.open(partial_path, flags, 0o600)
@@ -574,6 +602,8 @@ class PluginSnapshotStore:
                 directory=directory,
                 sha256=actual_hash,
                 size_bytes=len(source.source_bytes),
+                snapshot_id=snapshot_id,
+                lease=lease,
             )
             self.verify(snapshot)
             return snapshot
@@ -583,11 +613,18 @@ class PluginSnapshotStore:
                     os.close(fd)
                 except OSError:
                     pass
+            if lease is not None:
+                try:
+                    lease.close()
+                except OSError:
+                    pass
             # This directory was freshly and exclusively created by this call.
             # Remove only artifacts created by this incomplete creation.
             try:
                 partial_path.unlink(missing_ok=True)
                 path.unlink(missing_ok=True)
+                manifest_path.unlink(missing_ok=True)
+                lease_path.unlink(missing_ok=True)
                 directory.rmdir()
             except OSError:
                 # Preserve leftovers if cleanup cannot be proven complete.
