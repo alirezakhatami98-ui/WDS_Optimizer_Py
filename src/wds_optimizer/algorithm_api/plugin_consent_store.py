@@ -12,6 +12,7 @@ import json
 import os
 import secrets
 import stat
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -38,6 +39,19 @@ _LOCK_NAME = "plugin-consent.lock"
 _RECORD_FIELDS = frozenset(
     {"sha256", "policy_version", "decision", "created_at_utc"}
 )
+
+_THREAD_LOCKS: dict[str, threading.RLock] = {}
+_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _thread_lock_for(path: Path) -> threading.RLock:
+    identity = os.path.normcase(str(path))
+    with _THREAD_LOCKS_GUARD:
+        lock = _THREAD_LOCKS.get(identity)
+        if lock is None:
+            lock = threading.RLock()
+            _THREAD_LOCKS[identity] = lock
+        return lock
 
 
 class ConsentLedgerError(ConsentError):
@@ -196,6 +210,7 @@ class JsonFileConsentLedger:
         self.root = _validate_root(root)
         self.path = self.root / _LEDGER_NAME
         self.lock_path = self.root / _LOCK_NAME
+        self._thread_lock = _thread_lock_for(self.lock_path)
 
     def _ensure_lock_file(self) -> None:
         if _validate_regular_file(self.lock_path, allow_missing=True):
@@ -318,7 +333,7 @@ class JsonFileConsentLedger:
     def contains(self, key: ConsentKey) -> bool:
         if not isinstance(key, ConsentKey):
             raise TypeError("key must be a ConsentKey.")
-        with self._acquire_lock():
+        with self._thread_lock, self._acquire_lock():
             return key in self._read_records()
 
     def accept(self, key: ConsentKey) -> None:
