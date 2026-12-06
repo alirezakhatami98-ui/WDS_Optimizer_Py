@@ -569,7 +569,7 @@ class _WindowsAclNative:
                 or denied_capability_sid[0] != 1
                 or denied_capability_sid[1] < 1
                 or denied_capability_sid[1] > 15
-                or denied_capability_sid[2:8] != b"\\x00\\x00\\x00\\x00\\x00\\x0f"
+                or denied_capability_sid[2:8] != b"\x00\x00\x00\x00\x00\x0f"
                 or int.from_bytes(denied_capability_sid[8:12], "little") != 3
                 or len(denied_capability_sid) != 8 + 4 * denied_capability_sid[1]
                 or denied_capability_sid == package_sid
