@@ -841,3 +841,21 @@ Determine whether the existing per-run AppContainer launcher can place one deter
 **Stage 1 status:** APPROVED DESIGN — implementation not started  
 **Stage 2:** BLOCKED pending successful Stage 1 evidence  
 **Production capability policy / real Ledger ACL / persistent consent / production Worker:** NOT AUTHORIZED
+
+### 7.9.1 Stage 1 implementation — WDS capability SID probe
+
+- Added `algorithm_api/sandbox/windows_capability.py` with a fixed probe name, `WDS.Optimizer.PluginWorker.LocalProbe`, and a native wrapper for `DeriveCapabilitySidsFromName`.
+- The derivation wrapper requires exactly one AppContainer capability SID, validates the returned SID string, and releases the individual Group SIDs, Capability SIDs, both returned arrays, and the temporary SID string using `LocalFree`.
+- Extended the existing native process API to accept optional capability SIDs and construct a `SID_AND_ATTRIBUTES` array with `SE_GROUP_ENABLED`. The fixed-code probe launcher is the only caller that can opt into this argument. The production `create_suspended_windows_worker` call continues to pass no capabilities.
+- The token probe derives the fixed SID, passes it to the fixed-code AppContainer launcher, and requires the exact SID to appear exactly once in `TokenCapabilities` with the enabled attribute. It continues to verify the fresh package SID, AppContainer flag, and matching Host/Worker user SID.
+- The primary thread remains suspended. The probe does not run the PowerShell command, Python, or plugin code; it does not alter ACLs or Windows settings and does not access the real ledger.
+- Native opt-in variable changed to `WDS_RUN_WINDOWS_WDS_CAPABILITY_PROBE_TESTS=1`, separating this experiment from the earlier ALL APPLICATION PACKAGES inspection.
+- Added focused unit tests for the fixed capability name, derivation count validation, SID-array allocation cleanup, non-Windows rejection, fixed-probe capability forwarding, and invalid capability input rejection.
+- **No user test results have been reported yet.** This implementation is therefore not verified. In particular, Windows acceptance/rejection of this locally derived custom capability in the actual AppContainer token remains unknown until the opt-in native test is run.
+- The derived capability SID is a token marker, not a secret, publisher identity, or authorization by itself. Successful token membership would only permit proceeding to the separately approved disposable-fixture Stage 2 access-check experiment.
+
+**Stage 1 implementation status:** IMPLEMENTED — NOT VERIFIED  
+**Stage 1 native feasibility:** NOT RUN  
+**Stage 2:** BLOCKED pending the user's native Stage 1 result  
+**Production Worker / real Ledger ACL / persistent consent:** NOT AUTHORIZED
+
