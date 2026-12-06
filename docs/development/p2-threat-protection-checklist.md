@@ -608,3 +608,19 @@ T1.3 covers the consent data model, policy-version semantics, decision evaluatio
 - T1.3 status: **IMPLEMENTATION REQUIRED**
 - Production persistent consent: **DISABLED pending actual Worker-token ACL verification**
 - Production Worker activation: **NOT AUTHORIZED**
+
+
+**Implementation record — T1.3-A (2026-12-07):**
+
+- Added `algorithm_api/plugin_consent.py` with strict `ConsentKey` validation. Authorization identity is exactly lowercase SHA-256 plus a positive integer policy version; booleans are rejected as integer versions.
+- Added `PluginConsentManager`. It re-verifies the supplied `PluginSnapshot` through its `PluginSnapshotStore` before checking or recording any decision.
+- `CANCEL` records no approval. `ACCEPT_THIS_RUN` is held only in manager memory and scoped to a non-empty run ID; `end_run()` expires it. `ALWAYS_ACCEPT_VERSION` requires a ledger implementation and fails closed if none is configured.
+- Added a small `ConsentLedger` protocol and `InMemoryConsentLedger` for deterministic tests/development. This volatile implementation is **not** a production persistent ledger and is not wired into application execution.
+- Revocation removes the exact hash/policy acceptance and any matching process-local run acceptance. Revoke-all clears both.
+- Added `tests/test_algorithm_api_plugin_consent.py` covering key validation, cancel, run scoping/expiry, no-ledger fail-closed behavior, content and policy changes, path independence for identical content, snapshot tampering, and revocation.
+- Not implemented in this stage: persistent file format, atomic/concurrent ledger writes, Host-only storage/ACL verification, UI, GUI/API/CLI integration, Worker handoff, or production activation.
+- No production Worker was resumed; persistent consent remains disabled.
+
+- T1.3-A implementation: **ADDED — awaiting user Windows tests**
+- Verification evidence: **None**
+- T1.3 overall status: **IMPLEMENTATION REQUIRED**
