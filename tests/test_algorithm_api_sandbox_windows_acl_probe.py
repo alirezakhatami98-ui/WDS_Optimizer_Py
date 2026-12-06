@@ -315,8 +315,16 @@ def test_restricted_child_verifier_rejects_package_and_capability_aces(tmp_path)
             _ACCESS_DENIED_ACE_TYPE, 0x13,
             _OWNER_RIGHTS_DENY_MASK, owner_rights_sid,
         ),
+        _encode_access_ace(
+            _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x001F01FF, _sid(1001),
+        ),
+        _encode_access_ace(
+            _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x001F01FF, _sid(18),
+        ),
     )
     native = object.__new__(_WindowsAclNative)
+    native._current_user_sid = lambda: _sid(1001)
+    native.sid_bytes_for_string = lambda value: _sid(18)
     native.create_file = lambda *args: 123
     native._descriptor = lambda handle: (acl, False, None)
     native.close_handle = lambda handle: None
