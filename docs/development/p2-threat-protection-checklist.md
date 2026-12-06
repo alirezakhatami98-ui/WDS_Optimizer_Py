@@ -90,14 +90,14 @@ Depending on where algorithm code runs, the user may experience:
 
 These are potential impacts to validate against the actual WDS architecture; they are not claims that every listed impact currently occurs.
 
-### 5.3 Proposed scope boundary
+### 5.3 Scope boundary for discussion
 
-Included in T1:
+Included in the proposed T1 definition:
 
 - Direct termination or fatal in-process failure of the Host caused by executing algorithm code in the Host process.
 - Host unresponsiveness caused by algorithm code running synchronously on a Host execution thread.
 
-Not included in T1; review under separate entries:
+Explicitly excluded from this T1 definition for now; these have separate proposed entries or need separate review:
 
 - CPU/RAM exhaustion affecting the machine or other processes (T7).
 - Disk exhaustion (T8).
@@ -106,36 +106,13 @@ Not included in T1; review under separate entries:
 - Modification of WDS files or other run data (T3/T4/T15).
 - Forged evaluation results (T5/T16).
 
-### 5.4 Proposed protection objective
-
-Prevent an ordinary failure or termination of user algorithm execution from directly terminating or freezing the WDS Host process.
-
-No implementation mechanism is prescribed in this section. A separate process boundary is one possible design, but it is not accepted as sufficient until its limitations and the relevant OS access rights are reviewed.
-
-### 5.5 Proposed acceptance test
-
-The acceptance test must demonstrate, using controlled test algorithms, that:
-
-1. A test algorithm can terminate its own execution process abruptly.
-2. A test algorithm can trigger a fatal in-process failure in the algorithm runtime, where safely and reproducibly testable.
-3. A test algorithm can block indefinitely in its own execution context.
-4. In each applicable case, the WDS Host remains alive and responsive, reports the run as failed or stopped, and can start a subsequent valid optimization run.
-5. The test verifies Host liveness independently of the Worker result; a Worker exit code alone is not sufficient evidence.
-
-The final test design and exact pass criteria are **not yet approved**. Tests must not intentionally crash the user's normal interactive WDS session; use a controlled test harness or disposable process.
-
-### 5.6 Existing implementation and evidence
-
-Not assessed yet.
-
-The project has previously developed process-launching and sandbox components, but their existence must not be treated as proof that the production algorithm execution path is isolated. The current production integration, Host responsiveness, and failure recovery must be inspected after T1 is agreed.
-
-### 5.7 Decision record
+### 5.4 Decision record
 
 - Threat accepted: **Pending**
-- Required protection accepted: **Pending**
+- Responsibility boundary accepted: **Pending**
+- Required protection: **Not discussed**
 - Existing implementation assessment: **Not started**
-- Acceptance test approved: **Pending**
+- Acceptance test: **Not discussed**
 - Verification evidence: **None**
 - Notes: Do not implement or mark complete based solely on this proposal.
 
