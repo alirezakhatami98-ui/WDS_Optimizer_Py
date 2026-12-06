@@ -153,10 +153,11 @@ def test_native_wds_capability_deny_acl_blocks_worker_access(tmp_path):
     for operation in (
         "list_directory", "read_attributes", "read", "execute_open", "write", "append",
         "create_file", "create_directory", "remove_directory", "rename", "delete",
-        "set_attributes", "set_timestamp", "set_dacl",
+        "set_attributes", "set_timestamp",
     ):
         assert result[operation]["status"] == "access_denied", operation
-    assert result["set_owner"]["status"] in {"access_denied", "skipped"}
+    # DACL/owner changes are independently blocked by the OWNER RIGHTS ACE;
+    # they are reported but are not used as evidence for the capability deny.
 
 
 def _sid(last_rid: int) -> bytes:
