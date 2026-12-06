@@ -229,6 +229,18 @@ class _CtypesWindowsProcessApi:
             ctypes.c_void_p, ctypes.c_void_p,
         )
         self._create_process.restype = wintypes.BOOL
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        self._convert_string_sid = advapi.ConvertStringSidToSidW
+        self._convert_string_sid.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
+        self._convert_string_sid.restype = wintypes.BOOL
+        self._local_free = k.LocalFree
+        self._local_free.argtypes = (ctypes.c_void_p,)
+        self._local_free.restype = ctypes.c_void_p
+
+        class SID_AND_ATTRIBUTES(ctypes.Structure):
+            _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+        self.SID_AND_ATTRIBUTES = SID_AND_ATTRIBUTES
 
         class STARTUPINFOW(ctypes.Structure):
             _fields_ = [
@@ -382,7 +394,7 @@ class _CtypesWindowsProcessApi:
         if cpu.ControlFlags & expected_flags != expected_flags or cpu.CpuRate != expected_rate:
             raise SandboxSetupError("Windows Job Object CPU hard-cap read-back did not match.")
 
-    def create_suspended_process(self, executable, command_line, sid, cwd, environment):
+    def create_suspended_process(self, executable, command_line, sid, cwd, environment, capability_sids=()):
         from ctypes import wintypes
 
         startup = self.STARTUPINFOEXW()
@@ -397,7 +409,24 @@ class _CtypesWindowsProcessApi:
             _raise_last_error("InitializeProcThreadAttributeList")
         startup.lpAttributeList = attributes
 
-        security = self.SECURITY_CAPABILITIES(sid, None, 0, 0)
+        capability_entries = (self.SID_AND_ATTRIBUTES * len(capability_sids))()
+        capability_pointers = []
+        for index, capability_sid in enumerate(capability_sids):
+            if not isinstance(capability_sid, str) or not capability_sid.startswith("S-1-15-3-"):
+                raise ValueError("Only validated AppContainer capability SID strings are accepted.")
+            sid_pointer = ctypes.c_void_p()
+            if not self._convert_string_sid(capability_sid, ctypes.byref(sid_pointer)):
+                _raise_last_error("ConvertStringSidToSidW(capability)")
+            capability_pointers.append(sid_pointer)
+            capability_entries[index].Sid = sid_pointer
+            capability_entries[index].Attributes = 0x00000004  # SE_GROUP_ENABLED
+        capabilities_pointer = (
+            ctypes.cast(capability_entries, ctypes.c_void_p)
+            if capability_sids else None
+        )
+        security = self.SECURITY_CAPABILITIES(
+            sid, capabilities_pointer, len(capability_sids), 0
+        )
         child_policy = wintypes.DWORD(_PROCESS_CREATION_CHILD_PROCESS_RESTRICTED)
         command = ctypes.create_unicode_buffer(command_line)
         env = ctypes.create_unicode_buffer(_environment_block(environment))
@@ -431,6 +460,8 @@ class _CtypesWindowsProcessApi:
             return info.hProcess, info.hThread, int(info.dwProcessId)
         finally:
             self._delete_attributes(attributes)
+            for sid_pointer in capability_pointers:
+                self._local_free(sid_pointer)
 
     def assign_process(self, job, process) -> None:
         if not self._assign(job, process):
@@ -663,6 +694,7 @@ def _create_suspended_windows_fixed_code_probe(
     limits: SandboxLimits,
     environment: Mapping[str, str],
     *,
+    capability_sids: Sequence[str] = (),
     _api: _WindowsProcessApi | None = None,
 ) -> WindowsSuspendedWorker:
     """Create a suspended AppContainer process for a fixed, trusted native probe.
@@ -701,6 +733,11 @@ def _create_suspended_windows_fixed_code_probe(
     if not required <= {key.casefold() for key in environment}:
         raise ValueError("Fixed-code probe environment is missing a required variable.")
     _environment_block(environment)
+    if isinstance(capability_sids, (str, bytes)) or len(capability_sids) > 1:
+        raise ValueError("The fixed-code probe accepts at most one capability SID.")
+    for capability_sid in capability_sids:
+        if not isinstance(capability_sid, str) or not capability_sid.startswith("S-1-15-3-"):
+            raise ValueError("Invalid fixed-code probe capability SID.")
     command = _command_line(executable, arguments)
 
     api = _api if _api is not None else _CtypesWindowsProcessApi()
@@ -713,7 +750,8 @@ def _create_suspended_windows_fixed_code_probe(
         api.configure_job(job, limits)
         api.verify_job(job, limits)
         process, thread, process_id = api.create_suspended_process(
-            str(executable), command, profile.sid, str(working_directory), environment
+            str(executable), command, profile.sid, str(working_directory), environment,
+            capability_sids=tuple(capability_sids),
         )
         if not process or not thread or process_id <= 0:
             raise SandboxSetupError(
