@@ -200,15 +200,22 @@ class JsonFileConsentLedger:
     def _ensure_lock_file(self) -> None:
         if _validate_regular_file(self.lock_path, allow_missing=True):
             return
+        fd = None
         try:
-            with open(self.lock_path, "xb") as stream:
-                stream.write(b"\x00")
-                stream.flush()
-                os.fsync(stream.fileno())
+            fd = os.open(
+                self.lock_path,
+                os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_BINARY", 0),
+                0o600,
+            )
+            os.write(fd, b"\\x00")
+            os.fsync(fd)
         except FileExistsError:
             pass
         except OSError as exc:
             raise ConsentLedgerError("Consent ledger lock file cannot be created.") from exc
+        finally:
+            if fd is not None:
+                os.close(fd)
         _validate_regular_file(self.lock_path, allow_missing=False)
 
     def _acquire_lock(self) -> SnapshotLease:
