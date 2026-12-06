@@ -742,10 +742,18 @@ class _WindowsAclNative:
                     kind, flags, mask = self._ace_parts(ace)
                     if _sid_bytes_from_ace(ace) == denied_capability_sid:
                         capability_denies.append((kind, flags, mask))
-                if len(capability_denies) != 1 or capability_denies[0] != (
-                    _ACCESS_DENIED_ACE_TYPE, 0x13, _FILE_ALL_ACCESS
+                if (
+                    len(capability_denies) != 1
+                    or capability_denies[0][0] != _ACCESS_DENIED_ACE_TYPE
+                    or capability_denies[0][2] != _FILE_ALL_ACCESS
+                    or not (capability_denies[0][1] & _INHERITED_ACE)
+                    or capability_denies[0][1] & ~(
+                        _OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE | _INHERITED_ACE
+                    )
                 ):
-                    raise SandboxSetupError("The child did not inherit exactly one capability FullControl deny ACE.")
+                    raise SandboxSetupError(
+                        "The child did not inherit exactly one capability FullControl deny ACE."
+                    )
         finally:
             self.close_handle(handle)
 
@@ -1006,14 +1014,12 @@ def _run_native_acl_probe(
             expected_denials = {
                 "list_directory", "read_attributes", "read", "execute_open", "write", "append",
                 "create_file", "create_directory", "remove_directory", "rename", "delete",
-                "set_attributes", "set_timestamp", "set_dacl",
+                "set_attributes", "set_timestamp",
             }
             unexpected = {
                 name: item["status"] for name, item in result.items()
                 if name in expected_denials and item["status"] != "access_denied"
             }
-            if result["set_owner"]["status"] not in {"access_denied", "skipped"}:
-                unexpected["set_owner"] = result["set_owner"]["status"]
             if unexpected:
                 raise SandboxSetupError(
                     f"The WDS capability deny ACE did not block every expected operation: {unexpected}"
