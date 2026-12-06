@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -29,6 +30,10 @@ from wds_optimizer.algorithm_api.plugin_consent_store import (
 
 def _key(number: int) -> ConsentKey:
     return ConsentKey(f"{number:064x}", 1)
+
+
+def _accept_in_child_process(root: str, number: int) -> None:
+    JsonFileConsentLedger(root).accept(_key(number))
 
 
 def _ledger(tmp_path):
@@ -211,6 +216,11 @@ def test_record_count_limit_is_enforced_on_read_and_write(tmp_path):
     _write_document(ledger, records)
     with pytest.raises(ConsentLedgerError, match="record collection"):
         ledger.contains(_key(1))
+    # A valid ledger at the record ceiling cannot be extended.
+    _write_document(ledger, records[:MAX_CONSENT_RECORDS])
+    with pytest.raises(ConsentLedgerError, match="record limit"):
+        ledger.accept(_key(MAX_CONSENT_RECORDS + 1))
+    assert len(ledger.records()) == MAX_CONSENT_RECORDS
 
 
 def test_atomic_replace_failure_preserves_previous_ledger(tmp_path, monkeypatch):
@@ -240,6 +250,31 @@ def test_concurrent_instances_do_not_lose_updates(tmp_path):
     final = JsonFileConsentLedger(initial.root)
     assert len(final.records()) == 32
     assert all(final.contains(_key(number)) for number in range(1, 33))
+
+
+def test_concurrent_processes_do_not_lose_updates(tmp_path):
+    ledger = _ledger(tmp_path)
+    context = multiprocessing.get_context("spawn")
+    processes = [
+        context.Process(
+            target=_accept_in_child_process,
+            args=(str(ledger.root), number),
+        )
+        for number in range(101, 109)
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(timeout=30)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+            pytest.fail("Consent ledger child process did not finish in time.")
+        assert process.exitcode == 0
+
+    reopened = JsonFileConsentLedger(ledger.root)
+    assert all(reopened.contains(_key(number)) for number in range(101, 109))
+    assert len(reopened.records()) == 8
 
 
 def test_lock_file_and_ledger_must_not_be_reparse_points(tmp_path):
