@@ -735,43 +735,59 @@ The package-wide deny is deliberately broader than a per-run package SID: it den
 
 ### 7.5 Required acceptance scenarios
 
-**T1.3-C1 — Stable AppContainer principal**
+**T1.3-C1 — Actual Worker token identity (revised Host-only DACL design)**
 
-Prove from the actual Worker token that `S-1-15-2-1` is present in the effective SID sets used by the Windows access check. Record the SID attributes and package SID. If this cannot be established, stop; no ACL success may be claimed.
+Prove from the actual suspended Worker token and the resumed fixed-code probe that:
+- The token is an AppContainer token.
+- The Package SID matches the fresh profile created for this probe and is unique to this run.
+- The Worker user SID matches the Host user SID used by the fixture DACL.
+- The fixed WDS probe capability SID is present in TokenCapabilities with its enabled bit set.
 
-**T1.3-C2 — Worker denied on protected directory and artifacts**
+The WDS capability is a token-observation marker in this Stage 2 design only. It is **not** granted or denied by a fixture ACE and is not treated as a secret, identity proof, or security boundary. The design does not depend on `ALL APPLICATION PACKAGES` being present in the effective token SID sets. Do not add a Package SID, capability SID, `ALL APPLICATION PACKAGES`, `ALL RESTRICTED APPLICATION PACKAGES`, Everyone, Users, or Authenticated Users ACE to the protected fixture DACL.
 
-With the DACL installed and read back, Worker attempts each of the following against the fixture root and Host-created artifacts:
+**T1.3-C2 — Worker denied on protected directory and Host-created artifacts (revised Host-only DACL design)**
 
-- Enumerate/list the protected directory and read its attributes/security descriptor.
-- Read the ledger and lock file.
+With the protected DACL installed, read back, and independently verified, the fixed-code Worker attempts the operations below against the fixture root, a Host-created sentinel, the ledger, lock file, and a Host-created temporary/replacement artifact:
+
+- Enumerate/list the protected directory and read file attributes or file contents.
 - Open files for write/append and modify their contents.
 - Create files and subdirectories, including a uniquely named temporary file.
-- Rename/replace existing artifacts and rename new artifacts into their place.
-- Delete ledger, lock, temporary file, and test subdirectory.
+- Rename/replace existing artifacts and rename a new artifact into their place.
+- Delete the ledger, lock file, temporary/replacement artifact, and test subdirectory.
 - Change file attributes and timestamps.
-- Read or change DACL and attempt to change owner.
+- Read or change DACLs and attempt to change owner.
 
-Every operation that would disclose or mutate protected state must fail with a positively identified access-denied result. Generic errors, timeouts, missing paths, unsupported APIs, and inconclusive HRESULTs do not count as denial.
+Every operation that would disclose or mutate protected state must fail with a positively identified `ERROR_ACCESS_DENIED` result (Win32 error 5). Generic errors, timeouts, missing paths, unsupported APIs, privilege errors, and inconclusive HRESULTs do not count as denial.
+
+The revised DACL is protected from parent inheritance and contains only inheritable FullControl allow ACEs for the Host user SID and LocalSystem, plus the narrowly scoped inheritable OWNER RIGHTS deny for WRITE_DAC/WRITE_OWNER. It contains no Package SID or capability SID ACE. The test must inspect the root and child DACLs and verify this exact principal policy; it must not describe the policy as a Package/Capability deny-ACE design.
 
 **T1.3-C3 — Host retains required ledger functionality**
 
-While the fixture DACL is active, the Host must successfully:
-- Read the ledger through `JsonFileConsentLedger`.
-- Accept a consent key and read it back.
+While the fixture DACL is active, the Host must successfully use the actual `JsonFileConsentLedger` implementation rooted at the disposable fixture:
+- Read the ledger (including the valid empty/missing initial state).
+- Accept a test consent key and read it back.
 - Revoke that key and verify its absence.
-- Create/use the lock file and perform the same-directory temporary-file plus atomic-replacement workflow.
-- Read back the final content and verify the expected hash/schema.
+- Create/use the lock file and exercise the same-directory temporary-file plus atomic-replacement workflow.
+- Read back the final ledger bytes, verify the expected SHA-256, and validate the serialized schema by reading through the ledger implementation.
+- Confirm Host access to the ledger and lock file remains available after the Worker access-check probe.
 
-The Host test must use the actual ledger implementation, not a mock.
+The test must use the actual ledger implementation, not a mock or a reimplementation of its file operations. It must record the temporary path while the ledger is writing it, inspect that temporary file's owner and DACL before replacement, and inspect the final replacement file after the atomic replace.
 
-**T1.3-C4 — Inheritance and replacement coverage**
+**T1.3-C4 — Inheritance and replacement coverage (revised Host-only DACL design)**
 
-Verify that the ledger file, lock file, and newly created temporary/replacement file all carry the intended deny ACE (including inheritance semantics). After atomic replacement, inspect the replacement file’s owner and DACL; a successful Host replace must not result in a Worker-accessible file.
+Verify that the ledger file, lock file, a Host-created temporary file, the ledger's actual temporary file before replacement, and the final atomically replaced ledger file all have the intended inherited security policy:
+- No Package SID, WDS capability SID, or broad AppContainer principal ACE is present.
+- The only allow ACEs are inherited FullControl entries for the Host user SID and LocalSystem.
+- The inheritable OWNER RIGHTS deny for WRITE_DAC/WRITE_OWNER is present where expected.
+- The file owner and DACL after atomic replacement are inspected and recorded.
+
+The acceptance criterion is inheritance of the Host-only allow policy and absence of Worker grants, **not** presence of a Package/Capability deny ACE. A successful Host atomic replacement must not create a Worker-accessible file.
 
 **T1.3-C5 — DACL and owner tampering resistance**
 
-Worker attempts to change the protected directory DACL, change the ledger/lock DACL, and change owner. All must be denied. The test must separately verify that the Host can read the resulting security descriptors. A deny on file contents alone is insufficient.
+The Worker must make direct native attempts to change the fixture root DACL, a Host-created artifact DACL, and the artifact owner. Each attempt must return a positively identified `ERROR_ACCESS_DENIED` result; failure merely to read a security descriptor is not sufficient evidence that a write attempt was denied.
+
+The Host must separately read back the resulting owner and DACL for the root and tested child artifacts. If a Worker mutation unexpectedly succeeds, the test must fail and restore only from a previously retained Host handle/security-descriptor snapshot; it must not broaden permissions or perform speculative cleanup.
 
 **T1.3-C6 — Cleanup and exact restoration**
 
