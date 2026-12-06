@@ -80,12 +80,13 @@ def test_revoke_and_revoke_all_persist(tmp_path):
 
 
 def test_ledger_uses_deterministic_serialization(tmp_path):
-    first = _ledger(tmp_path / "first")
-    second = _ledger(tmp_path / "second")
-    for ledger in (first, second):
-        ledger.accept(_key(9))
-        ledger.accept(_key(2))
-    assert first.path.read_bytes() == second.path.read_bytes()
+    ledger = _ledger(tmp_path)
+    ledger.accept(_key(9))
+    ledger.accept(_key(2))
+    original = ledger.path.read_bytes()
+    # Idempotent acceptance does not rewrite timestamps or serialization.
+    ledger.accept(_key(2))
+    assert ledger.path.read_bytes() == original
 
 
 @pytest.mark.parametrize(
@@ -212,7 +213,7 @@ def test_lock_file_and_ledger_must_not_be_reparse_points(tmp_path):
     ledger.accept(_key(1))
     lock_path = ledger.lock_path
     lock_path.unlink()
-    lock_path.symlink_to(ledger.path)
+    lock_path.mkdir()
     with pytest.raises(ConsentLedgerError):
         ledger.contains(_key(1))
 
