@@ -270,7 +270,11 @@ class JsonFileConsentLedger:
         temp_path = self.root / f".plugin-consent-{secrets.token_hex(16)}.tmp"
         fd = None
         try:
-            fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            fd = os.open(
+                temp_path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+                0o600,
+            )
             view = memoryview(data)
             offset = 0
             while offset < len(view):
