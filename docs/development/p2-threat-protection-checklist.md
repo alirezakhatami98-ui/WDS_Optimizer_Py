@@ -670,9 +670,24 @@ T1.3 covers the consent data model, policy-version semantics, decision evaluatio
 - The output reports the presence/absence of `S-1-15-2-1` in each of those three collections. Presence in a collection is evidence about token composition only; it is **not by itself proof** that a deny ACE will participate in the effective access check.
 - No ACL is changed, no Worker command is resumed, no Python/plugin code is run, and no real ledger or private WDS state is accessed.
 - Opt-in native test variable: `WDS_RUN_WINDOWS_TOKEN_SID_PROBE_TESTS=1`.
-- Automated tests are added, but have not yet been run by the user. Native Windows evidence: **none**.
-- Stage 1 implementation status: **READY FOR USER TESTING — NOT VERIFIED**.
-- Stage 2 DACL feasibility remains blocked until the actual token output is reviewed. If `S-1-15-2-1` is absent from the relevant token collections, or its semantics remain uncertain, do not install the proposed deny ACE.
+- User-reported verification on Windows 10 Pro, build 19045 (2026-12-06):
+  - Focused regression command covering the token probe, ACL probe, and no-write probe: **28 passed, 3 skipped in 7.03s**.
+  - Opt-in native test `test_native_suspended_appcontainer_token_sid_probe`: **1 passed in 5.85s**.
+  - `git diff --check`: no reported errors.
+  - `git status -sb`: clean and synchronized with `origin/work/p2-windows-sandbox`.
+- Native token observations:
+  - `TokenIsAppContainer` was true.
+  - Worker token user SID matched the Host user SID.
+  - The fresh AppContainer package SID was unique to the created profile.
+  - `TokenGroups` contained ordinary user/group SIDs but did **not** contain `S-1-15-2-1`.
+  - `TokenRestrictedSids` was empty.
+  - `TokenCapabilities` was empty.
+  - Therefore `S-1-15-2-1` was absent from all three inspected collections.
+  - Worker remained suspended; no user/plugin code executed; no ACL mutations occurred.
+- Cleanup correction: the first native attempt failed only at cleanup because the probe tried to remove the AppContainer LocalAppData directory before deleting its owning profile. The probe was corrected to call the profile owner's `close()` first and then verify the path is gone. The user reran the native test successfully; the package directory was removed.
+- Stage 1 implementation and native inspection: **VERIFIED — 2026-12-06** for the listed tests and this Windows configuration.
+- **Stage 1 feasibility result: the proposed ALL APPLICATION PACKAGES principal is NOT SUPPORTED by the observed token composition.** Do not install a deny ACE for `S-1-15-2-1` based on this design. Token membership is not the same as an access-check proof, but absence from all inspected SID collections means the current candidate has no demonstrated basis here.
+- Stage 2 DACL probe is **BLOCKED**. No ACL test using this candidate is authorized or useful. Return to architecture review for another enforceable shared identity/principal; do not silently fall back to the unique per-run package SID.
 
 
 
@@ -691,9 +706,9 @@ This work item is limited to a disposable test fixture. It does not change the A
 
 WDS creates a fresh AppContainer profile for each run. Therefore, a DACL that denies only one test Worker’s unique package SID is not a valid persistent-ledger policy: a later Worker would have a different package SID.
 
-The candidate stable principal is the Windows **ALL APPLICATION PACKAGES** SID, `S-1-15-2-1`. The test must inspect the actual restricted Worker token and prove that this SID is present in the relevant enabled/restricted SID sets and participates in the access check. The implementation must not assume membership from documentation or from the existence of an AppContainer flag.
+The initial candidate stable principal was the Windows **ALL APPLICATION PACKAGES** SID, `S-1-15-2-1`. The user-run native inspection on Windows 10 Pro build 19045 found this SID absent from `TokenGroups`, `TokenRestrictedSids`, and `TokenCapabilities` for the actual fresh AppContainer Worker token. The restricted-SID and capability collections were empty. This candidate is therefore **rejected for the current token configuration**; no deny ACE for this SID may be installed on the strength of the original proposal.
 
-If the actual Worker token does not contain this stable SID in a way that causes the deny ACE to apply, this design fails. Do not fall back silently to the one-run package SID. Return to architecture review for a stable shared Worker identity or another enforceable design.
+The native result is token-composition evidence, not a complete Windows access-check experiment. However, because the SID is absent from all inspected collections, there is no demonstrated basis to expect its deny ACE to match this Worker. Stage 2 is blocked. Return to architecture review for another enforceable shared identity/principal or a deliberately shared Worker identity. Do not silently fall back to the unique per-run package SID, and do not change the production token/capabilities as an incidental part of this test.
 
 ### 7.3 Candidate disposable-fixture DACL
 
