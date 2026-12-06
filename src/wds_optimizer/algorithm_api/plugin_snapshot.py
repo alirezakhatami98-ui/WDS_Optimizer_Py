@@ -411,15 +411,22 @@ class PluginSnapshotStore:
 
         directory = self._create_run_directory()
         path = directory / "plugin.py"
+        partial_path = directory / ".plugin.py.partial"
         fd: int | None = None
         try:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             flags |= getattr(os, "O_BINARY", 0)
-            fd = os.open(path, flags, 0o600)
+            fd = os.open(partial_path, flags, 0o600)
             self._write_all(fd, source.source_bytes)
             os.fsync(fd)
             os.close(fd)
             fd = None
+
+            # Hard-link publication is atomic and fails rather than replacing
+            # an existing destination. The temporary name is in the same
+            # directory/volume, so no cross-volume copy is involved.
+            os.link(partial_path, path)
+            partial_path.unlink()
 
             snapshot = PluginSnapshot(
                 path=path,
@@ -436,8 +443,9 @@ class PluginSnapshotStore:
                 except OSError:
                     pass
             # This directory was freshly and exclusively created by this call.
-            # Remove only the file/directory owned by this incomplete creation.
+            # Remove only artifacts created by this incomplete creation.
             try:
+                partial_path.unlink(missing_ok=True)
                 path.unlink(missing_ok=True)
                 directory.rmdir()
             except OSError:
