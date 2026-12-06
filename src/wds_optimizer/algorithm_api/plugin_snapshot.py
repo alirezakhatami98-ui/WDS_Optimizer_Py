@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import secrets
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -352,7 +353,7 @@ class PluginSnapshotStore:
     def _create_run_directory(self) -> Path:
         # mkdir is exclusive: an existing random-name collision is never reused.
         for _ in range(10):
-            directory = self.root / f"wds-plugin-{__import__('secrets').token_hex(16)}"
+            directory = self.root / f"wds-plugin-{secrets.token_hex(16)}"
             try:
                 directory.mkdir(mode=0o700)
             except FileExistsError:
