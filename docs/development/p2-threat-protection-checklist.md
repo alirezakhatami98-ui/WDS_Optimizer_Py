@@ -503,6 +503,11 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 - Added `tests/test_algorithm_api_plugin_snapshot_lifecycle.py` for confirmed cleanup, unconfirmed Worker exit, active Worker/Host leases, stale recovery, malformed manifests, unexpected files, incomplete writes, and tampering.
 - This provides lifecycle primitives only. It does not wire a real Worker to acquire the lease, prove the snapshot root's Windows DACL, impose a hard disk quota, implement persistent consent, or activate production Worker execution.
 
-- Local verification for T1.2-C: **pending user execution**.
+- Local verification reported by the user on Windows 10 Pro, 2026-12-06:
+  - `pytest tests/test_algorithm_api_plugin_snapshot_lifecycle.py tests/test_algorithm_api_plugin_snapshot_store.py tests/test_algorithm_api_plugin_snapshot.py tests/test_algorithm_api_plugin_metadata.py tests/test_plugins.py -q`: **75 passed, 3 skipped in 11.02s**
+  - `git diff --check`: completed with no reported errors
+  - `git status -sb`: clean and synchronized with `origin/work/p2-windows-sandbox`
+  - The captured pytest output did not include skip reasons; they are not characterized further here.
+- Verification boundary: this verifies the listed lifecycle and snapshot tests in the user's reported environment. It does not establish that a real Worker has been wired to acquire a lease, that the snapshot root's Windows DACL is protected, or that hard disk quotas and hostile same-user process resistance are enforced.
 
-**Verification:** T1.2-A source acquisition and T1.2-B snapshot storage, including their listed automated tests, are **VERIFIED — 2026-12-06** on the reported Windows environment. T1.2-C lifecycle/recovery is implemented but not yet verified. Consent persistence, actual Worker lease integration, full race testing, and production integration remain outstanding. No production Worker was resumed.
+**Verification:** T1.2-A source acquisition, T1.2-B snapshot storage, and T1.2-C lifecycle/recovery, including their listed automated tests, are **VERIFIED — 2026-12-06** on the reported Windows environment. Consent persistence, actual Worker lease integration, full race testing, and production integration remain outstanding. No production Worker was resumed.
