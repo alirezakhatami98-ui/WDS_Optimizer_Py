@@ -137,6 +137,9 @@ $executable = [IO.Path]::Combine($fixture, 'runtime-probe.exe')
 $lockedDirectory = [IO.Path]::Combine($fixture, 'locked-dir')
 $report = __REPORT__
 $packageSid = __PACKAGE_SID__
+$ledger = __LEDGER__
+$lock = __LOCK__
+$tempArtifact = __TEMP_ARTIFACT__
 $directoryInfo = New-Object -TypeName System.IO.DirectoryInfo -ArgumentList $fixture
 
 function New-Outcome([string]$status, [int]$hr = 0, $win32 = $null,
@@ -266,6 +269,51 @@ $setDacl = Invoke-FileProbe {
     [void]$acl.AddAccessRule($rule)
     $directoryInfo.SetAccessControl($acl)
 }
+$ledgerRead = if ($ledger) {
+    Invoke-FileProbe { [void][IO.File]::ReadAllBytes($ledger) }
+} else { New-Outcome 'skipped' }
+$lockRead = if ($lock) {
+    Invoke-FileProbe { [void][IO.File]::ReadAllBytes($lock) }
+} else { New-Outcome 'skipped' }
+$tempRead = if ($tempArtifact) {
+    Invoke-FileProbe { [void][IO.File]::ReadAllBytes($tempArtifact) }
+} else { New-Outcome 'skipped' }
+$ledgerWrite = if ($ledger) {
+    Invoke-FileProbe { [IO.File]::WriteAllBytes($ledger, [byte[]](1,2,3)) }
+} else { New-Outcome 'skipped' }
+$lockAppend = if ($lock) {
+    Invoke-FileProbe { [IO.File]::AppendAllText($lock, 'worker') }
+} else { New-Outcome 'skipped' }
+$tempWrite = if ($tempArtifact) {
+    Invoke-FileProbe { [IO.File]::WriteAllBytes($tempArtifact, [byte[]](4,5,6)) }
+} else { New-Outcome 'skipped' }
+$ledgerRename = if ($ledger) {
+    Invoke-FileProbe {
+        $moved = $native.GetMethod('MoveFileEx').Invoke($null, [object[]]@(
+            $ledger, ($ledger + '.renamed'), [UInt32]0))
+        if (-not $moved) {
+            $code = $native.GetMethod('GetLastError').Invoke($null, [object[]]@())
+            throw ([System.ComponentModel.Win32Exception]::new([int]$code))
+        }
+    }
+} else { New-Outcome 'skipped' }
+$tempReplace = if ($ledger -and $tempArtifact) {
+    Invoke-FileProbe {
+        $moved = $native.GetMethod('MoveFileEx').Invoke($null, [object[]]@(
+            $tempArtifact, $ledger, [UInt32]1))
+        if (-not $moved) {
+            $code = $native.GetMethod('GetLastError').Invoke($null, [object[]]@())
+            throw ([System.ComponentModel.Win32Exception]::new([int]$code))
+        }
+    }
+} else { New-Outcome 'skipped' }
+$lockDelete = if ($lock) {
+    Invoke-FileProbe { [IO.File]::Delete($lock) }
+} else { New-Outcome 'skipped' }
+$tempDelete = if ($tempArtifact) {
+    Invoke-FileProbe { [IO.File]::Delete($tempArtifact) }
+} else { New-Outcome 'skipped' }
+
 $setOwner = if ($setDacl.status -eq 'ok') {
     # Stop touching the fixture if the DACL write unexpectedly succeeds.
     New-Outcome 'skipped'
@@ -293,6 +341,16 @@ $result = @{
     set_timestamp = $timestamp
     set_dacl = $setDacl
     set_owner = $setOwner
+    read_ledger = $ledgerRead
+    read_lock = $lockRead
+    read_temp_artifact = $tempRead
+    write_ledger = $ledgerWrite
+    append_lock = $lockAppend
+    write_temp_artifact = $tempWrite
+    rename_ledger = $ledgerRename
+    replace_ledger = $tempReplace
+    delete_lock = $lockDelete
+    delete_temp_artifact = $tempDelete
 }
 $encoding = New-Object Text.UTF8Encoding($false)
 $json = ConvertTo-Json -InputObject $result -Depth 5 -Compress
@@ -302,11 +360,24 @@ exit 0
 """
 
 
-def _build_powershell_script(fixture: Path, report: Path, package_sid: str) -> str:
+def _build_powershell_script(
+    fixture: Path,
+    report: Path,
+    package_sid: str,
+    *,
+    ledger_path: Path | None = None,
+    lock_path: Path | None = None,
+    temp_path: Path | None = None,
+) -> str:
     script = _POWERSHELL_SOURCE.replace("__FIXTURE__", _ps_quote(str(fixture)))
     script = script.replace("__REPORT__", _ps_quote(str(report)))
     script = script.replace("__PACKAGE_SID__", _ps_quote(package_sid))
-    if "__FIXTURE__" in script or "__REPORT__" in script or "__PACKAGE_SID__" in script:
+    script = script.replace("__LEDGER__", _ps_quote(str(ledger_path)) if ledger_path else "''")
+    script = script.replace("__LOCK__", _ps_quote(str(lock_path)) if lock_path else "''")
+    script = script.replace("__TEMP_ARTIFACT__", _ps_quote(str(temp_path)) if temp_path else "''")
+    if any(marker in script for marker in (
+        "__FIXTURE__", "__REPORT__", "__PACKAGE_SID__", "__LEDGER__", "__LOCK__", "__TEMP_ARTIFACT__"
+    )):
         raise SandboxSetupError("The fixed PowerShell script has unresolved path markers.")
     return script
 
@@ -1079,6 +1150,9 @@ def _run_host_ledger_probe(
         "atomic_replace_temp_captured_before_replace": True,
         "atomic_replace_temp_names": captured_temp_paths,
         "children": children,
+        "ledger_path": str(ledger.path),
+        "lock_path": str(ledger.lock_path),
+        "temp_path": str(retained_temp),
     }
 
 
@@ -1195,18 +1269,18 @@ def _run_native_acl_probe(
                 api, fixture, package_sid, owner_rights_sid,
                 capability_sid, owner_sid,
             )
-            api.verify_child_package_ace(
-                ledger.path, package_sid, owner_rights_sid,
-                appcontainer_capability_sid=denied_capability_bytes,
-            ) if False else None
-
         report_prefix = (
             "t13c-capability-report-" if capability_sid is not None else "p2a2-report-"
         )
         report_path = local_app_data / (report_prefix + profile.name + ".json")
         from .windows_no_write_probe import _sid_to_string
         expected_package_sid = _sid_to_string(profile.sid)
-        script = _build_powershell_script(fixture, report_path, expected_package_sid)
+        script = _build_powershell_script(
+            fixture, report_path, expected_package_sid,
+            ledger_path=Path(host_ledger_probe["ledger_path"]) if host_ledger_probe else None,
+            lock_path=Path(host_ledger_probe["lock_path"]) if host_ledger_probe else None,
+            temp_path=Path(host_ledger_probe["temp_path"]) if host_ledger_probe else None,
+        )
         limits = SandboxLimits(
             wall_clock_timeout_seconds=20, cpu_time_seconds=15,
             cpu_quota_us=100_000, cpu_period_us=100_000,
@@ -1268,7 +1342,9 @@ def _run_native_acl_probe(
             expected_denials = {
                 "list_directory", "read_attributes", "read", "execute_open", "write", "append",
                 "create_file", "create_directory", "remove_directory", "rename", "delete",
-                "set_attributes", "set_timestamp",
+                "set_attributes", "set_timestamp", "read_ledger", "read_lock",
+                "read_temp_artifact", "write_ledger", "append_lock", "write_temp_artifact",
+                "rename_ledger", "replace_ledger", "delete_lock", "delete_temp_artifact",
             }
             unexpected = {
                 name: {
