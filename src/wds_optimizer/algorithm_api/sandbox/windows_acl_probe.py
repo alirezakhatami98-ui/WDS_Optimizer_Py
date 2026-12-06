@@ -1436,6 +1436,38 @@ def _run_native_acl_probe(
                 "ledger_records_empty": True,
                 "lock_file_readable": True,
             }
+        host_security_after_worker = None
+        if capability_sid is not None:
+            root_after_dacl, root_after_protected, root_after_owner = api.read_dacl(root_handle)
+            if (
+                not _acl_aces_equal(root_after_dacl, installed_dacl)
+                or root_after_protected is not True
+                or root_after_owner != owner_sid
+            ):
+                raise SandboxSetupError("Host could not verify the fixture root security descriptor after Worker access checks.")
+            from ..plugin_consent_store import JsonFileConsentLedger
+            security_ledger = JsonFileConsentLedger(fixture)
+            security_children = [
+                _verify_host_only_child_acl(
+                    api, security_ledger.path, package_sid, owner_rights_sid,
+                    capability_sid, owner_sid,
+                ),
+                _verify_host_only_child_acl(
+                    api, security_ledger.lock_path, package_sid, owner_rights_sid,
+                    capability_sid, owner_sid,
+                ),
+                _verify_host_only_child_acl(
+                    api, fixture / "ledger-temp-probe.bin", package_sid, owner_rights_sid,
+                    capability_sid, owner_sid,
+                ),
+            ]
+            host_security_after_worker = {
+                "root_owner_matches_original": True,
+                "root_dacl_matches_installed": True,
+                "root_dacl_protected": root_after_protected,
+                "root_dacl_sha256": hashlib.sha256(root_after_dacl).hexdigest(),
+                "children": security_children,
+            }
         if capability_sid is not None:
             expected_denials = {
                 "list_directory", "read_attributes", "read", "execute_open", "write", "append",
@@ -1524,6 +1556,7 @@ def _run_native_acl_probe(
             "host_file_matrix": host_file_matrix,
             "host_ledger_probe": host_ledger_probe,
             "host_ledger_after_worker": host_ledger_after_worker,
+            "host_security_after_worker": host_security_after_worker,
         }
     except BaseException as exc:
         primary_error = exc
