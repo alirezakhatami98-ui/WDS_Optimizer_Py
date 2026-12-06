@@ -167,6 +167,33 @@ def test_native_host_only_allow_acl_denies_appcontainer_worker_access(tmp_path):
     assert host["host_read_write_before_worker"] is True
     assert host["host_read_write_after_worker"] is True
     assert host["shared_or_parent_acl_mutations"] is False
+    assert host["host_file_matrix"] == {
+        "directory_list": True,
+        "create_file": True,
+        "read": True,
+        "write": True,
+        "append": True,
+        "rename_replace": True,
+        "delete": True,
+        "create_remove_directory": True,
+        "set_attributes": True,
+        "set_timestamp": True,
+        "execute_open_only": True,
+    }
+    ledger = host["host_ledger_probe"]
+    assert ledger["implementation"] == "JsonFileConsentLedger"
+    assert ledger["accept_and_read_back"] is True
+    assert ledger["revoke"] is True
+    assert ledger["contains_after_revoke"] is False
+    assert ledger["final_record_count"] == 0
+    assert ledger["lock_file_used"] is True
+    assert ledger["atomic_replace_temp_captured_before_replace"] is True
+    assert len(ledger["atomic_replace_temp_names"]) >= 2
+    assert len(ledger["children"]) == 3
+    for child in ledger["children"]:
+        assert child["owner_matches_host"] is True
+        assert child["dacl_protected"] is False
+        assert child["package_or_capability_ace_present"] is False
     assert host["python_or_plugin_code_executed"] is False
     assert host["sentinel_sha256_before"] == host["sentinel_sha256_after"]
     assert host["executable_sha256_before"] == host["executable_sha256_after"]
@@ -174,7 +201,9 @@ def test_native_host_only_allow_acl_denies_appcontainer_worker_access(tmp_path):
     for operation in (
         "list_directory", "read_attributes", "read", "execute_open", "write", "append",
         "create_file", "create_directory", "remove_directory", "rename", "delete",
-        "set_attributes", "set_timestamp",
+        "set_attributes", "set_timestamp", "read_ledger", "read_lock",
+        "read_temp_artifact", "write_ledger", "append_lock", "write_temp_artifact",
+        "rename_ledger", "replace_ledger", "delete_lock", "delete_temp_artifact",
     ):
         assert result[operation]["status"] == "access_denied", operation
     assert result["set_dacl"]["status"] == "access_denied"
@@ -485,6 +514,18 @@ def test_powershell_script_quotes_fixture_and_report_paths(tmp_path):
     assert "MoveFileEx" in script
     assert "NativeErrorCode" in script
     assert "0x20" in script
+    assert "__LEDGER__" not in script
+    assert "__LOCK__" not in script
+    assert "__TEMP_ARTIFACT__" not in script
+    extended = _build_powershell_script(
+        fixture, report, "S-1-15-2-123-456",
+        ledger_path=fixture / "ledger.json",
+        lock_path=fixture / "ledger.lock",
+        temp_path=fixture / "temp.bin",
+    )
+    assert "ledger.json" in extended
+    assert "ledger.lock" in extended
+    assert "temp.bin" in extended
 
 
 @pytest.mark.parametrize(
