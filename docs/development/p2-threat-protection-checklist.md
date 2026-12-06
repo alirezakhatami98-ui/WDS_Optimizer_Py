@@ -621,6 +621,14 @@ T1.3 covers the consent data model, policy-version semantics, decision evaluatio
 - Not implemented in this stage: persistent file format, atomic/concurrent ledger writes, Host-only storage/ACL verification, UI, GUI/API/CLI integration, Worker handoff, or production activation.
 - No production Worker was resumed; persistent consent remains disabled.
 
-- T1.3-A implementation: **ADDED — awaiting user Windows tests**
-- Verification evidence: **None**
+- User-reported Windows verification — 2026-12-07:
+  - Command: `pytest tests/test_algorithm_api_plugin_consent.py tests/test_algorithm_api_plugin_snapshot_lifecycle.py tests/test_algorithm_api_plugin_snapshot_store.py tests/test_algorithm_api_plugin_snapshot.py tests/test_algorithm_api_plugin_metadata.py tests/test_plugins.py -q`
+  - Result: **86 passed, 3 skipped in 10.95s**
+  - `git diff --check`: completed with no reported errors
+  - `git status -sb`: clean and synchronized with `origin/work/p2-windows-sandbox`
+  - Skip reasons were not included in the captured output and are not inferred.
+- T1.3-A implementation: **VERIFIED — 2026-12-07** for the in-memory consent engine and listed tests in the user's reported Windows environment.
+- Verification boundary: this does not verify a persistent ledger, concurrent durable updates, actual Worker-token access restrictions, GUI/API/CLI integration, Worker handoff, or production consent activation.
 - T1.3 overall status: **IMPLEMENTATION REQUIRED**
+- Production persistent consent: **DISABLED pending actual Worker-token ACL verification**
+- Production Worker activation: **NOT AUTHORIZED**
