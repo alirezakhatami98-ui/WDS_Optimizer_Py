@@ -217,13 +217,16 @@ class JsonFileConsentLedger:
             self._ensure_lock_file()
             try:
                 return SnapshotLease.acquire(self.lock_path, exclusive=True)
-            except BlockingIOError:
+            except (BlockingIOError, PluginSourceError) as exc:
+                # A concurrent creator may have published the lock-file name
+                # before its initial byte is fully written. Retry that narrow
+                # initialization race; persistent invalidity still fails closed.
                 if time.monotonic() >= deadline:
                     raise ConsentLedgerError(
-                        "Timed out waiting for the consent ledger lock."
-                    )
+                        "Timed out waiting for a valid consent ledger lock."
+                    ) from exc
                 time.sleep(0.025)
-            except (OSError, PluginSourceError) as exc:
+            except OSError as exc:
                 raise ConsentLedgerError("Consent ledger lock cannot be acquired.") from exc
 
     def _read_records(self) -> dict[ConsentKey, PersistentConsentRecord]:
