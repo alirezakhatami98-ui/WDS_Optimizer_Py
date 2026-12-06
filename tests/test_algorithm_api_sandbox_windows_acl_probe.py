@@ -13,6 +13,8 @@ from wds_optimizer.algorithm_api.sandbox.windows_acl_probe import (
     _ACCESS_ALLOWED_ACE_TYPE,
     _ACCESS_DENIED_ACE_TYPE,
     _FILE_GENERIC_READ_EXECUTE,
+    _FILE_FLAG_BACKUP_SEMANTICS,
+    _FILE_FLAG_OPEN_REPARSE_POINT,
     _OWNER_RIGHTS_DENY_MASK,
     _WindowsAclNative,
     _acl_aces_equal,
@@ -261,6 +263,42 @@ def test_dacl_builder_replaces_inherited_package_full_control_with_one_rx_ace():
     assert aces[4][8:] == user_sid
     assert aces[5][8:] == system_sid
     assert all(not (native._ace_parts(ace)[1] & 0x10) for ace in aces)
+
+
+
+
+def test_child_acl_verification_opens_directory_with_backup_semantics(tmp_path):
+    package_sid = _sid(2002)
+    owner_rights_sid = bytes.fromhex("010100000000000304000000")
+    capability_sid = bytes.fromhex("010200000000000f0300000001000000")
+    acl = _acl(
+        _encode_access_ace(
+            _ACCESS_ALLOWED_ACE_TYPE, 0x13,
+            _FILE_GENERIC_READ_EXECUTE, package_sid,
+        ),
+        _encode_access_ace(
+            _ACCESS_DENIED_ACE_TYPE, 0x13,
+            _OWNER_RIGHTS_DENY_MASK, owner_rights_sid,
+        ),
+        _encode_access_ace(
+            _ACCESS_DENIED_ACE_TYPE, 0x13, 0x001F01FF, capability_sid,
+        ),
+    )
+    native = object.__new__(_WindowsAclNative)
+    calls = {}
+    native.create_file = lambda *args: calls.update(args=args) or 123
+    native._descriptor = lambda handle: (acl, False, None)
+    native.close_handle = lambda handle: None
+
+    child = tmp_path / "locked-dir"
+    child.mkdir()
+    native.verify_child_package_ace(
+        child, package_sid, owner_rights_sid, capability_sid
+    )
+
+    flags = calls["args"][5]
+    assert flags & _FILE_FLAG_OPEN_REPARSE_POINT
+    assert flags & _FILE_FLAG_BACKUP_SEMANTICS
 
 
 def test_root_verifier_requires_exactly_one_explicit_package_rx_ace():
