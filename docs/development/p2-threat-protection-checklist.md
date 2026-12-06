@@ -419,7 +419,7 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 ### 5.11 T1.2 — Plugin Snapshot and Content Identity
 
 **Design status:** `APPROVED — 2026-12-06`  
-**Implementation status:** `IN PROGRESS — T1.2-A verified; T1.2-B snapshot storage implemented, local verification pending`  
+**Implementation status:** `IN PROGRESS — T1.2-A/B verified; T1.2-C lifecycle and recovery implemented, local verification pending`  
 **Execution status:** No Worker integration or production Worker activation.
 
 **Purpose:** Ensure that the exact plugin bytes reviewed and approved by the user are the bytes parsed for metadata and later supplied to the Worker. The original user-selected path must not be reopened as executable source after snapshot creation.
@@ -492,4 +492,17 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
   - The captured pytest output did not include the skip reasons; they are not characterized further here.
 - Verification boundary: this confirms the listed automated tests in the user's reported environment. It does not verify Windows ACL protection, a hard disk quota, resistance to a hostile same-user process, or production Worker access.
 
-**Verification:** T1.2-A source acquisition and T1.2-B snapshot storage, including their listed automated tests, are **VERIFIED — 2026-12-06** on the reported Windows environment. T1.2-C lifecycle/recovery, consent persistence, Worker handoff, full race testing, and production integration remain outstanding. No production Worker was resumed.
+**T1.2-C implementation record (2026-12-06):**
+
+- Added an OS-backed snapshot lease in `SnapshotLease`. The Host holds a shared lease for the lifetime of the returned snapshot. A future Worker must independently acquire its own shared lease before opening/importing the snapshot; inheriting the Host handle is not the intended protocol.
+- Windows uses `LockFileEx` shared/exclusive byte-range locks; POSIX uses `flock` shared/exclusive locks. The operating system releases these locks when the owning process closes the handle or terminates. Recovery attempts an exclusive lock; an active Host/Worker lease therefore blocks cleanup.
+- Each snapshot now has a small `.owner.json` manifest containing a format version, random snapshot ID, exact SHA-256, and size. The `.lease` file provides the lock target.
+- `cleanup()` requires explicit confirmation that Worker exit is known, releases the Host lease, and deletes only if it can obtain the exclusive lease and validate the manifest and directory contents. If another process still holds a lease, cleanup returns without deleting the snapshot.
+- `recover_stale()` considers only directories with the exact WDS snapshot naming pattern, valid owner manifest, lease file, and recognized artifact names. It preserves active, malformed, tampered, unmarked, or structurally unexpected directories. Known interrupted partial writes may be removed only after the exclusive lease is acquired.
+- A crash before the ownership manifest is fully written can leave an orphan directory that recovery intentionally preserves. This is a conservative leak, not permission to guess ownership and delete it.
+- Added `tests/test_algorithm_api_plugin_snapshot_lifecycle.py` for confirmed cleanup, unconfirmed Worker exit, active Worker/Host leases, stale recovery, malformed manifests, unexpected files, incomplete writes, and tampering.
+- This provides lifecycle primitives only. It does not wire a real Worker to acquire the lease, prove the snapshot root's Windows DACL, impose a hard disk quota, implement persistent consent, or activate production Worker execution.
+
+- Local verification for T1.2-C: **pending user execution**.
+
+**Verification:** T1.2-A source acquisition and T1.2-B snapshot storage, including their listed automated tests, are **VERIFIED — 2026-12-06** on the reported Windows environment. T1.2-C lifecycle/recovery is implemented but not yet verified. Consent persistence, actual Worker lease integration, full race testing, and production integration remain outstanding. No production Worker was resumed.
