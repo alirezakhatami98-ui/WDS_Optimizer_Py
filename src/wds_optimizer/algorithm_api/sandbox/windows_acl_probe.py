@@ -1046,12 +1046,20 @@ def _run_native_acl_probe(
                 "set_attributes", "set_timestamp",
             }
             unexpected = {
-                name: item["status"] for name, item in result.items()
+                name: {
+                    key: item[key]
+                    for key in (
+                        "status", "hresult", "win32_error",
+                        "exception_type", "exception_message",
+                    )
+                }
+                for name, item in result.items()
                 if name in expected_denials and item["status"] != "access_denied"
             }
             if unexpected:
                 raise SandboxSetupError(
-                    f"The restricted AppContainer DACL did not block every expected operation: {unexpected}"
+                    "The restricted AppContainer DACL did not block every expected "
+                    f"operation; full native outcomes: {unexpected}"
                 )
             if sentinel_hash_after != sentinel_hash or executable_hash_after != executable_hash:
                 raise SandboxSetupError("The Worker changed a fixture file despite the capability deny ACE.")
