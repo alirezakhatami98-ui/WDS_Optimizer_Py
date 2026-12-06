@@ -415,3 +415,45 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
   - `git diff --check`: completed with no reported errors
   - `git status -sb`: clean and synchronized with `origin/work/p2-windows-sandbox`
 - Verification boundary: this verifies the parser and compatibility regression tests. It does **not** verify that GUI/API/CLI plugin discovery avoids Host imports; existing production discovery still imports plugin modules in Host and remains an open T1 gap. No Worker was resumed.
+
+### 5.11 T1.2 — Plugin Snapshot and Content Identity
+
+**Status:** `APPROVED — 2026-12-06` (design and acceptance tests only; implementation not started).
+
+**Purpose:** Ensure that the exact plugin bytes reviewed and approved by the user are the bytes parsed for metadata and later supplied to the Worker. The original user-selected path must not be reopened as executable source after snapshot creation.
+
+**Approved design decisions:**
+
+1. Accept one standalone `.py` file only; no sidecar files or multi-file plugins in this stage.
+2. Enforce a maximum source-file size of **1 MiB**. Enforce the bound before and during reading; the bound applies to the plugin source file, not optimization input data.
+3. Reject invalid paths, non-regular files, and Windows reparse points. Use appropriate Windows file-opening controls to reduce replacement/modification races while reading; do not claim stronger guarantees than the selected mechanism provides.
+4. Read the source once into bounded bytes and create a private, controlled snapshot outside the user's plugin directory.
+5. Create a separate snapshot for each algorithm execution. Use an unpredictable name and exclusive creation; do not overwrite an existing snapshot.
+6. Write the snapshot atomically as far as the filesystem permits; flush it before treating it as ready. An incomplete snapshot must never be accepted as valid.
+7. Compute SHA-256 from the exact snapshot bytes, not by reopening the original source file.
+8. Feed the exact snapshot content to the static metadata parser. The Worker must receive the same snapshot and verify its hash before import/execution. The original path is not reopened as executable source.
+9. Bind persistent consent to both the SHA-256 content hash and the security-policy version. A content-hash or policy-version change requires renewed consent. A filename change alone does not create a new content version.
+10. Keep the existing consent choices: Cancel; Accept this run; Always accept this file version. Consent never bypasses OS sandbox controls.
+11. Do not delete a snapshot until Worker termination is confirmed. If termination cannot be established, preserve it for safe recovery rather than deleting it prematurely.
+12. Design startup recovery for snapshots left behind by Host crashes. Recovery must identify only WDS-owned snapshot artifacts and must not remove files while a Worker may still be using them.
+13. Snapshot immutability and SHA-256 provide content identity/integrity checks, but are not a substitute for OS access controls. Do not claim resistance to a same-user hostile process unless the relevant Windows ACL and handle protections are implemented and tested.
+
+**Approved acceptance tests:**
+
+1. Create a snapshot from a valid plugin and verify its SHA-256 against the exact bytes stored in the snapshot.
+2. Reject a source file larger than 1 MiB.
+3. Reject invalid extensions/paths, non-regular files, and reparse points.
+4. Modify the original source after snapshot creation and prove the snapshot bytes remain unchanged.
+5. Prove the metadata parser consumes snapshot bytes, not the original path.
+6. Prove the Worker receives/opens only the snapshot and does not reopen the original source path.
+7. Detect snapshot tampering by checking the hash before Worker import/execution.
+8. Invalidate prior consent when the content hash or policy version changes.
+9. Prevent accidental overwrite or collision with another execution's snapshot.
+10. Verify cleanup after successful completion, failure, and cancellation; preserve artifacts when Worker exit cannot be confirmed.
+11. Exercise source-file replacement/modification races during reading and require safe rejection or a snapshot of one well-defined byte sequence.
+12. Verify crash recovery identifies and safely cleans only stale WDS snapshots, without deleting artifacts potentially used by a live Worker.
+
+**Scope boundary:** T1.2 covers snapshot creation, content identity, consent binding, handoff integrity, and snapshot lifecycle design. It does not implement Worker execution, IPC, GUI/API/CLI integration, ACL hardening, network restrictions, disk quota, or production Worker activation. The existing unresolved ACL and hard-quota gates remain unresolved. No production Worker may be resumed as a result of this approval.
+
+**Verification:** None yet. Approval of this design and its tests is not implementation or verification.
+
