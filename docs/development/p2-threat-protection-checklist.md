@@ -437,6 +437,7 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 11. Do not delete a snapshot until Worker termination is confirmed. If termination cannot be established, preserve it for safe recovery rather than deleting it prematurely.
 12. Design startup recovery for snapshots left behind by Host crashes. Recovery must identify only WDS-owned snapshot artifacts and must not remove files while a Worker may still be using them.
 13. Snapshot immutability and SHA-256 provide content identity/integrity checks, but are not a substitute for OS access controls. Do not claim resistance to a same-user hostile process unless the relevant Windows ACL and handle protections are implemented and tested.
+14. Accept plugin source text only as UTF-8, with or without a UTF-8 BOM. Reject other encodings. The SHA-256 is computed over the exact original snapshot bytes, including a BOM if present; BOM handling applies only when decoding source text. The Host parser and Worker must use consistent UTF-8/BOM decoding rules so they interpret the same snapshot bytes consistently.
 
 **Approved acceptance tests:**
 
@@ -452,6 +453,7 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 10. Verify cleanup after successful completion, failure, and cancellation; preserve artifacts when Worker exit cannot be confirmed.
 11. Exercise source-file replacement/modification races during reading and require safe rejection or a snapshot of one well-defined byte sequence.
 12. Verify crash recovery identifies and safely cleans only stale WDS snapshots, without deleting artifacts potentially used by a live Worker.
+13. Accept valid UTF-8 source with and without BOM; reject invalid UTF-8 and non-UTF-8 encodings. Verify the snapshot hash includes the original BOM bytes when present, while parser and Worker decode the source consistently without treating the BOM as Python source text.
 
 **Scope boundary:** T1.2 covers snapshot creation, content identity, consent binding, handoff integrity, and snapshot lifecycle design. It does not implement Worker execution, IPC, GUI/API/CLI integration, ACL hardening, network restrictions, disk quota, or production Worker activation. The existing unresolved ACL and hard-quota gates remain unresolved. No production Worker may be resumed as a result of this approval.
 
