@@ -35,6 +35,11 @@ _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 _JOB_OBJECT_CPU_RATE_CONTROL_ENABLE = 0x00000001
 _JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP = 0x00000004
 _MAX_DWORD = 0xFFFFFFFF
+_SE_GROUP_ENABLED = 0x00000004
+
+
+class _SID_AND_ATTRIBUTES(ctypes.Structure):
+    _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", ctypes.c_uint32)]
 
 
 class _WindowsProcessApi(Protocol):
@@ -243,10 +248,7 @@ class _CtypesWindowsProcessApi:
                 "Required Windows capability SID conversion APIs are unavailable."
             ) from exc
 
-        class SID_AND_ATTRIBUTES(ctypes.Structure):
-            _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
-
-        self.SID_AND_ATTRIBUTES = SID_AND_ATTRIBUTES
+        self.SID_AND_ATTRIBUTES = _SID_AND_ATTRIBUTES
 
         class STARTUPINFOW(ctypes.Structure):
             _fields_ = [
@@ -428,7 +430,7 @@ class _CtypesWindowsProcessApi:
                     _raise_last_error("ConvertStringSidToSidW(capability)")
                 capability_pointers.append(sid_pointer)
                 capability_entries[index].Sid = sid_pointer
-                capability_entries[index].Attributes = 0x00000004  # SE_GROUP_ENABLED
+                capability_entries[index].Attributes = _SE_GROUP_ENABLED
             capabilities_pointer = (
                 ctypes.cast(capability_entries, ctypes.c_void_p)
                 if capability_sids else None
