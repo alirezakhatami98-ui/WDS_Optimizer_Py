@@ -230,13 +230,18 @@ class _CtypesWindowsProcessApi:
             ctypes.c_void_p, ctypes.c_void_p,
         )
         self._create_process.restype = wintypes.BOOL
-        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-        self._convert_string_sid = advapi.ConvertStringSidToSidW
-        self._convert_string_sid.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
-        self._convert_string_sid.restype = wintypes.BOOL
-        self._local_free = k.LocalFree
-        self._local_free.argtypes = (ctypes.c_void_p,)
-        self._local_free.restype = ctypes.c_void_p
+        try:
+            advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+            self._convert_string_sid = advapi.ConvertStringSidToSidW
+            self._convert_string_sid.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
+            self._convert_string_sid.restype = wintypes.BOOL
+            self._local_free = k.LocalFree
+            self._local_free.argtypes = (ctypes.c_void_p,)
+            self._local_free.restype = ctypes.c_void_p
+        except (OSError, AttributeError) as exc:
+            raise SandboxUnavailableError(
+                "Required Windows capability SID conversion APIs are unavailable."
+            ) from exc
 
         class SID_AND_ATTRIBUTES(ctypes.Structure):
             _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
@@ -413,12 +418,13 @@ class _CtypesWindowsProcessApi:
         capability_pointers = []
         try:
             capability_entries = (self.SID_AND_ATTRIBUTES * len(capability_sids))()
-            capability_pointers = []
             for index, capability_sid in enumerate(capability_sids):
                 if not isinstance(capability_sid, str) or not capability_sid.startswith("S-1-15-3-"):
                     raise ValueError("Only validated AppContainer capability SID strings are accepted.")
                 sid_pointer = ctypes.c_void_p()
                 if not self._convert_string_sid(capability_sid, ctypes.byref(sid_pointer)):
+                    if sid_pointer:
+                        self._local_free(sid_pointer)
                     _raise_last_error("ConvertStringSidToSidW(capability)")
                 capability_pointers.append(sid_pointer)
                 capability_entries[index].Sid = sid_pointer
