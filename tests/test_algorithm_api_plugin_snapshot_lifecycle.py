@@ -159,3 +159,41 @@ def test_worker_lease_requires_valid_owner_manifest(tmp_path):
         pass
     else:
         raise AssertionError("invalid owner manifest was accepted")
+
+
+def test_recovery_treats_host_lease_as_active(tmp_path):
+    store, source = _setup(tmp_path)
+    snapshot = store.create(source)
+
+    report = store.recover_stale()
+
+    assert report == {"cleaned": 0, "active": 1, "preserved": 0}
+    assert snapshot.path.exists()
+
+    snapshot.lease.close()
+    assert store.recover_stale() == {"cleaned": 1, "active": 0, "preserved": 0}
+
+
+def test_cleanup_preserves_unrecognized_files_and_releases_its_lock(tmp_path):
+    store, source = _setup(tmp_path)
+    snapshot = store.create(source)
+    extra = snapshot.directory / "unexpected.bin"
+    extra.write_bytes(b"do not delete")
+
+    assert store.cleanup(snapshot, worker_exit_confirmed=True) is False
+    assert extra.read_bytes() == b"do not delete"
+    assert store.recover_stale() == {"cleaned": 0, "active": 0, "preserved": 1}
+
+
+def test_recovery_preserves_unmarked_wds_named_directory(tmp_path):
+    store, _ = _setup(tmp_path)
+    unknown = store.root / ("wds-plugin-" + "a" * 32)
+    unknown.mkdir()
+    sentinel = unknown / "sentinel.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+
+    report = store.recover_stale()
+
+    assert report == {"cleaned": 0, "active": 0, "preserved": 1}
+    assert sentinel.read_text(encoding="utf-8") == "keep"
+
