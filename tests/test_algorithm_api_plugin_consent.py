@@ -75,7 +75,10 @@ def test_accept_this_run_expires_when_run_ends(tmp_path):
     manager = PluginConsentManager()
     manager.decide(snapshot, store, run_id="r1", choice=ConsentChoice.ACCEPT_THIS_RUN)
     assert manager.end_run("r1") == 1
-    assert not manager.is_accepted(snapshot, store, run_id="r1")
+    # An unverifiable snapshot cannot be queried as accepted or rejected:
+    # consent evaluation itself must fail closed.
+    with pytest.raises(ValueError):
+        manager.is_accepted(snapshot, store, run_id="r1")
 
 
 def test_always_accept_fails_closed_without_ledger(tmp_path):
