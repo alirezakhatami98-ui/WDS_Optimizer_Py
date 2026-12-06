@@ -632,3 +632,23 @@ T1.3 covers the consent data model, policy-version semantics, decision evaluatio
 - T1.3 overall status: **IMPLEMENTATION REQUIRED**
 - Production persistent consent: **DISABLED pending actual Worker-token ACL verification**
 - Production Worker activation: **NOT AUTHORIZED**
+
+**Implementation record — T1.3-B (2026-12-07):**
+
+- Added `algorithm_api/plugin_consent_store.py` with `JsonFileConsentLedger`, implementing the existing `ConsentLedger` protocol without changing the consent manager or enabling persistent consent in application execution.
+- The ledger is a strict UTF-8 JSON document with format version 1 and exact top-level/record schemas. Duplicate JSON object keys and duplicate `(sha256, policy_version)` records are rejected.
+- Validation rejects unknown format versions/fields, invalid hashes or policy versions, unsupported decisions, non-canonical or non-UTC timestamps, malformed/truncated JSON, invalid UTF-8, and oversized input.
+- Bounds: **1 MiB maximum serialized/input file size** and **4,096 records**. Serialization is deterministic: keys and records are ordered, JSON separators are fixed, and timestamps are preserved for idempotent acceptance.
+- A missing ledger is treated as an empty ledger. A present but malformed/corrupt ledger fails closed; reads and writes do not silently reset or overwrite it.
+- Mutations are serialized using an OS-backed exclusive lock on a dedicated lock file, with a bounded 15-second wait. The implementation reuses the snapshot lease's Windows `LockFileEx` / POSIX `flock` mechanism.
+- Writes use a uniquely named, exclusively created temporary file in the same directory, flush the file, and atomically replace the ledger. POSIX additionally fsyncs the containing directory. If replacement fails, the existing ledger is preserved and the temporary file is cleaned where possible.
+- `accept` is idempotent and preserves the original timestamp for an existing key. `revoke` and `revoke_all` persist their changes under the same lock.
+- Added `tests/test_algorithm_api_plugin_consent_store.py` for round-trip persistence, idempotency, deterministic serialization, revocation, strict schema/duplicate handling, malformed and oversized ledgers, record limits, failed atomic replacement, concurrent updates, and invalid lock/root paths.
+- The storage root is explicitly supplied by the caller and must already exist. There is no default production location and no GUI/API/CLI integration.
+- **Security boundary:** this module does not set or certify Windows ACLs, does not prove that the Worker token cannot access the ledger, and is not resistant to a hostile process running as the same interactive user. POSIX temporary-file permissions are requested; Windows inherits the parent directory's DACL. The module must not be treated as a Host-only storage guarantee.
+- **Activation boundary:** persistent consent remains disabled in production until actual restricted Worker-token read/write/replace/delete denial is demonstrated for the selected storage location. No production Worker was resumed.
+- Verification: **awaiting user Windows test results**.
+- T1.3-B implementation: **ADDED — NOT VERIFIED**
+- T1.3 overall status: **IMPLEMENTATION REQUIRED**
+- Production persistent consent: **DISABLED pending actual Worker-token ACL verification**
+- Production Worker activation: **NOT AUTHORIZED**
