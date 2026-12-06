@@ -485,6 +485,11 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 - Added `tests/test_algorithm_api_plugin_snapshot_store.py` for exact-byte/hash verification, independence from later original-file changes, per-run uniqueness, collision handling, root validation, tamper detection, and failed-write behavior.
 - This is storage functionality only. It does not add consent persistence, cleanup after Worker completion, crash recovery, Worker handoff, ACL changes, or a disk quota. No production Worker may be resumed.
 
-- Local verification for T1.2-B: **pending user execution**.
+- Local verification reported by the user on Windows 10 Pro, 2026-12-06:
+  - `pytest tests/test_algorithm_api_plugin_snapshot.py tests/test_algorithm_api_plugin_snapshot_store.py tests/test_algorithm_api_plugin_metadata.py tests/test_plugins.py -q`: **62 passed, 3 skipped in 9.75s**
+  - `git diff --check`: completed with no reported errors
+  - `git status -sb`: clean and synchronized with `origin/work/p2-windows-sandbox`
+  - The captured pytest output did not include the skip reasons; they are not characterized further here.
+- Verification boundary: this confirms the listed automated tests in the user's reported environment. It does not verify Windows ACL protection, a hard disk quota, resistance to a hostile same-user process, or production Worker access.
 
-**Verification:** T1.2-A source acquisition and its listed automated tests are **VERIFIED — 2026-12-06** on the reported Windows environment. T1.2-B snapshot storage is implemented but not yet verified. T1.2-C lifecycle/recovery, consent persistence, Worker handoff, full race testing, and production integration remain outstanding. No production Worker was resumed.
+**Verification:** T1.2-A source acquisition and T1.2-B snapshot storage, including their listed automated tests, are **VERIFIED — 2026-12-06** on the reported Windows environment. T1.2-C lifecycle/recovery, consent persistence, Worker handoff, full race testing, and production integration remain outstanding. No production Worker was resumed.
