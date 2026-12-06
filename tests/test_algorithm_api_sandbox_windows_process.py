@@ -136,6 +136,7 @@ def test_worker_is_created_suspended_and_assigned_before_return(tmp_path):
 
     assert worker.process_id == 4321
     assert worker.is_resumed is False
+    assert api.capability_sids == ()
     assert api.events == [
         "create_job",
         "configure_job",
@@ -408,6 +409,45 @@ def test_fixed_code_probe_is_created_suspended_and_job_verified_before_return(tm
         "assign_process",
         "verify_job",
     ]
+
+
+def test_fixed_code_probe_rejects_non_capability_sid_before_launch(tmp_path):
+    executable = tmp_path / "powershell.exe"
+    executable.write_bytes(b"fixed probe executable placeholder")
+    working_directory = tmp_path / "system-root"
+    working_directory.mkdir()
+    limits = SandboxLimits(
+        wall_clock_timeout_seconds=20,
+        cpu_time_seconds=15,
+        cpu_quota_us=100_000,
+        cpu_period_us=100_000,
+        memory_bytes=512 * 1024 * 1024,
+        max_processes=1,
+        max_frame_bytes=4096,
+        max_stderr_bytes=4096,
+        workspace_bytes=1024 * 1024,
+    )
+    environment = {
+        "LOCALAPPDATA": str(tmp_path / "local"),
+        "SystemRoot": str(working_directory),
+        "WINDIR": str(working_directory),
+        "PATH": str(tmp_path),
+        "TEMP": str(tmp_path / "temp"),
+        "TMP": str(tmp_path / "tmp"),
+    }
+    api = FakeApi()
+    with pytest.raises(ValueError, match="Invalid fixed-code probe capability SID"):
+        windows_process._create_suspended_windows_fixed_code_probe(
+            executable,
+            ("-NoProfile", "-Command", "fixed trusted script"),
+            working_directory,
+            make_profile(),
+            limits,
+            environment,
+            capability_sids=("S-1-5-32-545",),
+            _api=api,
+        )
+    assert api.events == []
 
 
 def test_fixed_code_probe_rejects_unapproved_environment_before_launch(tmp_path):
