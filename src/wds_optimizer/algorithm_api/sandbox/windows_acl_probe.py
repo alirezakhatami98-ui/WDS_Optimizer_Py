@@ -939,6 +939,9 @@ def _read_report(path: Path) -> dict[str, Any]:
         "list_directory", "read_attributes", "read", "execute_open", "write", "append",
         "create_file", "create_directory", "remove_directory", "rename", "delete",
         "set_attributes", "set_timestamp", "set_dacl", "set_owner",
+        "read_ledger", "read_lock", "read_temp_artifact", "write_ledger",
+        "append_lock", "write_temp_artifact", "rename_ledger", "replace_ledger",
+        "delete_lock", "delete_temp_artifact",
     }
     if not isinstance(value, dict) or set(value) != expected:
         raise SandboxSetupError("The ACL probe report has an unexpected schema.")
@@ -1338,6 +1341,21 @@ def _run_native_acl_probe(
         sentinel.write_bytes(host_after_bytes)
         if sentinel.read_bytes() != host_after_bytes:
             raise SandboxSetupError("Host lost read/write access to the fixture after the Worker probe.")
+        host_ledger_after_worker = None
+        if host_ledger_probe is not None:
+            from ..plugin_consent_store import JsonFileConsentLedger
+            host_ledger = JsonFileConsentLedger(fixture)
+            final_ledger_bytes = host_ledger.path.read_bytes()
+            final_ledger_hash = hashlib.sha256(final_ledger_bytes).hexdigest()
+            if final_ledger_hash != host_ledger_probe["final_ledger_sha256"]:
+                raise SandboxSetupError("The Worker changed the final consent ledger bytes.")
+            if host_ledger.records() or host_ledger.lock_path.read_bytes() != b"\\x00":
+                raise SandboxSetupError("Host could not validate ledger/lock state after Worker exit.")
+            host_ledger_after_worker = {
+                "ledger_sha256_unchanged": True,
+                "ledger_records_empty": True,
+                "lock_file_readable": True,
+            }
         if capability_sid is not None:
             expected_denials = {
                 "list_directory", "read_attributes", "read", "execute_open", "write", "append",
@@ -1364,9 +1382,15 @@ def _run_native_acl_probe(
                 )
             if sentinel_hash_after != sentinel_hash or executable_hash_after != executable_hash:
                 raise SandboxSetupError("The Worker changed a fixture file despite the capability deny ACE.")
-            if sorted(item.name for item in fixture.iterdir()) != [
-                "locked-dir", "runtime-probe.exe", "sentinel.bin"
-            ]:
+            expected_fixture_entries = {
+                "locked-dir", "runtime-probe.exe", "sentinel.bin",
+            }
+            if host_ledger_probe is not None:
+                expected_fixture_entries.update({
+                    "host-matrix", "plugin-consent.json", "plugin-consent.lock",
+                    "ledger-temp-probe.bin",
+                })
+            if {item.name for item in fixture.iterdir()} != expected_fixture_entries:
                 raise SandboxSetupError("The Worker created, renamed, or removed fixture entries.")
         result["host_observation"] = {
             "worker_process_id": worker.process_id,
@@ -1417,6 +1441,7 @@ def _run_native_acl_probe(
             "workspace_quota_enforced": False,
             "host_file_matrix": host_file_matrix,
             "host_ledger_probe": host_ledger_probe,
+            "host_ledger_after_worker": host_ledger_after_worker,
         }
     except BaseException as exc:
         primary_error = exc
