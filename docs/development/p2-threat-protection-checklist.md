@@ -885,19 +885,99 @@ The user pulled commit `ffb1407` and reported the following Windows 10 Pro nativ
 **Stage 2:** Eligible to proceed with the already approved disposable-fixture-only ACL/access-check experiment.  
 **Real Ledger ACL, production Worker, persistent consent activation:** NOT AUTHORIZED.
 
-### 7.9.2 Stage 2 implementation — disposable capability deny access-check probe
+### 7.9.2 Stage 2 — revised disposable AppContainer access-check probe
 
-- Extended the existing test-only Windows ACL probe with a separate entry point, `run_native_capability_acl_probe`, gated by `WDS_RUN_WINDOWS_CAPABILITY_ACL_PROBE_TESTS=1`. The earlier P2.30 probe entry point and its opt-in remain separate.
-- The probe derives the same fixed WDS capability SID used in Stage 1. It creates a fresh AppContainer profile and one uniquely named fixture directory beneath that profile's LocalAppData. No shared, parent, project, application, or real Ledger ACL is modified.
-- The fixture DACL is built as a protected DACL. It contains an inheritable explicit FullControl deny ACE for the WDS capability SID, an inheritable Package SID Read/Execute allow ACE, explicit Host-user and LocalSystem FullControl allows, and the existing OWNER RIGHTS deny for WRITE_DAC/WRITE_OWNER. The previous inherited Package SID grants are not copied. `S-1-15-2-1` is not used.
-- Before the Worker is resumed, the probe reads back and validates the fixture owner, protected-DACL state, exact root ACEs and inherited child ACEs. It also verifies the exact WDS capability SID appears enabled in the actual suspended Worker token and that the Package SID matches the fresh profile.
-- Only the repository-authored fixed PowerShell probe is resumed. It attempts directory listing, attribute/read/execute-open, write/append, file/directory creation, directory removal, rename/delete, attribute/timestamp changes, and DACL/owner changes. The bounded report is written outside the protected fixture under the profile's LocalAppData.
-- Host read/write access is checked before and after the Worker. The probe requires every expected file/data operation (listing, read, execute-open, write, append, create, remove, rename, delete, attributes and timestamp) to return Access Denied, unchanged sentinel/runtime hashes, and the original fixture entries to remain. DACL/owner modification attempts are recorded but are not treated as evidence for the capability deny because the separate OWNER RIGHTS ACE independently denies WRITE_DAC/WRITE_OWNER.
-- Cleanup is permitted only after Worker termination is confirmed and the fixture DACL is read back as the exact installed DACL. The original DACL/protection state/owner are restored and verified before fixture/profile removal. If exit or restoration cannot be confirmed, artifacts are preserved and an error is raised.
-- Added unit coverage for capability SID validation, deny ACE shape/order and root verification, plus a separately gated native test. No native Stage 2 result has been reported yet.
-- This is a disposable-path access-check experiment only. It does not yet prove the real Ledger directory's full ancestor DACL, temporary/replacement files, recovery/concurrency behavior, or production Worker integration.
+**Design status: APPROVED — 2026-12-07**  
+**Implementation status: REQUIRED — previous implementation is superseded**  
+**Native verification: NOT VERIFIED**  
+**Production Worker / real Ledger ACL / persistent consent activation: NOT AUTHORIZED**
 
-**Stage 2 implementation status:** IMPLEMENTED — NOT VERIFIED  
-**Stage 2 native access-check:** NOT RUN  
+#### Reason for redesign
+
+The first Stage 2 implementation used an inheritable deny ACE for the WDS capability SID and an allow ACE for the unique per-run Package SID. The user's native run demonstrated that the Worker could still list the fixture directory and read/execute-open fixture content; at least one directory-removal operation also returned success. The test therefore failed its required-denial assertions.
+
+The previous DACL design is rejected. In particular:
+
+- Do not rely on a deny ACE for the custom WDS capability SID.
+- Do not add an allow ACE for the unique Package SID.
+- Do not interpret the mere presence of the capability SID in TokenCapabilities as proof that a capability deny ACE will block filesystem access.
+
+The revised experiment removes both of those ACEs and tests the simpler, fail-closed case: the protected fixture DACL grants access only to the Host user and LocalSystem. The AppContainer Worker has no explicit allow ACE matching its package or capability identity, so its access should be implicitly denied. This is an experimental hypothesis to verify on the target Windows build, not a claim that all AppContainer access checks or all Windows versions behave identically. Windows' general DACL access-check rules distinguish explicit deny, explicit allow, and implicit denial; the actual AppContainer behavior must be established by this native test, not inferred from token membership alone.
+
+#### Revised disposable-fixture DACL
+
+On one newly created, uniquely named, local NTFS fixture directory only:
+
+- Protect the fixture DACL from inheriting broad parent permissions.
+- Add explicit inheritable FullControl allow ACEs for the interactive Host user SID and LocalSystem (`S-1-5-18`).
+- Do **not** add any allow ACE for the unique AppContainer Package SID, the WDS capability SID, ALL APPLICATION PACKAGES, Everyone, Users, or Authenticated Users.
+- Do **not** add a deny ACE for the WDS capability SID or Package SID.
+- Retain only narrowly justified owner-rights restrictions if needed by the fixture's existing implementation; such restrictions must be documented separately and must not be counted as evidence that the missing package/capability allow caused denial.
+- Preserve the fixture owner as observed; do not attempt to change ownership as part of setup.
+- Create Host-owned test artifacts only after installing the directory DACL, then read back and validate the exact owner, protected-DACL flag, ACE identities, masks, inheritance flags, and child-object inheritance before starting the Worker.
+- Keep the report channel and report file outside the protected fixture so the Worker can return bounded results without receiving write access to the protected directory.
+
+The key property under test is absence of a matching allow ACE for the AppContainer Worker, not a capability deny. Host access must remain explicitly granted.
+
+#### Test topology and restrictions
+
+- Use the existing test-only fixed-code AppContainer probe launcher and a fresh per-run AppContainer profile.
+- The Worker runs only repository-authored fixed PowerShell/native probe code. It must not import Python, load a plugin, or execute user-authored code.
+- Verify the Worker is an AppContainer, its user SID matches the Host user SID, its package SID is unique to this run, and the fixed WDS capability SID remains present/enabled as expected by the already verified Stage 1 token probe. Capability membership is recorded only as token evidence; it is not used as a DACL deny principal.
+- The fixture must be outside the repository, plugin directory, real WDS private-state directory, and shared runtime directory.
+- Do not use Administrator elevation, modify parent ACLs, change Windows policy, alter the production token configuration, or resume a production Worker.
+- No real Ledger path, handle, object, or private WDS state may be supplied to the probe.
+
+#### Required acceptance scenarios
+
+**T1.3-C2-R — Worker denied by absence of an allow ACE**
+
+With the revised DACL installed and read back, the fixed-code Worker attempts against the fixture root and Host-created artifacts:
+
+- Enumerate/list the protected directory and read its attributes/security descriptor.
+- Read test files and open them for read/execute access.
+- Open files for write/append and modify contents.
+- Create files and subdirectories.
+- Rename/replace existing artifacts and rename new artifacts into their place.
+- Delete files and remove test subdirectories.
+- Change file attributes and timestamps.
+- Read or change DACL and attempt to change owner.
+
+Every operation that would disclose or mutate protected state must fail with a positively identified access-denied result. Generic errors, timeouts, missing paths, unsupported APIs, and inconclusive HRESULTs do not count as denial. Any successful Worker operation is a failed test.
+
+**T1.3-C3-R — Host retains access**
+
+While the fixture DACL is active, the Host must successfully enumerate, read, create, modify, rename/replace, and delete its test artifacts. Where the fixture harness can safely exercise the actual `JsonFileConsentLedger` without involving the real private-state directory, it should also verify read, accept/read-back, revoke, lock-file use, and atomic replacement on a disposable ledger fixture. A mock is not evidence of filesystem access behavior.
+
+**T1.3-C4-R — Inheritance and replacement**
+
+Verify that Host-created child files, lock files, and temporary/replacement files inherit the intended Host-only allow DACL. After atomic replacement, inspect the replacement file's owner and DACL and repeat Worker denial checks against it.
+
+**T1.3-C5-R — Security descriptor operations**
+
+Worker attempts to read/change the fixture and artifact DACLs and change owner. Each must produce a positively identified access-denied result. Host must be able to read the resulting security descriptors. Do not attribute denial to a capability deny ACE because none is present.
+
+**T1.3-C6-R — Cleanup and exact restoration**
+
+Before mutation, record the exact original fixture-root owner, DACL bytes/ACE order, and protected-DACL flag. After Worker exit is independently confirmed:
+
+- Restore the original security descriptor exactly.
+- Read it back and compare owner, DACL ACE sequence, and protected flag.
+- Remove only the uniquely created fixture and probe artifacts.
+- If Worker termination, DACL restoration, or verification is uncertain, preserve the fixture and all evidence; never force cleanup by broadening permissions or deleting the directory.
+
+#### Failure rules and evidence
+
+- Any unexpected token shape, unexpected allow ACE, DACL read-back mismatch, Host access failure, successful Worker operation, ambiguous access result, or cleanup uncertainty is a failed/inconclusive test.
+- Record Windows edition/build, filesystem, Host and Worker SIDs, package SID, capability SID/token attributes, exact DACL ACEs, per-operation HRESULT/Win32 outcomes, Host access results, and cleanup/restoration results. Omit private user identifiers from committed documentation.
+- The test must run opt-in on the supported Windows test host. Cross-version claims require separate evidence.
+- Passing proves only the tested token and disposable-fixture behavior on the recorded Windows configuration. It does not prove protection against another same-user non-AppContainer process, administrators, kernel compromise, or all Windows configurations.
+
+#### Implementation disposition
+
+The previous capability-deny / package-allow implementation is **superseded and must not be treated as a valid protection design**. Its native failure is retained as evidence that the original DACL did not deny the tested operations. Implement the revised DACL and acceptance assertions before rerunning the opt-in native test.
+
+**Stage 2 revised design:** APPROVED — 2026-12-07  
+**Stage 2 implementation:** REQUIRED  
+**Stage 2 native access-check:** NOT VERIFIED  
 **Real Ledger ACL / persistent consent activation / production Worker:** NOT AUTHORIZED
-
