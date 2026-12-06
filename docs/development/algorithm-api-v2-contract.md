@@ -883,6 +883,31 @@ The sandbox must fail safely when resource limits are exceeded or execution is c
 
 The accepted P2 sandbox architecture and platform strategy are specified in Section P2. Platform-specific implementation details and verified support remain subject to P2 implementation and testing.
 
+
+### 10.5 T1 — Approved Host/Worker Import and Execution Boundary
+
+**Architecture status: ACCEPTED — 2026-12-06**  
+**Implementation status: IMPLEMENTATION REQUIRED — not implemented or verified**
+
+The following architecture decisions were explicitly approved for T1:
+
+1. **No user-plugin import or execution in the Host.** The Host must not import a user plugin module or execute any user-controlled code from that module. This includes module-level statements and user-authored callbacks.
+2. **Static metadata discovery in the Host.** To display plugin metadata without executing plugin code, the Host parses the source with Python's AST facilities. The Host accepts `ALGORITHM_META` only when it is a statically literal value that can be decoded with `ast.literal_eval`. Dynamic expressions, function calls, imports, and other executable metadata construction are rejected; parsing must never execute the module.
+3. **Import, validation, and execution inside the Worker.** The Worker imports the exact approved source snapshot, validates the actual runtime metadata and entrypoint, and executes the algorithm and all user-authored callbacks. The Worker-side metadata must be checked against the Host's statically parsed metadata before the plugin is admitted for execution.
+4. **Fresh Worker per algorithm execution.** Each algorithm execution receives a new Worker process. A Worker is not reused across separate algorithm runs. This avoids carrying plugin module globals or mutable process state from one run into another; the startup/import cost must be measured during implementation.
+5. **Supervisor-only Host background thread.** The existing GUI `BackgroundJob` thread may remain as a Host-side supervisor, but it may only manage Worker lifecycle, bounded IPC, progress, cancellation, and result collection. It must never import or execute user plugin code.
+
+The process boundary must be established before any user-controlled plugin source is imported or otherwise executed. Moving only the algorithm entrypoint to a Worker while importing the module in the Host does not satisfy this contract.
+
+All applicable execution entry paths must ultimately use the same supervised Worker boundary, including GUI runs, public Python API/CLI runs, and sensitivity or batch execution paths. A GUI-only integration is insufficient.
+
+The source used for Host-side metadata inspection and Worker-side import must be the same validated per-run snapshot. The Host must not reopen the original user-selected path as executable source after consent. Snapshot identity, hash binding, consent, and policy-version requirements remain governed by the accepted plugin snapshot/consent decisions elsewhere in this contract.
+
+**Activation restriction:** This architecture approval does not authorize resuming or using the current production Worker. The production Worker must remain suspended until all separately mandatory sandbox gates have been resolved and the applicable acceptance tests have passed. T1 architecture approval is not evidence that the Worker is safe, that filesystem isolation or hard workspace quota is complete, or that any platform is supported.
+
+**Scope separation:** This section addresses T1 — preventing user-controlled plugin import or execution from crashing or blocking the Host process. It does not by itself resolve T2/T3/T4/T5 or other threats, establish the complete IPC/evaluation trust boundary, or authorize changes to resource limits, filesystem policy, network policy, or the hard-quota requirement. Built-in algorithm migration remains a separate work package; this T1 decision does not silently expand its implementation scope.
+
+
 ### 10.4 Built-in Algorithms as Reference Templates
 
 **Status: ACCEPTED**
