@@ -850,7 +850,7 @@ Determine whether the existing per-run AppContainer launcher can place one deter
 - The token probe derives the fixed SID, passes it to the fixed-code AppContainer launcher, and requires the exact SID to appear exactly once in `TokenCapabilities` with the enabled attribute. It continues to verify the fresh package SID, AppContainer flag, and matching Host/Worker user SID.
 - The primary thread remains suspended. The probe does not run the PowerShell command, Python, or plugin code; it does not alter ACLs or Windows settings and does not access the real ledger.
 - Native opt-in variable changed to `WDS_RUN_WINDOWS_WDS_CAPABILITY_PROBE_TESTS=1`, separating this experiment from the earlier ALL APPLICATION PACKAGES inspection.
-- Added focused unit tests for the fixed capability name, derivation count validation, SID-array allocation cleanup, non-Windows rejection, fixed-probe capability forwarding, and invalid capability input rejection.
+- Added focused unit tests for the fixed capability name, derivation count validation, SID-array allocation cleanup, non-Windows rejection, native `SID_AND_ATTRIBUTES` layout and enabled-attribute checks, fixed-probe capability forwarding, and invalid capability input rejection.
 - **No user test results have been reported yet.** This implementation is therefore not verified. In particular, Windows acceptance/rejection of this locally derived custom capability in the actual AppContainer token remains unknown until the opt-in native test is run.
 - The derived capability SID is a token marker, not a secret, publisher identity, or authorization by itself. Successful token membership would only permit proceeding to the separately approved disposable-fixture Stage 2 access-check experiment.
 
