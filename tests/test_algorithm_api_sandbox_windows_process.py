@@ -57,7 +57,7 @@ class FakeApi:
         assert job == "job"
         self._event("verify_job")
 
-    def create_suspended_process(self, executable, command_line, sid, cwd, environment):
+    def create_suspended_process(self, executable, command_line, sid, cwd, environment, capability_sids=()):
         assert sid is not None
         assert Path(executable).is_absolute()
         assert Path(cwd).is_absolute()
@@ -65,6 +65,7 @@ class FakeApi:
             assert " -I -S " in f" {command_line} "
         else:
             assert "-NoProfile" in command_line
+        self.capability_sids = tuple(capability_sids)
         self._event("create_suspended_process")
         return "process", "thread", 4321
 
@@ -392,11 +393,13 @@ def test_fixed_code_probe_is_created_suspended_and_job_verified_before_return(tm
         make_profile(),
         limits,
         environment,
+        capability_sids=("S-1-15-3-1024-1-2-3-4-5-6-7-8",),
         _api=api,
     )
 
     assert worker.process_id == 4321
     assert worker.is_resumed is False
+    assert api.capability_sids == ("S-1-15-3-1024-1-2-3-4-5-6-7-8",)
     assert api.events == [
         "create_job",
         "configure_job",
