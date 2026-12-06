@@ -15,13 +15,14 @@ from typing import Any
 from .config import SandboxLimits
 from .errors import SandboxSetupError, SandboxUnavailableError
 from .windows_appcontainer import create_run_appcontainer_profile
+from .windows_capability import derive_wds_probe_capability_sid
 from .windows_process import (
     WindowsSuspendedWorker,
     _appcontainer_local_app_data_path,
     _create_suspended_windows_fixed_code_probe,
 )
 
-_ENVIRONMENT_VARIABLE = "WDS_RUN_WINDOWS_TOKEN_SID_PROBE_TESTS"
+_ENVIRONMENT_VARIABLE = "WDS_RUN_WINDOWS_WDS_CAPABILITY_PROBE_TESTS"
 _MAX_TOKEN_BUFFER = 1024 * 1024
 _TOKEN_QUERY = 0x0008
 _TOKEN_GROUPS = 2
@@ -142,6 +143,7 @@ def run_native_token_sid_probe(test_root: Path) -> dict[str, Any]:
         if not local_app_data.is_relative_to(expected_root) or local_app_data == expected_root:
             raise SandboxSetupError("The AppContainer LocalAppData path escaped the user-local root.")
         local_app_data.mkdir(parents=True, exist_ok=True)
+        capability_sid = derive_wds_probe_capability_sid()
         limits = SandboxLimits(
             wall_clock_timeout_seconds=10,
             cpu_time_seconds=5,
@@ -170,6 +172,7 @@ def run_native_token_sid_probe(test_root: Path) -> dict[str, Any]:
             profile,
             limits,
             environment,
+            capability_sids=(capability_sid,),
         )
         appcontainer = _inspect_process_token(worker.process_handle)
         expected_package_sid = api.sid_to_string(api._sid_bytes(profile.sid))
@@ -183,6 +186,14 @@ def run_native_token_sid_probe(test_root: Path) -> dict[str, Any]:
         if user_sid.casefold() != supervisor_sid.casefold():
             raise SandboxSetupError("The Worker token user SID differs from the Host user SID.")
         sid_sets = _inspect_token_sid_sets(api, worker.process_handle)
+        capability_matches = [
+            item for item in sid_sets["capabilities"]
+            if item["sid"].casefold() == capability_sid.casefold()
+        ]
+        if len(capability_matches) != 1 or not (capability_matches[0]["attributes"] & 0x00000004):
+            raise SandboxSetupError(
+                "The suspended Worker token does not contain the exact enabled WDS probe capability SID."
+            )
         result = {
             "worker_process_id": worker.process_id,
             "worker_user_sid": user_sid,
@@ -190,6 +201,9 @@ def run_native_token_sid_probe(test_root: Path) -> dict[str, Any]:
             "worker_user_matches_host": True,
             "token_is_appcontainer": True,
             "appcontainer_package_sid": appcontainer["appcontainer_sid"],
+            "wds_probe_capability_name": "WDS.Optimizer.PluginWorker.LocalProbe",
+            "wds_probe_capability_sid": capability_sid,
+            "wds_probe_capability_attributes": capability_matches[0]["attributes"],
             "all_application_packages": sid_sets["all_application_packages"],
             "token_groups": sid_sets["token_groups"],
             "restricted_sids": sid_sets["restricted_sids"],
