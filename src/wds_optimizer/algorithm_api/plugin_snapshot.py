@@ -1,0 +1,278 @@
+"""Bounded, non-executing acquisition of user plugin source bytes.
+
+This module reads a single .py file into immutable in-memory bytes. It does not
+create a disk snapshot, grant filesystem permissions, or make the bytes safe to
+execute. Disk snapshot lifecycle is implemented separately.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO
+
+
+MAX_PLUGIN_SOURCE_BYTES = 1024 * 1024
+_UTF8_BOM = b"\xef\xbb\xbf"
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+_FILE_ATTRIBUTE_DIRECTORY = 0x0010
+
+
+class PluginSourceError(ValueError):
+    """Raised when a selected plugin source file is not acceptable."""
+
+
+@dataclass(frozen=True)
+class PluginSource:
+    """One bounded, immutable view of the bytes read from a plugin file."""
+
+    source_bytes: bytes
+    source_text: str
+    sha256: str
+    original_path: Path
+
+    @property
+    def size_bytes(self) -> int:
+        return len(self.source_bytes)
+
+
+def decode_plugin_source(source_bytes: bytes) -> str:
+    """Decode only strict UTF-8, accepting and stripping an optional UTF-8 BOM."""
+    if not isinstance(source_bytes, bytes):
+        raise TypeError("source_bytes must be bytes.")
+    try:
+        if source_bytes.startswith(_UTF8_BOM):
+            return source_bytes.decode("utf-8-sig", errors="strict")
+        return source_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise PluginSourceError(
+            "Plugin source must be UTF-8 encoded, optionally with a UTF-8 BOM."
+        ) from exc
+
+
+def _is_reparse_point(file_stat: os.stat_result) -> bool:
+    attributes = getattr(file_stat, "st_file_attributes", 0)
+    return bool(attributes & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _validate_path(path: str | os.PathLike[str]) -> Path:
+    try:
+        candidate = Path(path)
+    except (TypeError, ValueError, OSError) as exc:
+        raise PluginSourceError("Plugin path is invalid.") from exc
+
+    if not candidate.is_absolute():
+        raise PluginSourceError("Plugin path must be absolute.")
+    if candidate.suffix.lower() != ".py":
+        raise PluginSourceError("Only a single .py plugin file is supported.")
+
+    try:
+        initial = candidate.lstat()
+    except OSError as exc:
+        raise PluginSourceError("Plugin source file cannot be accessed.") from exc
+
+    if stat.S_ISLNK(initial.st_mode) or _is_reparse_point(initial):
+        raise PluginSourceError("Plugin source must not be a symbolic link or reparse point.")
+    if not stat.S_ISREG(initial.st_mode):
+        raise PluginSourceError("Plugin source must be a regular file.")
+    if initial.st_size > MAX_PLUGIN_SOURCE_BYTES:
+        raise PluginSourceError(
+            f"Plugin source exceeds the {MAX_PLUGIN_SOURCE_BYTES}-byte limit."
+        )
+
+    # Resolve the already-checked final component so the opened path is stable
+    # with respect to ordinary relative-path and '..' aliases.
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise PluginSourceError("Plugin source path could not be resolved.") from exc
+    return resolved
+
+
+def _open_windows_source(path: Path) -> BinaryIO:
+    """Open the final path component without following a reparse point.
+
+    Sharing only for reads prevents a new writer or deleter from opening the
+    file while this handle is held. If an existing writer conflicts, opening
+    fails closed rather than weakening the sharing mode.
+    """
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class _ByHandleFileInformation(ctypes.Structure):
+        _fields_ = [
+            ("dwFileAttributes", wintypes.DWORD),
+            ("ftCreationTimeLow", wintypes.DWORD),
+            ("ftCreationTimeHigh", wintypes.DWORD),
+            ("ftLastAccessTimeLow", wintypes.DWORD),
+            ("ftLastAccessTimeHigh", wintypes.DWORD),
+            ("ftLastWriteTimeLow", wintypes.DWORD),
+            ("ftLastWriteTimeHigh", wintypes.DWORD),
+            ("dwVolumeSerialNumber", wintypes.DWORD),
+            ("nFileSizeHigh", wintypes.DWORD),
+            ("nFileSizeLow", wintypes.DWORD),
+            ("nNumberOfLinks", wintypes.DWORD),
+            ("nFileIndexHigh", wintypes.DWORD),
+            ("nFileIndexLow", wintypes.DWORD),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_file = kernel32.CreateFileW
+    create_file.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    create_file.restype = wintypes.HANDLE
+    get_info = kernel32.GetFileInformationByHandle
+    get_info.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ByHandleFileInformation))
+    get_info.restype = wintypes.BOOL
+    close_handle = kernel32.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+
+    generic_read = 0x80000000
+    share_read = 0x00000001
+    open_existing = 3
+    flag_open_reparse_point = 0x00200000
+    flag_sequential_scan = 0x08000000
+    invalid_handle = ctypes.c_void_p(-1).value
+
+    handle = create_file(
+        str(path),
+        generic_read,
+        share_read,
+        None,
+        open_existing,
+        flag_open_reparse_point | flag_sequential_scan,
+        None,
+    )
+    if handle == invalid_handle:
+        error = ctypes.get_last_error()
+        raise PluginSourceError(
+            f"Plugin source could not be opened safely (Win32 error {error})."
+        )
+
+    try:
+        info = _ByHandleFileInformation()
+        if not get_info(handle, ctypes.byref(info)):
+            error = ctypes.get_last_error()
+            raise PluginSourceError(
+                f"Plugin source handle could not be inspected (Win32 error {error})."
+            )
+        if info.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+            raise PluginSourceError(
+                "Plugin source must not be a symbolic link or reparse point."
+            )
+        if info.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY:
+            raise PluginSourceError("Plugin source must be a regular file.")
+        size = (int(info.nFileSizeHigh) << 32) | int(info.nFileSizeLow)
+        if size > MAX_PLUGIN_SOURCE_BYTES:
+            raise PluginSourceError(
+                f"Plugin source exceeds the {MAX_PLUGIN_SOURCE_BYTES}-byte limit."
+            )
+
+        fd = msvcrt.open_osfhandle(
+            int(handle), os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        )
+        handle = None
+        return os.fdopen(fd, "rb")
+    finally:
+        if handle is not None:
+            close_handle(handle)
+
+
+def _open_source(path: Path) -> BinaryIO:
+    if os.name == "nt":
+        return _open_windows_source(path)
+
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise PluginSourceError("Plugin source could not be opened safely.") from exc
+    return os.fdopen(fd, "rb")
+
+
+def read_plugin_source(
+    path: str | os.PathLike[str],
+    *,
+    max_bytes: int = MAX_PLUGIN_SOURCE_BYTES,
+) -> PluginSource:
+    """Read one regular .py file once, with a strict size and encoding bound.
+
+    On Windows the file is opened with OPEN_REPARSE_POINT and read-only sharing.
+    On POSIX, O_NOFOLLOW is used where available. Metadata is checked before and
+    after reading to detect ordinary concurrent modifications. This is not a
+    guarantee against a hostile process with the same user identity.
+    """
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError("max_bytes must be a positive integer.")
+
+    source_path = _validate_path(path)
+    try:
+        before = source_path.stat()
+        if not stat.S_ISREG(before.st_mode) or _is_reparse_point(before):
+            raise PluginSourceError("Plugin source must be a regular non-reparse file.")
+        if before.st_size > max_bytes:
+            raise PluginSourceError(
+                f"Plugin source exceeds the {max_bytes}-byte limit."
+            )
+
+        with _open_source(source_path) as stream:
+            opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode):
+                raise PluginSourceError("Opened plugin source is not a regular file.")
+            if _is_reparse_point(opened):
+                raise PluginSourceError("Opened plugin source is a reparse point.")
+            if opened.st_size > max_bytes:
+                raise PluginSourceError(
+                    f"Plugin source exceeds the {max_bytes}-byte limit."
+                )
+
+            data = stream.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise PluginSourceError(
+                    f"Plugin source exceeds the {max_bytes}-byte limit."
+                )
+            after = os.fstat(stream.fileno())
+
+        identity_before = (
+            getattr(opened, "st_dev", None),
+            getattr(opened, "st_ino", None),
+            opened.st_size,
+            opened.st_mtime_ns,
+            opened.st_ctime_ns,
+        )
+        identity_after = (
+            getattr(after, "st_dev", None),
+            getattr(after, "st_ino", None),
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_ctime_ns,
+        )
+        if identity_before != identity_after or len(data) != after.st_size:
+            raise PluginSourceError(
+                "Plugin source changed while it was being read; retry from a stable file."
+            )
+    except PluginSourceError:
+        raise
+    except OSError as exc:
+        raise PluginSourceError("Plugin source could not be read consistently.") from exc
+
+    source_text = decode_plugin_source(data)
+    return PluginSource(
+        source_bytes=data,
+        source_text=source_text,
+        sha256=hashlib.sha256(data).hexdigest(),
+        original_path=source_path,
+    )
