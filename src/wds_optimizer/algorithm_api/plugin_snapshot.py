@@ -315,9 +315,13 @@ class SnapshotLease:
     ) -> "SnapshotLease":
         if create:
             stream = open(path, "x+b", buffering=0)
-            stream.write(b"\\x00")
-            stream.flush()
-            os.fsync(stream.fileno())
+            try:
+                stream.write(b"\\x00")
+                stream.flush()
+                os.fsync(stream.fileno())
+            except Exception:
+                stream.close()
+                raise
         else:
             stream = open(path, "r+b", buffering=0)
             if os.fstat(stream.fileno()).st_size < 1:
