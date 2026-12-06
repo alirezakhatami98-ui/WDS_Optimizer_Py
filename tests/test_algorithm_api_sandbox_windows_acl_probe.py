@@ -211,10 +211,26 @@ def test_native_host_only_allow_acl_denies_appcontainer_worker_access(tmp_path):
         "set_attributes", "set_timestamp", "read_ledger", "read_lock",
         "read_temp_artifact", "write_ledger", "append_lock", "write_temp_artifact",
         "rename_ledger", "replace_ledger", "delete_lock", "delete_temp_artifact",
+        "native_set_dacl_root", "native_set_dacl_ledger",
+        "native_set_owner_root", "native_set_owner_ledger",
     ):
         assert result[operation]["status"] == "access_denied", operation
     assert result["set_dacl"]["status"] == "access_denied"
     assert result["set_owner"]["status"] == "access_denied"
+    for operation in (
+        "native_set_dacl_root", "native_set_dacl_ledger",
+        "native_set_owner_root", "native_set_owner_ledger",
+    ):
+        assert result[operation]["status"] == "access_denied", operation
+    security = host["host_security_after_worker"]
+    assert security["root_owner_matches_original"] is True
+    assert security["root_dacl_matches_installed"] is True
+    assert security["root_dacl_protected"] is True
+    assert len(security["children"]) == 3
+    for child in security["children"]:
+        assert child["owner_matches_host"] is True
+        assert child["dacl_protected"] is False
+        assert child["package_or_capability_ace_present"] is False
     cleanup = result["cleanup_observation"]
     assert cleanup == {
         "worker_exit_confirmed": True,
@@ -519,6 +535,7 @@ def test_powershell_script_quotes_fixture_and_report_paths(tmp_path):
     assert "Invoke-Expression" not in script
     assert "DefinePInvokeMethod" in script
     assert "MoveFileEx" in script
+    assert "SetNamedSecurityInfo" in script
     assert "NativeErrorCode" in script
     assert "0x20" in script
     assert "__LEDGER__" not in script
