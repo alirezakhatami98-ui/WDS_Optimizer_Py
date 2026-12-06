@@ -419,7 +419,7 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 ### 5.11 T1.2 — Plugin Snapshot and Content Identity
 
 **Design status:** `APPROVED — 2026-12-06`  
-**Implementation status:** `IN PROGRESS — T1.2-A source acquisition implemented; local verification pending`  
+**Implementation status:** `IN PROGRESS — T1.2-A verified; T1.2-B snapshot storage implemented, local verification pending`  
 **Execution status:** No Worker integration or production Worker activation.
 
 **Purpose:** Ensure that the exact plugin bytes reviewed and approved by the user are the bytes parsed for metadata and later supplied to the Worker. The original user-selected path must not be reopened as executable source after snapshot creation.
@@ -474,4 +474,17 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
   - The captured pytest output did not include the skip reason; it is therefore not characterized further here.
 - Verification boundary: this confirms the listed automated tests in the user's reported environment. It does not establish resistance to a hostile same-user process, eliminate every path-component race, or verify native Windows race behavior beyond the exercised tests.
 
-**Verification:** T1.2-A source acquisition and its listed automated tests are **VERIFIED — 2026-12-06** on the reported Windows environment. T1.2-B/C, consent persistence, Worker handoff, cleanup/recovery, full race testing, and production integration remain outstanding. No production Worker was resumed.
+**T1.2-B implementation record (2026-12-06):**
+
+- Added `PluginSnapshotStore` and immutable `PluginSnapshot` records in `algorithm_api/plugin_snapshot.py`.
+- The store requires an existing absolute root outside the selected plugin directory. It creates a unique per-execution directory and uses exclusive creation for a temporary file.
+- The complete file is flushed, then published under the stable `plugin.py` name by an atomic same-directory hard-link operation that fails if the destination already exists. The temporary name is removed before the snapshot is returned.
+- The store reopens the snapshot itself, checks its file type and recorded size, recomputes SHA-256 from the stored bytes, and applies the same UTF-8/BOM decoder. It never reopens the original plugin path to create the snapshot.
+- POSIX requests owner-only directory/file permissions. On Windows, the directory inherits its parent DACL; this implementation does not modify or validate that DACL. The configured root is not yet approved for production Worker access.
+- If creation fails, cleanup is attempted only for the unique directory and file created by that operation. If cleanup cannot be completed, leftovers are preserved rather than treating the snapshot as ready.
+- Added `tests/test_algorithm_api_plugin_snapshot_store.py` for exact-byte/hash verification, independence from later original-file changes, per-run uniqueness, collision handling, root validation, tamper detection, and failed-write behavior.
+- This is storage functionality only. It does not add consent persistence, cleanup after Worker completion, crash recovery, Worker handoff, ACL changes, or a disk quota. No production Worker may be resumed.
+
+- Local verification for T1.2-B: **pending user execution**.
+
+**Verification:** T1.2-A source acquisition and its listed automated tests are **VERIFIED — 2026-12-06** on the reported Windows environment. T1.2-B snapshot storage is implemented but not yet verified. T1.2-C lifecycle/recovery, consent persistence, Worker handoff, full race testing, and production integration remain outstanding. No production Worker was resumed.
