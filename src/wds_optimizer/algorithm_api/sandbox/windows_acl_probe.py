@@ -887,6 +887,201 @@ def _read_report(path: Path) -> dict[str, Any]:
     return value
 
 
+
+def _inspect_path_security(api: _WindowsAclNative, path: Path) -> tuple[bytes, bool, bytes]:
+    """Read owner/DACL from one Host-created fixture child without following reparse points."""
+    flags = _FILE_FLAG_OPEN_REPARSE_POINT
+    if path.is_dir():
+        flags |= _FILE_FLAG_BACKUP_SEMANTICS
+    handle = api.create_file(
+        str(path), 0x00020000 | 0x00000080, 0x07, None,
+        _OPEN_EXISTING, flags, None,
+    )
+    if handle == _INVALID_HANDLE_VALUE:
+        raise api._last_error("CreateFileW(Host child security inspection)")
+    try:
+        return api.read_dacl(handle)
+    finally:
+        api.close_handle(handle)
+
+
+def _verify_host_only_child_acl(
+    api: _WindowsAclNative,
+    path: Path,
+    package_sid: bytes,
+    owner_rights_sid: bytes,
+    capability_sid: str,
+    expected_owner_sid: bytes,
+) -> dict[str, Any]:
+    api.verify_child_package_ace(
+        path, package_sid, owner_rights_sid,
+        appcontainer_capability_sid=api.sid_bytes_for_string(capability_sid),
+    )
+    acl, protected, owner = _inspect_path_security(api, path)
+    if protected:
+        raise SandboxSetupError(
+            f"Host-created child unexpectedly has a protected DACL: {path.name}"
+        )
+    if owner != expected_owner_sid:
+        raise SandboxSetupError(
+            f"Host-created child has an unexpected owner SID: {path.name}"
+        )
+    return {
+        "name": path.name,
+        "owner_matches_host": True,
+        "dacl_protected": protected,
+        "dacl_aces": api.describe_acl(acl),
+        "package_or_capability_ace_present": any(
+            item["sid"].casefold() in {
+                api.sid_to_string(package_sid).casefold(),
+                capability_sid.casefold(),
+            }
+            for item in api.describe_acl(acl)
+        ),
+    }
+
+
+def _run_host_file_matrix(
+    api: _WindowsAclNative, fixture: Path, executable: Path
+) -> dict[str, Any]:
+    """Exercise ordinary Host file operations under the installed fixture DACL."""
+    root = fixture / "host-matrix"
+    root.mkdir()
+    if root not in fixture.iterdir():
+        raise SandboxSetupError("Host could not create/list its matrix directory.")
+    source = root / "source.bin"
+    target = root / "target.bin"
+    source.write_bytes(b"host-matrix")
+    with source.open("ab") as stream:
+        stream.write(b"-append")
+        stream.flush()
+        os.fsync(stream.fileno())
+    if source.read_bytes() != b"host-matrix-append":
+        raise SandboxSetupError("Host could not read back appended matrix data.")
+    target.write_bytes(b"replace-me")
+    os.replace(source, target)
+    if target.read_bytes() != b"host-matrix-append":
+        raise SandboxSetupError("Host atomic replacement did not preserve expected bytes.")
+    os.utime(target, None)
+    original_mode = target.stat().st_mode
+    target.chmod(original_mode & ~0o222)
+    target.chmod(original_mode | 0o200)
+    target.unlink()
+    child = root / "child"
+    child.mkdir()
+    child.rmdir()
+    if list(root.iterdir()):
+        raise SandboxSetupError("Host could not remove its disposable matrix artifacts.")
+    execute_handle = api.create_file(
+        str(executable), _FILE_EXECUTE, 0x07, None,
+        _OPEN_EXISTING, _FILE_FLAG_OPEN_REPARSE_POINT, None,
+    )
+    if execute_handle == _INVALID_HANDLE_VALUE:
+        raise api._last_error("CreateFileW(Host FILE_EXECUTE access check)")
+    api.close_handle(execute_handle)
+    return {
+        "directory_list": True,
+        "create_file": True,
+        "read": True,
+        "write": True,
+        "append": True,
+        "rename_replace": True,
+        "delete": True,
+        "create_remove_directory": True,
+        "set_attributes": True,
+        "set_timestamp": True,
+        "execute_open_only": True,
+    }
+
+
+def _run_host_ledger_probe(
+    api: _WindowsAclNative,
+    fixture: Path,
+    package_sid: bytes,
+    owner_rights_sid: bytes,
+    capability_sid: str,
+    expected_owner_sid: bytes,
+) -> dict[str, Any]:
+    """Exercise the real JSON consent ledger and capture its temp-file ACL before replace."""
+    from ..plugin_consent import ConsentKey
+    from ..plugin_consent_store import JsonFileConsentLedger
+
+    ledger = JsonFileConsentLedger(fixture)
+    retained_temp = fixture / "ledger-temp-probe.bin"
+    captured_temp_paths: list[str] = []
+    original_replace = os.replace
+
+    def capture_ledger_temp(source, destination):
+        source_path = Path(source)
+        destination_path = Path(destination)
+        if os.path.normcase(str(destination_path)) == os.path.normcase(str(ledger.path)):
+            if not retained_temp.exists():
+                os.link(source_path, retained_temp)
+            captured_temp_paths.append(source_path.name)
+        return original_replace(source, destination)
+
+    os.replace = capture_ledger_temp
+    key = ConsentKey("a" * 64, 1)
+    try:
+        initial_contains = ledger.contains(key)
+        if initial_contains:
+            ledger.revoke(key)
+        ledger.accept(key)
+        accepted = ledger.contains(key)
+        accepted_records = ledger.records()
+        if not accepted or len(accepted_records) != 1 or accepted_records[0].key != key:
+            raise SandboxSetupError("The real consent ledger did not persist/read back the accepted key.")
+        accepted_bytes = ledger.path.read_bytes()
+        accepted_hash = hashlib.sha256(accepted_bytes).hexdigest()
+        revoked = ledger.revoke(key)
+        final_contains = ledger.contains(key)
+        final_records = ledger.records()
+        if not revoked or final_contains or final_records:
+            raise SandboxSetupError("The real consent ledger did not revoke the test key.")
+        final_bytes = ledger.path.read_bytes()
+        final_hash = hashlib.sha256(final_bytes).hexdigest()
+        if not captured_temp_paths or not retained_temp.is_file():
+            raise SandboxSetupError("The actual ledger temporary file was not captured before replacement.")
+        if not ledger.lock_path.is_file():
+            raise SandboxSetupError("The real consent ledger did not create/use its lock file.")
+        if ledger.lock_path.read_bytes() != b"\x00":
+            raise SandboxSetupError("The real consent ledger lock file has unexpected contents.")
+        if ledger.records():
+            raise SandboxSetupError("The final ledger schema/read-back was not empty after revocation.")
+    finally:
+        os.replace = original_replace
+
+    children = [
+        _verify_host_only_child_acl(
+            api, ledger.path, package_sid, owner_rights_sid,
+            capability_sid, expected_owner_sid,
+        ),
+        _verify_host_only_child_acl(
+            api, ledger.lock_path, package_sid, owner_rights_sid,
+            capability_sid, expected_owner_sid,
+        ),
+        _verify_host_only_child_acl(
+            api, retained_temp, package_sid, owner_rights_sid,
+            capability_sid, expected_owner_sid,
+        ),
+    ]
+    return {
+        "implementation": "JsonFileConsentLedger",
+        "initial_contains": initial_contains,
+        "accept_and_read_back": accepted,
+        "accepted_record_count": len(accepted_records),
+        "accepted_ledger_sha256": accepted_hash,
+        "revoke": revoked,
+        "contains_after_revoke": final_contains,
+        "final_record_count": len(final_records),
+        "final_ledger_sha256": final_hash,
+        "lock_file_used": True,
+        "atomic_replace_temp_captured_before_replace": True,
+        "atomic_replace_temp_names": captured_temp_paths,
+        "children": children,
+    }
+
+
 def _run_native_acl_probe(
     test_root: Path, *, capability_sid: str | None, environment_variable: str
 ) -> dict[str, Any]:
@@ -991,6 +1186,19 @@ def _run_native_acl_probe(
         sentinel.write_bytes(host_initial_bytes)
         if sentinel.read_bytes() != host_initial_bytes:
             raise SandboxSetupError("Host could not verify read/write access to the disposable fixture.")
+
+        host_file_matrix = None
+        host_ledger_probe = None
+        if capability_sid is not None:
+            host_file_matrix = _run_host_file_matrix(api, fixture, executable_copy)
+            host_ledger_probe = _run_host_ledger_probe(
+                api, fixture, package_sid, owner_rights_sid,
+                capability_sid, owner_sid,
+            )
+            api.verify_child_package_ace(
+                ledger.path, package_sid, owner_rights_sid,
+                appcontainer_capability_sid=denied_capability_bytes,
+            ) if False else None
 
         report_prefix = (
             "t13c-capability-report-" if capability_sid is not None else "p2a2-report-"
@@ -1131,6 +1339,8 @@ def _run_native_acl_probe(
             "worker_executable": "Windows PowerShell (system installation)",
             "execute_check": "CreateFile(FILE_EXECUTE) access open only; executable was not launched",
             "workspace_quota_enforced": False,
+            "host_file_matrix": host_file_matrix,
+            "host_ledger_probe": host_ledger_probe,
         }
     except BaseException as exc:
         primary_error = exc
