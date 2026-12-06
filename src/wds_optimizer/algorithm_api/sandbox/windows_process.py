@@ -409,29 +409,30 @@ class _CtypesWindowsProcessApi:
             _raise_last_error("InitializeProcThreadAttributeList")
         startup.lpAttributeList = attributes
 
-        capability_entries = (self.SID_AND_ATTRIBUTES * len(capability_sids))()
         capability_pointers = []
-        for index, capability_sid in enumerate(capability_sids):
-            if not isinstance(capability_sid, str) or not capability_sid.startswith("S-1-15-3-"):
-                raise ValueError("Only validated AppContainer capability SID strings are accepted.")
-            sid_pointer = ctypes.c_void_p()
-            if not self._convert_string_sid(capability_sid, ctypes.byref(sid_pointer)):
-                _raise_last_error("ConvertStringSidToSidW(capability)")
-            capability_pointers.append(sid_pointer)
-            capability_entries[index].Sid = sid_pointer
-            capability_entries[index].Attributes = 0x00000004  # SE_GROUP_ENABLED
-        capabilities_pointer = (
-            ctypes.cast(capability_entries, ctypes.c_void_p)
-            if capability_sids else None
-        )
-        security = self.SECURITY_CAPABILITIES(
-            sid, capabilities_pointer, len(capability_sids), 0
-        )
-        child_policy = wintypes.DWORD(_PROCESS_CREATION_CHILD_PROCESS_RESTRICTED)
-        command = ctypes.create_unicode_buffer(command_line)
-        env = ctypes.create_unicode_buffer(_environment_block(environment))
-        info = self.PROCESS_INFORMATION()
         try:
+            capability_entries = (self.SID_AND_ATTRIBUTES * len(capability_sids))()
+            capability_pointers = []
+            for index, capability_sid in enumerate(capability_sids):
+                if not isinstance(capability_sid, str) or not capability_sid.startswith("S-1-15-3-"):
+                    raise ValueError("Only validated AppContainer capability SID strings are accepted.")
+                sid_pointer = ctypes.c_void_p()
+                if not self._convert_string_sid(capability_sid, ctypes.byref(sid_pointer)):
+                    _raise_last_error("ConvertStringSidToSidW(capability)")
+                capability_pointers.append(sid_pointer)
+                capability_entries[index].Sid = sid_pointer
+                capability_entries[index].Attributes = 0x00000004  # SE_GROUP_ENABLED
+            capabilities_pointer = (
+                ctypes.cast(capability_entries, ctypes.c_void_p)
+                if capability_sids else None
+            )
+            security = self.SECURITY_CAPABILITIES(
+                sid, capabilities_pointer, len(capability_sids), 0
+            )
+            child_policy = wintypes.DWORD(_PROCESS_CREATION_CHILD_PROCESS_RESTRICTED)
+            command = ctypes.create_unicode_buffer(command_line)
+            env = ctypes.create_unicode_buffer(_environment_block(environment))
+            info = self.PROCESS_INFORMATION()
             if not self._update_attribute(
                 attributes, 0, _PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
                 ctypes.byref(security), ctypes.sizeof(security), None, None,
