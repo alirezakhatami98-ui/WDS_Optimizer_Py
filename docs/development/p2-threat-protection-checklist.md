@@ -184,6 +184,121 @@ The source inspected by the Host for metadata and imported by the Worker must be
 - T1 status: **IMPLEMENTATION REQUIRED — not implemented or verified**
 
 
+
+### 5.9 Detailed T1 acceptance-test design
+
+**Design status: PROPOSED — pending explicit approval**  
+**Implementation status: Not started**  
+**Execution status: Not authorized while mandatory production Worker gates remain open**
+
+The approved scenarios in Section 5.6 are refined into the following test plan. These tests must exercise the real production Host-to-Supervisor-to-Worker execution path once that path is implemented and all required security gates permit Worker execution.
+
+#### A. Test topology and trustworthiness
+
+For automated Host/API integration tests:
+
+- The pytest process is the external test controller.
+- It launches a dedicated test Host process. The test Host invokes the real public WDS API and the real production plugin Supervisor; it must not substitute a fake Supervisor or a test-only Worker launcher.
+- The production Supervisor creates and controls the actual Worker process using the selected production process boundary.
+- The test Host exposes a small test-only control channel (for example, JSON Lines over stdin/stdout) for PING, RUN, CANCEL, and orderly shutdown. Protocol output must be separated from diagnostic stderr.
+- The control channel and test wrapper are orchestration only. They must not import, execute, or emulate user plugin code and must not replace the production Supervisor or IPC implementation.
+- The external pytest controller independently observes the Host process PID/liveness. The Host's own report that it is alive is not sufficient evidence.
+- Test plugins are written to a unique temporary directory and use literal, statically parseable metadata. Each test records the process ID that actually executes its module-level or entrypoint marker.
+
+The test harness must prove that plugin code runs in the Worker, not merely that the Worker process exists. For import-time tests, the plugin writes its PID to a marker file immediately before the malicious action. The recorded PID must differ from the Host PID and match the Worker PID reported by the Supervisor.
+
+#### B. Required automated scenarios
+
+**T1-A1 — Forced exit during module import**
+
+1. Create a plugin with literal ALGORITHM_META and module-level code that writes its PID to a marker file and calls os._exit(73).
+2. Ask the Host to discover/inspect the plugin. Metadata must be available without executing the module; the Host must remain alive and responsive.
+3. Start the plugin through the real public API/Supervisor path. The Worker must terminate during import.
+4. The Supervisor must report a failed run with the import phase and observed Worker exit information; it must not report a successful plugin load or run.
+5. The marker PID must be the Worker PID, never the Host PID.
+6. Without restarting the Host, run a separate valid test plugin successfully. The Host PID must remain unchanged.
+
+**T1-A2 — Forced exit during algorithm execution**
+
+1. Create a plugin that imports successfully and whose run() writes its PID to a marker file and calls os._exit(74).
+2. Execute it through the real public API/Supervisor path.
+3. The Host must remain alive; the Supervisor must report a failed run attributed to algorithm execution.
+4. The marker PID must be the Worker PID, not the Host PID.
+5. Execute a valid plugin successfully in the same Host process, without restarting it.
+
+**T1-A3 — Indefinite blocking during module import**
+
+1. Create a plugin with literal metadata whose module-level code writes its PID to a marker file and then blocks indefinitely without reading a cancellation callback.
+2. Start the plugin and verify the Host control channel still answers PING.
+3. Request cancellation through the Host's normal cancellation path.
+4. The production Supervisor must terminate the Worker through its assigned process/Job boundary and prove process exit before reporting cancellation complete.
+5. The Host remains alive and answers another PING; a valid plugin then runs successfully in the same Host process.
+
+**T1-A4 — Indefinite blocking during algorithm execution**
+
+Repeat T1-A3, but place the indefinite block inside run() after successful import. The same Host-liveness, cancellation, confirmed Worker-exit, and subsequent-valid-run assertions apply.
+
+For T1-A3 and T1-A4, the test must not rely on cooperative cancellation inside user code. The deliberately blocked plugin does not cooperate; the Host/Supervisor must retain the ability to terminate its Worker.
+
+#### C. Route coverage
+
+| Route | Required coverage | Evidence |
+|---|---|---|
+| Public Python API | T1-A1 through T1-A4 through the actual public API in a persistent Host process; after each failure/cancellation, execute a valid plugin in that same process | Automated integration tests; unchanged Host PID and successful follow-up run |
+| CLI | Forced import exit and forced algorithm exit through the real python -m wds_optimizer.cli subprocess path; CLI reports a controlled failed run rather than being terminated by the plugin. A subsequent valid CLI invocation succeeds | Automated CLI subprocess tests; documented nonzero failure outcome and successful second invocation |
+| GUI | Exercise import exit, algorithm exit, import-time blocking, and run-time blocking through the real Streamlit UI. Confirm the page remains interactive, cancellation completes, and a valid plugin can be run afterward without restarting the Streamlit Host | GUI integration test on the actual app/browser; initially a documented manual acceptance procedure because the current development dependencies do not include browser automation |
+
+The current run_optimization() implementation validates algorithm IDs against the in-process registry and does not yet provide a complete custom-plugin discovery/execution route of its own. The public API test therefore becomes executable only after the API is wired to the approved metadata/Worker/Supervisor architecture. It must call the actual public API after that integration; a direct call to a private Worker helper is not an acceptable substitute.
+
+The current CLI calls plugin discovery before parser construction, and the GUI performs plugin discovery through its session initialization/reload path. Both paths must be changed so Host-side discovery is non-executing metadata parsing and all actual plugin imports happen only in the Worker.
+
+#### D. GUI manual acceptance procedure
+
+Until a browser automation dependency is separately approved, the GUI portion is a manual acceptance test on the real application:
+
+1. Start WDS normally and record the Streamlit Host PID.
+2. Add/select a test plugin whose metadata is literal but whose module scope calls os._exit(73) after writing its PID marker.
+3. Confirm the plugin can be displayed/selected without triggering its module code.
+4. Run it. Confirm the UI displays a controlled failure and remains usable.
+5. Run a valid plugin without restarting WDS; confirm success and unchanged Host PID.
+6. Repeat with os._exit(74) inside run().
+7. Repeat with indefinite module-import blocking and indefinite run() blocking. While each is blocked, use the GUI Cancel control. Confirm the UI remains interactive, cancellation completes, and a valid plugin subsequently runs.
+8. Record the Host PID before and after each scenario, the observed plugin marker PID, the UI outcome, the cancellation/termination outcome, and whether a restart was required.
+
+A health URL or a successful HTTP response alone is not sufficient to claim GUI responsiveness; the test must demonstrate that the actual page can accept and complete a user interaction while the plugin is blocked.
+
+#### E. Proposed timing limits
+
+These are proposed upper bounds for the acceptance harness, to be adjusted only if measured startup characteristics justify it:
+
+- Worker startup and first observable lifecycle event: **30 seconds**.
+- Host control-channel PING response during Worker execution: **2 seconds**.
+- Supervisor detection and reporting after an unexpected Worker exit: **10 seconds**.
+- Cancellation request to confirmed Worker process exit: **10 seconds**.
+- GUI user interaction response while a Worker is blocked: **5 seconds**.
+- Overall automated scenario timeout: **90 seconds**.
+
+A timeout is a test failure or an explicitly recorded inconclusive result; it must never be treated as evidence that the Worker was terminated. Process exit must be positively confirmed by the Supervisor before cleanup and completion are reported.
+
+#### F. Environment and evidence
+
+- Run native acceptance tests on Windows, using the actual production Worker/Supervisor backend and real OS process boundary. The first recorded result must identify the exact Windows edition, version, build, Python version, and architecture.
+- The user's current Windows 10 Pro 22H2 build 19045 may be the first test environment, but a pass there proves only the tested configuration. It does not establish general Windows support.
+- Record Host PID, Worker PID, plugin marker PID, Worker exit code/phase, Host liveness observations, control-channel latency, cancellation latency, GUI interaction result, follow-up valid-run result, and any residual process.
+- A Worker exit code alone is not enough. Host liveness, GUI responsiveness, correct failure reporting, confirmed Worker termination, and successful subsequent execution are independent assertions.
+- Unit tests with mocked process APIs may test error handling and state transitions, but they do not count as T1 acceptance evidence.
+
+#### G. Activation and implementation gate
+
+The production Worker is currently deliberately kept suspended because separate filesystem ACL and hard workspace quota gates remain unresolved. Therefore:
+
+- This test design does not authorize resuming the production Worker.
+- Do not execute user-authored malicious or blocking plugin code in the current incomplete production sandbox.
+- Test implementation and execution must be scheduled only after the required production Worker security gates are resolved and the user explicitly authorizes the relevant implementation/activation step.
+- No quota, filesystem, network, IPC, or resource-limit requirement is waived by T1.
+- T1 remains **IMPLEMENTATION REQUIRED** until all applicable acceptance tests pass and evidence is recorded.
+
+
 ## 6. Review workflow
 
 For each threat, follow this sequence:
