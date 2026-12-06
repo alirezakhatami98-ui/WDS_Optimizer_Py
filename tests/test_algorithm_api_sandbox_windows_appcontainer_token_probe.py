@@ -53,10 +53,10 @@ def test_token_sid_set_inspector_reports_each_sid_collection():
 
 @pytest.mark.skipif(
     sys.platform != "win32"
-    or os.environ.get("WDS_RUN_WINDOWS_TOKEN_SID_PROBE_TESTS") != "1",
+    or os.environ.get("WDS_RUN_WINDOWS_WDS_CAPABILITY_PROBE_TESTS") != "1",
     reason=(
         "Opt-in native suspended AppContainer token SID inspection; "
-        "set WDS_RUN_WINDOWS_TOKEN_SID_PROBE_TESTS=1"
+        "set WDS_RUN_WINDOWS_WDS_CAPABILITY_PROBE_TESTS=1"
     ),
 )
 def test_native_suspended_appcontainer_token_sid_probe(tmp_path):
@@ -70,6 +70,14 @@ def test_native_suspended_appcontainer_token_sid_probe(tmp_path):
     assert result["user_or_plugin_code_executed"] is False
     assert result["acl_mutations"] is False
     assert result["appcontainer_package_sid"]
+    assert result["wds_probe_capability_name"] == "WDS.Optimizer.PluginWorker.LocalProbe"
+    assert result["wds_probe_capability_sid"].startswith("S-1-15-3-")
+    assert result["wds_probe_capability_attributes"] & 0x00000004
+    assert any(
+        item["sid"] == result["wds_probe_capability_sid"]
+        and item["attributes"] & 0x00000004
+        for item in result["capabilities"]
+    )
     assert result["all_application_packages"]["sid"] == "S-1-15-2-1"
     assert isinstance(result["token_groups"], list)
     assert isinstance(result["restricted_sids"], list)
@@ -90,7 +98,7 @@ def test_native_probe_requires_opt_in_before_touching_paths(tmp_path, monkeypatc
         "wds_optimizer.algorithm_api.sandbox.windows_appcontainer_token_probe.sys.platform",
         "win32",
     )
-    monkeypatch.delenv("WDS_RUN_WINDOWS_TOKEN_SID_PROBE_TESTS", raising=False)
-    with pytest.raises(SandboxUnavailableError, match="WDS_RUN_WINDOWS_TOKEN_SID_PROBE_TESTS"):
+    monkeypatch.delenv("WDS_RUN_WINDOWS_WDS_CAPABILITY_PROBE_TESTS", raising=False)
+    with pytest.raises(SandboxUnavailableError, match="WDS_RUN_WINDOWS_WDS_CAPABILITY_PROBE_TESTS"):
         run_native_token_sid_probe(tmp_path)
     assert list(tmp_path.iterdir()) == []
