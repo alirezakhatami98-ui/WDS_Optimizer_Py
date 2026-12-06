@@ -69,13 +69,28 @@ def _validate_path(path: str | os.PathLike[str]) -> Path:
     if candidate.suffix.lower() != ".py":
         raise PluginSourceError("Only a single .py plugin file is supported.")
 
+    # Reject reparse points in every existing path component, not just the
+    # selected file. This is a preflight check; Windows still uses
+    # OPEN_REPARSE_POINT on the final component when opening the file.
+    absolute = Path(os.path.abspath(candidate))
+    components = list(reversed((absolute, *absolute.parents)))
+    for component in components:
+        try:
+            component_stat = component.lstat()
+        except OSError as exc:
+            raise PluginSourceError(
+                "Plugin source path contains an inaccessible component."
+            ) from exc
+        if stat.S_ISLNK(component_stat.st_mode) or _is_reparse_point(component_stat):
+            raise PluginSourceError(
+                "Plugin source path must not contain symbolic links or reparse points."
+            )
+
     try:
-        initial = candidate.lstat()
+        initial = absolute.lstat()
     except OSError as exc:
         raise PluginSourceError("Plugin source file cannot be accessed.") from exc
 
-    if stat.S_ISLNK(initial.st_mode) or _is_reparse_point(initial):
-        raise PluginSourceError("Plugin source must not be a symbolic link or reparse point.")
     if not stat.S_ISREG(initial.st_mode):
         raise PluginSourceError("Plugin source must be a regular file.")
     if initial.st_size > MAX_PLUGIN_SOURCE_BYTES:
@@ -84,7 +99,7 @@ def _validate_path(path: str | os.PathLike[str]) -> Path:
         )
 
     # Normalize lexical aliases without resolving/following filesystem links.
-    return Path(os.path.abspath(candidate))
+    return absolute
 
 
 def _open_windows_source(path: Path) -> BinaryIO:
