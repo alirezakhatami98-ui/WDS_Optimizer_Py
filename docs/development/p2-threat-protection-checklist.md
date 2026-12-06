@@ -65,10 +65,10 @@ All entries below are **PROPOSED** until individually reviewed.
 
 ## 5. T1 — Direct Host crash or unresponsiveness
 
-**Status:** PROPOSED — awaiting user agreement  
+**Status:** ACCEPTED — threat and high-level protection agreed  
 **Category:** Process isolation / availability
 
-### 5.1 Threat scenario
+### 5.1 Agreed threat scenario
 
 If user-authored algorithm code executes inside the same operating-system process as the WDS Host, an algorithm failure can terminate or destabilize that process. Examples include:
 
@@ -90,14 +90,14 @@ Depending on where algorithm code runs, the user may experience:
 
 These are potential impacts to validate against the actual WDS architecture; they are not claims that every listed impact currently occurs.
 
-### 5.3 Scope boundary for discussion
+### 5.3 Agreed scope boundary
 
-Included in the proposed T1 definition:
+Included in T1:
 
 - Direct termination or fatal in-process failure of the Host caused by executing algorithm code in the Host process.
 - Host unresponsiveness caused by algorithm code running synchronously on a Host execution thread.
 
-Explicitly excluded from this T1 definition for now; these have separate proposed entries or need separate review:
+Not included in T1; these have separate proposed entries or need separate review:
 
 - CPU/RAM exhaustion affecting the machine or other processes (T7).
 - Disk exhaustion (T8).
@@ -106,15 +106,30 @@ Explicitly excluded from this T1 definition for now; these have separate propose
 - Modification of WDS files or other run data (T3/T4/T15).
 - Forged evaluation results (T5/T16).
 
-### 5.4 Decision record
+### 5.4 Agreed protection objective
 
-- Threat accepted: **Pending**
-- Responsibility boundary accepted: **Pending**
-- Required protection: **Not discussed**
+User-authored algorithm code must execute in a process separate from the WDS Host. The Host must maintain a deliberate boundary from the user algorithm: it must not execute that code in-process or expose its trusted in-process objects directly to it. Communication between the algorithm process and Host must cross an explicitly defined interface.
+
+This is a high-level protection decision only. It does not yet approve a particular process launcher, sandbox, OS restriction, IPC technology, resource limit, or security guarantee against a Worker that independently obtains OS-level access to the Host. Those details require separate analysis and threat review.
+
+### 5.5 Existing implementation assessment
+
+Not started. The project has previously developed process-launching and sandbox components, but their existence must not be treated as proof that the production algorithm execution path is isolated. The current production integration, Host responsiveness, and failure recovery must be inspected.
+
+### 5.6 Acceptance test
+
+Not yet designed or approved. It must eventually demonstrate, in a controlled test harness or disposable process, that abrupt algorithm-process termination and a blocked algorithm execution do not terminate or freeze the WDS Host, and that the Host can report the failed run and proceed with a subsequent valid run. Host liveness must be verified independently of the Worker exit status.
+
+### 5.7 Decision record
+
+- Threat accepted: **Yes — 2026-12-06**
+- Responsibility boundary accepted: **Yes — direct Host termination/unresponsiveness caused by in-process algorithm execution is WDS's concern**
+- Required protection accepted: **Yes — separate OS process for user algorithm execution, with a deliberate Host/algorithm boundary**
+- Specific implementation mechanism: **Not decided**
 - Existing implementation assessment: **Not started**
-- Acceptance test: **Not discussed**
+- Acceptance test approved: **No**
 - Verification evidence: **None**
-- Notes: Do not implement or mark complete based solely on this proposal.
+- Status: **ACCEPTED** (not implemented or verified)
 
 ## 6. Review workflow
 
