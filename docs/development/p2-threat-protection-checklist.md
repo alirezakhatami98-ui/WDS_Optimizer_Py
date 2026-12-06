@@ -647,8 +647,14 @@ T1.3 covers the consent data model, policy-version semantics, decision evaluatio
 - The storage root is explicitly supplied by the caller and must already exist. There is no default production location and no GUI/API/CLI integration.
 - **Security boundary:** this module does not set or certify Windows ACLs, does not prove that the Worker token cannot access the ledger, and is not resistant to a hostile process running as the same interactive user. POSIX temporary-file permissions are requested; Windows inherits the parent directory's DACL. The module must not be treated as a Host-only storage guarantee.
 - **Activation boundary:** persistent consent remains disabled in production until actual restricted Worker-token read/write/replace/delete denial is demonstrated for the selected storage location. No production Worker was resumed.
-- Verification: **awaiting user Windows test results**.
-- T1.3-B implementation: **ADDED — NOT VERIFIED**
+- User-reported Windows verification — 2026-12-07:
+  - Command covered `test_algorithm_api_plugin_consent_store.py`, the T1.3-A consent tests, snapshot lifecycle/store/source tests, metadata parser tests, and legacy plugin tests.
+  - Result: **114 passed, 3 skipped in 35.05s**
+  - `git diff --check`: completed with no reported errors
+  - `git status -sb`: clean and synchronized with `origin/work/p2-windows-sandbox`
+  - Skip reasons were not included in the captured output and are not inferred.
+- T1.3-B implementation: **VERIFIED — 2026-12-07** for the listed tests in the user's reported Windows environment.
+- Verification boundary: this evidence covers the tested ledger behaviors and integration with `PluginConsentManager`; it does not prove ACL isolation, Worker-token denial, resistance to hostile same-user processes, crash/power-loss durability on every filesystem, or production activation.
 - T1.3 overall status: **IMPLEMENTATION REQUIRED**
 - Production persistent consent: **DISABLED pending actual Worker-token ACL verification**
 - Production Worker activation: **NOT AUTHORIZED**
