@@ -798,3 +798,46 @@ Even after T1.3-C passes, persistent consent remains disabled until a later inte
 5. The production integration and its failure/cleanup behavior have passed separate tests.
 
 **Current conclusion:** T1.3-C is a design/feasibility gate only. No production ACL has been changed; no Worker has been resumed; persistent consent remains disabled.
+
+
+### 7.9 Stage 1 — test-only WDS capability token feasibility
+
+**Approval:** User approved the recommended capability-SID feasibility path on 2026-12-07. Technical implementation details are delegated within this test-only scope.
+
+#### Objective
+
+Determine whether the existing per-run AppContainer launcher can place one deterministic, WDS-specific capability SID into the actual Worker token while retaining a unique AppContainer package SID for each run. This is a feasibility probe only. It does not change the production Worker token policy or any ACL.
+
+#### Proposed mechanism
+
+- Use the documented Windows `DeriveCapabilitySidsFromName` API to derive the capability SID from one fixed, version-controlled name: `WDS.Optimizer.PluginWorker.LocalProbe`.
+- Treat this as a locally derived capability SID for the probe, **not** as a Microsoft Store-approved/publisher-authorized custom capability and not as a secret or proof of publisher identity.
+- Require the API to return exactly one capability SID. Validate and record its string SID. Free every API-allocated SID and array with the documented allocator; all failure paths must release allocations.
+- Pass that SID only to the **test-only fixed-code probe launcher**, using a correctly laid out `SID_AND_ATTRIBUTES` entry with the enabled attribute. Do not add it to the production launcher or production Worker configuration in this stage.
+- Keep the fresh per-run AppContainer package SID unchanged and unique.
+- Create the process suspended, assign and verify its existing bounded Job Object, inspect its token from the Host, and terminate it without resuming the primary thread.
+- Inspect `TokenCapabilities` (and retain the existing TokenGroups/TokenRestrictedSids observations) and require the exact derived capability SID to be present in TokenCapabilities with its enabled bit set. Also re-verify AppContainer flag, exact package SID, and Worker user SID.
+- If the API is unavailable, returns an unexpected count, process creation rejects the capability, or the token does not contain the expected enabled SID, fail closed. Do not fall back to ALL APPLICATION PACKAGES or the unique package SID.
+
+#### Security interpretation and limits
+
+- A capability SID is a token marker used by Windows access checks; it is not a secret. A deny ACE for it would deny access to any requesting token containing that SID. The probe must not claim protection from arbitrary same-user processes that do not carry this capability, administrators, or kernel-level compromise.
+- Token membership is necessary evidence for the proposed DACL, but is not by itself proof that the intended deny ACE wins the complete access check. A separate disposable-fixture Stage 2 must validate the actual Host-allow / Worker-deny behavior before any production design decision.
+- No real ledger path, handle, object, or private WDS state is supplied to the probe.
+- No ACL changes, no registry/policy changes, no elevation, no Python/plugin code, no PowerShell command execution, and no Worker resume.
+- If Stage 1 succeeds, it authorizes only the separately designed Stage 2 disposable-fixture experiment. It does not authorize production token changes, real-ledger ACL changes, persistent-consent activation, or production Worker execution.
+
+#### Acceptance evidence
+
+1. The capability name is a fixed constant in test-only code and cannot be supplied by a caller or plugin.
+2. Repeated derivation on the same Windows host yields the same single capability SID; malformed API output is rejected.
+3. Native launcher passes exactly that SID as an enabled capability while retaining the fresh package SID.
+4. The suspended process token reports the exact capability SID in TokenCapabilities with the enabled attribute.
+5. The token remains an AppContainer token; its package SID matches the fresh profile; its user SID matches the Host user SID.
+6. The primary thread is never resumed; no code executes; no ACL or Windows policy is changed.
+7. Worker termination and profile cleanup are independently confirmed; uncertain cleanup preserves evidence.
+8. Unit tests cover SID derivation result validation, native structure layout/attributes, token matching, opt-in gating, non-Windows rejection, and fail-closed behavior.
+
+**Stage 1 status:** APPROVED DESIGN — implementation not started  
+**Stage 2:** BLOCKED pending successful Stage 1 evidence  
+**Production capability policy / real Ledger ACL / persistent consent / production Worker:** NOT AUTHORIZED
