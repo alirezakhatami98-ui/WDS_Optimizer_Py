@@ -9,10 +9,11 @@ Snapshot cleanup and crash recovery are handled separately.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import secrets
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
@@ -294,6 +295,135 @@ def read_plugin_source(
     )
 
 
+class SnapshotLease:
+    """An OS byte-range/shared-file lock held while a snapshot may be in use."""
+
+    def __init__(self, stream: BinaryIO, *, exclusive: bool) -> None:
+        self._stream = stream
+        self.exclusive = exclusive
+        self._closed = False
+        self._overlapped = None
+        self._kernel32 = None
+
+    @classmethod
+    def acquire(
+        cls,
+        path: Path,
+        *,
+        exclusive: bool,
+        create: bool = False,
+    ) -> "SnapshotLease":
+        if create:
+            stream = open(path, "x+b", buffering=0)
+            stream.write(b"\\x00")
+            stream.flush()
+            os.fsync(stream.fileno())
+        else:
+            stream = open(path, "r+b", buffering=0)
+            if os.fstat(stream.fileno()).st_size < 1:
+                stream.close()
+                raise PluginSourceError("Snapshot lease file is incomplete.")
+
+        lease = cls(stream, exclusive=exclusive)
+        try:
+            lease._lock()
+            return lease
+        except Exception:
+            stream.close()
+            raise
+
+    def _lock(self) -> None:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            class _Overlapped(ctypes.Structure):
+                _fields_ = [
+                    ("Internal", ctypes.c_size_t),
+                    ("InternalHigh", ctypes.c_size_t),
+                    ("Offset", wintypes.DWORD),
+                    ("OffsetHigh", wintypes.DWORD),
+                    ("hEvent", wintypes.HANDLE),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            lock_file = kernel32.LockFileEx
+            lock_file.argtypes = (
+                wintypes.HANDLE,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                ctypes.POINTER(_Overlapped),
+            )
+            lock_file.restype = wintypes.BOOL
+            overlapped = _Overlapped()
+            flags = 0x00000001  # LOCKFILE_FAIL_IMMEDIATELY
+            if self.exclusive:
+                flags |= 0x00000002  # LOCKFILE_EXCLUSIVE_LOCK
+            handle = wintypes.HANDLE(msvcrt_get_osfhandle(self._stream.fileno()))
+            if not lock_file(handle, flags, 0, 1, 0, ctypes.byref(overlapped)):
+                error = ctypes.get_last_error()
+                if error in (32, 33):
+                    raise BlockingIOError("Snapshot is currently leased by another process.")
+                raise OSError(error, "LockFileEx failed for snapshot lease.")
+            self._overlapped = overlapped
+            self._kernel32 = kernel32
+        else:
+            import fcntl
+
+            operation = fcntl.LOCK_EX if self.exclusive else fcntl.LOCK_SH
+            try:
+                fcntl.flock(self._stream.fileno(), operation | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise BlockingIOError(
+                    "Snapshot is currently leased by another process."
+                ) from None
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        try:
+            if os.name == "nt" and self._overlapped is not None:
+                import ctypes
+                from ctypes import wintypes
+
+                unlock_file = self._kernel32.UnlockFileEx
+                unlock_file.argtypes = (
+                    wintypes.HANDLE,
+                    wintypes.DWORD,
+                    wintypes.DWORD,
+                    wintypes.DWORD,
+                    wintypes.LPVOID,
+                )
+                unlock_file.restype = wintypes.BOOL
+                handle = wintypes.HANDLE(msvcrt_get_osfhandle(self._stream.fileno()))
+                if not unlock_file(
+                    handle, 0, 1, 0, ctypes.byref(self._overlapped)
+                ):
+                    error = ctypes.get_last_error()
+                    raise OSError(error, "UnlockFileEx failed for snapshot lease.")
+            elif os.name != "nt":
+                import fcntl
+
+                fcntl.flock(self._stream.fileno(), fcntl.LOCK_UN)
+        finally:
+            self._stream.close()
+            self._closed = True
+
+    def __enter__(self) -> "SnapshotLease":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+
+def msvcrt_get_osfhandle(fd: int) -> int:
+    import msvcrt
+
+    return msvcrt.get_osfhandle(fd)
+
+
 @dataclass(frozen=True)
 class PluginSnapshot:
     """A completed per-execution source snapshot on disk."""
@@ -302,6 +432,8 @@ class PluginSnapshot:
     directory: Path
     sha256: str
     size_bytes: int
+    snapshot_id: str = ""
+    lease: SnapshotLease | None = field(default=None, compare=False, repr=False)
 
 
 class PluginSnapshotStore:
