@@ -72,6 +72,7 @@ def test_native_suspended_appcontainer_token_sid_probe(tmp_path):
     assert result["appcontainer_package_sid"]
     assert result["wds_probe_capability_name"] == "WDS.Optimizer.PluginWorker.LocalProbe"
     assert result["wds_probe_capability_sid"].startswith("S-1-15-3-")
+    assert result["wds_probe_capability_derivation_stable"] is True
     assert result["wds_probe_capability_attributes"] & 0x00000004
     assert any(
         item["sid"] == result["wds_probe_capability_sid"]
