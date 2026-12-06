@@ -1008,10 +1008,23 @@ Implementation files:
 - `src/wds_optimizer/algorithm_api/sandbox/windows_acl_probe.py`
 - `tests/test_algorithm_api_sandbox_windows_acl_probe.py`
 
-No automated tests or native Windows probe have been run by the assistant. The implementation is therefore **not verified** until the user runs the focused regression suite and the opt-in native test on the target Windows host and reports the complete output.
+The Stage 2 acceptance text was revised to match the approved Host-only allow DACL. The WDS capability SID is verified in the Worker token as an observation marker only; neither the Package SID nor the capability SID is granted or denied by an ACL ACE.
+
+**Additional Stage 2 implementation scope (C2–C5; 2026-12-07):**
+- Added a Host-side operation matrix under the installed disposable DACL, including directory listing, file create/read/write/append, atomic replacement, deletion, directory create/remove, attribute/timestamp changes, and a FILE_EXECUTE access-open check without launching the executable.
+- Exercised the actual `JsonFileConsentLedger` rooted at the disposable fixture: initial read, accept/read-back, revoke/read-back, lock-file creation/use, and same-directory atomic replacement.
+- Captured each real ledger temporary file before replacement, inspected its owner and inherited DACL, and retained a hard-link alias to the first temp file for Worker access checks.
+- Inspected the owner/DACL of the ledger, lock file, retained temporary artifact, and temporary file before replacement. Verified inherited Host-user/LocalSystem FullControl allow ACEs, inherited OWNER RIGHTS WRITE_DAC/WRITE_OWNER deny, no Package/capability ACE, and an unprotected child DACL.
+- Extended the fixed-code Worker probe to attempt reading, writing/appending, renaming/replacing, and deleting the ledger, lock file, and retained temporary artifact.
+- Added direct native `SetNamedSecurityInfo` attempts against the fixture root and ledger for DACL and owner changes. The test requires Win32 `ERROR_ACCESS_DENIED`, not merely failure to read a security descriptor.
+- After Worker exit, the Host re-reads the ledger, lock file, root security descriptor, and child security descriptors and verifies the ledger hash and inherited ACL policy.
+- Cleanup now preserves the disposable fixture and AppContainer profile if a forbidden Worker operation unexpectedly succeeds, a security observation is inconclusive, or artifact removal cannot be confirmed.
+
+These changes are **IMPLEMENTED — NOT VERIFIED**. No automated tests or native Windows probe have been run by the assistant. The user must run the focused regression suite and the opt-in native test on the target Windows host and report the complete output. The test remains disposable-fixture-only; it does not modify the real ledger or activate persistent consent.
 
 **Stage 2 revised design:** APPROVED — 2026-12-07  
-**Stage 2 implementation:** IMPLEMENTED — NOT VERIFIED  
+**Stage 2 C2–C5 implementation:** IMPLEMENTED — NOT VERIFIED  
 **Stage 2 focused regression:** NOT RUN BY ASSISTANT / USER RESULT PENDING  
 **Stage 2 native access-check:** NOT RUN / USER RESULT PENDING  
+**Hard workspace quota:** NOT ENFORCED — REQUIRED OPEN GATE  
 **Real Ledger ACL / persistent consent activation / production Worker:** NOT AUTHORIZED
