@@ -709,7 +709,7 @@ class _WindowsAclNative:
     ) -> None:
         handle = self.create_file(
             str(path), 0x00020000 | 0x00000080, 0x07, None, _OPEN_EXISTING,
-            _FILE_FLAG_OPEN_REPARSE_POINT, None,
+            _FILE_FLAG_OPEN_REPARSE_POINT | _FILE_FLAG_BACKUP_SEMANTICS, None,
         )
         if handle == _INVALID_HANDLE_VALUE:
             raise self._last_error("CreateFileW(child ACL verification)")
