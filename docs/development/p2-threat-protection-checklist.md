@@ -156,6 +156,34 @@ Host liveness and GUI responsiveness must be verified independently of the Worke
 - Verification evidence: **None**
 - Status: **IMPLEMENTATION REQUIRED** (not implemented or verified)
 
+
+### 5.8 Approved T1 architecture decisions
+
+**Approved — 2026-12-06.** The user explicitly approved the following five architecture decisions:
+
+1. **Import boundary:** the Host must never import or execute user plugin code. This prohibition includes module-level code and user-authored callbacks.
+2. **Metadata discovery:** the Host obtains display metadata through non-executing AST parsing only. `ALGORITHM_META` must be a literal value accepted by `ast.literal_eval`; dynamic metadata expressions are rejected. The Host parser must not import the module or evaluate arbitrary expressions.
+3. **Worker responsibilities:** the Worker imports the exact approved source snapshot, validates the actual metadata and entrypoint, and executes the algorithm and its callbacks. Worker-side metadata is checked against the Host's statically parsed metadata.
+4. **Worker lifecycle:** create a fresh Worker process for each algorithm execution; do not reuse a Worker across independent algorithm runs. Measure the import/startup overhead during implementation.
+5. **Supervisor thread:** the existing GUI `BackgroundJob` thread may remain only as a supervisor for Worker lifecycle and bounded IPC. It must not import or execute user-controlled code.
+
+The boundary must exist before plugin import. Moving only `run()` into a Worker while importing the plugin in the Host does not pass T1.
+
+The same supervised execution boundary must cover applicable GUI, public Python API/CLI, and sensitivity/batch paths. The actual route coverage and assertions are part of the T1 acceptance-test design; a standalone Worker test is insufficient.
+
+The source inspected by the Host for metadata and imported by the Worker must be the same validated per-run snapshot. The Host must not reopen the original selected path as executable source after consent.
+
+**No production activation is authorized by this decision.** The production Worker remains suspended until all separately mandatory sandbox gates are resolved. No filesystem, quota, network, IPC, or resource-limit requirement is waived or changed here.
+
+**Scope note:** This records the T1 Host crash/unresponsiveness architecture only. It does not close T2 or the authoritative evaluation boundary, and it does not authorize built-in algorithm migration as part of this T1 work item. Built-in migration remains separately scoped.
+
+- Architecture decisions: **ACCEPTED — 2026-12-06**
+- Implementation: **Not started**
+- Acceptance tests: **Approved in Section 5.6; detailed harness and route-specific assertions remain to be designed**
+- Verification evidence: **None**
+- T1 status: **IMPLEMENTATION REQUIRED — not implemented or verified**
+
+
 ## 6. Review workflow
 
 For each threat, follow this sequence:
