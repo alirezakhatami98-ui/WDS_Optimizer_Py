@@ -859,3 +859,29 @@ Determine whether the existing per-run AppContainer launcher can place one deter
 **Stage 2:** BLOCKED pending the user's native Stage 1 result  
 **Production Worker / real Ledger ACL / persistent consent:** NOT AUTHORIZED
 
+#### Stage 1 user-run verification evidence — 2026-12-06
+
+The user pulled commit `ffb1407` and reported the following Windows 10 Pro native results:
+
+- Focused regression suite:
+  `pytest tests/test_algorithm_api_sandbox_windows_capability.py tests/test_algorithm_api_sandbox_windows_process.py tests/test_algorithm_api_sandbox_windows_appcontainer_token_probe.py -q`
+  **41 passed, 1 skipped in 24.87s**.
+- Opt-in native test:
+  `WDS_RUN_WINDOWS_WDS_CAPABILITY_PROBE_TESTS=1 pytest tests/test_algorithm_api_sandbox_windows_appcontainer_token_probe.py -q -s`
+  **5 passed in 5.59s**.
+- `git diff --check`: no output; `git status -sb` reported a clean branch synchronized with origin before the native test.
+- Native report confirms:
+  - AppContainer token flag true.
+  - Worker user SID equals Host user SID.
+  - Fresh per-run package SID is present and distinct from the capability SID.
+  - The fixed WDS capability name derives the same SID on repeated calls.
+  - Exact derived SID appears once in `TokenCapabilities` with attributes `4` (`SE_GROUP_ENABLED`).
+  - `S-1-15-2-1` remains absent from TokenGroups, TokenRestrictedSids and TokenCapabilities.
+  - Worker remained suspended (`worker_resumed: false`); no user/plugin code executed.
+  - No ACL mutations occurred.
+- This verifies the narrow Stage 1 token-composition objective on the user's tested Windows 10 Pro build 19045. It does **not** prove that a deny ACE for this capability blocks filesystem access; that requires Stage 2's disposable-directory access-check probe.
+
+**Stage 1 status:** VERIFIED — token membership and stable derivation on the tested host.  
+**Stage 2:** Eligible to proceed with the already approved disposable-fixture-only ACL/access-check experiment.  
+**Real Ledger ACL, production Worker, persistent consent activation:** NOT AUTHORIZED.
+
