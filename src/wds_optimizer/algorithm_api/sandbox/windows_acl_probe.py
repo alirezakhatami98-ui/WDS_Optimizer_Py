@@ -688,14 +688,22 @@ class _WindowsAclNative:
                 )
             system_sid = self.sid_bytes_for_string("S-1-5-18")
             expected_allow_sids = {self._current_user_sid(), system_sid}
-            actual_allow_sids = {
-                _sid_bytes_from_ace(ace)
-                for ace in aces
+            allow_aces = [
+                ace for ace in aces
                 if self._ace_parts(ace)[0] == _ACCESS_ALLOWED_ACE_TYPE
-            }
-            if actual_allow_sids != expected_allow_sids:
+            ]
+            actual_allow_sids = {_sid_bytes_from_ace(ace) for ace in allow_aces}
+            if (
+                actual_allow_sids != expected_allow_sids
+                or len(allow_aces) != 2
+                or any(
+                    self._ace_parts(ace)[1] != (_OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE)
+                    or self._ace_parts(ace)[2] != _FILE_ALL_ACCESS
+                    for ace in allow_aces
+                )
+            ):
                 raise SandboxSetupError(
-                    "The restricted fixture root must allow only the Host user and LocalSystem."
+                    "The restricted fixture root must contain only inheritable FullControl allows for the Host user and LocalSystem."
                 )
             return
 
@@ -743,6 +751,24 @@ class _WindowsAclNative:
                 if package_aces or capability_aces:
                     raise SandboxSetupError(
                         "The restricted child must not inherit Package or capability SID ACEs."
+                    )
+                system_sid = self.sid_bytes_for_string("S-1-5-18")
+                expected_allow_sids = {self._current_user_sid(), system_sid}
+                allow_aces = [
+                    ace for ace in self._original_aces(acl)
+                    if self._ace_parts(ace)[0] == _ACCESS_ALLOWED_ACE_TYPE
+                ]
+                if (
+                    {_sid_bytes_from_ace(ace) for ace in allow_aces} != expected_allow_sids
+                    or len(allow_aces) != 2
+                    or any(
+                        not (self._ace_parts(ace)[1] & _INHERITED_ACE)
+                        or self._ace_parts(ace)[2] != _FILE_ALL_ACCESS
+                        for ace in allow_aces
+                    )
+                ):
+                    raise SandboxSetupError(
+                        "The restricted child must inherit only Host-user and LocalSystem FullControl allows."
                     )
             else:
                 if len(package_aces) != 1:
@@ -1053,6 +1079,17 @@ def _run_native_acl_probe(
             "installed_dacl_hex": installed_dacl.hex(),
             "original_dacl_aces": api.describe_acl(original_dacl),
             "installed_dacl_aces": api.describe_acl(installed_dacl),
+            "appcontainer_package_allow_ace_present": any(
+                item["sid"].casefold() == expected_package_sid.casefold()
+                and item["type"] == "allow"
+                for item in api.describe_acl(installed_dacl)
+            ),
+            "appcontainer_capability_ace_present": bool(
+                capability_sid is not None and any(
+                    item["sid"].casefold() == capability_sid.casefold()
+                    for item in api.describe_acl(installed_dacl)
+                )
+            ),
             "fixture": str(fixture),
             "fixture_identity": identity,
             "original_dacl_protected": original_protected,
