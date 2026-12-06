@@ -207,7 +207,7 @@ class JsonFileConsentLedger:
                 os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_BINARY", 0),
                 0o600,
             )
-            os.write(fd, b"\\x00")
+            os.write(fd, b"\x00")
             os.fsync(fd)
         except FileExistsError:
             pass
