@@ -662,6 +662,20 @@ T1.3 covers the consent data model, policy-version semantics, decision evaluatio
 
 ## 7. T1.3-C — Host-only access to the persistent consent ledger
 
+### 7.8 Stage 1 implementation — suspended token SID inspection
+
+- Added `algorithm_api/sandbox/windows_appcontainer_token_probe.py` and its focused tests.
+- The probe creates a fresh AppContainer process using the existing fixed-code launcher but deliberately leaves its primary thread suspended. It inspects the actual process token from the Host side and terminates the process without resuming it.
+- It queries `TokenGroups` (2), `TokenRestrictedSids` (11), and `TokenCapabilities` (30), preserving each matching SID's attributes. It separately verifies the token user SID, AppContainer flag, and package SID against the Host and newly created profile.
+- The output reports the presence/absence of `S-1-15-2-1` in each of those three collections. Presence in a collection is evidence about token composition only; it is **not by itself proof** that a deny ACE will participate in the effective access check.
+- No ACL is changed, no Worker command is resumed, no Python/plugin code is run, and no real ledger or private WDS state is accessed.
+- Opt-in native test variable: `WDS_RUN_WINDOWS_TOKEN_SID_PROBE_TESTS=1`.
+- Automated tests are added, but have not yet been run by the user. Native Windows evidence: **none**.
+- Stage 1 implementation status: **READY FOR USER TESTING — NOT VERIFIED**.
+- Stage 2 DACL feasibility remains blocked until the actual token output is reviewed. If `S-1-15-2-1` is absent from the relevant token collections, or its semantics remain uncertain, do not install the proposed deny ACE.
+
+
+
 **Design status:** Defined by delegated technical judgment — 2026-12-07  
 **Implementation status:** Not started  
 **Native test status:** Not run  
