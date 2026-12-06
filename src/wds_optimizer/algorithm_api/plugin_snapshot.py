@@ -631,6 +631,192 @@ class PluginSnapshotStore:
                 pass
             raise
 
+
+    def _read_manifest(self, directory: Path) -> dict[str, object]:
+        manifest_path = directory / ".owner.json"
+        info = manifest_path.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_ISLNK(info.st_mode)
+            or _is_reparse_point(info)
+            or info.st_size > 4096
+        ):
+            raise PluginSourceError("Snapshot ownership manifest is not a valid regular file.")
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise PluginSourceError("Snapshot ownership manifest is unreadable or invalid.") from exc
+        expected_id = directory.name.removeprefix("wds-plugin-")
+        if (
+            not isinstance(manifest, dict)
+            or set(manifest) != {"format_version", "snapshot_id", "sha256", "size_bytes"}
+            or manifest.get("format_version") != 1
+            or manifest.get("snapshot_id") != expected_id
+            or not isinstance(manifest.get("sha256"), str)
+            or len(manifest["sha256"]) != 64
+            or any(ch not in "0123456789abcdef" for ch in manifest["sha256"])
+            or isinstance(manifest.get("size_bytes"), bool)
+            or not isinstance(manifest.get("size_bytes"), int)
+            or not 0 <= manifest["size_bytes"] <= MAX_PLUGIN_SOURCE_BYTES
+        ):
+            raise PluginSourceError("Snapshot ownership manifest fields are invalid.")
+        return manifest
+
+    def acquire_worker_lease(self, directory: str | os.PathLike[str]) -> SnapshotLease:
+        """Acquire a shared lease before a Worker opens or imports a snapshot."""
+        candidate = Path(os.path.abspath(Path(directory)))
+        if candidate.parent != self.root or not candidate.name.startswith("wds-plugin-"):
+            raise PluginSourceError("Snapshot directory does not belong to this store.")
+        info = candidate.lstat()
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or stat.S_ISLNK(info.st_mode)
+            or _is_reparse_point(info)
+        ):
+            raise PluginSourceError("Snapshot directory is not a regular directory.")
+        lease = SnapshotLease.acquire(candidate / ".lease", exclusive=False)
+        try:
+            self._read_manifest(candidate)
+            return lease
+        except Exception:
+            lease.close()
+            raise
+
+    @staticmethod
+    def _read_snapshot_candidate(path: Path) -> bytes:
+        info = path.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_ISLNK(info.st_mode)
+            or _is_reparse_point(info)
+            or info.st_size > MAX_PLUGIN_SOURCE_BYTES
+        ):
+            raise PluginSourceError("Snapshot artifact is not a valid regular file.")
+        with open(path, "rb") as stream:
+            data = stream.read(MAX_PLUGIN_SOURCE_BYTES + 1)
+        if len(data) > MAX_PLUGIN_SOURCE_BYTES or len(data) != info.st_size:
+            raise PluginSourceError("Snapshot artifact size is inconsistent.")
+        return data
+
+    def _cleanup_locked_directory(
+        self,
+        directory: Path,
+        lease: SnapshotLease,
+    ) -> bool:
+        manifest = self._read_manifest(directory)
+        allowed = {".owner.json", ".lease", "plugin.py", ".plugin.py.partial"}
+        entries = {item.name for item in directory.iterdir()}
+        if not entries.issubset(allowed) or not {".owner.json", ".lease"}.issubset(entries):
+            return False
+
+        expected_hash = str(manifest["sha256"])
+        expected_size = int(manifest["size_bytes"])
+        final_path = directory / "plugin.py"
+        partial_path = directory / ".plugin.py.partial"
+
+        if final_path.exists():
+            final_bytes = self._read_snapshot_candidate(final_path)
+            if (
+                len(final_bytes) != expected_size
+                or hashlib.sha256(final_bytes).hexdigest() != expected_hash
+            ):
+                return False
+            decode_plugin_source(final_bytes)
+
+        if partial_path.exists():
+            partial_bytes = self._read_snapshot_candidate(partial_path)
+            if final_path.exists() and partial_bytes != final_bytes:
+                return False
+            # A partial-only artifact is a known interrupted write. The
+            # exclusive lease proves no conforming Host/Worker still uses it.
+
+        if final_path.exists():
+            final_path.unlink()
+        if partial_path.exists():
+            partial_path.unlink()
+        (directory / ".owner.json").unlink()
+        lease.close()
+        (directory / ".lease").unlink()
+        directory.rmdir()
+        return True
+
+    def cleanup(
+        self,
+        snapshot: PluginSnapshot,
+        *,
+        worker_exit_confirmed: bool,
+    ) -> bool:
+        """Delete a snapshot only after Worker exit is confirmed and no lease remains."""
+        if not worker_exit_confirmed:
+            return False
+        if not isinstance(snapshot, PluginSnapshot):
+            raise TypeError("snapshot must be a PluginSnapshot instance.")
+        if snapshot.directory.parent != self.root:
+            raise PluginSourceError("Snapshot does not belong to this snapshot store.")
+
+        if snapshot.lease is not None:
+            snapshot.lease.close()
+        try:
+            exclusive_lease = SnapshotLease.acquire(
+                snapshot.directory / ".lease", exclusive=True
+            )
+        except BlockingIOError:
+            return False
+        except OSError:
+            return False
+        try:
+            return self._cleanup_locked_directory(snapshot.directory, exclusive_lease)
+        except (OSError, PluginSourceError):
+            if not exclusive_lease._closed:
+                exclusive_lease.close()
+            return False
+
+    def recover_stale(self) -> dict[str, int]:
+        """Remove only recognized stale snapshots with an exclusive lease.
+
+        Unknown, malformed, active, or structurally unexpected directories are
+        preserved. A Worker must hold a shared lease for its entire use.
+        """
+        report = {"cleaned": 0, "active": 0, "preserved": 0}
+        for directory in self.root.iterdir():
+            if not directory.name.startswith("wds-plugin-"):
+                continue
+            snapshot_id = directory.name.removeprefix("wds-plugin-")
+            if len(snapshot_id) != 32 or any(
+                ch not in "0123456789abcdef" for ch in snapshot_id
+            ):
+                report["preserved"] += 1
+                continue
+            try:
+                info = directory.lstat()
+                if (
+                    not stat.S_ISDIR(info.st_mode)
+                    or stat.S_ISLNK(info.st_mode)
+                    or _is_reparse_point(info)
+                ):
+                    report["preserved"] += 1
+                    continue
+                lease = SnapshotLease.acquire(directory / ".lease", exclusive=True)
+            except BlockingIOError:
+                report["active"] += 1
+                continue
+            except (OSError, PluginSourceError):
+                report["preserved"] += 1
+                continue
+
+            try:
+                if self._cleanup_locked_directory(directory, lease):
+                    report["cleaned"] += 1
+                else:
+                    if not lease._closed:
+                        lease.close()
+                    report["preserved"] += 1
+            except (OSError, PluginSourceError):
+                if not lease._closed:
+                    lease.close()
+                report["preserved"] += 1
+        return report
+
     def verify(self, snapshot: PluginSnapshot) -> None:
         """Re-read the snapshot itself and fail closed on size/hash/type changes."""
         if not isinstance(snapshot, PluginSnapshot):
