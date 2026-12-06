@@ -404,6 +404,8 @@ T1.1 covers the static metadata parser and its contract only. It does not author
 The existing Host-side plugin import paths remain a known T1 gap until the later approved integration work replaces them. T1.1 approval does not authorize running user plugin code in the current production process or resuming the suspended production Worker.
 
 - T1.1 design: **APPROVED — 2026-12-06**
-- Implementation: **Not started**
-- Tests: **Approved as listed above; not implemented or run**
+- Parser implementation: **Added — not yet locally tested**
+- Parser tests: **Added — not yet locally run**
+- Host plugin discovery/execution integration: **Not started**
 - Verification evidence: **None**
+- T1.1 status: **IMPLEMENTED — NOT VERIFIED** (parser/test code only; no production integration or Worker activation)
