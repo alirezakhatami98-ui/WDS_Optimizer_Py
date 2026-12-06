@@ -215,19 +215,29 @@ def run_native_token_sid_probe(test_root: Path) -> dict[str, Any]:
         else:
             worker_terminated = True
         if worker_terminated:
-            if local_app_data is not None:
-                try:
-                    local_app_data.rmdir()
-                except FileNotFoundError:
-                    pass
-                except OSError as exc:
-                    # Preserve unexpected contents for manual inspection.
-                    cleanup_errors.append(f"AppContainer LocalAppData cleanup failed: {exc}")
+            # Delete the uniquely-created AppContainer profile through the
+            # owning Windows API. It also removes the profile's package data;
+            # attempting Path.rmdir() first is incorrect because Windows may
+            # create profile-managed contents beneath LocalAppData.
             if profile is not None:
                 try:
                     profile.close()
                 except Exception as exc:
                     cleanup_errors.append(f"AppContainer profile cleanup failed: {exc}")
+            if local_app_data is not None:
+                try:
+                    local_app_data.stat()
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    cleanup_errors.append(
+                        f"AppContainer LocalAppData state could not be verified: {exc}"
+                    )
+                else:
+                    cleanup_errors.append(
+                        "AppContainer LocalAppData remains after deleting the owned profile; "
+                        "contents were preserved for inspection."
+                    )
     if cleanup_errors:
         raise SandboxSetupError(
             "The token probe cleanup was incomplete: " + "; ".join(cleanup_errors)
