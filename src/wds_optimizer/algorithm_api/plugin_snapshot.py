@@ -290,3 +290,198 @@ def read_plugin_source(
         sha256=hashlib.sha256(data).hexdigest(),
         original_path=source_path,
     )
+
+
+@dataclass(frozen=True)
+class PluginSnapshot:
+    """A completed per-execution source snapshot on disk."""
+
+    path: Path
+    directory: Path
+    sha256: str
+    size_bytes: int
+
+
+class PluginSnapshotStore:
+    """Create and verify one-shot snapshots beneath a trusted Host-owned root.
+
+    The caller must choose a root outside the plugin directory. This class
+    creates a unique per-snapshot directory and an exclusive source file.
+    On POSIX it requests owner-only directory/file permissions. On Windows
+    the new directory inherits its parent's DACL; this class does not modify
+    or certify that DACL. Production Worker handoff must remain disabled until
+    the selected root's access controls and workspace quota are independently
+    validated.
+    """
+
+    def __init__(self, root: str | os.PathLike[str]) -> None:
+        try:
+            candidate = Path(root)
+        except (TypeError, ValueError, OSError) as exc:
+            raise PluginSourceError("Snapshot root path is invalid.") from exc
+        if not candidate.is_absolute():
+            raise PluginSourceError("Snapshot root must be an absolute path.")
+        absolute = Path(os.path.abspath(candidate))
+        for component in reversed((absolute, *absolute.parents)):
+            try:
+                info = component.lstat()
+            except OSError as exc:
+                raise PluginSourceError(
+                    "Snapshot root contains an inaccessible path component."
+                ) from exc
+            if stat.S_ISLNK(info.st_mode) or _is_reparse_point(info):
+                raise PluginSourceError(
+                    "Snapshot root must not contain symbolic links or reparse points."
+                )
+        try:
+            root_info = absolute.lstat()
+        except OSError as exc:
+            raise PluginSourceError("Snapshot root does not exist.") from exc
+        if not stat.S_ISDIR(root_info.st_mode):
+            raise PluginSourceError("Snapshot root must be an existing directory.")
+        self.root = absolute
+
+    @staticmethod
+    def _is_inside(path: Path, parent: Path) -> bool:
+        try:
+            path.relative_to(parent)
+            return True
+        except ValueError:
+            return False
+
+    def _create_run_directory(self) -> Path:
+        # mkdir is exclusive: an existing random-name collision is never reused.
+        for _ in range(10):
+            directory = self.root / f"wds-plugin-{__import__('secrets').token_hex(16)}"
+            try:
+                directory.mkdir(mode=0o700)
+            except FileExistsError:
+                continue
+            except OSError as exc:
+                raise PluginSourceError(
+                    "A private per-run snapshot directory could not be created."
+                ) from exc
+            try:
+                if os.name != "nt":
+                    os.chmod(directory, 0o700)
+                info = directory.lstat()
+                if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or _is_reparse_point(info):
+                    raise PluginSourceError(
+                        "The created snapshot directory is not a regular directory."
+                    )
+                return directory
+            except Exception:
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
+                raise
+        raise PluginSourceError(
+            "Unable to allocate a unique snapshot directory after repeated collisions."
+        )
+
+    @staticmethod
+    def _write_all(fd: int, data: bytes) -> None:
+        view = memoryview(data)
+        offset = 0
+        while offset < len(view):
+            written = os.write(fd, view[offset:])
+            if written <= 0:
+                raise PluginSourceError("Snapshot write made no forward progress.")
+            offset += written
+
+    def create(self, source: PluginSource) -> PluginSnapshot:
+        """Persist exactly the already-read source bytes; never reopen original_path."""
+        if not isinstance(source, PluginSource):
+            raise TypeError("source must be a PluginSource instance.")
+        if len(source.source_bytes) > MAX_PLUGIN_SOURCE_BYTES:
+            raise PluginSourceError("Plugin source exceeds the fixed 1 MiB limit.")
+        actual_hash = hashlib.sha256(source.source_bytes).hexdigest()
+        if actual_hash != source.sha256:
+            raise PluginSourceError("PluginSource content hash does not match its bytes.")
+        if decode_plugin_source(source.source_bytes) != source.source_text:
+            raise PluginSourceError("PluginSource decoded text does not match its bytes.")
+
+        original_parent = source.original_path.parent
+        if self._is_inside(self.root, original_parent):
+            raise PluginSourceError(
+                "Snapshot root must be outside the selected plugin directory."
+            )
+
+        directory = self._create_run_directory()
+        path = directory / "plugin.py"
+        fd: int | None = None
+        try:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            flags |= getattr(os, "O_BINARY", 0)
+            fd = os.open(path, flags, 0o600)
+            self._write_all(fd, source.source_bytes)
+            os.fsync(fd)
+            os.close(fd)
+            fd = None
+
+            snapshot = PluginSnapshot(
+                path=path,
+                directory=directory,
+                sha256=actual_hash,
+                size_bytes=len(source.source_bytes),
+            )
+            self.verify(snapshot)
+            return snapshot
+        except Exception:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            # This directory was freshly and exclusively created by this call.
+            # Remove only the file/directory owned by this incomplete creation.
+            try:
+                path.unlink(missing_ok=True)
+                directory.rmdir()
+            except OSError:
+                # Preserve leftovers if cleanup cannot be proven complete.
+                pass
+            raise
+
+    def verify(self, snapshot: PluginSnapshot) -> None:
+        """Re-read the snapshot itself and fail closed on size/hash/type changes."""
+        if not isinstance(snapshot, PluginSnapshot):
+            raise TypeError("snapshot must be a PluginSnapshot instance.")
+        if snapshot.directory.parent != self.root or snapshot.path != snapshot.directory / "plugin.py":
+            raise PluginSourceError("Snapshot does not belong to this snapshot store.")
+        if snapshot.size_bytes < 0 or snapshot.size_bytes > MAX_PLUGIN_SOURCE_BYTES:
+            raise PluginSourceError("Snapshot has an invalid recorded size.")
+        try:
+            directory_info = snapshot.directory.lstat()
+            if (
+                not stat.S_ISDIR(directory_info.st_mode)
+                or stat.S_ISLNK(directory_info.st_mode)
+                or _is_reparse_point(directory_info)
+            ):
+                raise PluginSourceError("Snapshot directory is not a regular directory.")
+            path = _validate_path(snapshot.path)
+            with _open_source(path) as stream:
+                opened = os.fstat(stream.fileno())
+                if not stat.S_ISREG(opened.st_mode) or _is_reparse_point(opened):
+                    raise PluginSourceError("Snapshot is not a regular non-reparse file.")
+                if opened.st_size != snapshot.size_bytes:
+                    raise PluginSourceError("Snapshot size does not match its recorded size.")
+                data = stream.read(MAX_PLUGIN_SOURCE_BYTES + 1)
+                after = os.fstat(stream.fileno())
+            if (
+                len(data) != snapshot.size_bytes
+                or len(data) > MAX_PLUGIN_SOURCE_BYTES
+                or opened.st_size != after.st_size
+                or opened.st_mtime_ns != after.st_mtime_ns
+                or opened.st_ctime_ns != after.st_ctime_ns
+            ):
+                raise PluginSourceError("Snapshot changed while it was being verified.")
+            if hashlib.sha256(data).hexdigest() != snapshot.sha256:
+                raise PluginSourceError("Snapshot SHA-256 verification failed.")
+            decode_plugin_source(data)
+        except PluginSourceError:
+            raise
+        except OSError as exc:
+            raise PluginSourceError("Snapshot could not be safely verified.") from exc
+
