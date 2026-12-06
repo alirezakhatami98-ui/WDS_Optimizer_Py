@@ -72,6 +72,9 @@ def test_restricted_dacl_omits_package_and_capability_aces_and_allows_only_host_
     inherited_package = _encode_access_ace(
         _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x1F01FF, package_sid
     )
+    explicit_unrelated_allow = _encode_access_ace(
+        _ACCESS_ALLOWED_ACE_TYPE, 0, 0x1F01FF, _sid(3003)
+    )
     inherited_system = _encode_access_ace(
         _ACCESS_ALLOWED_ACE_TYPE, 0x13, 0x1F01FF, _sid(18)
     )
@@ -79,7 +82,7 @@ def test_restricted_dacl_omits_package_and_capability_aces_and_allows_only_host_
     _prepare_acl_builder(native, user_sid)
 
     built = native._build_dacl(
-        _acl(inherited_package, inherited_system),
+        _acl(explicit_unrelated_allow, inherited_package, inherited_system),
         package_sid,
         appcontainer_capability_sid=capability_sid,
     )
