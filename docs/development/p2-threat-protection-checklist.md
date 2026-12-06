@@ -408,4 +408,10 @@ The existing Host-side plugin import paths remain a known T1 gap until the later
 - Parser tests: **Added — not yet locally run**
 - Host plugin discovery/execution integration: **Not started**
 - Verification evidence: **None**
-- T1.1 status: **IMPLEMENTED — NOT VERIFIED** (parser/test code only; no production integration or Worker activation)
+- T1.1 status: **VERIFIED — 2026-12-06** (static parser implementation and approved automated tests only; no production integration or Worker activation)
+- Verification evidence reported by the user on Windows 10 Pro, build 19045:
+  - `pytest tests/test_algorithm_api_plugin_metadata.py -q`: **15 passed in 17.89s**
+  - `pytest tests/test_plugins.py tests/test_algorithm_api_plugin_metadata.py -q`: **34 passed in 6.61s**
+  - `git diff --check`: completed with no reported errors
+  - `git status -sb`: clean and synchronized with `origin/work/p2-windows-sandbox`
+- Verification boundary: this verifies the parser and compatibility regression tests. It does **not** verify that GUI/API/CLI plugin discovery avoids Host imports; existing production discovery still imports plugin modules in Host and remains an open T1 gap. No Worker was resumed.
