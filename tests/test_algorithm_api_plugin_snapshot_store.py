@@ -40,7 +40,7 @@ def _make_source(tmp_path: Path, payload: bytes = PLUGIN):
 
 def _make_store(tmp_path: Path) -> PluginSnapshotStore:
     root = tmp_path / "host-snapshots"
-    root.mkdir(exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True)
     return PluginSnapshotStore(root)
 
 
@@ -172,3 +172,22 @@ def test_snapshot_directory_is_owner_only_on_posix(tmp_path):
     snapshot = store.create(source)
 
     assert snapshot.directory.stat().st_mode & 0o777 == 0o700
+
+
+def test_random_directory_collision_is_not_reused_or_overwritten(tmp_path, monkeypatch):
+    import wds_optimizer.algorithm_api.plugin_snapshot as snapshot_module
+
+    source = _make_source(tmp_path)
+    store = _make_store(tmp_path)
+    collision = store.root / "wds-plugin-collision"
+    collision.mkdir()
+    sentinel = collision / "sentinel.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+    names = iter(["collision", "fresh-directory"])
+    monkeypatch.setattr(snapshot_module.secrets, "token_hex", lambda _: next(names))
+
+    snapshot = store.create(source)
+
+    assert snapshot.directory.name == "wds-plugin-fresh-directory"
+    assert sentinel.read_text(encoding="utf-8") == "keep"
+
