@@ -5,6 +5,10 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.config import SandboxConfig, SandboxLimits
 from wds_optimizer.algorithm_api.sandbox.errors import SandboxSetupError, SandboxUnavailableError
 from wds_optimizer.algorithm_api.sandbox import windows_process
+from wds_optimizer.algorithm_api.sandbox.windows_process import (
+    _SE_GROUP_ENABLED,
+    _SID_AND_ATTRIBUTES,
+)
 from wds_optimizer.algorithm_api.sandbox.windows_appcontainer import WindowsAppContainerProfile
 
 
@@ -124,6 +128,18 @@ def make_config(tmp_path):
         runtime_paths=(tmp_path,),
         workspace_root=workspace,
     )
+
+
+def test_capability_sid_and_attributes_native_layout():
+    import ctypes
+
+    assert _SE_GROUP_ENABLED == 0x00000004
+    assert _SID_AND_ATTRIBUTES.Sid.offset == 0
+    assert _SID_AND_ATTRIBUTES.Attributes.offset == ctypes.sizeof(ctypes.c_void_p)
+    expected_size = ctypes.sizeof(ctypes.c_void_p) + ctypes.sizeof(ctypes.c_uint32)
+    alignment = ctypes.alignment(_SID_AND_ATTRIBUTES)
+    expected_size = (expected_size + alignment - 1) // alignment * alignment
+    assert ctypes.sizeof(_SID_AND_ATTRIBUTES) == expected_size
 
 
 def test_worker_is_created_suspended_and_assigned_before_return(tmp_path):
