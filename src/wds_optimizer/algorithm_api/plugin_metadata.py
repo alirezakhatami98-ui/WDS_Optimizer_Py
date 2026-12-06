@@ -147,3 +147,20 @@ def parse_plugin_metadata(
         ) from exc
 
     return _validate_plugin_metadata(metadata)
+
+
+def parse_plugin_metadata_bytes(
+    source_bytes: bytes,
+    *,
+    filename: str = "<plugin>",
+) -> dict[str, Any]:
+    """Decode approved UTF-8 source bytes, then extract static metadata.
+
+    A UTF-8 BOM is accepted and removed only for source decoding. Callers that
+    need content identity must hash and retain the original bytes separately.
+    """
+    from wds_optimizer.algorithm_api.plugin_snapshot import decode_plugin_source
+
+    source = decode_plugin_source(source_bytes)
+    return parse_plugin_metadata(source, filename=filename)
+
