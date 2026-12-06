@@ -187,11 +187,11 @@ The source inspected by the Host for metadata and imported by the Worker must be
 
 ### 5.9 Detailed T1 acceptance-test design
 
-**Design status: PROPOSED — pending explicit approval**  
+**Design status: APPROVED — 2026-12-06**  
 **Implementation status: Not started**  
 **Execution status: Not authorized while mandatory production Worker gates remain open**
 
-The approved scenarios in Section 5.6 are refined into the following test plan. These tests must exercise the real production Host-to-Supervisor-to-Worker execution path once that path is implemented and all required security gates permit Worker execution.
+The approved scenarios in Section 5.6 are refined into the following test plan. The user explicitly approved this detailed test topology, four automated scenarios, route coverage, GUI manual procedure, timing limits, evidence requirements, and activation gate on 2026-12-06. These tests must exercise the real production Host-to-Supervisor-to-Worker execution path once that path is implemented and all required security gates permit Worker execution.
 
 #### A. Test topology and trustworthiness
 
@@ -267,7 +267,7 @@ Until a browser automation dependency is separately approved, the GUI portion is
 
 A health URL or a successful HTTP response alone is not sufficient to claim GUI responsiveness; the test must demonstrate that the actual page can accept and complete a user interaction while the plugin is blocked.
 
-#### E. Proposed timing limits
+#### E. Approved timing limits
 
 These are proposed upper bounds for the acceptance harness, to be adjusted only if measured startup characteristics justify it:
 
