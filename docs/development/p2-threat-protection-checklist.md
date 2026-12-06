@@ -1065,7 +1065,7 @@ No private user SID values are copied into this checklist.
 **Verification conclusion:** The revised Stage 2 Host-only allow DACL passed the reported native access-check matrix on the user's Windows 10 Pro build 19045, using only the disposable fixture. This does not establish the same behavior on other Windows versions or filesystems, does not protect against arbitrary same-user non-AppContainer processes, administrators, or kernel compromise, and is not evidence that the production consent ledger is protected.
 
 **Stage 2 revised design:** APPROVED — 2026-12-07  
-**Stage 2 C2–C5 implementation:** VERIFIED — on the tested Windows 10 Pro build 19045 and disposable fixture only  
+**Stage 2 C2–C6 implementation:** VERIFIED — on the tested Windows 10 Pro build 19045 and disposable fixture only  
 **Stage 2 focused regression:** USER-REPORTED COMPLETE — no failure reported; numeric summary not present in the supplied output  
 **Stage 2 native access-check:** VERIFIED — 1 passed, 24 deselected; tested host/fixture only  
 **Hard workspace quota:** NOT ENFORCED — REQUIRED OPEN GATE  
