@@ -9,7 +9,15 @@ from datetime import datetime, timezone
 import pytest
 
 import wds_optimizer.algorithm_api.plugin_consent_store as store_module
-from wds_optimizer.algorithm_api.plugin_consent import ConsentKey
+from wds_optimizer.algorithm_api.plugin_consent import (
+    ConsentChoice,
+    ConsentKey,
+    PluginConsentManager,
+)
+from wds_optimizer.algorithm_api.plugin_snapshot import (
+    PluginSnapshotStore,
+    read_plugin_source,
+)
 from wds_optimizer.algorithm_api.plugin_consent_store import (
     LEDGER_FORMAT_VERSION,
     MAX_CONSENT_LEDGER_BYTES,
@@ -56,6 +64,32 @@ def test_new_ledger_starts_empty_and_round_trips_records(tmp_path):
     assert reopened.contains(_key(2))
     assert [record.key for record in reopened.records()] == [_key(1), _key(2)]
     assert reopened.path.stat().st_size <= MAX_CONSENT_LEDGER_BYTES
+
+
+def test_persistent_ledger_works_through_consent_manager(tmp_path):
+    plugin_dir = tmp_path / "plugins"
+    plugin_dir.mkdir()
+    plugin_path = plugin_dir / "algorithm.py"
+    plugin_path.write_text("ALGORITHM_META = {}\\n", encoding="utf-8")
+    snapshot_root = tmp_path / "snapshots"
+    snapshot_root.mkdir()
+    snapshot_store = PluginSnapshotStore(snapshot_root)
+    snapshot = snapshot_store.create(read_plugin_source(plugin_path))
+
+    ledger = _ledger(tmp_path)
+    manager = PluginConsentManager(ledger=ledger)
+    assert manager.decide(
+        snapshot,
+        snapshot_store,
+        run_id="first-run",
+        choice=ConsentChoice.ALWAYS_ACCEPT_VERSION,
+    )
+    reopened_manager = PluginConsentManager(
+        ledger=JsonFileConsentLedger(ledger.root)
+    )
+    assert reopened_manager.is_accepted(
+        snapshot, snapshot_store, run_id="second-run"
+    )
 
 
 def test_accept_is_idempotent_and_preserves_original_timestamp(tmp_path):
