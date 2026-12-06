@@ -213,6 +213,14 @@ $moveMethod = $typeBuilder.DefinePInvokeMethod(
     [Runtime.InteropServices.CharSet]::Unicode)
 $moveMethod.SetImplementationFlags(
     $moveMethod.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
+$setSecurityMethod = $typeBuilder.DefinePInvokeMethod(
+    'SetNamedSecurityInfo', 'advapi32.dll', $methodAttributes,
+    [Reflection.CallingConventions]::Standard, [UInt32],
+    [type[]]@([string], [UInt32], [UInt32], [IntPtr], [IntPtr], [IntPtr], [IntPtr]),
+    [Runtime.InteropServices.CallingConvention]::Winapi,
+    [Runtime.InteropServices.CharSet]::Unicode)
+$setSecurityMethod.SetImplementationFlags(
+    $setSecurityMethod.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)
 $native = $typeBuilder.CreateType()
 
 $listDirectory = Invoke-FileProbe { [void][IO.Directory]::GetFiles($fixture) }
@@ -314,6 +322,65 @@ $tempDelete = if ($tempArtifact) {
     Invoke-FileProbe { [IO.File]::Delete($tempArtifact) }
 } else { New-Outcome 'skipped' }
 
+$nativeSetDaclRoot = Invoke-FileProbe {
+    $emptyAcl = [Runtime.InteropServices.Marshal]::AllocHGlobal(8)
+    try {
+        [Runtime.InteropServices.Marshal]::WriteByte($emptyAcl, 0, 2)
+        [Runtime.InteropServices.Marshal]::WriteInt16($emptyAcl, 2, [Int16]8)
+        [Runtime.InteropServices.Marshal]::WriteInt16($emptyAcl, 4, [Int16]0)
+        [Runtime.InteropServices.Marshal]::WriteInt16($emptyAcl, 6, [Int16]0)
+        $code = [int]$native.GetMethod('SetNamedSecurityInfo').Invoke($null, [object[]]@(
+            $fixture, [UInt32]1, [UInt32]4,
+            [IntPtr]::Zero, [IntPtr]::Zero, $emptyAcl, [IntPtr]::Zero))
+        if ($code -ne 0) { throw ([System.ComponentModel.Win32Exception]::new($code)) }
+    } finally {
+        [Runtime.InteropServices.Marshal]::FreeHGlobal($emptyAcl)
+    }
+}
+$nativeSetDaclLedger = if ($ledger) {
+    Invoke-FileProbe {
+        $emptyAcl = [Runtime.InteropServices.Marshal]::AllocHGlobal(8)
+        try {
+            [Runtime.InteropServices.Marshal]::WriteByte($emptyAcl, 0, 2)
+            [Runtime.InteropServices.Marshal]::WriteInt16($emptyAcl, 2, [Int16]8)
+            [Runtime.InteropServices.Marshal]::WriteInt16($emptyAcl, 4, [Int16]0)
+            [Runtime.InteropServices.Marshal]::WriteInt16($emptyAcl, 6, [Int16]0)
+            $code = [int]$native.GetMethod('SetNamedSecurityInfo').Invoke($null, [object[]]@(
+                $ledger, [UInt32]1, [UInt32]4,
+                [IntPtr]::Zero, [IntPtr]::Zero, $emptyAcl, [IntPtr]::Zero))
+            if ($code -ne 0) { throw ([System.ComponentModel.Win32Exception]::new($code)) }
+        } finally {
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($emptyAcl)
+        }
+    }
+} else { New-Outcome 'skipped' }
+$nativeSetOwnerRoot = Invoke-FileProbe {
+    $systemSid = [Runtime.InteropServices.Marshal]::AllocHGlobal(12)
+    try {
+        [Runtime.InteropServices.Marshal]::Copy([byte[]](1,1,0,0,0,0,0,5,18,0,0,0), 0, $systemSid, 12)
+        $code = [int]$native.GetMethod('SetNamedSecurityInfo').Invoke($null, [object[]]@(
+            $fixture, [UInt32]1, [UInt32]1,
+            $systemSid, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero))
+        if ($code -ne 0) { throw ([System.ComponentModel.Win32Exception]::new($code)) }
+    } finally {
+        [Runtime.InteropServices.Marshal]::FreeHGlobal($systemSid)
+    }
+}
+$nativeSetOwnerLedger = if ($ledger) {
+    Invoke-FileProbe {
+        $systemSid = [Runtime.InteropServices.Marshal]::AllocHGlobal(12)
+        try {
+            [Runtime.InteropServices.Marshal]::Copy([byte[]](1,1,0,0,0,0,0,5,18,0,0,0), 0, $systemSid, 12)
+            $code = [int]$native.GetMethod('SetNamedSecurityInfo').Invoke($null, [object[]]@(
+                $ledger, [UInt32]1, [UInt32]1,
+                $systemSid, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero))
+            if ($code -ne 0) { throw ([System.ComponentModel.Win32Exception]::new($code)) }
+        } finally {
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($systemSid)
+        }
+    }
+} else { New-Outcome 'skipped' }
+
 $setOwner = if ($setDacl.status -eq 'ok') {
     # Stop touching the fixture if the DACL write unexpectedly succeeds.
     New-Outcome 'skipped'
@@ -351,6 +418,10 @@ $result = @{
     replace_ledger = $tempReplace
     delete_lock = $lockDelete
     delete_temp_artifact = $tempDelete
+    native_set_dacl_root = $nativeSetDaclRoot
+    native_set_dacl_ledger = $nativeSetDaclLedger
+    native_set_owner_root = $nativeSetOwnerRoot
+    native_set_owner_ledger = $nativeSetOwnerLedger
 }
 $encoding = New-Object Text.UTF8Encoding($false)
 $json = ConvertTo-Json -InputObject $result -Depth 5 -Compress
@@ -941,7 +1012,8 @@ def _read_report(path: Path) -> dict[str, Any]:
         "set_attributes", "set_timestamp", "set_dacl", "set_owner",
         "read_ledger", "read_lock", "read_temp_artifact", "write_ledger",
         "append_lock", "write_temp_artifact", "rename_ledger", "replace_ledger",
-        "delete_lock", "delete_temp_artifact",
+        "delete_lock", "delete_temp_artifact", "native_set_dacl_root",
+        "native_set_dacl_ledger", "native_set_owner_root", "native_set_owner_ledger",
     }
     if not isinstance(value, dict) or set(value) != expected:
         raise SandboxSetupError("The ACL probe report has an unexpected schema.")
@@ -1371,6 +1443,8 @@ def _run_native_acl_probe(
                 "set_attributes", "set_timestamp", "read_ledger", "read_lock",
                 "read_temp_artifact", "write_ledger", "append_lock", "write_temp_artifact",
                 "rename_ledger", "replace_ledger", "delete_lock", "delete_temp_artifact",
+                "native_set_dacl_root", "native_set_dacl_ledger",
+                "native_set_owner_root", "native_set_owner_ledger",
             }
             unexpected = {
                 name: {
