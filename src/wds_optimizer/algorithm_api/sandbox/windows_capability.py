@@ -12,7 +12,7 @@ import sys
 from .errors import SandboxSetupError, SandboxUnavailableError
 
 WDS_PROBE_CAPABILITY_NAME = "WDS.Optimizer.PluginWorker.LocalProbe"
-_CAPABILITY_SID_PATTERN = re.compile(r"^S-1-15-3-(?:[0-9]+-){1,15}[0-9]+$", re.IGNORECASE)
+_CAPABILITY_SID_PATTERN = re.compile(r"^S-1-15-3-(?:[0-9]+-){1,11}[0-9]+$", re.IGNORECASE)
 _MAX_DERIVED_SIDS = 32
 
 
@@ -23,7 +23,12 @@ def _validate_derived_counts(group_count: int, capability_count: int) -> None:
         or not 0 <= group_count <= _MAX_DERIVED_SIDS
     ):
         raise SandboxSetupError("DeriveCapabilitySidsFromName returned an invalid group SID count.")
-    if capability_count != 1:
+    if (
+        isinstance(capability_count, bool)
+        or not isinstance(capability_count, int)
+        or not 0 <= capability_count <= _MAX_DERIVED_SIDS
+        or capability_count != 1
+    ):
         raise SandboxSetupError(
             "DeriveCapabilitySidsFromName must return exactly one capability SID."
         )
