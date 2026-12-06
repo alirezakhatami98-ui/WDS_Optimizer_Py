@@ -70,7 +70,7 @@ def test_persistent_ledger_works_through_consent_manager(tmp_path):
     plugin_dir = tmp_path / "plugins"
     plugin_dir.mkdir()
     plugin_path = plugin_dir / "algorithm.py"
-    plugin_path.write_text("ALGORITHM_META = {}\\n", encoding="utf-8")
+    plugin_path.write_text("ALGORITHM_META = {}\n", encoding="utf-8")
     snapshot_root = tmp_path / "snapshots"
     snapshot_root.mkdir()
     snapshot_store = PluginSnapshotStore(snapshot_root)
