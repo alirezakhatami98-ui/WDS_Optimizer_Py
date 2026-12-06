@@ -12,7 +12,7 @@ import sys
 from .errors import SandboxSetupError, SandboxUnavailableError
 
 WDS_PROBE_CAPABILITY_NAME = "WDS.Optimizer.PluginWorker.LocalProbe"
-_CAPABILITY_SID_PATTERN = re.compile(r"^S-1-15-3-(?:[0-9]+-){1,11}[0-9]+$", re.IGNORECASE)
+_CAPABILITY_SID_PATTERN = re.compile(r"^S-1-15-3-(?:[0-9]+-){0,11}[0-9]+$", re.IGNORECASE)
 _MAX_DERIVED_SIDS = 32
 
 
