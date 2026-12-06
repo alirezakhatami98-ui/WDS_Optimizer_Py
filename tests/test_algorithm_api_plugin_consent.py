@@ -35,11 +35,11 @@ ALGORITHM_META = {
 
 def _snapshot(tmp_path, name="algorithm.py", content=PLUGIN):
     plugin_dir = tmp_path / "plugins"
-    plugin_dir.mkdir(exist_ok=True)
+    plugin_dir.mkdir(parents=True, exist_ok=True)
     original = plugin_dir / name
     original.write_bytes(content)
     root = tmp_path / "snapshots"
-    root.mkdir(exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True)
     store = PluginSnapshotStore(root)
     return store, store.create(read_plugin_source(original))
 
