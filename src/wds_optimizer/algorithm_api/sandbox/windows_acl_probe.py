@@ -1186,6 +1186,14 @@ def _run_native_acl_probe(
 
     if cleanup_errors:
         raise SandboxSetupError("ACL probe cleanup was incomplete: " + "; ".join(cleanup_errors)) from primary_error
+    if result is not None:
+        result["cleanup_observation"] = {
+            "worker_exit_confirmed": worker_terminated,
+            "fixture_dacl_restored": root_handle is None and not dacl_installed,
+            "fixture_removed": fixture is None or not fixture.exists(),
+            "report_removed": report_path is None or not report_path.exists(),
+            "appcontainer_profile_closed": profile is None or profile_safe_to_close,
+        }
     if primary_error is not None:
         if isinstance(primary_error, (SandboxSetupError, SandboxUnavailableError)):
             raise primary_error
