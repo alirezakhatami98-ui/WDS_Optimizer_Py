@@ -1083,12 +1083,19 @@ def _run_host_ledger_probe(
     ledger = JsonFileConsentLedger(fixture)
     retained_temp = fixture / "ledger-temp-probe.bin"
     captured_temp_paths: list[str] = []
+    temp_security_before_replace: list[dict[str, Any]] = []
     original_replace = os.replace
 
     def capture_ledger_temp(source, destination):
         source_path = Path(source)
         destination_path = Path(destination)
         if os.path.normcase(str(destination_path)) == os.path.normcase(str(ledger.path)):
+            temp_security_before_replace.append(
+                _verify_host_only_child_acl(
+                    api, source_path, package_sid, owner_rights_sid,
+                    capability_sid, expected_owner_sid,
+                )
+            )
             if not retained_temp.exists():
                 os.link(source_path, retained_temp)
             captured_temp_paths.append(source_path.name)
@@ -1152,6 +1159,7 @@ def _run_host_ledger_probe(
         "lock_file_used": True,
         "atomic_replace_temp_captured_before_replace": True,
         "atomic_replace_temp_names": captured_temp_paths,
+        "temp_security_before_replace": temp_security_before_replace,
         "children": children,
         "ledger_path": str(ledger.path),
         "lock_path": str(ledger.lock_path),
