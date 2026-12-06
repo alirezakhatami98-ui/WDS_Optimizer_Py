@@ -482,6 +482,8 @@ def test_powershell_script_quotes_fixture_and_report_paths(tmp_path):
     assert "Add-Type " not in script
     assert "Invoke-Expression" not in script
     assert "DefinePInvokeMethod" in script
+    assert "MoveFileEx" in script
+    assert "NativeErrorCode" in script
     assert "0x20" in script
 
 
