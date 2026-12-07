@@ -205,7 +205,7 @@ The Service must not report `READY` if a mandatory security gate is unavailable.
 
 ## 6. Common response envelope
 
-Every response has exactly these four top-level fields:
+Every response has exactly these five top-level fields:
 
 | Field | Type | Rule |
 |---|---|---|
@@ -214,8 +214,6 @@ Every response has exactly these four top-level fields:
 | `ok` | boolean | Whether the requested operation completed successfully |
 | `result` | object or null | Non-null only when `ok=true` |
 | `error` | object or null | Non-null only when `ok=false` |
-
-Correction: the response envelope contains **five** fields; the table above enumerates all five.
 
 For `ok=true`, `error` must be null and `result` must match the exact operation-specific response schema.
 
