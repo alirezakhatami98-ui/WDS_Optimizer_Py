@@ -1,6 +1,6 @@
 # P2 — IPC Threat Model and Client Authorization
 
-**Status:** T8.2-A analysis complete; proposed authorization model awaits explicit acceptance  
+**Status:** T8.2-A decisions accepted; implementation and native verification not started  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related contract:** `p2-sandbox-service-contract.md`
@@ -181,20 +181,29 @@ The precise DACL SDDL, access masks, logon-SID handling, integrity policy, and w
 
 Code-signature or binary-image verification may be evaluated as defense in depth, but must not be presented as a complete same-user security boundary without a separate threat analysis covering process handles, injection, replacement, TOCTOU, and trust in the installation/update mechanism.
 
-## 9. Required T8.2-A decisions for user review
+## 9. T8.2-A accepted decisions
 
-The following choices are recommended but await explicit approval:
+**Accepted by the user — 2026-12-08.** The following eight decisions are now binding design constraints for subsequent T8.2 work and implementation, unless explicitly revisited:
 
 | ID | Proposed decision |
 |---|---|
-| IPC-A-01 | The Service authenticates an allowed interactive Windows user/session, not the exact WDS Host executable. |
-| IPC-A-02 | The Service API is designed to remain safe if any process in that authorized session invokes it. |
-| IPC-A-03 | A same-user process may request only its own strictly bounded sandboxed runs; rate and aggregate limits prevent unbounded resource exhaustion. |
-| IPC-A-04 | Named Pipe uses explicit DACL, rejects remote clients, rejects Worker/AppContainer clients, and never relies on default DACL. |
-| IPC-A-05 | Client identity is derived from the pipe connection and OS token; caller-supplied identity fields are never trusted. |
-| IPC-A-06 | Impersonation or token-inspection failure rejects the request; privileged work never proceeds on failure. |
-| IPC-A-07 | Host UI consent is not treated as independently authenticated by the Service; the consent trust boundary must be documented separately. |
-| IPC-A-08 | Client PID and executable verification are diagnostics/defense in depth only, not the authorization root. |
+| IPC-A-01 | **ACCEPTED** — The Service authenticates an allowed interactive Windows user/session, not the exact WDS Host executable. |
+| IPC-A-02 | **ACCEPTED** — The Service API is designed to remain safe if any process in that authorized session invokes it. |
+| IPC-A-03 | **ACCEPTED** — A same-user process may request only its own strictly bounded sandboxed runs; rate and aggregate limits prevent unbounded resource exhaustion. |
+| IPC-A-04 | **ACCEPTED** — Named Pipe uses explicit DACL, rejects remote clients, rejects Worker/AppContainer clients, and never relies on default DACL. |
+| IPC-A-05 | **ACCEPTED** — Client identity is derived from the pipe connection and OS token; caller-supplied identity fields are never trusted. |
+| IPC-A-06 | **ACCEPTED** — Impersonation or token-inspection failure rejects the request; privileged work never proceeds on failure. |
+| IPC-A-07 | **ACCEPTED** — Host UI consent is not treated as independently authenticated by the Service; the consent trust boundary must be documented separately. |
+| IPC-A-08 | **ACCEPTED** — Client PID and executable verification are diagnostics/defense in depth only, not the authorization root. |
+
+### 9.1 Decision implications
+
+- The Service is a constrained broker for the authorized interactive user/session; it is not an authenticated oracle for the WDS Host binary.
+- The Service must remain safe if another process in that same user/session invokes its IPC interface.
+- User-session authorization does not prove that the WDS consent UI was displayed or accepted. The Service must not claim to verify that interaction.
+- Same-user callers may consume only their own bounded run allocation, subject to strict per-session and aggregate caps. They cannot select arbitrary executables, commands, paths, SIDs, ACLs, volumes, or privileged handles.
+- These decisions do not relax any Worker isolation, hard-quota, storage-coverage, lifecycle, or fail-closed requirement.
+- Acceptance of this model is not evidence that the Named Pipe design is implemented, that any native test passed, or that the Service/Worker may be activated.
 
 ## 10. Acceptance tests required before IPC implementation is accepted
 
