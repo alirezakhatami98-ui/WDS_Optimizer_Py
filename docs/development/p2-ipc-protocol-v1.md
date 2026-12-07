@@ -1,6 +1,6 @@
-# P2 — Host/Service IPC Protocol v1 (Proposal)
+#|||||||||| IPC-B-10 | **ACCEPTED** — IPC-B-09 | **ACCEPTED** — IPC-B-08 | **ACCEPTED** — IPC-B-07 | **ACCEPTED** — IPC-B-06 | **ACCEPTED** — IPC-B-05 | **ACCEPTED** — IPC-B-04 | **ACCEPTED** — IPC-B-03 | **ACCEPTED** — IPC-B-02 | **ACCEPTED** — IPC-B-01 | **ACCEPTED** — P2 — Host/Service IPC Protocol v1 (Proposal)
 
-**Status:** T8.2-B protocol proposal; awaiting explicit user acceptance  
+**Status:** T8.2-B decisions accepted; implementation and native verification not started  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -360,9 +360,11 @@ Before protocol implementation is accepted, T8.2-C must resolve and test:
 
 No code or native test is authorized by this proposal. Production Service/Worker activation remains prohibited until all accepted P2 gates pass and the user explicitly authorizes activation.
 
-## 12. Proposed decisions for review
+## 12. T8.2-B accepted decisions
 
-| ID | Proposed decision |
+**Accepted by the user — 2026-12-08.** The following ten decisions are binding design constraints for subsequent T8.2 work and implementation, unless explicitly revisited.
+
+| ID | Accepted decision |
 |---|---|
 | IPC-B-01 | Use a fixed versioned JSON request/response envelope over the local Named Pipe, with strict schema and duplicate-key rejection. |
 | IPC-B-02 | Use a 4-byte big-endian length prefix; maximum request and response payloads are each 16 KiB. |
