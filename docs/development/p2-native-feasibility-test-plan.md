@@ -70,8 +70,8 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 
 **Acceptance:**
 - Process creation succeeds only with the intended Job assignment configuration.
-- The process is observed in the expected Job before the first user-mode test marker can be emitted.
-- The primary thread remains suspended until the observer completes its membership check.
+- The process is observed in the expected Job while its primary thread is still suspended and before `ResumeThread` is called.
+- The primary thread remains suspended until the independent membership check completes.
 - No unexpected inherited handles or alternate Job membership are observed.
 - Any unsupported attribute, assignment error, token restriction, or ambiguous state is a failure/blocker; do not fall back silently to an uncontained launch.
 
@@ -84,16 +84,16 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 2. The owner creates a fixed helper in that Job using NATIVE-JOB-01's approved creation path.
 3. The helper creates a bounded child and grandchild using ordinary process creation; no breakaway flags are enabled.
 4. The independent observer confirms all expected processes are in the Job and records process handles/PIDs for observation only.
-5. The test owner closes every Job handle it owns and exits. The test must not leave a duplicate or inheritable Job handle in the observer or descendants.
-6. The observer waits on retained process handles and queries the Job state/accounting where possible.
+5. The test owner closes its only Job handle and exits. The test must not leave a duplicate or inheritable Job handle in the observer or descendants.
+6. The observer holds only process handles for the known helper/descendants (not a Job handle), waits on those handles, and records each signaled process exit. Because the observer intentionally has no Job handle, it must not claim to query Job accounting after the last Job handle has closed.
 
 **Acceptance:**
 - Every process in the Job hierarchy terminates after the last Job handle closes.
 - No process remains alive outside the Job as a result of a child creation path.
-- The Job reaches the expected empty/signaled state.
+- Every known process handle becomes signaled; the test does not infer a post-close Job query from an observer that has no Job handle.
 - A timeout, inaccessible process, lost observation handle, or ambiguous process tree is inconclusive and blocks acceptance.
 
-The test must distinguish “the owner process exited” from “the last Job handle closed.” The latter is the condition being tested.
+The test must distinguish “the owner process exited” from “the last Job handle closed.” The latter is the condition being tested. The harness must prove by construction that no other process received or duplicated the Job handle; it must not retain an observer Job handle merely to inspect the Job after closure.
 
 ### 4.3 NATIVE-JOB-03 — Handle and breakaway containment
 
@@ -256,7 +256,7 @@ The following remain **NOT TESTED** until repeatable native evidence is reviewed
 
 Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
 
-**T8.3-B protocol:** DRAFTED — user approval to prepare this plan received 2026-12-08  
+**T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to prepare this plan received 2026-12-08  
 **T8.3-B implementation:** NOT STARTED  
 **T8.3-C native execution:** NOT AUTHORIZED  
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
