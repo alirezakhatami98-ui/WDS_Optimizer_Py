@@ -1,6 +1,6 @@
 # P2 — Durable Journal and Crash-Recovery Contract
 
-**Status:** T8.2-C2 design proposal; decisions pending user approval; implementation and native verification not started  
+**Status:** T8.2-C2 design decisions accepted; implementation and native verification not started  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -248,9 +248,9 @@ All items are **NOT TESTED** until demonstrated by repeatable native tests:
 
 A passing test on Windows 10 Pro build 19045 is evidence only for that tested configuration.
 
-## 12. Proposed decisions for user approval
+## 12. T8.2-C2 accepted decisions
 
-| ID | Proposed decision |
+| ID | Accepted decision |
 |---|---|
 | C2-01 | Use a Service-only private journal directory on a local NTFS control-plane volume, separate from Host/Worker writable paths and the per-Run quota volume. |
 | C2-02 | Prefer a single-writer SQLite transactional journal with explicit full-durability settings, protected WAL/sidecars, bounded growth, and native crash/power-loss testing. |
@@ -280,7 +280,9 @@ The following cannot be responsibly finalized without native feasibility evidenc
 
 ## 14. Current security boundary
 
-T8.2-C2 is a proposal only. It does not prove the Service architecture feasible, the SQLite journal durable on target systems, the Worker Job lifecycle safe, or any hard quota enforced.
+The user accepted all decisions C2-01 through C2-13 on 2026-12-08. These are binding design constraints unless explicitly revisited. Acceptance does not authorize implementation, installation, privileged OS changes, Worker execution, or production activation.
+
+T8.2-C2 is an accepted design contract only. It does not prove the Service architecture feasible, the SQLite journal durable on target systems, the Worker Job lifecycle safe, or any hard quota enforced.
 
 The previously accepted mandatory requirements remain unchanged:
 - Hard independent per-Run quota and hard aggregate storage ceiling.
