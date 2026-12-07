@@ -42,8 +42,8 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 
 | ID | Feasibility question | Proposed method | Required outcome | Current status |
 |---|---|---|---|---|
-| NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created with extended startup attributes and `PROC_THREAD_ATTRIBUTE_JOB_LIST`; child reports a pre-execution marker and Job membership after resume | Child cannot execute before Job assignment; independent `IsProcessInJob` confirms expected Job | NOT TESTED |
-| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner process exits/closes its only Job handle | All members exit; independent observer confirms process handles signaled and Job empty | NOT TESTED |
+| NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | NOT TESTED |
+| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | NOT TESTED |
 | NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | NOT TESTED |
 | NATIVE-JOB-04 | What happens when creator dies around process creation/assignment? | Fault-injected test harness around each boundary, with external observer and disposable Job | No runnable uncontained process; any ambiguous process blocks cleanup and is reported | NOT TESTED |
 | NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
@@ -61,12 +61,12 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 **Test shape:**
 1. Create a uniquely named or unnamed disposable Job.
 2. Configure required limits before creating the child, including `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; do not set either breakaway flag.
-3. Create a fixed test executable with a minimal environment and no inherited handles except an explicitly reviewed test-report channel.
-4. Supply the Job list through the extended process-creation attribute.
-5. Keep the primary thread suspended until the launcher has independently queried `IsProcessInJob` and verified the expected Job membership.
-6. Resume only the fixed test executable after successful verification.
+3. Create a fixed test executable with a minimal environment and an explicit handle list containing only an independently reviewed test-report channel; do not inherit the Job handle.
+4. Supply the Job list through the extended process-creation attribute and request `CREATE_SUSPENDED`.
+5. While the primary thread is still suspended, independently query `IsProcessInJob` and verify the expected Job membership.
+6. Resume only the fixed test executable after successful verification. There is no fallback to post-creation assignment or an uncontained launch.
 7. The helper reports a fixed marker and exits. It does not interpret input, load scripts, invoke a shell, or launch Python.
-8. Independently confirm process exit and Job accounting/state.
+8. Independently confirm process exit and the expected Job accounting while a valid Job handle is still held by the test owner.
 
 **Acceptance:**
 - Process creation succeeds only with the intended Job assignment configuration.
