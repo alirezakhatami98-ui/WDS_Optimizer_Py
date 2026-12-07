@@ -1,4 +1,4 @@
-#|||||||||| IPC-B-10 | **ACCEPTED** — IPC-B-09 | **ACCEPTED** — IPC-B-08 | **ACCEPTED** — IPC-B-07 | **ACCEPTED** — IPC-B-06 | **ACCEPTED** — IPC-B-05 | **ACCEPTED** — IPC-B-04 | **ACCEPTED** — IPC-B-03 | **ACCEPTED** — IPC-B-02 | **ACCEPTED** — IPC-B-01 | **ACCEPTED** — P2 — Host/Service IPC Protocol v1 (Proposal)
+# P2 — Host/Service IPC Protocol v1 (Proposal)
 
 **Status:** T8.2-B decisions accepted; implementation and native verification not started  
 **Date:** 2026-12-08  
