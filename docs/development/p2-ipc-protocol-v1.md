@@ -106,7 +106,7 @@ The request does **not** accept:
 
 Success result:
 - `run_id`: Service-generated opaque ID.
-- `state`: `PROVISIONING` or `PREPARED` only if all required provisioning checks completed synchronously; otherwise `PROVISIONING`.
+- `state`: `PROVISIONING` only. A newly created run cannot be `PREPARED` in the `CreateRun` response.
 - `snapshot_state`: `PENDING` until the Service has independently verified the staged snapshot.
 
 The Service must not report `PREPARED` merely because resource creation was requested. The exact relationship between snapshot staging and PREPARED remains subject to the separate data-plane design.
