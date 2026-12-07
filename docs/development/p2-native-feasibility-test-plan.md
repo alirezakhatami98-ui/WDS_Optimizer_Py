@@ -1,0 +1,262 @@
+# P2 — Native Feasibility Test Plan
+
+**Status:** T8.3-B test protocol drafted; implementation and native execution not authorized  
+**Date:** 2026-12-08  
+**Branch:** `work/p2-windows-sandbox`  
+**Related documents:**
+- `p2-sandbox-service-contract.md`
+- `p2-ipc-threat-model.md`
+- `p2-ipc-protocol-v1.md`
+- `p2-snapshot-data-plane-contract.md`
+- `p2-durable-journal-recovery-contract.md`
+- `p2-threat-protection-checklist.md`
+
+## 1. Purpose and authorization boundary
+
+This document defines a controlled native test plan for T8.3. It turns the accepted Service, IPC, snapshot, and durable-journal contracts into falsifiable Windows feasibility tests.
+
+This plan is not implementation approval. It does not authorize:
+- installing, registering, starting, or configuring a Windows Service;
+- Administrator elevation, privilege changes, account creation, token-policy changes, ACL changes to real WDS state, or machine-wide configuration;
+- attaching or formatting a VHD/VHDX, changing NTFS quota configuration, or changing volume settings;
+- running Python plugin code, user algorithms, or any untrusted code;
+- starting or activating the production Worker;
+- changing the approved security boundary or accepting a soft quota fallback.
+
+Native execution requires a separate explicit user approval after the exact test implementation, commands, expected effects, and cleanup procedure have been reviewed. Tests must use repository-authored fixed test code, disposable resources, and the least privilege available. If a test cannot be performed without elevation or persistent machine changes, stop and report the blocker; do not improvise.
+
+The user's current reference environment is Windows 10 Pro 22H2, build 19045, on local NTFS. Results from that host do not establish support for other Windows releases or filesystems.
+
+## 2. Test principles
+
+1. **Fixed benign test code only.** No Python interpreter, plugin loader, user algorithm, arbitrary command runner, or network access is part of these tests.
+2. **Disposable resources only.** Use unique test directories, temporary SQLite databases, unnamed or uniquely named Job Objects, and fixed helper processes. Never use the real consent ledger, real private WDS state, plugin directories, or production storage.
+3. **No silent privilege escalation.** Tests must report their effective token and privilege state. They must not request elevation or enable privileges.
+4. **No production Service.** A small test-only Service-surrogate process may be used to model ownership and abrupt process termination. It is not installed as a Windows Service and must not run under a privileged identity.
+5. **Observe independently.** A test process must inspect OS state independently of the component under test wherever possible. A successful API return alone is insufficient.
+6. **Bound every resource.** Use explicit timeouts, process-count limits, byte limits, and cleanup ownership. A timeout is inconclusive, not proof of termination or access denial.
+7. **Preserve on uncertainty.** If process exit, handle closure, file ownership, database state, or cleanup cannot be positively verified, preserve the disposable evidence and stop.
+8. **Separate evidence from inference.** Record exact Windows build, filesystem, API return values, Win32 errors, process exit states, and database checks. Do not generalize beyond the tested configuration.
+
+## 3. Test matrix and status
+
+| ID | Feasibility question | Proposed method | Required outcome | Current status |
+|---|---|---|---|---|
+| NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created with extended startup attributes and `PROC_THREAD_ATTRIBUTE_JOB_LIST`; child reports a pre-execution marker and Job membership after resume | Child cannot execute before Job assignment; independent `IsProcessInJob` confirms expected Job | NOT TESTED |
+| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner process exits/closes its only Job handle | All members exit; independent observer confirms process handles signaled and Job empty | NOT TESTED |
+| NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | NOT TESTED |
+| NATIVE-JOB-04 | What happens when creator dies around process creation/assignment? | Fault-injected test harness around each boundary, with external observer and disposable Job | No runnable uncontained process; any ambiguous process blocks cleanup and is reported | NOT TESTED |
+| NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
+| NATIVE-SQLITE-02 | What happens on disk-full, write/flush failure, and WAL recovery? | Disposable bounded test volume/directory where safely achievable, or controlled fault injection at SQLite/VFS boundary; exercise checkpoint and reopen | Failures surface; no false success; committed state is reconciled; journal remains recoverable or service blocks | NOT TESTED |
+| NATIVE-RECOVERY-01 | Can resource reconciliation distinguish known, missing, conflicting, and ambiguous resources? | Test-only resource manifest plus disposable OS objects; inject crash between intent/effect/verification/completion | Known exact resources reconcile; ambiguous/conflicting resources remain unresolved and are not deleted/recreated | NOT TESTED |
+
+## 4. Job Object tests
+
+### 4.1 NATIVE-JOB-01 — Assignment before execution
+
+**Question:** Can the test launcher create a fixed child process whose initial thread cannot execute until the child is already assigned to the intended Job?
+
+**Candidate mechanism:** `STARTUPINFOEX` with `PROC_THREAD_ATTRIBUTE_JOB_LIST`, passed to `CreateProcessW` with the extended startup information flag. The Job must be created and configured before process creation. The attribute list must contain only the Service/test-harness-owned Job handle(s). Do not rely on a post-creation `AssignProcessToJobObject` call as the only containment step.
+
+**Test shape:**
+1. Create a uniquely named or unnamed disposable Job.
+2. Configure required limits before creating the child, including `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; do not set either breakaway flag.
+3. Create a fixed test executable with a minimal environment and no inherited handles except an explicitly reviewed test-report channel.
+4. Supply the Job list through the extended process-creation attribute.
+5. Keep the primary thread suspended until the launcher has independently queried `IsProcessInJob` and verified the expected Job membership.
+6. Resume only the fixed test executable after successful verification.
+7. The helper reports a fixed marker and exits. It does not interpret input, load scripts, invoke a shell, or launch Python.
+8. Independently confirm process exit and Job accounting/state.
+
+**Acceptance:**
+- Process creation succeeds only with the intended Job assignment configuration.
+- The process is observed in the expected Job before the first user-mode test marker can be emitted.
+- The primary thread remains suspended until the observer completes its membership check.
+- No unexpected inherited handles or alternate Job membership are observed.
+- Any unsupported attribute, assignment error, token restriction, or ambiguous state is a failure/blocker; do not fall back silently to an uncontained launch.
+
+**Important limitation:** this test establishes behavior for the tested creation path and Windows build. It does not by itself prove every Service-crash interleaving around the kernel process-creation call. That is addressed separately by NATIVE-JOB-04.
+
+### 4.2 NATIVE-JOB-02 — Last-handle close and descendant termination
+
+**Test shape:**
+1. A test owner creates and configures a disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+2. The owner creates a fixed helper in that Job using NATIVE-JOB-01's approved creation path.
+3. The helper creates a bounded child and grandchild using ordinary process creation; no breakaway flags are enabled.
+4. The independent observer confirms all expected processes are in the Job and records process handles/PIDs for observation only.
+5. The test owner closes every Job handle it owns and exits. The test must not leave a duplicate or inheritable Job handle in the observer or descendants.
+6. The observer waits on retained process handles and queries the Job state/accounting where possible.
+
+**Acceptance:**
+- Every process in the Job hierarchy terminates after the last Job handle closes.
+- No process remains alive outside the Job as a result of a child creation path.
+- The Job reaches the expected empty/signaled state.
+- A timeout, inaccessible process, lost observation handle, or ambiguous process tree is inconclusive and blocks acceptance.
+
+The test must distinguish “the owner process exited” from “the last Job handle closed.” The latter is the condition being tested.
+
+### 4.3 NATIVE-JOB-03 — Handle and breakaway containment
+
+The harness must:
+- create the Job handle as non-inheritable;
+- use an explicit handle list for any test child that needs a report channel;
+- not place a Job handle in the child handle list;
+- avoid duplicating the Job handle into the observer or helper;
+- set neither `JOB_OBJECT_LIMIT_BREAKAWAY_OK` nor `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`;
+- test ordinary child and grandchild creation;
+- record `IsProcessInJob` for every observed process;
+- verify no child process was created with a breakaway flag;
+- verify the Job handle is not present in the child’s inherited-handle set through the harness's controlled handle inventory.
+
+The test must not claim to prove the absence of arbitrary handle duplication by a malicious process. The fixed helper has no code path or rights to duplicate the Service-owned Job handle. The production design must enforce that property structurally: the Worker never receives the Job handle, the Service does not expose it through IPC, and only the Service owns the controlling handle.
+
+### 4.4 NATIVE-JOB-04 — Creator termination at critical boundaries
+
+A test-only owner/surrogate and an external observer will exercise controlled fault points:
+- before process creation;
+- immediately before the process-creation API call;
+- immediately after successful return from process creation;
+- after independent Job-membership verification;
+- before and after the resume operation;
+- immediately after resume but before the durable RUNNING update.
+
+The observer must be able to identify the exact disposable Job and child process without relying solely on a journal state written after the fault point.
+
+**Acceptance:**
+- No child can execute before confirmed Job assignment.
+- If the owner exits after creation, last-handle close terminates the child and descendants.
+- If any state cannot be positively reconciled, the Run remains unresolved and no retry creates a second Worker.
+- No process is resumed on a fallback path that lacks Job assignment.
+
+**Known limitation:** terminating the owner immediately before or after an API call cannot deterministically kill it inside the kernel transition itself. The test report must say so. If the remaining crash window cannot be bounded by API semantics and observed behavior, the architecture remains unproven and requires a stronger supervisor/creation design.
+
+## 5. SQLite durability and recovery tests
+
+### 5.1 NATIVE-SQLITE-01 — Process termination and transaction boundaries
+
+Use a disposable local NTFS directory with a strict size bound. Record SQLite library version, compile options, database mode, and the effective values of `journal_mode`, `synchronous`, `foreign_keys`, and any relevant busy/locking configuration.
+
+Test at minimum:
+1. Create and commit a baseline database/schema.
+2. Begin a transaction that inserts a Run intent and request-dedup record atomically.
+3. Terminate the writer process before COMMIT.
+4. Reopen from a separate process and verify the transaction is absent while the baseline remains intact.
+5. Repeat with termination immediately after COMMIT returns.
+6. Repeat with a committed resource intent and a simulated external side effect not yet marked complete.
+7. Reopen and verify recovery sees the intent and reconciles the external disposable resource instead of replaying the side effect blindly.
+8. Run SQLite integrity/schema checks and compare the logical record set with the expected transaction outcomes.
+
+**Acceptance:**
+- No partially committed logical transaction is exposed.
+- A transaction whose COMMIT returned success is present after process termination and reopen on the tested configuration.
+- An intent without a completion record remains recoverable and is not interpreted as “the side effect did not happen.”
+- Corrupt/unsupported state fails closed; the test never deletes and recreates the database automatically.
+
+Process termination is not a power-loss test. It tests process-crash recovery only.
+
+### 5.2 NATIVE-SQLITE-02 — I/O failure and WAL behavior
+
+First establish the chosen mode in a disposable test harness. If WAL is selected, all database, `-wal`, and `-shm` files must remain within the protected disposable directory and be included in size/accounting checks.
+
+Test:
+- write failure or disk-full during a transaction;
+- flush/sync error surfaced by the storage layer or a controlled SQLite VFS fault injector;
+- checkpoint failure;
+- process termination with uncheckpointed WAL content;
+- reopen/recovery after each injected failure;
+- bounded growth and behavior at the configured maximum database/WAL size.
+
+**Acceptance:**
+- A failed write/flush is never reported as a successful durable state transition.
+- SQLite returns an observable failure and the Service does not advance the resource step to VERIFIED.
+- Reopen either recovers a consistent database or produces an explicit fail-closed error.
+- No automatic reset, silent journal recreation, or deletion of unresolved records occurs.
+
+A true sudden power-loss test is distinct from process termination and software fault injection. It may require physical power interruption or specialized storage fault equipment. It is **out of scope** for this initial non-elevated protocol and requires a separate proposal and explicit approval. A VM power-off test, if later proposed, must clearly state that it tests the virtualized storage stack, not necessarily the user's physical disk/controller behavior.
+
+### 5.3 SQLite acceptance is not a hardware guarantee
+
+Even `synchronous=FULL` depends on the operating system, filesystem, storage driver, controller, and device honoring flush requests. A passing test on one NTFS volume does not establish power-loss durability across all supported hardware. Release claims must be limited to tested configurations and documented storage assumptions.
+
+## 6. Resource reconciliation tests
+
+Use only test-created resources with a dedicated prefix/namespace and a test manifest. Never enumerate or delete arbitrary local accounts, volumes, mount points, quotas, directories, or processes.
+
+For each resource type supported by the test harness, exercise:
+1. durable intent written, resource absent;
+2. durable intent written, resource created but completion not written;
+3. resource exists with exact expected identity and configuration;
+4. resource exists but ownership/configuration conflicts;
+5. resource is inaccessible or cannot be identified uniquely;
+6. cleanup intent written, resource still present;
+7. resource removed but cleanup completion not written.
+
+**Acceptance:**
+- Exact known resources are independently verified and reconciled.
+- Positively established absence may permit retry under the same logical operation ID.
+- Conflicting, inaccessible, partially created, or ambiguous resources become UNRESOLVED and remain untouched.
+- Unknown resources are never deleted based only on naming convention.
+- Unresolved allocations remain reserved against aggregate capacity.
+- A restart/retry cannot create a duplicate identity, storage allocation, quota, snapshot, or Worker.
+
+The first implementation should use a small resource adapter and deterministic fault injection. It must not provision actual Windows local accounts, attach VHDX, or configure NTFS quotas in this stage.
+
+## 7. Execution order and stop conditions
+
+Recommended order:
+1. Implement and unit-test the fixed native test harness only.
+2. Run focused non-native tests and static checks.
+3. Run NATIVE-JOB-01.
+4. If it passes, run NATIVE-JOB-02 and NATIVE-JOB-03.
+5. If those pass, run NATIVE-JOB-04 with bounded fault injection.
+6. Run SQLite process-crash tests, then controlled I/O-fault tests.
+7. Run resource-reconciliation tests.
+8. Review evidence and decide whether the architecture remains viable.
+
+Stop immediately if:
+- a process executes before verified Job membership;
+- any child/descendant survives a last-handle-close test;
+- a Job handle is inherited or duplicated unexpectedly;
+- an uncontained or unidentified process remains;
+- any database operation reports success despite an injected failure;
+- recovery proposes deleting or recreating an ambiguous resource;
+- a test requires elevation, machine configuration, a real account, real volume, real quota, or production state;
+- cleanup cannot be independently confirmed.
+
+A failed test does not authorize weakening the accepted security requirements. It triggers redesign or an explicit decision to abandon the candidate architecture.
+
+## 8. Evidence format
+
+Each native test report must include:
+- test ID and exact test command;
+- repository commit and test harness version;
+- Windows edition, release, build, architecture;
+- filesystem and volume type for disposable storage;
+- effective user SID redacted to a stable non-identifying label, token type, integrity level, and relevant enabled/disabled privileges;
+- API names, flags, attribute values, return values, and Win32 errors;
+- process/Job observations and independent wait results;
+- SQLite version, compile options, effective PRAGMA values, integrity result, and expected-vs-observed transaction states;
+- exact disposable resource counts/bytes before and after;
+- cleanup and evidence-preservation result;
+- any deviation, timeout, or inconclusive observation.
+
+Do not commit private user SIDs, account names, passwords, tokens, full local paths, or raw private diagnostics.
+
+## 9. Decision gates
+
+The following remain **NOT TESTED** until repeatable native evidence is reviewed:
+- process assigned to Job before initial execution;
+- last Job-handle close terminates all descendants;
+- no breakaway or leaked/inherited Job handle path in the production design;
+- creator/Service termination around process creation and resume;
+- SQLite process-crash consistency and durability;
+- SQLite behavior under bounded I/O failures and WAL recovery;
+- resource reconciliation without duplicate side effects;
+- cross-version and cross-filesystem behavior.
+
+Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
+
+**T8.3-B protocol:** DRAFTED — user approval to prepare this plan received 2026-12-08  
+**T8.3-B implementation:** NOT STARTED  
+**T8.3-C native execution:** NOT AUTHORIZED  
+**Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
