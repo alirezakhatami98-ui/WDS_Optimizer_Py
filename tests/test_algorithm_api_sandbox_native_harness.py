@@ -596,6 +596,7 @@ def test_job03_owner_recovers_published_handle_if_ready_event_fails():
     duplicate = owner.index("DuplicateHandle(probe.hProcess", state_check)
     validate = owner.index("validate_owner_child_handle(control, remote_child)", duplicate)
     assert recover < state_check < duplicate < validate
+    assert "if (!remote_valid && !remote_child && control &&" in owner
 
 
 def test_job03_report_is_exclusive_bounded_and_flushed():
