@@ -539,3 +539,22 @@ def test_job03_unexpected_child_exit_wait_runs_even_if_termination_api_fails():
     wait = probe.index("WaitForSingleObject(unexpected.hProcess, WAIT_MS)")
     assert terminate < wait
     assert "child_exit_confirmed = wait_result == WAIT_OBJECT_0;" in probe
+
+def test_job03_all_owned_process_handles_and_heap_cleanup_fail_closed():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+    owner = source[source.index("static int owner_process") :]
+
+    assert "close_handle_checked(&unexpected.hThread" in probe
+    assert "close_handle_checked(&unexpected.hProcess" in probe
+    assert "close_handle_checked(&probe.hThread" in owner
+    assert "close_handle_checked(&probe.hProcess" in owner
+    assert "close_handle_checked(&job" in owner
+    assert "HeapFree(GetProcessHeap(), 0, attribute_heap)" in owner
+    assert 'fail(L"HeapFree(attribute list)");' in owner
+    assert "result = 3;" in owner
+    assert "static BOOL close_handle_checked(HANDLE *handle" in source
+    assert "*handle = NULL;" in source
