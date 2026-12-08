@@ -243,15 +243,15 @@ The first implementation increment is deliberately limited to **NATIVE-JOB-01**:
 
 Non-native source-contract tests are in `tests/test_algorithm_api_sandbox_native_harness.py`. They inspect the fixed helper source and assert the ordering of Job-list configuration, suspended process creation, pre-resume membership verification, and resume; they also check bounded failure cleanup, success-only marker deletion, the single success transition, Job-handle nulling after successful close, and absence of breakaway configuration. These checks are source-level regression guards only: they do not execute C control flow, inject Win32 API failures, or prove that the Windows APIs work on a real host.
 
-**Not implemented in this increment:** NATIVE-JOB-02, NATIVE-JOB-03, NATIVE-JOB-04, NATIVE-SQLITE-01, NATIVE-SQLITE-02, and NATIVE-RECOVERY-01. The test matrix above remains NOT TESTED. In particular, this initial helper does not establish last-handle-close descendant termination, independent observer behavior, crash-window behavior, SQLite durability, or resource reconciliation.
+**Not implemented in this increment:** NATIVE-JOB-02, NATIVE-JOB-03, NATIVE-JOB-04, NATIVE-SQLITE-01, NATIVE-SQLITE-02, and NATIVE-RECOVERY-01. At the time this initial harness increment was written, native execution had not occurred. The later NATIVE-JOB-01 result is recorded in §7.3. This helper does not establish last-handle-close descendant termination, independent observer behavior, crash-window behavior, SQLite durability, or resource reconciliation.
 
 The fixed C helper is test infrastructure only. It does not modify `windows_process.py`, does not change the production launch path, and does not authorize or start a production Worker.
 
-## 7.2 T8.3-C — NATIVE-JOB-01 execution procedure (review copy; not authorized to run)
+## 7.2 T8.3-C — NATIVE-JOB-01 execution procedure (executed once; retained for audit)
 
 This section is the exact proposed procedure for the first native run only. It is limited to the implemented fixed NATIVE-JOB-01 helper. It does not execute NATIVE-JOB-02/03/04, SQLite tests, recovery tests, quota tests, a Service, or a production Worker.
 
-**Authorization state:** prepared for user review only. Neither compilation nor execution is authorized by this document. The user must separately approve the exact procedure before any native command is run. Approval to prepare or review this section is not approval to execute it.
+**Authorization/evidence state:** the user separately approved Phase A, Phase B, and one Phase C execution after reviewing the exact artifacts. The single execution and its result are recorded in §7.3. This approval does not extend to any other native test.
 
 ### Scope and expected effects
 
@@ -311,9 +311,9 @@ if ($LASTEXITCODE -ne 0) {
 
 **Preflight stop conditions:** source missing; OS/build differs from the reference host; PowerShell is elevated; TEMP is not on a local drive; TEMP volume is not NTFS; filesystem cannot be established; or `cl.exe` is unavailable. Do not install tools, elevate, change TEMP, or choose another storage location to work around a stop condition. Report the output for review.
 
-### Phase B — compile only (requires separate approval)
+### Phase B — compile only (completed under separate explicit approval)
 
-The following is the proposed compile command, shown for review and not to be run yet. It directs all compiler outputs to a unique directory under the effective Windows temp path and does not launch the executable.
+The following is the compile command used. It directed all compiler outputs to a unique directory under the effective Windows temp path and did not launch the executable.
 
 ~~~powershell
 $ErrorActionPreference = 'Stop'
@@ -473,8 +473,8 @@ Do not commit private user SIDs, account names, passwords, tokens, full local pa
 ## 9. Decision gates
 
 The following remain **NOT TESTED** until repeatable native evidence is reviewed:
-- process assigned to Job before initial execution;
-- last Job-handle close terminates all descendants;
+- NATIVE-JOB-01: process assigned to the intended Job before initial execution — **PASS on the exact Win10 Pro 22H2 build 19045 host; see §7.3**;
+- NATIVE-JOB-02: last Job-handle close terminates all descendants;
 - no breakaway or leaked/inherited Job handle path in the production design;
 - creator/Service termination around process creation and resume;
 - SQLite process-crash consistency and durability;
@@ -486,5 +486,5 @@ Passing these tests on Windows 10 Pro build 19045 is evidence only for the teste
 
 **T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
 **T8.3-B implementation:** IN PROGRESS — NATIVE-JOB-01 fixed helper, failure-cleanup hardening, and non-native source-contract tests added; NATIVE-JOB-02/03 and remaining matrix not implemented  
-**T8.3-C native execution:** NOT AUTHORIZED  
+**T8.3-C NATIVE-JOB-01 execution:** PASS — one approved execution on Windows 10 Pro 22H2 build 19045; other native tests NOT AUTHORIZED  
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
