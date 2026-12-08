@@ -717,7 +717,7 @@ def test_job03_ambiguous_handoff_and_unconfirmed_exit_never_pass():
 
     assert "FAIL_UNEXPECTED_CHILD_CREATED_NO_OWNER_HANDLE" in probe
     assert "a suspended child may remain" in probe
-    assert "FATAL: retaining Owner child handle; exit unconfirmed" not in owner
+    assert "FATAL: retaining Owner child handle; exit unconfirmed" in owner
     assert "FATAL: retaining Probe process handle until Owner exit" in owner
     assert "result = 3;" in probe
     assert "result = 3;" in owner
