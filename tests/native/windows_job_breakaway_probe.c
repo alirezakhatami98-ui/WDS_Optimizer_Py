@@ -41,6 +41,18 @@ static int fail(const wchar_t *operation)
     return 2;
 }
 
+/* A failed close is a cleanup failure; retain the handle value for diagnosis. */
+static BOOL close_handle_checked(HANDLE *handle, const wchar_t *operation)
+{
+    if (!handle || !*handle || *handle == INVALID_HANDLE_VALUE) return TRUE;
+    if (!CloseHandle(*handle)) {
+        fail(operation);
+        return FALSE;
+    }
+    *handle = NULL;
+    return TRUE;
+}
+
 static BOOL make_paths(const wchar_t *id, ProbePaths *paths)
 {
     wchar_t temp[MAX_PATH];
@@ -177,8 +189,12 @@ static int breakaway_probe(const wchar_t *id)
     (void)write_report(paths.report, L"FAIL_UNEXPECTED_CHILD_CREATED",
                        ERROR_SUCCESS, unexpected.dwProcessId, child_job_state,
                        child_exit_confirmed);
-    CloseHandle(unexpected.hThread);
-    CloseHandle(unexpected.hProcess);
+    if (!close_handle_checked(&unexpected.hThread,
+                              L"CloseHandle(unexpected child thread)"))
+        result = 3;
+    if (!close_handle_checked(&unexpected.hProcess,
+                              L"CloseHandle(unexpected child process)"))
+        result = 3;
     fwprintf(stderr, L"FAIL: breakaway child was unexpectedly created; it was never resumed\n");
     return result;
 }
@@ -280,10 +296,11 @@ static int owner_process(const wchar_t *id)
     if (ResumeThread(probe.hThread) != 1) {
         fail(L"ResumeThread(probe)"); goto cleanup;
     }
-    if (!CloseHandle(probe.hThread)) {
-        fail(L"CloseHandle(probe thread)"); goto cleanup;
+    if (!close_handle_checked(&probe.hThread,
+                              L"CloseHandle(probe thread)")) {
+        result = 3;
+        goto cleanup;
     }
-    probe.hThread = NULL;
 
     wait_result = WaitForSingleObject(probe.hProcess, WAIT_MS);
     if (wait_result != WAIT_OBJECT_0) {
@@ -317,19 +334,31 @@ cleanup:
             }
         }
     }
-    if (job && !CloseHandle(job)) {
-        fail(L"CloseHandle(Job)");
+    if (job && !close_handle_checked(&job, L"CloseHandle(Job)"))
+        result = 3;
+    if (attributes_initialized) DeleteProcThreadAttributeList(attributes);
+    if (attribute_heap && !HeapFree(GetProcessHeap(), 0, attribute_heap)) {
+        fail(L"HeapFree(attribute list)");
         result = 3;
     }
-    if (attributes_initialized) DeleteProcThreadAttributeList(attributes);
-    if (attribute_heap) HeapFree(GetProcessHeap(), 0, attribute_heap);
-    if (probe.hThread) CloseHandle(probe.hThread);
+    if (probe.hThread &&
+        !close_handle_checked(&probe.hThread, L"CloseHandle(probe thread cleanup)"))
+        result = 3;
     if (probe.hProcess) {
         if (result == 0) {
             DWORD final_wait = WaitForSingleObject(probe.hProcess, WAIT_MS);
-            if (final_wait != WAIT_OBJECT_0) result = 3;
+            if (final_wait != WAIT_OBJECT_0) {
+                if (final_wait == WAIT_FAILED) fail(L"wait probe before final handle close");
+                else {
+                    SetLastError(WAIT_TIMEOUT);
+                    fail(L"probe exit not confirmed before final handle close");
+                }
+                result = 3;
+            }
         }
-        CloseHandle(probe.hProcess);
+        if (!close_handle_checked(&probe.hProcess,
+                                 L"CloseHandle(probe process cleanup)"))
+            result = 3;
     }
     fwprintf(stdout, L"Evidence directory retained for review: %ls\n", paths.directory);
     return result;
