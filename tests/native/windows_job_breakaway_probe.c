@@ -109,11 +109,18 @@ static int breakaway_probe(const wchar_t *id)
     if (!make_paths(id, &paths)) return fail(L"make_paths(probe)");
 
     /* The Owner separately verified membership in this exact Job pre-resume. */
-    if (!IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job) || !in_any_job) {
+    if (!IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job)) {
         DWORD membership_error = GetLastError();
+        fail(L"IsProcessInJob(current probe)");
+        (void)write_report(paths.report, L"INCONCLUSIVE_MEMBERSHIP_QUERY",
+                           membership_error, 0, L"FALSE", FALSE);
+        return 3;
+    }
+    if (!in_any_job) {
+        SetLastError(ERROR_INVALID_STATE);
         fail(L"probe is not in a Job immediately before breakaway attempt");
         (void)write_report(paths.report, L"INCONCLUSIVE_CALLER_NOT_IN_JOB",
-                           membership_error, 0, L"FALSE", FALSE);
+                           ERROR_INVALID_STATE, 0, L"FALSE", FALSE);
         return 3;
     }
 
@@ -122,7 +129,7 @@ static int breakaway_probe(const wchar_t *id)
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         fail(L"build fixed breakaway child command");
         (void)write_report(paths.report, L"INCONCLUSIVE_COMMAND_BUILD",
-                           GetLastError(), 0, L"FALSE", FALSE);
+                           ERROR_INSUFFICIENT_BUFFER, 0, L"FALSE", FALSE);
         return 3;
     }
 
@@ -134,7 +141,7 @@ static int breakaway_probe(const wchar_t *id)
         if (create_error == ERROR_ACCESS_DENIED) {
             fwprintf(stdout, L"PASS: breakaway creation denied with ERROR_ACCESS_DENIED\n");
             if (!write_report(paths.report, L"EXPECTED_ACCESS_DENIED",
-                              create_error, 0, L"FALSE", FALSE)) {
+                              create_error, 0, L"NOT_CREATED", FALSE)) {
                 fail(L"write expected-denial report");
                 return 3;
             }
@@ -143,7 +150,7 @@ static int breakaway_probe(const wchar_t *id)
         fwprintf(stderr, L"INCONCLUSIVE: breakaway creation failed with Win32 error %lu\n",
                  create_error);
         (void)write_report(paths.report, L"INCONCLUSIVE_OTHER_CREATE_ERROR",
-                           create_error, 0, L"FALSE", FALSE);
+                           create_error, 0, L"NOT_CREATED", FALSE);
         return 3;
     }
 
@@ -187,7 +194,7 @@ static BOOL read_expected_report(const wchar_t *path)
         L"RESULT=EXPECTED_ACCESS_DENIED\r\n"
         L"WIN32_ERROR=5\r\n"
         L"CHILD_PID=0\r\n"
-        L"CHILD_IN_ANY_JOB=FALSE\r\n"
+        L"CHILD_IN_ANY_JOB=NOT_CREATED\r\n"
         L"CHILD_EXIT_CONFIRMED=FALSE\r\n";
     BOOL matches = FALSE;
     if (file == INVALID_HANDLE_VALUE) return FALSE;
