@@ -209,7 +209,7 @@ def test_job02_observer_is_created_before_test_job_and_verified_outside():
         "IsProcessInJob(observer.hProcess, job, &observer_in_test_job)"
     )
     assert observer_create < job_create < outside_check
-    assert "if (observer_in_test_job)" in owner
+    assert "|| observer_in_test_job)" in owner
 
 
 def test_job02_root_is_suspended_and_assigned_before_resume():
