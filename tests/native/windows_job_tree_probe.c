@@ -215,7 +215,7 @@ static BOOL confirm_job_empty(HANDLE job)
         if (GetTickCount64() >= deadline) {
             SetLastError(WAIT_TIMEOUT);
             fail(L"Job ActiveProcesses did not reach zero within timeout");
-            fwprintf(stderr, L"FATAL: Job member exit remains unconfirmed\\n");
+            fwprintf(stderr, L"FATAL: Job member exit remains unconfirmed\n");
             return FALSE;
         }
         Sleep(50);
