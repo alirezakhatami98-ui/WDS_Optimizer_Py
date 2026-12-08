@@ -275,6 +275,15 @@ cleanup:
         }
         if (cleanup_wait != WAIT_OBJECT_0) {
             if (cleanup_wait == WAIT_FAILED) fail(L"WaitForSingleObject(after force)");
+            else fwprintf(stderr, L"WARNING: process still active; closing final Job handle to enforce kill-on-close\n");
+            if (job) {
+                if (!CloseHandle(job)) fail(L"CloseHandle(job during cleanup)");
+                job = NULL;
+            }
+            cleanup_wait = WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS);
+        }
+        if (cleanup_wait != WAIT_OBJECT_0) {
+            if (cleanup_wait == WAIT_FAILED) fail(L"WaitForSingleObject(after Job close)");
             else fwprintf(stderr, L"FATAL: process exit could not be confirmed; preserve this test environment\n");
             result = 3;
         }
