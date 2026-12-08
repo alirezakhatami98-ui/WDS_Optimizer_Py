@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** IMPLEMENTATION ON SECURITY REVIEW HOLD — current draft handoff direction is rejected; safer Owner-pulls-child-handle design proposed; native compile/execution and cleanup NOT AUTHORIZED  
+**Status:** OWNER-PULLS-CHILD-HANDLE IMPLEMENTED IN SOURCE; portable tests pending user run; compile/link, native execution, and cleanup NOT AUTHORIZED  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -30,10 +30,11 @@ The test uses repository-authored fixed benign code only. It must not execute Py
 
 - **Expected denial:** `CreateProcessW` fails with `ERROR_ACCESS_DENIED`. Record the exact return state and error immediately. This is the only passing result for the breakaway attempt.
 - **Unexpected creation success:** Do not resume the returned primary thread. The Probe must first create a separate emergency Job configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, with no breakaway limits and a non-inheritable handle. It attempts to assign the still-suspended child to that Job and verifies membership through the exact process handle. The emergency Job handle remains owned only by the Probe; its last-handle close on Probe termination is an independent termination fallback.
-- The Owner pre-creates a fixed shared-memory control block and two synchronization events. It passes only those three coordination handles plus an Owner-process handle with `PROCESS_DUP_HANDLE` rights through an explicit `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. The controlling Job handle is non-inheritable and must not appear in that list. This is the sole reviewed exception to `bInheritHandles=FALSE` for the Owner-to-Probe launch. All other process creation calls continue to use `bInheritHandles=FALSE`.
-- The Probe duplicates the unexpected child's process handle into the Owner with only `PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`. It publishes the remote handle value, PID, and process creation time into the pre-established shared control block, then signals the ready event. The Probe waits boundedly for the Owner acknowledgement and retains its local process handle and emergency Job until the child exit state is resolved or the Probe itself exits.
-- The Owner validates the published handle by querying its PID and creation time against the shared record. It then independently requests termination and waits on that exact remote process handle. The Owner acknowledges only after its bounded independent attempt. It waits for Probe exit and performs a final bounded check through the remote process handle before closing it. No termination operation may target a PID.
-- **Transfer/handshake failure:** If the emergency Job assignment succeeds but handle transfer or publication fails, the Probe's emergency Job remains the fallback; the Owner terminates the Probe only through the existing exact process handle / containing Job and records FAIL/INCONCLUSIVE because it cannot independently verify the child. If emergency Job assignment fails but handle transfer succeeds, the Owner's exact remote process handle is the independent cleanup path. If both containment assignment and handle transfer fail, the Probe makes bounded exact-handle termination attempts while the child remains suspended. If exit cannot be confirmed, the result is FAIL/INCONCLUSIVE, the process handle is retained until Probe exit, and the report explicitly records that a suspended child may remain. No PASS or cleanup-success claim is permitted.
+- The Owner pre-creates a fixed shared-memory control block and two synchronization events. It passes exactly those three coordination handles through an explicit `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. The controlling Job handle is non-inheritable and must not appear in that list. This is the sole reviewed exception to `bInheritHandles=FALSE` for the Owner-to-Probe launch. No Owner-process handle is inherited or otherwise passed to Probe.
+- If the breakaway child is unexpectedly created, the Probe keeps it suspended and publishes only its **local** process-handle value, PID, and process creation time into the shared control block. It signals the ready event and waits boundedly for Owner acknowledgement. It does not call `DuplicateHandle` and receives no `PROCESS_DUP_HANDLE` right to the Owner.
+- The Owner uses the exact Probe process handle returned by its own `CreateProcessW` call as the source-process handle to `DuplicateHandle`. It pulls the published child handle from the Probe handle table into the Owner with only `PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`, non-inheritable. The Owner validates the resulting local handle by checking PID and process creation time against the shared record. It then independently requests termination and waits on that exact local handle. The Owner acknowledges only after its bounded independent attempt. No termination operation may target a PID.
+- The Probe retains its local child process handle and emergency Job until the Owner acknowledgement or bounded timeout. The Owner waits for Probe exit and performs a final bounded check through its own duplicated child handle before closing it.
+- **Transfer/handshake failure:** If the emergency Job assignment succeeds but Owner-side duplication or publication fails, the Probe's emergency Job remains the fallback; the Owner terminates the Probe only through its exact process handle / containing Job and records FAIL/INCONCLUSIVE because it cannot independently verify the child. If emergency Job assignment fails but Owner-side duplication succeeds, the Owner's exact local child process handle is the independent cleanup path. If both containment assignment and duplication fail, the Probe makes bounded exact-handle termination attempts while the child remains suspended. If exit cannot be confirmed, the result is FAIL/INCONCLUSIVE, the process handle is retained until Probe exit, and the report explicitly records that a suspended child may remain. No PASS or cleanup-success claim is permitted.
 - Any failed membership query, invalid remote handle, PID/creation-time mismatch, event failure, timeout, failed exit confirmation, or ambiguous state is FAIL/INCONCLUSIVE. Do not retry process creation with different flags or use an uncontained fallback.
 
 ### 2.3 Bounds
@@ -204,33 +205,32 @@ by source review and explicit user approval. No native binary may be run under
 this approval.
 
 
-## 9. Security review hold — do not compile or execute this draft
+## 9. Approved Owner-pulls-child-handle direction
 
-A source review found that the current draft passes the Probe an inherited
-Owner-process handle carrying `PROCESS_DUP_HANDLE`. That right is not
-direction-limited: the Probe could use the handle as a source process handle
-to duplicate other Owner handles, including the controlling Job handle, into
-the Probe. This violates the intended rule that the Probe must never obtain
-the controlling Job handle or access to the Owner's handle table.
+The user approved this replacement on 2026-12-09. It reverses the handle
+transfer direction to keep the Owner's handle table inaccessible to Probe.
 
-The current draft is therefore **not accepted for compile or native execution**.
-The user must not compile or run this revision.
+The source implementation now:
+- removes the inherited Owner-process handle and all Probe-side
+  `DuplicateHandle` calls;
+- gives Probe only the shared mapping and two synchronization events through
+  the explicit three-handle inheritance list;
+- publishes the Probe-local suspended-child handle value, PID, and creation
+  time in shared memory;
+- has Owner use its own exact `probe.hProcess` handle as the source process
+  in `DuplicateHandle`, pulling a restricted non-inheritable child handle
+  into Owner;
+- validates that local handle by PID and creation time before termination
+  and wait; and
+- retains the independent Probe-owned emergency kill-on-close Job fallback.
 
-**Safer replacement proposed:** remove the Owner-process handle from the
-inherited list and remove all Probe-side `DuplicateHandle` calls. The Probe
-publishes only its local suspended-child process-handle value, PID, and
-creation time in the shared control block. The trusted Owner uses the exact
-Probe process handle returned by `CreateProcessW` as the source process
-handle in `DuplicateHandle`, creating a restricted, non-inheritable child
-process handle in the Owner. The Probe receives only the shared mapping and
-two synchronization events. The Owner validates the duplicated handle by PID
-and creation time before termination/wait. The emergency Job remains as an
-independent fallback.
+**Security invariant:** Probe receives no process handle to Owner, no
+`PROCESS_DUP_HANDLE` right to Owner, and no controlling Job handle. The
+controlling Job remains non-inheritable and excluded from the explicit handle
+list.
 
-This reverses the handle-transfer direction and reduces the inherited list
-from four handles to three. It preserves exact-handle termination and Owner
-independent confirmation while ensuring the Probe receives no process handle
-to the Owner and no `PROCESS_DUP_HANDLE` right to the Owner. This replacement
-requires explicit user approval before source changes. The current source,
-tests, and any prior compile evidence must not be treated as proof of the
-replacement design.
+The revised source and portable source-contract tests are committed, but
+user-side test execution is pending. This source has **NOT BEEN COMPILED OR
+EXECUTED**. Prior 48-test and compile/link evidence belongs to the superseded
+source hash and does not apply. Compile/link, native execution, and cleanup
+remain separate authorization gates.
