@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <wchar.h>
 #include <stdint.h>
+#include <string.h>
 
 #ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
 #define PROC_THREAD_ATTRIBUTE_JOB_LIST \
@@ -31,9 +32,19 @@ static int fail(const wchar_t *operation)
     return 2;
 }
 
-static int write_fixed_marker(const wchar_t *path)
+static int write_fixed_marker(void)
 {
-    HANDLE file = CreateFileW(
+    wchar_t temp_directory[MAX_PATH];
+    wchar_t path[MAX_PATH];
+    DWORD temp_length = GetTempPathW(MAX_PATH, temp_directory);
+    HANDLE file;
+    if (temp_length == 0 || temp_length >= MAX_PATH) return fail(L"GetTempPathW(child)");
+    if (swprintf(path, MAX_PATH, L"%lsWDS-fixed-job-probe-%lu.txt",
+                 temp_directory, GetCurrentProcessId()) < 0) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return fail(L"construct child marker path");
+    }
+    file = CreateFileW(
         path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, NULL
     );
@@ -113,8 +124,9 @@ static int run_job_list_marker_probe(void)
     wchar_t executable[MAX_PATH];
     wchar_t temp_directory[MAX_PATH];
     wchar_t marker_path[MAX_PATH];
+    DWORD executable_length;
+    DWORD temp_length;
     wchar_t quoted_executable[MAX_PATH * 2];
-    wchar_t quoted_marker[MAX_PATH * 2];
     wchar_t command_line[MAX_PATH * 5];
     DWORD wait_result;
     DWORD exit_code = 0;
@@ -128,25 +140,17 @@ static int run_job_list_marker_probe(void)
     ZeroMemory(&limits, sizeof(limits));
     startup.StartupInfo.cb = sizeof(startup);
 
-    if (!GetModuleFileNameW(NULL, executable, MAX_PATH) ||
-        GetModuleFileNameW(NULL, executable, MAX_PATH) >= MAX_PATH) {
+    executable_length = GetModuleFileNameW(NULL, executable, MAX_PATH);
+    if (executable_length == 0 || executable_length >= MAX_PATH) {
         return fail(L"GetModuleFileNameW");
     }
-    if (!GetTempPathW(MAX_PATH, temp_directory)) return fail(L"GetTempPathW");
-    if (swprintf(
-            marker_path, MAX_PATH,
-            L"%lsWDS-job-list-probe-%lu-%lu.txt",
-            temp_directory, GetCurrentProcessId(), GetTickCount()
-        ) < 0) {
-        SetLastError(ERROR_INSUFFICIENT_BUFFER);
-        return fail(L"construct marker path");
-    }
+    temp_length = GetTempPathW(MAX_PATH, temp_directory);
+    if (temp_length == 0 || temp_length >= MAX_PATH) return fail(L"GetTempPathW");
     if (!quote_argument(executable, quoted_executable, MAX_PATH * 2) ||
-        !quote_argument(marker_path, quoted_marker, MAX_PATH * 2) ||
         swprintf(
             command_line, MAX_PATH * 5,
-            L"%ls --fixed-marker-child %ls",
-            quoted_executable, quoted_marker
+            L"%ls --fixed-marker-child",
+            quoted_executable
         ) < 0) {
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return fail(L"construct fixed command line");
@@ -204,6 +208,15 @@ static int run_job_list_marker_probe(void)
         goto cleanup;
     }
     created = TRUE;
+    if (swprintf(
+            marker_path, MAX_PATH,
+            L"%lsWDS-fixed-job-probe-%lu.txt",
+            temp_directory, process.dwProcessId
+        ) < 0) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        fail(L"construct expected marker path");
+        goto cleanup;
+    }
 
     if (!IsProcessInJob(process.hProcess, job, &in_job)) {
         fail(L"IsProcessInJob(before ResumeThread)");
@@ -255,8 +268,8 @@ cleanup:
 
 int wmain(int argc, wchar_t **argv)
 {
-    if (argc == 3 && wcscmp(argv[1], L"--fixed-marker-child") == 0) {
-        return write_fixed_marker(argv[2]);
+    if (argc == 2 && wcscmp(argv[1], L"--fixed-marker-child") == 0) {
+        return write_fixed_marker();
     }
     if (argc == 1) {
         return run_job_list_marker_probe();
