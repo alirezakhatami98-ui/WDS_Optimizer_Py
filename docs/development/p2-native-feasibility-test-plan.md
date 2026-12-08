@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 source implementation and portable tests complete, compile/link PASS for the recorded source hash (native execution not run); NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 revised design approved and implementation in progress (prior source tests and compile evidence are historical and do not apply to the revised source); NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -821,3 +821,21 @@ the source, exact preflight, command, expected outcomes, and bounded failure
 behavior, followed by explicit user approval. Cleanup also requires separate
 review and approval. NATIVE-JOB-03 remains **NOT TESTED** until native
 execution and evidence review are complete.
+
+
+### NATIVE-JOB-03 revised implementation status (2026-12-09)
+
+The user approved the revised NATIVE-JOB-03 design and implementation scope.
+The revised helper now introduces a Probe-owned emergency kill-on-close Job,
+an explicit four-handle Owner-to-Probe inheritance list (shared mapping, two
+events, and an Owner process handle with PROCESS_DUP_HANDLE), a single
+restricted DuplicateHandle transfer for the unexpected suspended child's
+process handle, shared-memory publication/acknowledgement, and Owner-side
+validation by PID plus process creation time.
+
+Portable source-contract tests were expanded to cover these boundaries and
+failure paths. The implementation is still under source review. The previous
+48-test result and compile/link evidence apply only to the superseded source
+hash and must not be used as evidence for this revision. The revised source
+has not been compiled or executed. Native execution and cleanup remain
+separately unauthorized.
