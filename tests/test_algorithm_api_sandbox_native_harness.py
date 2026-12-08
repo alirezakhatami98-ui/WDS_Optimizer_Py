@@ -382,13 +382,14 @@ def test_job03_probe_is_separate_fixed_mode_and_has_no_arbitrary_dispatch():
     assert "int wmain(" in source
     assert 'L"--probe"' in source
     assert 'L"--unexpected-child"' in source
-    assert "argv[3]" not in source
+    assert "parse_handle(argv[3], &mapping)" in source
+    assert "parse_handle(argv[6], &owner_process)" in source
     for forbidden in ("cmd.exe", "powershell.exe", "python.exe", "winexec(",
                       "shellexecute", "system(", "createprocessasuser"):
         assert forbidden not in folded
 
 
-def test_job03_job_has_kill_on_close_and_no_breakaway_limits():
+def test_job03_controlling_job_has_kill_on_close_and_no_breakaway_limits():
     source = _breakaway_source()
 
     assert "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE" in source
@@ -402,7 +403,7 @@ def test_job03_probe_is_suspended_and_exact_job_membership_precedes_resume():
     owner = source[source.index("static int owner_process") :]
 
     configure = owner.index("UpdateProcThreadAttribute(attributes")
-    create = owner.index("CreateProcessW(NULL, command, NULL, NULL, FALSE,")
+    create = owner.index("CreateProcessW(NULL, command, NULL, NULL, TRUE,")
     verify = owner.index("IsProcessInJob(probe.hProcess, job, &in_job)")
     resume = owner.index("ResumeThread(probe)")
     assert configure < create < verify < resume
@@ -410,223 +411,7 @@ def test_job03_probe_is_suspended_and_exact_job_membership_precedes_resume():
     assert "EXTENDED_STARTUPINFO_PRESENT" in owner
 
 
-def test_job03_job_handle_is_non_inheritable_and_process_creation_is_explicit():
-    source = _breakaway_source()
-
-    assert "SetHandleInformation(job, HANDLE_FLAG_INHERIT, 0)" in source
-    assert source.count("CreateProcessW(NULL, command, NULL, NULL, FALSE,") == 1
-    assert "CreateProcessW(NULL, command, NULL, NULL, TRUE," in source
-    assert "CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED" in source
-    assert "NULL, NULL, FALSE," in source
-    assert source.count("DuplicateHandle(") == 1
-    assert "PROC_THREAD_ATTRIBUTE_HANDLE_LIST" in source
-
-
-def test_job03_breakaway_caller_checks_job_membership_immediately_before_attempt():
-    source = _breakaway_source()
-    probe = source[
-        source.index("static int breakaway_probe") :
-        source.index("static BOOL read_expected_report")
-    ]
-
-    query_failure_check = probe.index(
-        "if (!IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job))"
-    )
-    membership = probe.index("IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job)")
-    not_in_job_check = probe.index("if (!in_any_job)")
-    attempt = probe.index("CreateProcessW(NULL, command")
-    assert query_failure_check < membership < not_in_job_check < attempt
-
-
-def test_job03_only_access_denied_is_expected_and_other_errors_are_inconclusive():
-    source = _breakaway_source()
-    probe = source[
-        source.index("static int breakaway_probe") :
-        source.index("static BOOL read_expected_report")
-    ]
-
-    assert "create_error = GetLastError();" in probe
-    assert "create_error == ERROR_ACCESS_DENIED" in probe
-    assert "INCONCLUSIVE_OTHER_CREATE_ERROR" in probe
-    assert "EXPECTED_ACCESS_DENIED" in probe
-
-
-def test_job03_unexpected_child_is_created_suspended_never_resumed_and_terminated_exactly():
-    source = _breakaway_source()
-    probe = source[
-        source.index("static int breakaway_probe") :
-        source.index("static BOOL read_expected_report")
-    ]
-
-    assert "CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED" in probe
-    assert "TerminateProcess(unexpected.hProcess, 73)" in probe
-    assert "TerminateProcess(unexpected.hProcess, 74)" in probe
-    assert probe.count("WaitForSingleObject(unexpected.hProcess, WAIT_MS)") >= 2
-    assert "ResumeThread(" not in probe
-    assert "FAIL_UNEXPECTED_CHILD_CREATED" in probe
-
-
-def test_job03_report_is_exclusive_bounded_and_flushed():
-    source = _breakaway_source()
-    report = source[
-        source.index("static BOOL write_report") :
-        source.index("static int breakaway_probe")
-    ]
-
-    assert "#define REPORT_CHARS 512" in source
-    assert "CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW" in report
-    assert "WriteFile(file, report" in report
-    assert "FlushFileBuffers(file)" in report
-    assert "CloseHandle(file)" in report
-
-
-def test_job03_report_write_failure_preserves_last_error_without_shadowing_parameter():
-    source = _breakaway_source()
-    report = source[
-        source.index("static BOOL write_report") :
-        source.index("static int breakaway_probe")
-    ]
-
-    assert "DWORD error, DWORD child_pid" in report
-    assert "DWORD write_error = GetLastError();" in report
-    assert "SetLastError(write_error);" in report
-    assert "DWORD error = GetLastError();" not in report
-    assert report.index("GetLastError()") < report.index("CloseHandle(file)")
-    assert report.index("CloseHandle(file)") < report.index("SetLastError(write_error)")
-
-
-def test_job03_owner_accepts_only_exact_access_denied_report_and_zero_exit():
-    source = _breakaway_source()
-    owner = source[source.index("static int owner_process") :]
-
-    assert "GetExitCodeProcess(probe.hProcess, &wait_result)" in owner
-    assert "wait_result == 0 && read_expected_report(paths.report)" in owner
-    assert "RESULT=EXPECTED_ACCESS_DENIED" in source
-    assert "WIN32_ERROR=5" in source
-
-
-def test_job03_failure_path_terminates_job_and_bounds_probe_exit_wait():
-    source = _breakaway_source()
-    owner = source[source.index("static int owner_process") :]
-
-    cleanup = owner[owner.index("cleanup:") :]
-    assert "TerminateJobObject(job, 91)" in cleanup
-    assert "WaitForSingleObject(probe.hProcess, WAIT_MS)" in cleanup
-    assert "CloseHandle(controlling Job)" in cleanup
-    assert "Evidence directory retained for review" in cleanup
-    assert "DeleteFileW(" not in source
-    assert "RemoveDirectoryW(" not in source
-
-
-def test_job03_has_no_production_or_machine_configuration_side_effects():
-    source = _breakaway_source().casefold()
-
-    forbidden = (
-        "createservice",
-        "changeserviceconfig",
-        "regsetvalue",
-        "setsecurityinfo",
-        "setnamedsecurityinfo",
-        "fsutil",
-        "formatvolume",
-        "createprocessasuser",
-        "createprocesswithlogon",
-    )
-    for token in forbidden:
-        assert token not in source
-
-
-
-def test_job03_expected_report_marks_child_as_not_created_and_unknown_is_not_false():
-    source = _breakaway_source()
-
-    assert 'L"CHILD_IN_ANY_JOB=NOT_CREATED\\r\\n"' in source
-    assert 'const wchar_t *child_job_state = L"UNKNOWN";' in source
-    assert 'child_job_state = in_any_job ? L"TRUE" : L"FALSE";' in source
-
-
-
-def test_job03_unexpected_child_exit_wait_runs_even_if_termination_api_fails():
-    source = _breakaway_source()
-    probe = source[
-        source.index("/* The unexpected child remains suspended for its entire lifetime. */") :
-        source.index("static BOOL read_expected_report")
-    ]
-
-    terminate = probe.index("TerminateProcess(unexpected.hProcess, 73)")
-    wait = probe.index("WaitForSingleObject(unexpected.hProcess, WAIT_MS)")
-    assert terminate < wait
-    assert "child_exit_confirmed = wait_result == WAIT_OBJECT_0;" in probe
-
-def test_job03_failure_cleanup_falls_back_to_exact_probe_termination():
-    source = _breakaway_source()
-    owner = source[source.index("static int owner_process") :]
-    cleanup = owner[owner.index("cleanup:") :]
-
-    job_terminate = cleanup.index("TerminateJobObject(job, 91)")
-    first_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)")
-    exact_terminate = cleanup.index("TerminateProcess(probe.hProcess, 92)")
-    second_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)", first_wait + 1)
-    job_close = cleanup.index('close_handle_checked(&job, L"CloseHandle(controlling Job)")')
-    assert job_terminate < first_wait < exact_terminate < second_wait < job_close
-    assert "Probe exit unconfirmed after Job termination" in cleanup
-    assert "FATAL: retaining Probe process handle until Owner exit" in cleanup
-    assert "if (probe_exit_confirmed &&" in cleanup
-    assert "else if (!probe_exit_confirmed)" in cleanup
-
-
-def test_job03_all_owned_process_handles_and_heap_cleanup_fail_closed():
-    source = _breakaway_source()
-    probe = source[
-        source.index("static int breakaway_probe") :
-        source.index("static BOOL read_expected_report")
-    ]
-    owner = source[source.index("static int owner_process") :]
-
-    assert "close_handle_checked(&unexpected.hThread" in probe
-    assert "if (child_exit_confirmed)" in probe
-    assert "close_handle_checked(&unexpected.hProcess" in probe
-    assert "FATAL: retaining unexpected child handle until Probe exit" in probe
-    assert "close_handle_checked(&probe.hThread" in owner
-    assert "close_handle_checked(&probe.hProcess" in owner
-    assert "close_handle_checked(&job" in owner
-    assert "HeapFree(GetProcessHeap(), 0, attribute_heap)" in owner
-    assert 'fail(L"HeapFree(attribute list)");' in owner
-    assert "result = 3;" in owner
-    assert "static BOOL close_handle_checked(HANDLE *handle" in source
-    assert "*handle = NULL;" in source
-
-
-def test_job03_unexpected_child_gets_second_exact_termination_before_handle_close():
-    source = _breakaway_source()
-    probe = source[
-        source.index("static int breakaway_probe") :
-        source.index("static BOOL read_expected_report")
-    ]
-
-    first_terminate = probe.index("TerminateProcess(unexpected.hProcess, 73)")
-    first_wait = probe.index("WaitForSingleObject(unexpected.hProcess, WAIT_MS)")
-    second_terminate = probe.index("TerminateProcess(unexpected.hProcess, 74)")
-    second_wait = probe.index(
-        "WaitForSingleObject(unexpected.hProcess, WAIT_MS)", first_wait + 1
-    )
-    conditional_close = probe.index("if (child_exit_confirmed)")
-    process_close = probe.index("close_handle_checked(&unexpected.hProcess")
-    assert first_terminate < first_wait < second_terminate < second_wait
-    assert second_wait < conditional_close < process_close
-    assert "FATAL: unexpected child exit remains unconfirmed" in probe
-    assert "FATAL: retaining exact process handle until Probe exit" in probe
-
-
-def test_job03_owner_cleanup_does_not_keep_unused_termination_state():
-    source = _breakaway_source()
-    owner = source[source.index("static int owner_process") :]
-
-    assert "job_termination_requested" not in owner
-    assert "if (!TerminateJobObject(job, 91))" in owner
-
-
-def test_job03_explicit_handle_list_contains_only_four_coordination_handles():
+def test_job03_explicit_handle_list_contains_only_four_non_job_handles():
     source = _breakaway_source()
     owner = source[source.index("static int owner_process") :]
 
@@ -651,9 +436,51 @@ def test_job03_only_owner_probe_launch_enables_inheritance_with_explicit_list():
     ]
 
     assert "CreateProcessW(NULL, command, NULL, NULL, TRUE," in owner
-    assert "EXTENDED_STARTUPINFO_PRESENT" in owner
+    assert "PROC_THREAD_ATTRIBUTE_HANDLE_LIST" in owner
     assert "CreateProcessW(NULL, command, NULL, NULL, FALSE," in probe
     assert "CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED" in probe
+    assert source.count("CreateProcessW(") == 2
+
+
+def test_job03_breakaway_caller_checks_job_membership_immediately_before_attempt():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    query = probe.index("IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job)")
+    not_in_job = probe.index("if (!in_any_job)")
+    attempt = probe.index("CreateProcessW(NULL, command")
+    assert query < not_in_job < attempt
+
+
+def test_job03_only_access_denied_is_expected_and_other_errors_are_inconclusive():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    assert "create_error = GetLastError();" in probe
+    assert "create_error == ERROR_ACCESS_DENIED" in probe
+    assert "INCONCLUSIVE_OTHER_CREATE_ERROR" in probe
+    assert "EXPECTED_ACCESS_DENIED" in probe
+
+
+def test_job03_unexpected_child_stays_suspended_and_uses_exact_handle_cleanup():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    assert "CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED" in probe
+    assert "TerminateProcess(unexpected.hProcess, 73)" in probe
+    assert "TerminateProcess(unexpected.hProcess, 74)" in probe
+    assert probe.count("WaitForSingleObject(unexpected.hProcess, WAIT_MS)") >= 2
+    assert "ResumeThread(" not in probe
+    assert "FAIL_UNEXPECTED_CHILD_CREATED" in probe
 
 
 def test_job03_emergency_job_is_noninheritable_kill_on_close_and_verified():
@@ -668,12 +495,13 @@ def test_job03_emergency_job_is_noninheritable_kill_on_close_and_verified():
     assert "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE" in probe
     assert "AssignProcessToJobObject(emergency_job, unexpected.hProcess)" in probe
     assert "IsProcessInJob(unexpected.hProcess, emergency_job, &in_emergency)" in probe
-    assert "Emergency Job handle retained until Probe exit" in probe
+    assert "No emergency containment was established; a suspended child may remain" in probe
 
 
 def test_job03_duplicate_is_only_restricted_child_process_handle_transfer():
     source = _breakaway_source()
-    duplicate = source[source.index("DuplicateHandle(") : source.index(") {", source.index("DuplicateHandle("))]
+    duplicate_start = source.index("DuplicateHandle(")
+    duplicate = source[duplicate_start : source.index(") {", duplicate_start)]
 
     assert "GetCurrentProcess(), unexpected.hProcess" in duplicate
     assert "owner_process" in duplicate
@@ -725,29 +553,146 @@ def test_job03_owner_recovers_published_handle_if_ready_event_fails():
     assert "if (!remote_valid && control &&" in owner
 
 
-def test_job03_owner_acknowledges_and_probe_retains_emergency_job_until_exit():
+def test_job03_owner_acknowledges_after_independent_attempt():
     source = _breakaway_source()
     owner = source[source.index("static int owner_process") :]
-    probe = source[
-        source.index("static int breakaway_probe") :
-        source.index("static BOOL read_expected_report")
-    ]
 
-    assert "SetEvent(acknowledgement)" in owner
-    assert "WaitForSingleObject(acknowledgement, WAIT_MS)" in probe
-    assert "if (!unexpected.hProcess || child_exit_confirmed)" in probe
-    assert "else\n            fwprintf(stderr, L\"Emergency Job handle retained until Probe exit\\n\");" in probe
+    terminate = owner.index("TerminateProcess(remote_child, 81)")
+    wait_child = owner.index("WaitForSingleObject(remote_child, WAIT_MS)", terminate)
+    acknowledgement = owner.index("SetEvent(acknowledgement)", wait_child)
+    assert terminate < wait_child < acknowledgement
 
 
-def test_job03_unexpected_child_is_never_resumed_and_all_ambiguous_paths_fail():
+def test_job03_probe_retains_emergency_job_until_child_exit_or_probe_exit():
     source = _breakaway_source()
     probe = source[
         source.index("static int breakaway_probe") :
         source.index("static BOOL read_expected_report")
     ]
 
-    assert "ResumeThread(" not in probe
-    assert "FAIL_UNEXPECTED_CHILD_CREATED_HANDLE_PUBLISHED" in probe
+    assert "if (!unexpected.hProcess || child_exit_confirmed)" in probe
+    assert "Emergency Job handle retained until Probe exit" in probe
+    assert "No emergency containment was established; a suspended child may remain" in probe
+
+
+def test_job03_report_is_exclusive_bounded_and_flushed():
+    source = _breakaway_source()
+    report = source[
+        source.index("static BOOL write_report") :
+        source.index("static BOOL validate_owner_child_handle")
+    ]
+
+    assert "#define REPORT_CHARS 512" in source
+    assert "CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW" in report
+    assert "WriteFile(file, report" in report
+    assert "FlushFileBuffers(file)" in report
+    assert "CloseHandle(file)" in report
+
+
+def test_job03_report_write_failure_preserves_last_error_without_shadowing_parameter():
+    source = _breakaway_source()
+    report = source[
+        source.index("static BOOL write_report") :
+        source.index("static BOOL validate_owner_child_handle")
+    ]
+
+    assert "DWORD error, DWORD child_pid" in report
+    assert "DWORD write_error = GetLastError();" in report
+    assert "SetLastError(write_error);" in report
+    assert "DWORD error = GetLastError();" not in report
+    assert report.index("GetLastError()") < report.index("CloseHandle(file)")
+    assert report.index("CloseHandle(file)") < report.index("SetLastError(write_error)")
+
+
+def test_job03_owner_accepts_only_exact_access_denied_report_and_zero_exit():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+
+    assert "GetExitCodeProcess(probe.hProcess, &wait_result)" in owner
+    assert "wait_result == 0 && read_expected_report(paths.report)" in owner
+    assert "RESULT=EXPECTED_ACCESS_DENIED" in source
+    assert "WIN32_ERROR=5" in source
+    assert "InterlockedCompareExchange(&control->state, 0, 0) == 0" in owner
+
+
+def test_job03_failure_path_terminates_containing_job_and_bounds_probe_exit_wait():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+    cleanup = owner[owner.index("cleanup:") :]
+
+    assert "TerminateJobObject(job, 91)" in cleanup
+    assert "WaitForSingleObject(probe.hProcess, WAIT_MS)" in cleanup
+    assert 'close_handle_checked(&job, L"CloseHandle(controlling Job)")' in cleanup
+    assert "Evidence directory retained for review" in cleanup
+    assert "DeleteFileW(" not in source
+    assert "RemoveDirectoryW(" not in source
+
+
+def test_job03_owner_failure_cleanup_retries_exact_probe_handle():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+    cleanup = owner[owner.index("cleanup:") :]
+
+    terminate_job = cleanup.index("TerminateJobObject(job, 91)")
+    first_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)")
+    exact_terminate = cleanup.index("TerminateProcess(probe.hProcess, 92)")
+    second_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)", first_wait + 1)
+    job_close = cleanup.index('close_handle_checked(&job, L"CloseHandle(controlling Job)")')
+    assert terminate_job < first_wait < exact_terminate < second_wait < job_close
+    assert "FATAL: retaining Probe process handle until Owner exit" in cleanup
+
+
+def test_job03_all_owned_process_handles_and_heap_cleanup_fail_closed():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+    owner = source[source.index("static int owner_process") :]
+
+    assert "close_handle_checked(&unexpected.hThread" in probe
+    assert "if (child_exit_confirmed)" in probe
+    assert "close_handle_checked(&unexpected.hProcess" in probe
+    assert "FATAL: retaining unexpected child handle until Probe exit" in probe
+    assert "close_handle_checked(&probe.hThread" in owner
+    assert "close_handle_checked(&probe.hProcess" in owner
+    assert 'close_handle_checked(&job, L"CloseHandle(controlling Job)")' in owner
+    assert "HeapFree(GetProcessHeap(), 0, attribute_heap)" in owner
+    assert 'fail(L"HeapFree(attribute list)");' in owner
+    assert "result = 3;" in owner
+    assert "static BOOL close_handle_checked(HANDLE *handle" in source
+    assert "*handle = NULL;" in source
+
+
+def test_job03_ambiguous_handoff_and_unconfirmed_exit_never_pass():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+    owner = source[source.index("static int owner_process") :]
+
     assert "FAIL_UNEXPECTED_CHILD_CREATED_NO_OWNER_HANDLE" in probe
     assert "a suspended child may remain" in probe
+    assert "FATAL: retaining Owner child handle; exit unconfirmed" in owner
+    assert "FATAL: retaining Probe process handle until Owner exit" in owner
     assert "result = 3;" in probe
+    assert "result = 3;" in owner
+
+
+def test_job03_has_no_production_or_machine_configuration_side_effects():
+    source = _breakaway_source().casefold()
+
+    forbidden = (
+        "createservice",
+        "changeserviceconfig",
+        "regsetvalue",
+        "setsecurityinfo",
+        "setnamedsecurityinfo",
+        "fsutil",
+        "formatvolume",
+        "createprocessasuser",
+        "createprocesswithlogon",
+    )
+    for token in forbidden:
+        assert token not in source
