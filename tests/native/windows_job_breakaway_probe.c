@@ -160,7 +160,6 @@ static BOOL validate_owner_child_handle(
                          &kernel_time, &user_time)) return FALSE;
     if (CompareFileTime(&creation, &control->child_creation_time) != 0)
         return FALSE;
-    *remote_child = candidate;
     return TRUE;
 }
 
@@ -626,6 +625,11 @@ cleanup:
             fwprintf(stderr, L"FATAL: retaining Owner child handle; exit unconfirmed\n");
     }
 
+    if (remote_child && !remote_valid) {
+        if (!close_handle_checked(&remote_child,
+                                  L"CloseHandle(unvalidated duplicated child)"))
+            result = 3;
+    }
     if (job) {
         if (!close_handle_checked(&job, L"CloseHandle(controlling Job)"))
             result = 3;
@@ -663,7 +667,6 @@ int wmain(int argc, wchar_t **argv)
         if (wcscmp(argv[1], L"--probe") != 0 ||
             !parse_handle(argv[3], &mapping) ||
             !parse_handle(argv[4], &ready) ||
-            !parse_handle(argv[5], &acknowledgement) ||
             !parse_handle(argv[5], &acknowledgement)) {
             fwprintf(stderr, L"FAIL: invalid fixed Probe arguments\n");
             return 64;
