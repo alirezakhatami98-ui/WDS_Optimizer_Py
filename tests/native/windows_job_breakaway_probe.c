@@ -108,6 +108,15 @@ static int breakaway_probe(const wchar_t *id)
     ZeroMemory(&unexpected, sizeof(unexpected));
     if (!make_paths(id, &paths)) return fail(L"make_paths(probe)");
 
+    if (!executable_command(L"--unexpected-child", id,
+                            command, ARRAYSIZE(command))) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        fail(L"build fixed breakaway child command");
+        (void)write_report(paths.report, L"INCONCLUSIVE_COMMAND_BUILD",
+                           ERROR_INSUFFICIENT_BUFFER, 0, L"FALSE", FALSE);
+        return 3;
+    }
+
     /* The Owner separately verified membership in this exact Job pre-resume. */
     if (!IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job)) {
         DWORD membership_error = GetLastError();
@@ -121,15 +130,6 @@ static int breakaway_probe(const wchar_t *id)
         fail(L"probe is not in a Job immediately before breakaway attempt");
         (void)write_report(paths.report, L"INCONCLUSIVE_CALLER_NOT_IN_JOB",
                            ERROR_INVALID_STATE, 0, L"FALSE", FALSE);
-        return 3;
-    }
-
-    if (!executable_command(L"--unexpected-child", id,
-                            command, ARRAYSIZE(command))) {
-        SetLastError(ERROR_INSUFFICIENT_BUFFER);
-        fail(L"build fixed breakaway child command");
-        (void)write_report(paths.report, L"INCONCLUSIVE_COMMAND_BUILD",
-                           ERROR_INSUFFICIENT_BUFFER, 0, L"FALSE", FALSE);
         return 3;
     }
 
