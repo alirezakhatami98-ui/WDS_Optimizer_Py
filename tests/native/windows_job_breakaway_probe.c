@@ -147,29 +147,6 @@ static BOOL write_report(const wchar_t *path, const wchar_t *result,
     return CloseHandle(file);
 }
 
-static BOOL read_expected_report(const wchar_t *path)
-{
-    wchar_t report[REPORT_CHARS];
-    DWORD bytes = 0;
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    static const wchar_t expected[] =
-        L"RESULT=EXPECTED_ACCESS_DENIED\r\n"
-        L"WIN32_ERROR=5\r\n"
-        L"CHILD_PID=0\r\n"
-        L"CHILD_IN_ANY_JOB=NOT_CREATED\r\n"
-        L"CHILD_EXIT_CONFIRMED=FALSE\r\n";
-    BOOL matches = FALSE;
-    if (file == INVALID_HANDLE_VALUE) return FALSE;
-    if (ReadFile(file, report, sizeof(report) - sizeof(wchar_t), &bytes, NULL) &&
-        bytes == (DWORD)(wcslen(expected) * sizeof(wchar_t))) {
-        report[bytes / sizeof(wchar_t)] = L'\0';
-        matches = wcscmp(report, expected) == 0;
-    }
-    if (!CloseHandle(file)) return FALSE;
-    return matches;
-}
-
 static BOOL validate_owner_child_handle(
     ProbeControl *control, HANDLE *remote_child)
 {
@@ -398,6 +375,29 @@ cleanup:
     }
     if (control) UnmapViewOfFile(control);
     return result;
+}
+
+static BOOL read_expected_report(const wchar_t *path)
+{
+    wchar_t report[REPORT_CHARS];
+    DWORD bytes = 0;
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    static const wchar_t expected[] =
+        L"RESULT=EXPECTED_ACCESS_DENIED\r\n"
+        L"WIN32_ERROR=5\r\n"
+        L"CHILD_PID=0\r\n"
+        L"CHILD_IN_ANY_JOB=NOT_CREATED\r\n"
+        L"CHILD_EXIT_CONFIRMED=FALSE\r\n";
+    BOOL matches = FALSE;
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    if (ReadFile(file, report, sizeof(report) - sizeof(wchar_t), &bytes, NULL) &&
+        bytes == (DWORD)(wcslen(expected) * sizeof(wchar_t))) {
+        report[bytes / sizeof(wchar_t)] = L'\0';
+        matches = wcscmp(report, expected) == 0;
+    }
+    if (!CloseHandle(file)) return FALSE;
+    return matches;
 }
 
 static int owner_process(const wchar_t *id)
