@@ -282,7 +282,7 @@ static int observer_process(const wchar_t *id)
     ProbeNames n;
     HANDLE go = NULL, ready = NULL, done = NULL;
     HANDLE processes[3] = { NULL, NULL, NULL };
-    DWORD pids[3];
+    DWORD pids[3] = { 0, 0, 0 };
     DWORD wait_result;
     BOOL signaled = FALSE;
     int result = 2;
@@ -356,7 +356,7 @@ static int owner_process(const wchar_t *id)
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting;
     HANDLE jobs[1];
-    DWORD observer_pids[3], wait_result;
+    DWORD observer_pids[3] = { 0, 0, 0 }, wait_result;
     wchar_t command[MAX_PATH * 5];
     BOOL attr_initialized = FALSE, job_closed = FALSE;
     int result = 3;
