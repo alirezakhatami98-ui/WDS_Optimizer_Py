@@ -127,3 +127,24 @@ Evidence is retained; no automatic cleanup exists.
 **Current source correction:** Two cleanup gaps were corrected. First, Owner failure cleanup no longer stores an unused `job_termination_requested` variable; it directly checks the `TerminateJobObject` result and still performs bounded exit confirmation. Second, if the unexpectedly created suspended breakaway child does not become signaled after the first exact-handle `TerminateProcess` attempt and bounded wait, Probe makes one additional `TerminateProcess` attempt through the same `unexpected.hProcess` handle and performs a second bounded wait. It closes the process handle only if a wait confirms exit. Otherwise it reports a fatal unconfirmed-exit condition, returns nonzero, and retains the process handle until Probe exit. This is best-effort bounded cleanup: if both attempts fail to establish exit, the helper cannot claim the escaped child was terminated. Portable source-contract tests guard the order and conditional close. The correction has not yet been user-tested, compiled, or executed.
 
 **Next gate:** User-side portable tests and source review of both corrections. After those pass, prepare and review the exact MSVC compile-only command and source hash. Compile/link, native execution, and cleanup each require separate explicit approval. NATIVE-JOB-03 remains **NOT TESTED**.
+
+### Compile-only correction — C4457 shadowing diagnostic (2026-12-09)
+
+The first user-run MSVC compile/link attempt for NATIVE-JOB-03 failed under
+`/W4 /WX`: C4457 reported that the local `DWORD error` in the
+`write_report` failure branch hid the function parameter `error`.
+The source now names that local value `write_error`, preserving the existing
+error-capture sequence: capture `GetLastError()`, close the file handle,
+restore the captured error with `SetLastError(write_error)`, and return
+failure. Warning level and warning-as-error settings are unchanged; no warning
+is suppressed.
+
+A portable source-contract test now guards the non-shadowing name and the
+error-preservation order. This correction is source-only. The user must rerun
+the portable tests and `git diff --check`; the corrected source has not been
+compiled or executed. The failed compile attempt is not native execution
+evidence and does not authorize another compile attempt.
+
+**Next gate:** User-side portable retest, followed by source review and a
+separate explicit approval for compile/link of the corrected source hash.
+Native execution and cleanup remain separately gated.
