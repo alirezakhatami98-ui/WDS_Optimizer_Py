@@ -575,7 +575,7 @@ static int owner_process(const wchar_t *id)
 
 cleanup:
     /* Recover a published remote handle even if its wake-up event failed. */
-    if (!remote_valid && control &&
+    if (!remote_valid && !remote_child && control &&
         InterlockedCompareExchange(&control->state, 0, 0) == CONTROL_READY) {
         if (control->probe_child_handle &&
             DuplicateHandle(probe.hProcess, (HANDLE)control->probe_child_handle,
