@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; T8.3-C execution procedure prepared for review; native execution not authorized  
+**Status:** T8.3-B implementation in progress; T8.3-C NATIVE-JOB-01 executed successfully on Windows 10 Pro 22H2 build 19045; remaining native tests not authorized  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -42,7 +42,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 
 | ID | Feasibility question | Proposed method | Required outcome | Current status |
 |---|---|---|---|---|
-| NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | NOT TESTED |
+| NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | **PASS — Win10 Pro 22H2 build 19045; evidence recorded in §7.3** |
 | NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | NOT TESTED |
 | NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | NOT TESTED |
 | NATIVE-JOB-04 | What happens when creator dies around process creation/assignment? | Fault-injected test harness around each boundary, with external observer and disposable Job | No runnable uncontained process; any ambiguous process blocks cleanup and is reported | NOT TESTED |
@@ -356,9 +356,9 @@ Get-FileHash -Algorithm SHA256 -LiteralPath $exe
 
 Compilation is a separate gate from execution. A warning promoted to an error by `/WX`, a compiler/linker failure, or a missing output is a stop. Do not weaken flags or alter the C source during the run. Preserve the work directory and report compiler output. Record source and executable SHA-256 values.
 
-### Phase C — execute once (requires further explicit approval)
+### Phase C — execute once (completed under separate explicit approval)
 
-The proposed execution command below is not authorized at this stage. Do not run it until the user has reviewed the preflight output, exact source/executable hashes, and compiler output, and has explicitly approved this execution step.
+The following exact execution was approved and performed once. The repository commit, source hash, executable hash, non-elevated session check, output, and exit code were verified/reported. No retry was performed.
 
 ~~~powershell
 $ErrorActionPreference = 'Stop'
@@ -415,6 +415,43 @@ A pass is evidence only that this fixed helper, on this exact Windows build and 
 - production Worker/Service safety or Windows support beyond the exact tested configuration.
 
 A passing result changes only NATIVE-JOB-01's evidence status after review. It does not authorize the next native test or any production component.
+
+### 7.3 T8.3-C — NATIVE-JOB-01 execution evidence (2026-12-08)
+
+**Result: PASS — limited to the exact helper and host configuration below.**
+
+| Evidence item | Observed value |
+|---|---|
+| Repository branch | `work/p2-windows-sandbox` |
+| Repository commit | `b9d6ff15d317ad1502755190790f6e1c7ec1a61e` |
+| Source | `tests/native/windows_job_probe.c` |
+| Source SHA-256 | `0B052AD0941AB8C3BB5963C9800CAC1B38C283B0C771B86EA7820C850C33D7BF` |
+| Compiler | MSVC 19.44.35228, HostX64/x64, Visual Studio 2022 Build Tools 14.44.35207 |
+| Compilation | Successful with `/W4 /WX`; no warning or error reported |
+| Executable SHA-256 | `933D78E919EB869FF4652C455070A24A6DDE1675B9C6A0598B159439D92CDB40` |
+| Host | Windows 10 Pro 22H2, build 19045, x64 |
+| Effective temp storage | User TEMP on fixed local `C:` NTFS volume |
+| Session | Non-elevated PowerShell session confirmed immediately before execution |
+| Job membership | `IsProcessInJob=TRUE` while primary thread was suspended |
+| Resume ordering | Fixed child ran only after Job membership verification |
+| Probe exit code | `0` |
+| Post-run process check | No process with the exact executable path found |
+| Marker check | No `WDS-fixed-job-probe-*.txt` marker remained in effective TEMP |
+| Work directory | Retained; contained only `windows_job_probe.exe` and `windows_job_probe.obj` at inspection |
+
+**Observed probe output:**
+
+~~~text
+PASS: IsProcessInJob=TRUE while primary thread is suspended
+PASS: fixed child ran only after Job membership verification
+PROBE_EXIT_CODE=0
+~~~
+
+The post-run source inspection found marker creation using the child PID and deletion guarded by `result == 0`. The observed absence of a matching marker, together with exit code 0 and no remaining process at the exact executable path, is consistent with the helper's successful cleanup path. The process query is a point-in-time observation, not a proof about all possible process trees or future executions.
+
+**Interpretation and limits:** This is a successful native feasibility result for NATIVE-JOB-01 on the exact Windows 10 Pro 22H2 build 19045 x64 host and the recorded helper/compiler hashes. It supports the tested `PROC_THREAD_ATTRIBUTE_JOB_LIST` + suspended creation + pre-resume membership-check path. It does not establish NATIVE-JOB-02/03/04, SQLite durability, recovery, hard quota enforcement, cross-version support, or production Service/Worker safety.
+
+**Cleanup:** The unique work directory was intentionally retained pending separate review/authorization. No cleanup command was run.
 
 ## 8. Evidence format
 
