@@ -56,6 +56,8 @@ def test_probe_disables_handle_inheritance_and_bounds_wait():
     assert "NULL, NULL, FALSE," in source
     assert re.search(r"#define PROBE_TIMEOUT_MS\s+10000UL", source)
     assert "WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS)" in source
+    assert "BOOL attributes_initialized = FALSE;" in source
+    assert "if (attributes_initialized) DeleteProcThreadAttributeList(attributes);" in source
 
 
 def test_probe_contains_no_shell_python_or_user_command_dispatch():
