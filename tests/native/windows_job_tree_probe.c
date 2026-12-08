@@ -199,6 +199,28 @@ static BOOL confirm_process_exit(HANDLE process, const wchar_t *operation)
     return FALSE;
 }
 
+static BOOL confirm_job_empty(HANDLE job)
+{
+    ULONGLONG deadline = GetTickCount64() + WAIT_MS;
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting;
+
+    for (;;) {
+        if (!QueryInformationJobObject(job,
+                JobObjectBasicAccountingInformation,
+                &accounting, sizeof(accounting), NULL)) {
+            return fail(L"QueryInformationJobObject(cleanup)") == 0;
+        }
+        if (accounting.ActiveProcesses == 0) return TRUE;
+        if (GetTickCount64() >= deadline) {
+            SetLastError(WAIT_TIMEOUT);
+            fail(L"Job ActiveProcesses did not reach zero within timeout");
+            fwprintf(stderr, L"FATAL: Job member exit remains unconfirmed\\n");
+            return FALSE;
+        }
+        Sleep(50);
+    }
+}
+
 static int tree_process(const wchar_t *mode, const wchar_t *id)
 {
     ProbeNames names;
@@ -515,9 +537,13 @@ cleanup:
                 cleanup_confirmed = FALSE;
             }
         }
-        if (job && !job_closed && !TerminateJobObject(job, 3)) {
-            fail(L"TerminateJobObject(cleanup)");
-            cleanup_confirmed = FALSE;
+        if (job && !job_closed) {
+            if (!TerminateJobObject(job, 3)) {
+                fail(L"TerminateJobObject(cleanup)");
+                cleanup_confirmed = FALSE;
+            }
+            /* Query the Job itself so unrecorded descendants are included. */
+            if (!confirm_job_empty(job)) cleanup_confirmed = FALSE;
         }
         /* Closing the still-owned Job is also the configured kill-on-close fallback. */
         if (job) {
