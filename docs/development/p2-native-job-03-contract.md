@@ -99,7 +99,7 @@ Approval of any earlier stage does not authorize a later stage.
 **Source:** `tests/native/windows_job_breakaway_probe.c`  
 **Portable tests:** `tests/test_algorithm_api_sandbox_native_harness.py`  
 **Implementation commits:** `3d03cad20eaa64d7149b5f0c2004d32eea3c3c72` (initial helper), `94543ef4b80e609f4e0520e84d846ed8fa653563` and `df21343e8f7695cf7f7b5731f8e1ca6c9f3f3c08` (report-state and membership-result corrections)  
-**Source-contract test commit:** `daeafed811d6967a68276eaf99b3a66c5704963a`
+**Source-contract test commits:** `daeafed811d6967a68276eaf99b3a66c5704963a` (initial guards), `d72184a22e75f62a38f00753e627a660e7f097bc` (per-call inheritance and report-state guards)
 
 The implementation uses a separate fixed executable. The Owner creates an
 unnamed Job with kill-on-close and no breakaway limits, marks the Job handle
