@@ -104,9 +104,13 @@ The detailed accepted design and acceptance criteria are recorded in
    `CreateProcessW` attempt using
    `CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED`. The only passing creation
    result is failure with `ERROR_ACCESS_DENIED`. If creation unexpectedly
-   succeeds, the child must remain suspended, be checked using its exact
-   process handle, be terminated without resuming, and have its exit confirmed
-   within the bound. Any other error or ambiguous state is FAIL/INCONCLUSIVE.
+   succeeds, the child must remain suspended and be checked using its exact
+   process handle. The helper requests termination and waits boundedly; if exit
+   is not confirmed, it makes one further termination attempt through that same
+   handle and performs a second bounded wait. The process handle is closed only
+   after a signaled wait. Otherwise the helper emits a fatal diagnostic,
+   retains the handle until Probe exit, and returns nonzero. Failure to confirm
+   exit is FAIL/INCONCLUSIVE, never a cleanup pass.
 2. **Structural handle-transfer review:** inspect every actual process-creation
    call, Job-handle inheritance setting, explicit handle list, duplication path,
    IPC/data path, and fallback. The controlling Job handle must remain

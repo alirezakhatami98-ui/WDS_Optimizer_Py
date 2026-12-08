@@ -29,8 +29,8 @@ The test uses repository-authored fixed benign code only. It must not execute Py
 ### 2.2 Expected and unexpected outcomes
 
 - **Expected denial:** `CreateProcessW` fails with `ERROR_ACCESS_DENIED`. Record the exact return state and error immediately. This is the only passing result for the breakaway attempt.
-- **Unexpected creation success:** Do not resume the returned primary thread. While it remains suspended, query `IsProcessInJob` for the exact returned process handle, record the result, terminate that exact process, and wait boundedly for its exit. The test is FAIL, regardless of whether the child is reported inside or outside the expected Job.
-- **Any other creation error, failed membership query, termination failure, wait timeout, or ambiguous state:** classify as FAIL/INCONCLUSIVE, preserve evidence, and stop. Do not retry with different flags or use an uncontained fallback.
+- **Unexpected creation success:** Do not resume the returned primary thread. While it remains suspended, query `IsProcessInJob` for the exact returned process handle and record the result. Request termination through that exact handle and wait boundedly. If the wait does not confirm exit, make one further termination request through the same handle and perform a second bounded wait. Close the process handle only after a signaled wait. If exit remains unconfirmed, emit a fatal diagnostic, retain the handle until Probe exit, preserve evidence, and return nonzero. This is bounded best-effort cleanup, not proof that the child was terminated; the test is FAIL/INCONCLUSIVE regardless of whether the child is reported inside or outside the expected Job.
+- **Any other creation error, failed membership query, failed exit confirmation, or ambiguous state:** classify as FAIL/INCONCLUSIVE, preserve evidence, and stop. Do not retry process creation with different flags or use an uncontained fallback.
 
 The probe must confirm that the caller making the breakaway request is itself in the intended Job immediately before the attempt. A failed precondition invalidates the test; it is not evidence that breakaway was denied.
 
