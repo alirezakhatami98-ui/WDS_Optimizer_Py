@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probe; NATIVE-JOB-03/04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 implementation in progress (not compiled or executed); NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -97,18 +97,35 @@ The test must distinguish “the owner process exited” from “the last Job ha
 
 ### 4.3 NATIVE-JOB-03 — Handle and breakaway containment
 
-The harness must:
-- create the Job handle as non-inheritable;
-- use an explicit handle list only for a test child that genuinely needs a report channel; the current NATIVE-JOB-01 helper has no such channel and disables handle inheritance entirely;
-- not place a Job handle in the child handle list;
-- avoid duplicating the Job handle into the observer or helper;
-- set neither `JOB_OBJECT_LIMIT_BREAKAWAY_OK` nor `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`;
-- test ordinary child and grandchild creation;
-- record `IsProcessInJob` for every observed process;
-- verify no child process was created with a breakaway flag;
-- verify the Job handle is not present in the child’s inherited-handle set through the harness's controlled handle inventory.
+The detailed accepted design and acceptance criteria are recorded in
+`p2-native-job-03-contract.md`. NATIVE-JOB-03 has two separate parts:
 
-The test must not claim to prove the absence of arbitrary handle duplication by a malicious process. The fixed helper has no code path or rights to duplicate the Service-owned Job handle. The production design must enforce that property structurally: the Worker never receives the Job handle, the Service does not expose it through IPC, and only the Service owns the controlling handle.
+1. **Runtime breakaway-denial probe:** a fixed in-Job process makes exactly one
+   `CreateProcessW` attempt using
+   `CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED`. The only passing creation
+   result is failure with `ERROR_ACCESS_DENIED`. If creation unexpectedly
+   succeeds, the child must remain suspended, be checked using its exact
+   process handle, be terminated without resuming, and have its exit confirmed
+   within the bound. Any other error or ambiguous state is FAIL/INCONCLUSIVE.
+2. **Structural handle-transfer review:** inspect every actual process-creation
+   call, Job-handle inheritance setting, explicit handle list, duplication path,
+   IPC/data path, and fallback. The controlling Job handle must remain
+   non-inheritable and owned only by the designated Owner; no Job handle may be
+   inherited, duplicated, placed in an explicit child handle list, or exposed
+   through arguments, environment, files, or IPC. Ordinary process creation
+   must disable handle inheritance unless a separately reviewed explicit list
+   of non-Job report handles is genuinely required.
+
+The fixed helper must not use undocumented process-handle-table inspection or
+claim resistance to arbitrary malicious handle duplication. Portable tests are
+source-contract guards only; they do not prove native Windows behavior. The
+production boundary must be enforced structurally: the Worker never receives
+the Service-owned Job handle or rights to the Service process, IPC never
+exposes the handle, and only the Service owns the controlling handle.
+
+Implementation, compile/link, native execution, and cleanup are separate
+authorization gates. Design approval alone authorizes none of those later
+stages.
 
 ### 4.4 NATIVE-JOB-04 — Creator termination at critical boundaries
 
@@ -693,3 +710,46 @@ The generated executable must not be run except under a separately reviewed, one
 **Interpretation and limits:** This is a successful native feasibility result for the fixed NATIVE-JOB-02 helper on the recorded Windows 10 Pro 22H2 build 19045 x64 host. It supports the tested behavior that closing the Owner's sole Job handle with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` caused the three contained tree processes to become signaled, as independently observed by the Observer holding synchronization-only process handles. It does not prove all possible process-tree escape resistance, malicious handle-duplication resistance, Service crash behavior, SQLite durability, recovery, hard quota enforcement, cross-version compatibility, or production Service/Worker safety. NATIVE-JOB-03/04 and all other native tests remain separate gates.
 
 **Next gate:** Preserve the evidence. Before any further native test, review and approve that test's own scope and exact procedure. No cleanup, repeat execution, or broader test authorization is implied by this PASS.
+
+
+### 7.9 T8.3-C — NATIVE-JOB-03 source implementation (2026-12-09)
+
+**Status: IMPLEMENTED — source review and portable tests pending; not compiled or executed.**
+
+The fixed source `tests/native/windows_job_breakaway_probe.c` and portable
+source-contract tests in `tests/test_algorithm_api_sandbox_native_harness.py`
+implement the accepted design in `p2-native-job-03-contract.md`.
+
+Implementation outline:
+
+- Owner creates a unique disposable directory and an unnamed Job configured
+  with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; neither breakaway limit is set.
+- The Job handle is explicitly non-inheritable.
+- Owner creates the fixed probe suspended using
+  `PROC_THREAD_ATTRIBUTE_JOB_LIST`, disables handle inheritance, verifies
+  membership in the exact Job, and only then resumes it.
+- Probe confirms it is in a Job immediately before its one fixed breakaway
+  attempt.
+- The attempt uses `CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED` and
+  `bInheritHandles=FALSE`. Only `ERROR_ACCESS_DENIED` is the expected pass.
+- If creation unexpectedly succeeds, the returned child remains suspended;
+  the probe checks it through the exact process handle, terminates it without
+  resuming it, and performs a bounded exit wait. The result remains FAIL.
+- A bounded, exclusive-create report is flushed to the unique evidence
+  directory. Owner accepts only the exact expected report and a zero probe
+  exit code.
+- Failure cleanup is restricted to the disposable Job and exact probe handle;
+  evidence is retained and no automatic deletion is performed.
+
+Portable tests inspect the fixed modes, exact Job-membership-before-resume
+ordering, breakaway flags, disabled handle inheritance, expected error
+classification, suspended-child termination, report handling, and bounded
+failure cleanup. They are source-text checks, not a C compiler or native
+execution test.
+
+**Not performed:** MSVC compilation/link, native execution, or cleanup.
+NATIVE-JOB-03 remains **NOT TESTED** until the source review, portable tests,
+compile-only gate, and separately approved native-execution gate are complete.
+The existing NATIVE-JOB-02 executable and its compile evidence do not apply to
+this new source.
+
