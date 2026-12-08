@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS on Windows 10 Pro 22H2 build 19045; NATIVE-JOB-02 compile-only PASS on the recorded source hash; NATIVE-JOB-02 native execution and all remaining native tests not authorized  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS on Windows 10 Pro 22H2 build 19045; NATIVE-JOB-02 latest cleanup-corrected source compile/link PASS (evidence in §7.7); NATIVE-JOB-02 native execution and all remaining native tests remain unauthorized  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -43,7 +43,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 | ID | Feasibility question | Proposed method | Required outcome | Current status |
 |---|---|---|---|---|
 | NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | **PASS — Win10 Pro 22H2 build 19045; evidence recorded in §7.3** |
-| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | Compile-only PASS on pre-cleanup-correction source; current source uncompiled; native execution NOT TESTED |
+| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | Latest cleanup-corrected source compile/link PASS (§7.7); native execution NOT TESTED |
 | NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | NOT TESTED |
 | NATIVE-JOB-04 | What happens when creator dies around process creation/assignment? | Fault-injected test harness around each boundary, with external observer and disposable Job | No runnable uncontained process; any ambiguous process blocks cleanup and is reported | NOT TESTED |
 | NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
@@ -570,7 +570,7 @@ The following remain **NOT TESTED** until repeatable native evidence is reviewed
 Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
 
 **T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
-**T8.3-B implementation:** IN PROGRESS — NATIVE-JOB-01 fixed helper, failure-cleanup hardening, and non-native source-contract tests added; NATIVE-JOB-02/03 and remaining matrix not implemented  
+**T8.3-B implementation:** IN PROGRESS — fixed NATIVE-JOB-01 and NATIVE-JOB-02 helpers plus non-native source-contract tests added; NATIVE-JOB-02 compile/link verified for the latest cleanup-corrected source; NATIVE-JOB-03/04 and remaining matrix not implemented  
 **T8.3-C NATIVE-JOB-01 execution:** PASS — one approved execution on Windows 10 Pro 22H2 build 19045; other native tests NOT AUTHORIZED  
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
 
@@ -638,4 +638,34 @@ This Job-level accounting check covers members not yet represented by PID record
 
 The earlier §7.5 compile-only evidence applies only to source SHA-256 `03656249BC265BC84A1C93744A8F235A9100E52680AC89C09FAC026FC049DEBF`. It does **not** apply to the corrected source. The corrected source has not been compiled or executed. The previously generated executable must not be used as evidence for, or executed as, the corrected source revision.
 
-**Next gate:** user pulls the current branch and runs the portable source-contract test file plus `git diff --check`. If those pass, conduct another source review and prepare a new compile-only command. Compile-only requires separate explicit approval; native execution remains separately unauthorized.
+**Next gate:** review the exact one-shot NATIVE-JOB-02 native-execution preflight and command, expected outputs, bounded failure behavior, and evidence-retention procedure. Native execution still requires separate explicit user approval; compile-only approval does not authorize execution.
+
+### 7.7 T8.3-C — NATIVE-JOB-02 latest cleanup-corrected source compile-only evidence (2026-12-09)
+
+**Result: PASS — compile and link only. The executable was not run.** This evidence supersedes §7.5 for the current cleanup-corrected source. The older §7.5 record remains historical and applies only to its separately recorded, earlier source hash.
+
+| Evidence item | Observed value |
+|---|---|
+| Repository branch | `work/p2-windows-sandbox` |
+| Repository commit | `6525ffd` (`docs(p2): record final cleanup diagnostic correction`) |
+| Portable source-contract tests | `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` — 30 passed |
+| Repository checks | `git diff --check` passed; working tree clean after pull |
+| Host | Windows 10 Pro 22H2, build 19045, x64; non-elevated PowerShell session |
+| Source | `tests/native/windows_job_tree_probe.c` |
+| Source SHA-256 | `7D16D021DCAD1374B3B84C6597D2841C34170BA7BA9F1ADFEB775475195CCBF2` |
+| Compile environment | Visual Studio 2022 Build Tools `VsDevCmd.bat`, HostX64/x64 |
+| Compile/link options | `/nologo /W4 /WX /DUNICODE /D_UNICODE /TC`; link `/INCREMENTAL:NO` |
+| Compiler/linker exit code | `0`; no warning or error reported |
+| Executable | `windows_job_tree_probe.exe`, 162,304 bytes |
+| Executable SHA-256 | `9B1C395354D8DD8B08B39A0A2B1382647925AFC9D5DDD8BBC68C590AE2E635A0` |
+| Object | `windows_job_tree_probe.obj`, 32,148 bytes |
+| Object SHA-256 | `483DF81BADBE48E9283866B2215EF9EAC2B3C3157C5A8C3382906ADB25FC3A13` |
+| Work directory | A unique directory under the user's effective `%TEMP%`; exact local path intentionally omitted |
+| Native execution | **NOT RUN** |
+| Cleanup | Not performed; executable, object, and work directory retained |
+
+The compile command used the Visual Studio environment script and MSVC with warnings treated as errors. Successful compilation and linking establish only that this exact source revision built in the observed x64 toolchain. They do not establish process creation, Job membership, last-handle-close termination, descendant exit, runtime cleanup behavior, or any production security property.
+
+The source includes the reviewed Job-level cleanup confirmation: while the Owner still holds the Job handle, it polls `JobObjectBasicAccountingInformation` until `ActiveProcesses == 0`, with a bounded 10-second interval and 50 ms polling delay. Query failure or timeout leaves cleanup unconfirmed and forces a nonzero result. This code was compiled in the source hash above; its runtime behavior remains untested.
+
+The generated executable must not be run except under a separately reviewed, one-time native-execution procedure and a separate explicit user approval. No cleanup command has been authorized. Preserve the work directory and all evidence until a distinct cleanup review and approval.
