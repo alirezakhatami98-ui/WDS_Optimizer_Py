@@ -86,7 +86,7 @@ static BOOL marker_matches(const wchar_t *path)
         memcmp(buffer, MARKER_TEXT, expected) == 0) {
         result = TRUE;
     }
-    CloseHandle(file);
+    if (!CloseHandle(file)) return FALSE;
     return result;
 }
 
@@ -259,13 +259,44 @@ static int run_job_list_marker_probe(void)
     result = 0;
 
 cleanup:
-    if (created && result != 0 && job) TerminateJobObject(job, 2);
-    if (process.hThread) CloseHandle(process.hThread);
-    if (process.hProcess) CloseHandle(process.hProcess);
+    if (created && result != 0) {
+        DWORD cleanup_wait;
+        if (job && !TerminateJobObject(job, 2)) {
+            fail(L"TerminateJobObject(cleanup)");
+        }
+        cleanup_wait = WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS);
+        if (cleanup_wait != WAIT_OBJECT_0) {
+            if (cleanup_wait == WAIT_FAILED) fail(L"WaitForSingleObject(cleanup)");
+            else fwprintf(stderr, L"WARNING: process did not exit after Job termination; forcing termination\n");
+            if (!TerminateProcess(process.hProcess, 2)) {
+                fail(L"TerminateProcess(cleanup)");
+            }
+            cleanup_wait = WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS);
+        }
+        if (cleanup_wait != WAIT_OBJECT_0) {
+            if (cleanup_wait == WAIT_FAILED) fail(L"WaitForSingleObject(after force)");
+            else fwprintf(stderr, L"FATAL: process exit could not be confirmed; preserve this test environment\n");
+            result = 3;
+        }
+    }
+    if (process.hThread && !CloseHandle(process.hThread)) {
+        fail(L"CloseHandle(thread)");
+        result = 3;
+    }
+    if (process.hProcess && !CloseHandle(process.hProcess)) {
+        fail(L"CloseHandle(process)");
+        result = 3;
+    }
     if (attributes_initialized) DeleteProcThreadAttributeList(attributes);
     if (attribute_heap) HeapFree(GetProcessHeap(), 0, attribute_heap);
-    if (job) CloseHandle(job);
-    if (result == 0) DeleteFileW(marker_path);
+    if (job && !CloseHandle(job)) {
+        fail(L"CloseHandle(job)");
+        result = 3;
+    }
+    if (result == 0 && !DeleteFileW(marker_path)) {
+        fail(L"DeleteFileW(marker)");
+        result = 3;
+    }
     return result;
 }
 
