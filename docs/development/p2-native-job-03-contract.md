@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** IMPLEMENTED — source review and portable tests pending; compilation and native execution are not authorized  
+**Status:** IMPLEMENTED — portable source-contract tests passed; cleanup-hardening revision requires retest; compilation and native execution are not authorized  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -116,12 +116,6 @@ process handle, terminates it without resuming, and performs a bounded wait.
 The Owner accepts only the exact expected report and a zero exit code.
 Evidence is retained; no automatic cleanup exists.
 
-**Current gate:** source implementation and assistant source review are complete. Portable source-contract
-tests have been added but have not yet been run by the user against this
-revision. The source has not been compiled or executed. This implementation
-does not alter the production Service/Worker, Windows configuration, accounts,
-ACLs, quotas, volumes, or privileges.
+**Current gate:** source implementation and assistant source review are complete. The preceding revision's portable source-contract tests passed (43 passed); the cleanup-hardening revision below requires a fresh user-run test. The source has not been compiled or executed. Owned process and Job handle closes are checked, handle variables are nulled only after successful close, and heap cleanup failure forces a nonzero result. This implementation does not alter the production Service/Worker, Windows configuration, accounts, ACLs, quotas, volumes, or privileges.
 
-The next step is user-side portable tests. Compile/link,
-native execution, and cleanup each require separate review and explicit
-approval. NATIVE-JOB-03 remains **NOT TESTED**.
+The next step is user-side portable tests for this cleanup-hardening revision. Compile/link, native execution, and cleanup each require separate review and explicit approval. NATIVE-JOB-03 remains **NOT TESTED**.
