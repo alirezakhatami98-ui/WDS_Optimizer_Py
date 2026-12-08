@@ -98,8 +98,8 @@ Approval of any earlier stage does not authorize a later stage.
 
 **Source:** `tests/native/windows_job_breakaway_probe.c`  
 **Portable tests:** `tests/test_algorithm_api_sandbox_native_harness.py`  
-**Implementation commits:** `3d03cad20eaa64d7149b5f0c2004d32eea3c3c72` (initial helper), `94543ef4b80e609f4e0520e84d846ed8fa653563` and `df21343e8f7695cf7f7b5731f8e1ca6c9f3f3c08` (report-state and membership-result corrections)  
-**Source-contract test commits:** `daeafed811d6967a68276eaf99b3a66c5704963a` (initial guards), `d72184a22e75f62a38f00753e627a660e7f097bc` (per-call inheritance and report-state guards)
+**Implementation commits:** `3d03cad20eaa64d7149b5f0c2004d32eea3c3c72` (initial helper), `94543ef4b80e609f4e0520e84d846ed8fa653563`, `df21343e8f7695cf7f7b5731f8e1ca6c9f3f3c08`, and `7c216e9769c75367eec5055cc855ff68c617d6d1` (report-state, membership-result, and unconditional exit-wait corrections)  
+**Source-contract test commits:** `daeafed811d6967a68276eaf99b3a66c5704963a` (initial guards), `d72184a22e75f62a38f00753e627a660e7f097bc` (per-call inheritance and report-state guards), `44a82952a6aa2b769f908446a1ade2f3f51fbac1` (unconditional exit-wait guard)
 
 The implementation uses a separate fixed executable. The Owner creates an
 unnamed Job with kill-on-close and no breakaway limits, marks the Job handle
@@ -116,12 +116,12 @@ process handle, terminates it without resuming, and performs a bounded wait.
 The Owner accepts only the exact expected report and a zero exit code.
 Evidence is retained; no automatic cleanup exists.
 
-**Current gate:** source implementation is present. Portable source-contract
+**Current gate:** source implementation and assistant source review are complete. Portable source-contract
 tests have been added but have not yet been run by the user against this
 revision. The source has not been compiled or executed. This implementation
 does not alter the production Service/Worker, Windows configuration, accounts,
 ACLs, quotas, volumes, or privileges.
 
-The next step is source review and user-side portable tests. Compile/link,
+The next step is user-side portable tests. Compile/link,
 native execution, and cleanup each require separate review and explicit
 approval. NATIVE-JOB-03 remains **NOT TESTED**.
