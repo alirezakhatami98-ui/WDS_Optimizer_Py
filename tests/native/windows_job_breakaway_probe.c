@@ -367,15 +367,20 @@ cleanup:
         }
     }
     if (emergency_job) {
-        if (!unexpected.hProcess || child_exit_confirmed)
-            (void)close_handle_checked(&emergency_job,
-                                       L"CloseHandle(emergency Job)");
+        if (!unexpected.hProcess || child_exit_confirmed) {
+            if (!close_handle_checked(&emergency_job,
+                                      L"CloseHandle(emergency Job)"))
+                result = 3;
+        }
         else if (emergency_assigned)
             fwprintf(stderr, L"Emergency Job handle retained until Probe exit\n");
         else
             fwprintf(stderr, L"No emergency containment was established; a suspended child may remain\n");
     }
-    if (control) UnmapViewOfFile(control);
+    if (control && !UnmapViewOfFile(control)) {
+        fail(L"UnmapViewOfFile(ProbeControl)");
+        result = 3;
+    }
     return result;
 }
 
@@ -622,9 +627,11 @@ cleanup:
                 fail(L"TerminateProcess(exact remote child final cleanup)");
             child_wait = WaitForSingleObject(remote_child, WAIT_MS);
         }
-        if (child_wait == WAIT_OBJECT_0)
-            (void)close_handle_checked(&remote_child,
-                                       L"CloseHandle(remote child)");
+        if (child_wait == WAIT_OBJECT_0) {
+            if (!close_handle_checked(&remote_child,
+                                      L"CloseHandle(remote child)"))
+                result = 3;
+        }
         else
             fwprintf(stderr, L"FATAL: retaining Owner child handle; exit unconfirmed\n");
     }
@@ -645,11 +652,19 @@ cleanup:
         else
             fwprintf(stderr, L"FATAL: retaining Probe process handle until Owner exit\n");
     }
-    if (control) UnmapViewOfFile(control);
-    (void)close_handle_checked(&owner_process_handle, L"CloseHandle(Owner process handle)");
-    (void)close_handle_checked(&acknowledgement, L"CloseHandle(ack event)");
-    (void)close_handle_checked(&ready, L"CloseHandle(ready event)");
-    (void)close_handle_checked(&mapping, L"CloseHandle(control mapping)");
+    if (control && !UnmapViewOfFile(control)) {
+        fail(L"UnmapViewOfFile(Owner control)");
+        result = 3;
+    }
+    if (!close_handle_checked(&owner_process_handle,
+                              L"CloseHandle(Owner process handle)"))
+        result = 3;
+    if (!close_handle_checked(&acknowledgement, L"CloseHandle(ack event)"))
+        result = 3;
+    if (!close_handle_checked(&ready, L"CloseHandle(ready event)"))
+        result = 3;
+    if (!close_handle_checked(&mapping, L"CloseHandle(control mapping)"))
+        result = 3;
     fwprintf(stdout, L"Evidence directory retained for review: %ls\n", paths.directory);
     return result;
 }
