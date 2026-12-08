@@ -107,3 +107,41 @@ def test_job_configuration_does_not_enable_breakaway():
     assert "JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK" not in source
     assert "CREATE_BREAKAWAY_FROM_JOB" not in source
     assert "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE" in source
+
+
+
+def test_probe_uses_bounded_string_formatting_for_all_paths():
+    source = _source()
+
+    assert "#include <strsafe.h>" in source
+    assert source.count("StringCchPrintfW(") == 3
+    assert "swprintf(" not in source
+    assert "ARRAYSIZE(command_line)" in source
+    assert "ARRAYSIZE(marker_path)" in source
+    assert "ARRAYSIZE(path)" in source
+
+
+def test_job_handle_is_retained_when_close_fails():
+    source = _source()
+
+    assert "if (CloseHandle(job)) {\n                    job = NULL;\n                } else {" in source
+    assert "if (job) {\n        if (CloseHandle(job)) {\n            job = NULL;" in source
+
+
+def test_cleanup_failures_and_unconfirmed_exit_are_nonzero():
+    source = _source()
+
+    assert 'fail(L"TerminateJobObject(cleanup)");\n            result = 3;' in source
+    assert 'fail(L"TerminateProcess(cleanup)");\n                result = 3;' in source
+    assert 'fail(L"HeapFree(attribute list)");\n        result = 3;' in source
+    assert "FATAL: process exit remains unconfirmed" in source
+    assert "WaitForSingleObject(final confirmation)" in source
+    assert "if (created && result != 0 && process.hProcess)" in source
+
+
+def test_final_process_exit_confirmation_precedes_process_handle_close():
+    source = _source()
+
+    final_confirmation = source.index("WaitForSingleObject(final confirmation)")
+    close_process = source.index("CloseHandle(process.hProcess)")
+    assert final_confirmation < close_process
