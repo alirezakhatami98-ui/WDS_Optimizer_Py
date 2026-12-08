@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** IMPLEMENTED — final cleanup-hardening revision passed 44 portable source-contract tests; compilation and native execution are not authorized  
+**Status:** IMPLEMENTED — unexpected-child cleanup now retries exact-handle termination and retains the process handle if exit remains unconfirmed; portable retest pending; compilation and native execution are not authorized  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -112,12 +112,18 @@ The breakaway attempt uses `CREATE_BREAKAWAY_FROM_JOB |
 CREATE_SUSPENDED` with handle inheritance disabled. Only
 `ERROR_ACCESS_DENIED` produces the expected-denial report. Any unexpected
 child remains suspended; the probe checks its membership through the exact
-process handle, terminates it without resuming, and performs a bounded wait.
-The Owner accepts only the exact expected report and a zero exit code.
+process handle, requests termination through that handle, and performs a
+bounded wait. If the first wait does not confirm exit, it makes one further
+termination attempt through the same exact handle and performs a second bounded
+wait. The process handle is closed only after a signaled wait; if exit remains
+unconfirmed, the result is FAIL, the handle is retained until Probe exit, and a
+fatal diagnostic is emitted. This is bounded best-effort cleanup, not a claim
+that an unconfirmed child has been terminated. The Owner accepts only the exact
+expected report and a zero exit code.
 Evidence is retained; no automatic cleanup exists.
 
 **Prior portable verification (2026-12-09):** The cleanup-hardening revision at commit `17825c7` passed the user's source-contract tests: 44 passed in 0.31s; `git diff --check` passed and the working tree was clean. A subsequent source review identified a remaining failure-path gap: Job termination or its bounded wait could fail without an independent exact-process termination attempt.
 
-**Current source correction:** On a failed run with a valid probe process handle, cleanup now requests Job termination, waits boundedly, and if exit is not confirmed calls `TerminateProcess` on the exact `probe.hProcess` handle (never a PID), then performs a second bounded wait. If exit remains unconfirmed, the result stays nonzero and the process handle is deliberately not closed before Owner exit; the fatal uncertainty is reported. The process handle is closed only after a signaled wait. A source-contract test guards this ordering. This correction has not yet been user-tested, compiled, or executed.
+**Current source correction:** Two cleanup gaps were corrected. First, Owner failure cleanup no longer stores an unused `job_termination_requested` variable; it directly checks the `TerminateJobObject` result and still performs bounded exit confirmation. Second, if the unexpectedly created suspended breakaway child does not become signaled after the first exact-handle `TerminateProcess` attempt and bounded wait, Probe makes one additional `TerminateProcess` attempt through the same `unexpected.hProcess` handle and performs a second bounded wait. It closes the process handle only if a wait confirms exit. Otherwise it reports a fatal unconfirmed-exit condition, returns nonzero, and retains the process handle until Probe exit. This is best-effort bounded cleanup: if both attempts fail to establish exit, the helper cannot claim the escaped child was terminated. Portable source-contract tests guard the order and conditional close. The correction has not yet been user-tested, compiled, or executed.
 
-**Next gate:** User-side portable tests and source review of this correction. After those pass, prepare and review the exact MSVC compile-only command and source hash. Compile/link, native execution, and cleanup each require separate explicit approval. NATIVE-JOB-03 remains **NOT TESTED**.
+**Next gate:** User-side portable tests and source review of both corrections. After those pass, prepare and review the exact MSVC compile-only command and source hash. Compile/link, native execution, and cleanup each require separate explicit approval. NATIVE-JOB-03 remains **NOT TESTED**.

@@ -458,7 +458,8 @@ def test_job03_unexpected_child_is_created_suspended_never_resumed_and_terminate
 
     assert "CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED" in probe
     assert "TerminateProcess(unexpected.hProcess, 73)" in probe
-    assert "WaitForSingleObject(unexpected.hProcess, WAIT_MS)" in probe
+    assert "TerminateProcess(unexpected.hProcess, 74)" in probe
+    assert probe.count("WaitForSingleObject(unexpected.hProcess, WAIT_MS)") == 2
     assert "ResumeThread(" not in probe
     assert "FAIL_UNEXPECTED_CHILD_CREATED" in probe
 
@@ -566,7 +567,9 @@ def test_job03_all_owned_process_handles_and_heap_cleanup_fail_closed():
     owner = source[source.index("static int owner_process") :]
 
     assert "close_handle_checked(&unexpected.hThread" in probe
+    assert "if (child_exit_confirmed)" in probe
     assert "close_handle_checked(&unexpected.hProcess" in probe
+    assert "FATAL: retaining unexpected child process handle until Probe exit" in probe
     assert "close_handle_checked(&probe.hThread" in owner
     assert "close_handle_checked(&probe.hProcess" in owner
     assert "close_handle_checked(&job" in owner
@@ -575,3 +578,32 @@ def test_job03_all_owned_process_handles_and_heap_cleanup_fail_closed():
     assert "result = 3;" in owner
     assert "static BOOL close_handle_checked(HANDLE *handle" in source
     assert "*handle = NULL;" in source
+
+
+def test_job03_unexpected_child_gets_second_exact_termination_before_handle_close():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    first_terminate = probe.index("TerminateProcess(unexpected.hProcess, 73)")
+    first_wait = probe.index("WaitForSingleObject(unexpected.hProcess, WAIT_MS)")
+    second_terminate = probe.index("TerminateProcess(unexpected.hProcess, 74)")
+    second_wait = probe.index(
+        "WaitForSingleObject(unexpected.hProcess, WAIT_MS)", first_wait + 1
+    )
+    conditional_close = probe.index("if (child_exit_confirmed)")
+    process_close = probe.index("close_handle_checked(&unexpected.hProcess")
+    assert first_terminate < first_wait < second_terminate < second_wait
+    assert second_wait < conditional_close < process_close
+    assert "FATAL: unexpected child exit remains unconfirmed after exact termination retry" in probe
+    assert "FATAL: retaining unexpected child process handle until Probe exit" in probe
+
+
+def test_job03_owner_cleanup_does_not_keep_unused_termination_state():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+
+    assert "job_termination_requested" not in owner
+    assert "if (job && !TerminateJobObject(job, 91))" in owner

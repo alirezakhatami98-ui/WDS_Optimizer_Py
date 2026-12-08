@@ -172,9 +172,12 @@ static int breakaway_probe(const wchar_t *id)
     } else {
         fail(L"IsProcessInJob(unexpected suspended child)");
     }
-    if (!TerminateProcess(unexpected.hProcess, 73) &&
-        GetLastError() != ERROR_ACCESS_DENIED) {
-        fail(L"TerminateProcess(exact unexpected suspended child)");
+    if (!TerminateProcess(unexpected.hProcess, 73)) {
+        DWORD terminate_error = GetLastError();
+        if (terminate_error != ERROR_ACCESS_DENIED) {
+            SetLastError(terminate_error);
+            fail(L"TerminateProcess(exact unexpected suspended child)");
+        }
     }
     wait_result = WaitForSingleObject(unexpected.hProcess, WAIT_MS);
     child_exit_confirmed = wait_result == WAIT_OBJECT_0;
@@ -184,6 +187,25 @@ static int breakaway_probe(const wchar_t *id)
             SetLastError(WAIT_TIMEOUT);
             fail(L"unexpected child exit timeout");
         }
+
+        /* Retry only through the exact process handle; never use its PID. */
+        if (!TerminateProcess(unexpected.hProcess, 74)) {
+            DWORD terminate_error = GetLastError();
+            if (terminate_error != ERROR_ACCESS_DENIED) {
+                SetLastError(terminate_error);
+                fail(L"TerminateProcess(retry exact unexpected suspended child)");
+            }
+        }
+        wait_result = WaitForSingleObject(unexpected.hProcess, WAIT_MS);
+        child_exit_confirmed = wait_result == WAIT_OBJECT_0;
+        if (!child_exit_confirmed) {
+            if (wait_result == WAIT_FAILED)
+                fail(L"final wait unexpected child exit after exact termination retry");
+            else {
+                SetLastError(WAIT_TIMEOUT);
+                fail(L"FATAL: unexpected child exit remains unconfirmed after exact termination retry");
+            }
+        }
     }
     result = 3;
     (void)write_report(paths.report, L"FAIL_UNEXPECTED_CHILD_CREATED",
@@ -192,9 +214,13 @@ static int breakaway_probe(const wchar_t *id)
     if (!close_handle_checked(&unexpected.hThread,
                               L"CloseHandle(unexpected child thread)"))
         result = 3;
-    if (!close_handle_checked(&unexpected.hProcess,
-                              L"CloseHandle(unexpected child process)"))
-        result = 3;
+    if (child_exit_confirmed) {
+        if (!close_handle_checked(&unexpected.hProcess,
+                                  L"CloseHandle(unexpected child process)"))
+            result = 3;
+    } else {
+        fwprintf(stderr, L"FATAL: retaining unexpected child process handle until Probe exit; child exit is unconfirmed\n");
+    }
     fwprintf(stderr, L"FAIL: breakaway child was unexpectedly created; it was never resumed\n");
     return result;
 }
@@ -321,14 +347,10 @@ static int owner_process(const wchar_t *id)
 
 cleanup:
     if (result != 0 && probe.hProcess) {
-        BOOL job_termination_requested = FALSE;
         DWORD cleanup_wait;
 
-        if (job) {
-            job_termination_requested = TerminateJobObject(job, 91);
-            if (!job_termination_requested)
-                fail(L"TerminateJobObject(failure cleanup)");
-        }
+        if (job && !TerminateJobObject(job, 91))
+            fail(L"TerminateJobObject(failure cleanup)");
 
         cleanup_wait = WaitForSingleObject(probe.hProcess, WAIT_MS);
         if (cleanup_wait != WAIT_OBJECT_0) {

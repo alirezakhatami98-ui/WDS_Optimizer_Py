@@ -736,8 +736,11 @@ Implementation outline:
 - The attempt uses `CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED` and
   `bInheritHandles=FALSE`. Only `ERROR_ACCESS_DENIED` is the expected pass.
 - If creation unexpectedly succeeds, the returned child remains suspended;
-  the probe checks it through the exact process handle, terminates it without
-  resuming it, and performs a bounded exit wait. The result remains FAIL.
+  the probe checks it through the exact process handle, requests termination,
+  and performs a bounded exit wait. If exit is not confirmed, it retries
+  termination through that same handle and performs a second bounded wait.
+  The process handle is closed only after confirmed exit; otherwise it is
+  retained until Probe exit and the result remains FAIL/INCONCLUSIVE.
 - A bounded, exclusive-create report is flushed to the unique evidence
   directory. Owner accepts only the exact expected report and a zero probe
   exit code.
@@ -750,7 +753,7 @@ classification, suspended-child termination, report handling, and bounded
 failure cleanup. They are source-text checks, not a C compiler or native
 execution test.
 
-**Prior portable verification (user-run, 2026-12-09):** commit `17825c7`; 44 passed in 0.31s; `git diff --check` passed. A subsequent source review led to an exact-process termination fallback and a new source-contract test; this corrected revision is pending user-side retest.
+**Prior portable verification (user-run, 2026-12-09):** commit `17825c7`; 44 passed in 0.31s; `git diff --check` passed. A subsequent source review identified an unused cleanup-state variable and a gap in unexpected-child cleanup after an unconfirmed first wait. The source now removes the unused variable and makes a second bounded exact-handle termination attempt, retaining the process handle if exit remains unconfirmed. New source-contract guards cover the revised ordering; user-side retest is pending.
 
 **Not performed:** MSVC compilation/link, native execution, or cleanup.
 NATIVE-JOB-03 remains **NOT TESTED** until the compile-only gate and separately approved native-execution gate are complete.
