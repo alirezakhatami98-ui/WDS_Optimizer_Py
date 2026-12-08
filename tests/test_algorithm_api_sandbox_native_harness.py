@@ -413,7 +413,7 @@ def test_job03_job_handle_is_non_inheritable_and_process_creation_is_explicit():
     source = _breakaway_source()
 
     assert "SetHandleInformation(job, HANDLE_FLAG_INHERIT, 0)" in source
-    assert source.count("CreateProcessW(") == 2
+    assert source.count("CreateProcessW(NULL, command, NULL, NULL, FALSE,") == 2
     assert "CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED" in source
     assert "NULL, NULL, FALSE," in source
     assert "DuplicateHandle(" not in source
@@ -513,3 +513,12 @@ def test_job03_has_no_production_or_machine_configuration_side_effects():
     )
     for token in forbidden:
         assert token not in source
+
+
+
+def test_job03_expected_report_marks_child_as_not_created_and_unknown_is_not_false():
+    source = _breakaway_source()
+
+    assert 'L"CHILD_IN_ANY_JOB=NOT_CREATED\\r\\n"' in source
+    assert 'const wchar_t *child_job_state = L"UNKNOWN";' in source
+    assert 'child_job_state = in_any_job ? L"TRUE" : L"FALSE";' in source
