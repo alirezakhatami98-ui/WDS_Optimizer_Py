@@ -40,7 +40,7 @@ typedef struct ProbePaths {
 typedef struct ProbeControl {
     volatile LONG state;
     DWORD child_pid;
-    ULONG_PTR owner_child_handle;
+    ULONG_PTR probe_child_handle;
     FILETIME child_creation_time;
     LONG emergency_job_assigned;
     LONG child_exit_confirmed;
@@ -90,7 +90,7 @@ static BOOL executable_command(const wchar_t *mode, const wchar_t *id,
 
 static BOOL executable_probe_command(
     const wchar_t *id, HANDLE mapping, HANDLE ready, HANDLE acknowledgement,
-    HANDLE owner_process, wchar_t *command, size_t capacity)
+    wchar_t *command, size_t capacity)
 {
     wchar_t path[MAX_PATH];
     wchar_t quoted[MAX_PATH * 2];
@@ -99,12 +99,11 @@ static BOOL executable_probe_command(
     if (FAILED(StringCchPrintfW(quoted, ARRAYSIZE(quoted), L"\"%ls\"", path)))
         return FALSE;
     return SUCCEEDED(StringCchPrintfW(
-        command, capacity, L"%ls --probe %ls %llu %llu %llu %llu",
+        command, capacity, L"%ls --probe %ls %llu %llu %llu",
         quoted, id,
         (unsigned long long)(ULONG_PTR)mapping,
         (unsigned long long)(ULONG_PTR)ready,
-        (unsigned long long)(ULONG_PTR)acknowledgement,
-        (unsigned long long)(ULONG_PTR)owner_process));
+        (unsigned long long)(ULONG_PTR)acknowledgement));
 }
 
 static BOOL parse_handle(const wchar_t *text, HANDLE *handle)
@@ -148,14 +147,12 @@ static BOOL write_report(const wchar_t *path, const wchar_t *result,
 }
 
 static BOOL validate_owner_child_handle(
-    ProbeControl *control, HANDLE *remote_child)
+    ProbeControl *control, HANDLE candidate)
 {
-    HANDLE candidate;
     DWORD pid;
     FILETIME creation, exit_time, kernel_time, user_time;
     if (InterlockedCompareExchange(&control->state, 0, 0) != CONTROL_READY)
         return FALSE;
-    candidate = (HANDLE)control->owner_child_handle;
     if (!candidate || candidate == INVALID_HANDLE_VALUE) return FALSE;
     pid = GetProcessId(candidate);
     if (pid == 0 || pid != control->child_pid) return FALSE;
@@ -169,7 +166,7 @@ static BOOL validate_owner_child_handle(
 
 static int breakaway_probe(
     const wchar_t *id, HANDLE mapping, HANDLE ready,
-    HANDLE acknowledgement, HANDLE owner_process)
+    HANDLE acknowledgement)
 {
     ProbePaths paths;
     wchar_t command[MAX_PATH * 4];
@@ -282,23 +279,14 @@ static int breakaway_probe(
                 &kernel_time, &user_time)) {
             fail(L"GetProcessTimes(unexpected child)");
         } else {
-            HANDLE remote = NULL;
-            if (DuplicateHandle(GetCurrentProcess(), unexpected.hProcess,
-                    owner_process, &remote,
-                    PROCESS_TERMINATE | SYNCHRONIZE |
-                        PROCESS_QUERY_LIMITED_INFORMATION,
-                    FALSE, 0)) {
-                control->child_pid = unexpected.dwProcessId;
-                control->owner_child_handle = (ULONG_PTR)remote;
-                InterlockedExchange(&control->state, CONTROL_READY);
-                remote_published = TRUE;
-                if (!SetEvent(ready))
-                    fail(L"SetEvent(child ready)");
-                else
-                    (void)WaitForSingleObject(acknowledgement, WAIT_MS);
-            } else {
-                fail(L"DuplicateHandle(unexpected child into Owner)");
-            }
+            control->child_pid = unexpected.dwProcessId;
+            control->probe_child_handle = (ULONG_PTR)unexpected.hProcess;
+            InterlockedExchange(&control->state, CONTROL_READY);
+            remote_published = TRUE;
+            if (!SetEvent(ready))
+                fail(L"SetEvent(child ready)");
+            else
+                (void)WaitForSingleObject(acknowledgement, WAIT_MS);
         }
     }
 
@@ -411,7 +399,7 @@ static int owner_process(const wchar_t *id)
 {
     ProbePaths paths;
     HANDLE job = NULL, mapping = NULL, ready = NULL, acknowledgement = NULL;
-    HANDLE owner_process_handle = NULL, remote_child = NULL;
+    HANDLE remote_child = NULL;
     HANDLE attribute_heap = NULL;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     SIZE_T attribute_bytes = 0;
@@ -420,7 +408,7 @@ static int owner_process(const wchar_t *id)
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
     SECURITY_ATTRIBUTES inheritable_sa;
     HANDLE jobs[1];
-    HANDLE inherited_handles[4];
+    HANDLE inherited_handles[3];
     HANDLE waits[2];
     ProbeControl *control = NULL;
     wchar_t command[MAX_PATH * 4];
@@ -467,15 +455,6 @@ static int owner_process(const wchar_t *id)
     if (!ready || !acknowledgement) {
         fail(L"CreateEventW(coordination)"); goto cleanup;
     }
-    owner_process_handle = OpenProcess(PROCESS_DUP_HANDLE, FALSE,
-                                       GetCurrentProcessId());
-    if (!owner_process_handle) { fail(L"OpenProcess(Owner duplicate target)"); goto cleanup; }
-    if (!SetHandleInformation(owner_process_handle, HANDLE_FLAG_INHERIT,
-                               HANDLE_FLAG_INHERIT)) {
-        fail(L"SetHandleInformation(Owner process handle inheritable)");
-        goto cleanup;
-    }
-
     InitializeProcThreadAttributeList(NULL, 2, 0, &attribute_bytes);
     if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || attribute_bytes == 0) {
         fail(L"InitializeProcThreadAttributeList(size)"); goto cleanup;
@@ -498,14 +477,13 @@ static int owner_process(const wchar_t *id)
     inherited_handles[0] = mapping;
     inherited_handles[1] = ready;
     inherited_handles[2] = acknowledgement;
-    inherited_handles[3] = owner_process_handle;
     if (!UpdateProcThreadAttribute(attributes, 0,
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited_handles,
             sizeof(inherited_handles), NULL, NULL)) {
         fail(L"UpdateProcThreadAttribute(non-Job HANDLE_LIST)"); goto cleanup;
     }
     if (!executable_probe_command(id, mapping, ready, acknowledgement,
-            owner_process_handle, command, ARRAYSIZE(command))) {
+            command, ARRAYSIZE(command))) {
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         fail(L"build fixed probe command"); goto cleanup;
     }
@@ -533,7 +511,13 @@ static int owner_process(const wchar_t *id)
     wait_result = WaitForMultipleObjects(2, waits, FALSE, WAIT_MS);
     if (wait_result == WAIT_OBJECT_0 ||
         InterlockedCompareExchange(&control->state, 0, 0) == CONTROL_READY) {
-        if (validate_owner_child_handle(control, &remote_child)) {
+        HANDLE probe_child = (HANDLE)control->probe_child_handle;
+        if (probe_child && DuplicateHandle(probe.hProcess, probe_child,
+                GetCurrentProcess(), &remote_child,
+                PROCESS_TERMINATE | SYNCHRONIZE |
+                    PROCESS_QUERY_LIMITED_INFORMATION,
+                FALSE, 0) &&
+            validate_owner_child_handle(control, remote_child)) {
             remote_valid = TRUE;
             if (!TerminateProcess(remote_child, 81) &&
                 GetLastError() != ERROR_ACCESS_DENIED)
@@ -544,7 +528,7 @@ static int owner_process(const wchar_t *id)
                 else { SetLastError(WAIT_TIMEOUT); fail(L"Owner child wait timeout"); }
             }
         } else {
-            fail(L"validate duplicated child handle against PID and creation time");
+            fail(L"Owner could not duplicate/validate Probe child handle");
         }
         if (!SetEvent(acknowledgement))
             fail(L"SetEvent(Owner acknowledgement)");
@@ -594,7 +578,13 @@ cleanup:
     /* Recover a published remote handle even if its wake-up event failed. */
     if (!remote_valid && control &&
         InterlockedCompareExchange(&control->state, 0, 0) == CONTROL_READY) {
-        if (validate_owner_child_handle(control, &remote_child))
+        if (control->probe_child_handle &&
+            DuplicateHandle(probe.hProcess, (HANDLE)control->probe_child_handle,
+                GetCurrentProcess(), &remote_child,
+                PROCESS_TERMINATE | SYNCHRONIZE |
+                    PROCESS_QUERY_LIMITED_INFORMATION,
+                FALSE, 0) &&
+            validate_owner_child_handle(control, remote_child))
             remote_valid = TRUE;
         else
             fail(L"validate published child handle during Owner cleanup");
@@ -656,9 +646,6 @@ cleanup:
         fail(L"UnmapViewOfFile(Owner control)");
         result = 3;
     }
-    if (!close_handle_checked(&owner_process_handle,
-                              L"CloseHandle(Owner process handle)"))
-        result = 3;
     if (!close_handle_checked(&acknowledgement, L"CloseHandle(ack event)"))
         result = 3;
     if (!close_handle_checked(&ready, L"CloseHandle(ready event)"))
@@ -671,18 +658,18 @@ cleanup:
 
 int wmain(int argc, wchar_t **argv)
 {
-    if (argc == 7 && wcslen(argv[2]) == ID_CHARS - 1) {
-        HANDLE mapping, ready, acknowledgement, owner_process;
+    if (argc == 6 && wcslen(argv[2]) == ID_CHARS - 1) {
+        HANDLE mapping, ready, acknowledgement;
         if (wcscmp(argv[1], L"--probe") != 0 ||
             !parse_handle(argv[3], &mapping) ||
             !parse_handle(argv[4], &ready) ||
             !parse_handle(argv[5], &acknowledgement) ||
-            !parse_handle(argv[6], &owner_process)) {
+            !parse_handle(argv[5], &acknowledgement)) {
             fwprintf(stderr, L"FAIL: invalid fixed Probe arguments\n");
             return 64;
         }
         return breakaway_probe(argv[2], mapping, ready,
-                               acknowledgement, owner_process);
+                               acknowledgement);
     }
     if (argc == 3 && wcslen(argv[2]) == ID_CHARS - 1 &&
         wcscmp(argv[1], L"--unexpected-child") == 0) {
