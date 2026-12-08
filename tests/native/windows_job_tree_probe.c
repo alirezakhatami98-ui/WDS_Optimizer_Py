@@ -25,7 +25,7 @@
 #endif
 
 #define WAIT_MS 10000UL
-#define ID_CHARS 37
+#define ID_CHARS 39
 #define REPORT_TEXT L"ROOT=SIGNALED\r\nCHILD=SIGNALED\r\nGRANDCHILD=SIGNALED\r\n"
 #define PID_LINE_CHARS 32
 
@@ -152,6 +152,17 @@ static BOOL make_command(const wchar_t *mode, const wchar_t *id,
                                       L"%ls %ls %ls", quoted, mode, id));
 }
 
+static BOOL wait_named_event(const wchar_t *name)
+{
+    HANDLE event = open_event(name, SYNCHRONIZE);
+    BOOL result;
+    if (!event) return FALSE;
+    result = WaitForSingleObject(event, WAIT_MS) == WAIT_OBJECT_0;
+    if (!result && GetLastError() == ERROR_SUCCESS) SetLastError(WAIT_TIMEOUT);
+    CloseHandle(event);
+    return result;
+}
+
 static BOOL wait_event(HANDLE event)
 {
     DWORD result = WaitForSingleObject(event, WAIT_MS);
@@ -214,11 +225,11 @@ static int tree_process(const wchar_t *mode, const wchar_t *id)
     if (!SetEvent(ready)) { fail(L"SetEvent(tree ready)"); goto done; }
 
     if (wcscmp(mode, L"--root") == 0) {
-        if (!wait_event(open_event(names.ready_child, SYNCHRONIZE))) {
+        if (!wait_named_event(names.ready_child)) {
             fail(L"wait child readiness"); goto done;
         }
     } else if (wcscmp(mode, L"--child") == 0) {
-        if (!wait_event(open_event(names.ready_grandchild, SYNCHRONIZE))) {
+        if (!wait_named_event(names.ready_grandchild)) {
             fail(L"wait grandchild readiness"); goto done;
         }
     }
@@ -343,6 +354,7 @@ static int owner_process(const wchar_t *id)
     if (!make_names(id, &n)) return fail(L"make_names(owner)");
     if (!CreateDirectoryW(n.directory, NULL)) return fail(L"CreateDirectoryW(run)");
 #define CREATE_EVENT(var, name, manual) \
+    SetLastError(ERROR_SUCCESS); \
     var = CreateEventW(NULL, manual, FALSE, name); \
     if (!(var) || GetLastError() == ERROR_ALREADY_EXISTS) { \
         fail(L"CreateEventW(unique)"); goto cleanup; \
@@ -374,6 +386,13 @@ static int owner_process(const wchar_t *id)
     if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation,
             &limits, sizeof(limits))) {
         fail(L"SetInformationJobObject"); goto cleanup;
+    }
+    {
+        BOOL observer_in_test_job = TRUE;
+        if (!IsProcessInJob(observer.hProcess, job, &observer_in_test_job) ||
+            observer_in_test_job) {
+            fail(L"verify observer is outside test Job"); goto cleanup;
+        }
     }
     InitializeProcThreadAttributeList(NULL, 1, 0, &attribute_bytes);
     if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || attribute_bytes == 0) {
@@ -485,13 +504,7 @@ cleanup:
     if (observer_go) CloseHandle(observer_go);
     if (observer_ready) CloseHandle(observer_ready);
     if (observer_done) CloseHandle(observer_done);
-    if (result == 0) {
-        DeleteFileW(n.root_pid); DeleteFileW(n.child_pid);
-        DeleteFileW(n.grandchild_pid); DeleteFileW(n.report);
-        RemoveDirectoryW(n.directory);
-    } else {
-        fwprintf(stderr, L"Preserve NATIVE-JOB-02 evidence directory: %ls\n", n.directory);
-    }
+    fwprintf(stdout, L"Evidence directory retained for review: %ls\n", n.directory);
     return result;
 }
 
@@ -507,7 +520,7 @@ int wmain(int argc, wchar_t **argv)
     if (argc == 1) {
         GUID guid;
         wchar_t id[ID_CHARS];
-        if (CoCreateGuid(&guid) != S_OK) return fail(L"CoCreateGuid");
+        if (FAILED(CoCreateGuid(&guid))) return fail(L"CoCreateGuid");
         if (StringFromGUID2(&guid, id, ARRAYSIZE(id)) != ID_CHARS)
             return fail(L"StringFromGUID2");
         return owner_process(id);
