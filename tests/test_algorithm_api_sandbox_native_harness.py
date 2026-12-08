@@ -321,3 +321,46 @@ def test_job02_observer_uses_standard_startup_info_without_extended_flag():
     observer_create = owner.index("CreateProcessW(NULL, command, NULL, NULL, FALSE,")
     assert "&observer_startup, &observer" in owner[observer_create:]
     assert "startup.StartupInfo.cb = sizeof(startup);" in owner
+
+
+
+def test_job02_cleanup_queries_job_accounting_until_all_members_exit():
+    source = _tree_source()
+    helper = source[
+        source.index("static BOOL confirm_job_empty") :
+        source.index("static int tree_process")
+    ]
+    cleanup = source[source.index("cleanup:") :]
+
+    assert "QueryInformationJobObject(job" in helper
+    assert "JobObjectBasicAccountingInformation" in helper
+    assert "accounting.ActiveProcesses == 0" in helper
+    assert "GetTickCount64() + WAIT_MS" in helper
+    assert "Sleep(50);" in helper
+    assert "FATAL: Job member exit remains unconfirmed" in helper
+    assert "if (!confirm_job_empty(job)) cleanup_confirmed = FALSE;" in cleanup
+
+
+def test_job02_job_empty_confirmation_occurs_before_last_owned_job_handle_close():
+    source = _tree_source()
+    cleanup = source[source.index("cleanup:") :]
+
+    terminate = cleanup.index("TerminateJobObject(job, 3)")
+    confirm_empty = cleanup.index("confirm_job_empty(job)")
+    close_job = cleanup.index("CloseHandle(job)")
+    assert terminate < confirm_empty < close_job
+
+
+def test_job02_job_query_failure_or_timeout_keeps_cleanup_unconfirmed():
+    source = _tree_source()
+    helper = source[
+        source.index("static BOOL confirm_job_empty") :
+        source.index("static int tree_process")
+    ]
+    cleanup = source[source.index("cleanup:") :]
+
+    assert "QueryInformationJobObject(cleanup)" in helper
+    assert "SetLastError(WAIT_TIMEOUT);" in helper
+    assert "return FALSE;" in helper
+    assert "if (!confirm_job_empty(job)) cleanup_confirmed = FALSE;" in cleanup
+    assert "if (!cleanup_confirmed) result = 3;" in cleanup
