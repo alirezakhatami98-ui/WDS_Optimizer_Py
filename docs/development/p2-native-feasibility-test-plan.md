@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS on Windows 10 Pro 22H2 build 19045; NATIVE-JOB-02 latest cleanup-corrected source compile/link PASS (evidence in §7.7); NATIVE-JOB-02 native execution and all remaining native tests remain unauthorized  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probe; NATIVE-JOB-03/04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -43,7 +43,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 | ID | Feasibility question | Proposed method | Required outcome | Current status |
 |---|---|---|---|---|
 | NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | **PASS — Win10 Pro 22H2 build 19045; evidence recorded in §7.3** |
-| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | Latest cleanup-corrected source compile/link PASS (§7.7); native execution NOT TESTED |
+| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | PASS on Windows 10 Pro 22H2 build 19045; compile evidence §7.7 and native result §7.8 |
 | NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | NOT TESTED |
 | NATIVE-JOB-04 | What happens when creator dies around process creation/assignment? | Fault-injected test harness around each boundary, with external observer and disposable Job | No runnable uncontained process; any ambiguous process blocks cleanup and is reported | NOT TESTED |
 | NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
@@ -669,3 +669,27 @@ The compile command used the Visual Studio environment script and MSVC with warn
 The source includes the reviewed Job-level cleanup confirmation: while the Owner still holds the Job handle, it polls `JobObjectBasicAccountingInformation` until `ActiveProcesses == 0`, with a bounded 10-second interval and 50 ms polling delay. Query failure or timeout leaves cleanup unconfirmed and forces a nonzero result. This code was compiled in the source hash above; its runtime behavior remains untested.
 
 The generated executable must not be run except under a separately reviewed, one-time native-execution procedure and a separate explicit user approval. No cleanup command has been authorized. Preserve the work directory and all evidence until a distinct cleanup review and approval.
+
+### 7.8 T8.3-C — NATIVE-JOB-02 native execution result (2026-12-09)
+
+**Observed result: PASS for the controlled invocation whose complete output was supplied.** The user ran the cleanup-corrected executable built and hashed in §7.7. The supplied output establishes the following:
+
+| Evidence item | Observed value |
+|---|---|
+| Host preflight | `PREFLIGHT=PASS` |
+| OS | Microsoft Windows 10 Pro, build 19045, 64-bit |
+| TEMP volume | `C:`, local NTFS |
+| Executable SHA-256 | `9B1C395354D8DD8B08B39A0A2B1382647925AFC9D5DDD8BBC68C590AE2E635A0` |
+| Owner result | `PASS: owner closed its sole Job handle` |
+| Independent Observer result | `PASS: observer confirmed root, child, and grandchild exited` |
+| Process result | `PROBE_EXIT_CODE=0` |
+| Retained evidence directory | `C:\Users\BANKJA~1\AppData\Local\Temp\WDS-P2-JOB02-{7785040C-6353-466A-AF2C-5DDE5BD2B9D4}` |
+| Cleanup | Not performed; evidence directory retained |
+
+**Invocation-count qualification:** The supplied terminal transcript shows a direct invocation of the executable before the preflight-controlled PowerShell invocation. No output or exit code for that first direct invocation was included. Consequently, this record does not assert that the helper was invoked exactly once. The complete PASS evidence above applies to the later invocation performed after the preflight checks. Preserve any evidence directory created by either invocation; do not rerun or delete artifacts to resolve this uncertainty.
+
+**PowerShell harness qualification:** In the supplied script transcript, the body of `if ($exitCode -ne 0)` is empty. The later output checks still observed both required PASS messages and `PROBE_EXIT_CODE=0` for the recorded invocation. This script omission does not change those observed values, but the transcript is not evidence that the intended nonzero-exit guard was active.
+
+**Interpretation and limits:** This is a successful native feasibility result for the fixed NATIVE-JOB-02 helper on the recorded Windows 10 Pro 22H2 build 19045 x64 host. It supports the tested behavior that closing the Owner's sole Job handle with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` caused the three contained tree processes to become signaled, as independently observed by the Observer holding synchronization-only process handles. It does not prove all possible process-tree escape resistance, malicious handle-duplication resistance, Service crash behavior, SQLite durability, recovery, hard quota enforcement, cross-version compatibility, or production Service/Worker safety. NATIVE-JOB-03/04 and all other native tests remain separate gates.
+
+**Next gate:** Preserve the evidence. Before any further native test, review and approve that test's own scope and exact procedure. No cleanup, repeat execution, or broader test authorization is implied by this PASS.
