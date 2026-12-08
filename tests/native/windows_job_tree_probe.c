@@ -155,12 +155,25 @@ static BOOL make_command(const wchar_t *mode, const wchar_t *id,
 static BOOL wait_named_event(const wchar_t *name)
 {
     HANDLE event = open_event(name, SYNCHRONIZE);
-    BOOL result;
+    DWORD wait_result;
+    DWORD error = ERROR_SUCCESS;
     if (!event) return FALSE;
-    result = WaitForSingleObject(event, WAIT_MS) == WAIT_OBJECT_0;
-    if (!result && GetLastError() == ERROR_SUCCESS) SetLastError(WAIT_TIMEOUT);
-    CloseHandle(event);
-    return result;
+    wait_result = WaitForSingleObject(event, WAIT_MS);
+    if (wait_result == WAIT_TIMEOUT) {
+        error = WAIT_TIMEOUT;
+    } else if (wait_result == WAIT_FAILED) {
+        error = GetLastError();
+    } else if (wait_result != WAIT_OBJECT_0) {
+        error = ERROR_INVALID_FUNCTION;
+    }
+    if (!CloseHandle(event) && error == ERROR_SUCCESS) {
+        error = GetLastError();
+    }
+    if (error != ERROR_SUCCESS) {
+        SetLastError(error);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 static BOOL wait_event(HANDLE event)
@@ -191,12 +204,14 @@ static int tree_process(const wchar_t *mode, const wchar_t *id)
     if (!hold) return fail(L"OpenEvent(hold)");
     if (wcscmp(mode, L"--root") == 0) {
         pid_path = names.root_pid;
+        ready = open_event(names.ready_root, EVENT_MODIFY_STATE);
     } else if (wcscmp(mode, L"--child") == 0) {
         pid_path = names.child_pid;
+        ready = open_event(names.ready_child, EVENT_MODIFY_STATE);
     } else {
         pid_path = names.grandchild_pid;
+        ready = open_event(names.ready_grandchild, EVENT_MODIFY_STATE);
     }
-    ready = open_event(ready_name, EVENT_MODIFY_STATE);
     if (!ready) { fail(L"OpenEvent(tree ready)"); goto done; }
 
     if (wcscmp(mode, L"--root") == 0 || wcscmp(mode, L"--child") == 0) {
