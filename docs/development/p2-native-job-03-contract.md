@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** APPROVED DESIGN — IMPLEMENTATION IN PROGRESS; prior source and compile evidence are historical only and do not apply to the revised implementation; native execution and cleanup NOT AUTHORIZED  
+**Status:** IMPLEMENTATION ON SECURITY REVIEW HOLD — current draft handoff direction is rejected; safer Owner-pulls-child-handle design proposed; native compile/execution and cleanup NOT AUTHORIZED  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -202,3 +202,35 @@ the revised source.
 MSVC compile/link, native execution, and cleanup each remain separately gated
 by source review and explicit user approval. No native binary may be run under
 this approval.
+
+
+## 9. Security review hold — do not compile or execute this draft
+
+A source review found that the current draft passes the Probe an inherited
+Owner-process handle carrying `PROCESS_DUP_HANDLE`. That right is not
+direction-limited: the Probe could use the handle as a source process handle
+to duplicate other Owner handles, including the controlling Job handle, into
+the Probe. This violates the intended rule that the Probe must never obtain
+the controlling Job handle or access to the Owner's handle table.
+
+The current draft is therefore **not accepted for compile or native execution**.
+The user must not compile or run this revision.
+
+**Safer replacement proposed:** remove the Owner-process handle from the
+inherited list and remove all Probe-side `DuplicateHandle` calls. The Probe
+publishes only its local suspended-child process-handle value, PID, and
+creation time in the shared control block. The trusted Owner uses the exact
+Probe process handle returned by `CreateProcessW` as the source process
+handle in `DuplicateHandle`, creating a restricted, non-inheritable child
+process handle in the Owner. The Probe receives only the shared mapping and
+two synchronization events. The Owner validates the duplicated handle by PID
+and creation time before termination/wait. The emergency Job remains as an
+independent fallback.
+
+This reverses the handle-transfer direction and reduces the inherited list
+from four handles to three. It preserves exact-handle termination and Owner
+independent confirmation while ensuring the Probe receives no process handle
+to the Owner and no `PROCESS_DUP_HANDLE` right to the Owner. This replacement
+requires explicit user approval before source changes. The current source,
+tests, and any prior compile evidence must not be treated as proof of the
+replacement design.
