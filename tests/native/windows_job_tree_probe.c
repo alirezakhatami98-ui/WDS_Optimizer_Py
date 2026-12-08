@@ -208,10 +208,8 @@ static BOOL confirm_job_empty(HANDLE job)
         if (!QueryInformationJobObject(job,
                 JobObjectBasicAccountingInformation,
                 &accounting, sizeof(accounting), NULL)) {
-            {
-                fail(L"QueryInformationJobObject(cleanup)");
-                return FALSE;
-            }
+            fail(L"QueryInformationJobObject(cleanup)");
+            return FALSE;
         }
         if (accounting.ActiveProcesses == 0) return TRUE;
         if (GetTickCount64() >= deadline) {
