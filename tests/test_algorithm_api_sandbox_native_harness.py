@@ -145,3 +145,30 @@ def test_final_process_exit_confirmation_precedes_process_handle_close():
     final_confirmation = source.index("WaitForSingleObject(final confirmation)")
     close_process = source.index("CloseHandle(process.hProcess)")
     assert final_confirmation < close_process
+
+def test_probe_deletes_marker_only_after_successful_cleanup():
+    source = _source()
+
+    assert source.count("DeleteFileW(marker_path)") == 1
+    assert "if (result == 0 && !DeleteFileW(marker_path))" in source
+
+    process_close = source.index("CloseHandle(process.hProcess)")
+    marker_delete = source.index("DeleteFileW(marker_path)")
+    assert process_close < marker_delete
+
+
+def test_probe_has_one_success_transition_after_marker_verification():
+    source = _source()
+
+    assert source.count("result = 0;") == 1
+    marker_check = source.index("exit_code != 0 || !marker_matches(marker_path)")
+    success_transition = source.index("result = 0;", marker_check)
+    assert marker_check < success_transition
+
+
+def test_successful_job_close_clears_handle_for_idempotent_final_cleanup():
+    source = _source()
+
+    assert source.count("if (CloseHandle(job)) {") == 2
+    assert source.count("job = NULL;") == 2
+    assert "if (job) {\n        if (CloseHandle(job)) {\n            job = NULL;" in source
