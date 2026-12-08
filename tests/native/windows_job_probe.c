@@ -36,8 +36,12 @@ static int write_fixed_marker(void)
 {
     wchar_t temp_directory[MAX_PATH];
     wchar_t path[MAX_PATH];
-    DWORD temp_length = GetTempPathW(MAX_PATH, temp_directory);
+    DWORD temp_length;
     HANDLE file;
+    DWORD written = 0;
+    DWORD expected = (DWORD)(wcslen(MARKER_TEXT) * sizeof(wchar_t));
+    BOOL ok;
+    temp_length = GetTempPathW(MAX_PATH, temp_directory);
     if (temp_length == 0 || temp_length >= MAX_PATH) return fail(L"GetTempPathW(child)");
     if (swprintf(path, MAX_PATH, L"%lsWDS-fixed-job-probe-%lu.txt",
                  temp_directory, GetCurrentProcessId()) < 0) {
@@ -48,9 +52,6 @@ static int write_fixed_marker(void)
         path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, NULL
     );
-    DWORD written = 0;
-    DWORD expected = (DWORD)(wcslen(MARKER_TEXT) * sizeof(wchar_t));
-    BOOL ok;
     if (file == INVALID_HANDLE_VALUE) return fail(L"CreateFileW(marker)");
     ok = WriteFile(file, MARKER_TEXT, expected, &written, NULL);
     if (!ok || written != expected) {
