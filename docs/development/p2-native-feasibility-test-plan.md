@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; T8.3-C NATIVE-JOB-01 executed successfully on Windows 10 Pro 22H2 build 19045; remaining native tests not authorized  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS on Windows 10 Pro 22H2 build 19045; NATIVE-JOB-02 compile-only PASS on the recorded source hash; NATIVE-JOB-02 native execution and all remaining native tests not authorized  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -43,7 +43,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 | ID | Feasibility question | Proposed method | Required outcome | Current status |
 |---|---|---|---|---|
 | NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | **PASS — Win10 Pro 22H2 build 19045; evidence recorded in §7.3** |
-| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | NOT TESTED |
+| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | Compile-only PASS; native execution NOT TESTED |
 | NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | NOT TESTED |
 | NATIVE-JOB-04 | What happens when creator dies around process creation/assignment? | Fault-injected test harness around each boundary, with external observer and disposable Job | No runnable uncontained process; any ambiguous process blocks cleanup and is reported | NOT TESTED |
 | NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
@@ -455,7 +455,7 @@ The post-run source inspection found marker creation using the child PID and del
 
 ### 7.4 NATIVE-JOB-02 harness design and implementation (native execution not authorized)
 
-**Status:** design approved; fixed harness and portable source-contract tests implemented for review. NATIVE-JOB-02 remains NOT TESTED. No compile or native execution is authorized by the implementation approval.
+**Status:** design and implementation approved; portable source-contract tests pass (27 passed); compile/link completed successfully for the source hash recorded below. NATIVE-JOB-02 native behavior remains NOT TESTED. Compile-only approval did not authorize native execution.
 
 #### Preserve the NATIVE-JOB-01 evidence
 
@@ -532,11 +532,11 @@ The implementation contains:
 
 Portable static source-contract tests were added to `tests/test_algorithm_api_sandbox_native_harness.py`. These tests inspect source text only; they do not compile or execute the C program and do not establish native behavior.
 
-**Not yet performed:** local pytest, C compilation, native execution, or cleanup. The implementation is pending user-side portable-test review and source review. Compile-only and native execution are separate gates and require separate explicit approval. The exact compile command, preflight, and one-shot execution procedure must be reviewed and recorded before either gate is requested.
+**Completed:** user-side portable source-contract tests passed (27 passed); compile/link completed successfully as recorded in §7.5. **Not performed:** native execution or cleanup. Native execution remains a separate gate requiring explicit user approval after source review, exact preflight, one-shot execution procedure, expected outputs, and cleanup boundaries are reviewed.
 
 #### Required review gates before compile or native execution
 
-Before any compile or native execution, review the complete source, exact Windows APIs/rights/flags, event and PID-file format, command-line construction, process and handle ownership, failure cleanup, timeouts, static source guards, portable test coverage, exact compile command, preflight command, expected outputs, and cleanup procedure. Preserve NATIVE-JOB-01 unchanged. Compile-only approval and native execution approval must be requested separately; approval of the design or implementation authorizes neither.
+Before native execution, review the complete source, exact Windows APIs/rights/flags, event and PID-file format, command-line construction, process and handle ownership, failure cleanup, timeouts, static source guards, portable test coverage, exact preflight command, one-shot execution command, expected outputs, and cleanup procedure. Preserve NATIVE-JOB-01 unchanged. Compile-only approval and native execution approval are separate; approval of the design, implementation, or compilation authorizes neither native execution nor production use.
 
 ## 8. Evidence format
 
@@ -588,3 +588,32 @@ A further review found that the first NATIVE-JOB-02 cleanup path issued bounded 
 This correction is source-only and has not been compiled or executed. It does not turn a failed cleanup into a pass: any unconfirmed process exit remains FAIL/INCONCLUSIVE, and the work directory/evidence must be preserved. The portable tests must pass on the new commit before compile-only approval is considered.
 
 A separate API-usage review also found that the Observer's ordinary `CreateProcessW` call was being given the `STARTUPINFO` base member of a `STARTUPINFOEXW` object. The Observer now has a distinct, correctly sized `STARTUPINFOW` structure; the suspended Root retains `STARTUPINFOEXW` with `EXTENDED_STARTUPINFO_PRESENT`. A portable source-contract test guards this distinction. This is another source-only correction; native compilation remains pending.
+
+
+### 7.5 T8.3-C — NATIVE-JOB-02 compile-only evidence (2026-12-09)
+
+**Result: PASS — compile and link only. The executable was not run.**
+
+| Evidence item | Observed value |
+|---|---|
+| Repository branch | `work/p2-windows-sandbox` |
+| Repository commit | `954baab` (`test(p2): fix Job cleanup diagnostic newline`) |
+| Portable source-contract tests | `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` — 27 passed |
+| Source | `tests/native/windows_job_tree_probe.c` |
+| Source SHA-256 | `03656249BC265BC84A1C93744A8F235A9100E52680AC89C09FAC026FC049DEBF` |
+| Compile environment | Visual Studio 2022 Build Tools `VsDevCmd.bat`, HostX64/x64 |
+| Compile/link options | `/nologo /W4 /WX /DUNICODE /D_UNICODE /TC`; link `/INCREMENTAL:NO`; `ole32.lib` via source pragma |
+| Compiler output | `windows_job_tree_probe.c`; no warning or error was shown |
+| Compiler/linker exit code | `0` |
+| Executable size | 161,280 bytes |
+| Executable SHA-256 | `6FEE4CC867C0FA6228EB3DF2A9168A070FAC5261799031C8723CEDC65DEFC998` |
+| Object size | 31,098 bytes |
+| Object SHA-256 | `31AFE2E06FF7D0F8EFAD17B9F7169AFF5AA6A6897C54B9F6D387BB9367EBBB68` |
+| Work directory | `%TEMP%\\WDS-P2-NATIVE-JOB-02-COMPILE-f5ad189f1a4249c685a0c50151c6faf8` |
+| Native execution | **NOT RUN** |
+| Cleanup | Not performed; generated files and directory retained |
+
+The compile command invoked the Visual Studio environment script and MSVC with warnings treated as errors. Successful linking establishes that this exact source revision compiled and linked in the observed x64 toolchain environment. It does not establish process creation, Job membership, last-handle-close termination, descendant exit, cleanup behavior, or any production security property.
+
+The work directory is intentionally retained. No process was started from the generated executable, and no cleanup command was run. Native execution remains unauthorized until a separate review and explicit approval.
+
