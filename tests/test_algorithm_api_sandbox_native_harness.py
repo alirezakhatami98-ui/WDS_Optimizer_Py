@@ -413,11 +413,12 @@ def test_job03_job_handle_is_non_inheritable_and_process_creation_is_explicit():
     source = _breakaway_source()
 
     assert "SetHandleInformation(job, HANDLE_FLAG_INHERIT, 0)" in source
-    assert source.count("CreateProcessW(NULL, command, NULL, NULL, FALSE,") == 2
+    assert source.count("CreateProcessW(NULL, command, NULL, NULL, FALSE,") == 1
+    assert "CreateProcessW(NULL, command, NULL, NULL, TRUE," in source
     assert "CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED" in source
     assert "NULL, NULL, FALSE," in source
-    assert "DuplicateHandle(" not in source
-    assert "PROC_THREAD_ATTRIBUTE_HANDLE_LIST" not in source
+    assert source.count("DuplicateHandle(") == 1
+    assert "PROC_THREAD_ATTRIBUTE_HANDLE_LIST" in source
 
 
 def test_job03_breakaway_caller_checks_job_membership_immediately_before_attempt():
@@ -622,3 +623,130 @@ def test_job03_owner_cleanup_does_not_keep_unused_termination_state():
 
     assert "job_termination_requested" not in owner
     assert "if (job && !TerminateJobObject(job, 91))" in owner
+
+
+def test_job03_explicit_handle_list_contains_only_four_coordination_handles():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+
+    assert "HANDLE inherited_handles[4];" in owner
+    assert "inherited_handles[0] = mapping;" in owner
+    assert "inherited_handles[1] = ready;" in owner
+    assert "inherited_handles[2] = acknowledgement;" in owner
+    assert "inherited_handles[3] = owner_process_handle;" in owner
+    assert "PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited_handles" in owner
+    assert "bInheritHandle = TRUE;" in owner
+    assert "SetHandleInformation(job, HANDLE_FLAG_INHERIT, 0)" in owner
+    assert "jobs[0] = job;" in owner
+    assert "inherited_handles[4]" not in owner
+
+
+def test_job03_only_owner_probe_launch_enables_inheritance_with_explicit_list():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    assert "CreateProcessW(NULL, command, NULL, NULL, TRUE," in owner
+    assert "EXTENDED_STARTUPINFO_PRESENT" in owner
+    assert "CreateProcessW(NULL, command, NULL, NULL, FALSE," in probe
+    assert "CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED" in probe
+
+
+def test_job03_emergency_job_is_noninheritable_kill_on_close_and_verified():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    assert "CreateJobObjectW(NULL, NULL)" in probe
+    assert "SetHandleInformation(emergency_job, HANDLE_FLAG_INHERIT, 0)" in probe
+    assert "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE" in probe
+    assert "AssignProcessToJobObject(emergency_job, unexpected.hProcess)" in probe
+    assert "IsProcessInJob(unexpected.hProcess, emergency_job, &in_emergency)" in probe
+    assert "Emergency Job handle retained until Probe exit" in probe
+
+
+def test_job03_duplicate_is_only_restricted_child_process_handle_transfer():
+    source = _breakaway_source()
+    duplicate = source[source.index("DuplicateHandle(") : source.index(") {", source.index("DuplicateHandle("))]
+
+    assert "GetCurrentProcess(), unexpected.hProcess" in duplicate
+    assert "owner_process" in duplicate
+    assert "PROCESS_TERMINATE | SYNCHRONIZE" in duplicate
+    assert "PROCESS_QUERY_LIMITED_INFORMATION" in duplicate
+    assert "FALSE, 0" in duplicate
+    assert source.count("DuplicateHandle(") == 1
+
+
+def test_job03_shared_handoff_publishes_before_ready_event_and_waits_for_ack():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    publish = probe.index("InterlockedExchange(&control->state, CONTROL_READY)")
+    signal = probe.index("SetEvent(ready)", publish)
+    ack_wait = probe.index("WaitForSingleObject(acknowledgement, WAIT_MS)", signal)
+    assert publish < signal < ack_wait
+    assert "owner_child_handle = (ULONG_PTR)remote;" in probe
+    assert "child_creation_time" in probe
+
+
+def test_job03_owner_validates_remote_handle_by_pid_and_creation_time():
+    source = _breakaway_source()
+    helper = source[
+        source.index("static BOOL validate_owner_child_handle") :
+        source.index("static int breakaway_probe")
+    ]
+    owner = source[source.index("static int owner_process") :]
+
+    assert "GetProcessId(candidate)" in helper
+    assert "pid != control->child_pid" in helper
+    assert "GetProcessTimes(candidate" in helper
+    assert "CompareFileTime(&creation, &control->child_creation_time)" in helper
+    assert "TerminateProcess(remote_child" in owner
+    assert "WaitForSingleObject(remote_child" in owner
+
+
+def test_job03_owner_recovers_published_handle_if_ready_event_fails():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+
+    recover = owner.index("Recover a published remote handle")
+    state_check = owner.index("InterlockedCompareExchange(&control->state", recover)
+    validate = owner.index("validate_owner_child_handle(control, &remote_child)", state_check)
+    assert recover < state_check < validate
+    assert "if (!remote_valid && control &&" in owner
+
+
+def test_job03_owner_acknowledges_and_probe_retains_emergency_job_until_exit():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    assert "SetEvent(acknowledgement)" in owner
+    assert "WaitForSingleObject(acknowledgement, WAIT_MS)" in probe
+    assert "if (!unexpected.hProcess || child_exit_confirmed)" in probe
+    assert "else\n            fwprintf(stderr, L\"Emergency Job handle retained until Probe exit\\n\");" in probe
+
+
+def test_job03_unexpected_child_is_never_resumed_and_all_ambiguous_paths_fail():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    assert "ResumeThread(" not in probe
+    assert "FAIL_UNEXPECTED_CHILD_CREATED_HANDLE_PUBLISHED" in probe
+    assert "FAIL_UNEXPECTED_CHILD_CREATED_NO_OWNER_HANDLE" in probe
+    assert "a suspended child may remain" in probe
+    assert "result = 3;" in probe
