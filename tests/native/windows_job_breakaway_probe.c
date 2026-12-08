@@ -370,8 +370,10 @@ cleanup:
         if (!unexpected.hProcess || child_exit_confirmed)
             (void)close_handle_checked(&emergency_job,
                                        L"CloseHandle(emergency Job)");
-        else
+        else if (emergency_assigned)
             fwprintf(stderr, L"Emergency Job handle retained until Probe exit\n");
+        else
+            fwprintf(stderr, L"No emergency containment was established; a suspended child may remain\n");
     }
     if (control) UnmapViewOfFile(control);
     return result;
