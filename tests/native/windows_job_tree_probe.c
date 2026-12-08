@@ -299,7 +299,7 @@ static int observer_process(const wchar_t *id)
     result = signaled ? 0 : 3;
 
 finish:
-    if (result != 0 && !GetFileAttributesW(n.report)) {
+    if (result != 0 && GetFileAttributesW(n.report) == INVALID_FILE_ATTRIBUTES) {
         (void)write_observer_report(n.report, FALSE);
     }
     if (done) (void)SetEvent(done);
