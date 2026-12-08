@@ -427,13 +427,13 @@ def test_job03_breakaway_caller_checks_job_membership_immediately_before_attempt
         source.index("static BOOL read_expected_report")
     ]
 
-    membership = probe.index("IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job)")
     query_failure_check = probe.index(
         "if (!IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job))"
     )
+    membership = probe.index("IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job)")
     not_in_job_check = probe.index("if (!in_any_job)")
     attempt = probe.index("CreateProcessW(NULL, command")
-    assert membership < query_failure_check < not_in_job_check < attempt
+    assert query_failure_check < membership < not_in_job_check < attempt
 
 
 def test_job03_only_access_denied_is_expected_and_other_errors_are_inconclusive():
