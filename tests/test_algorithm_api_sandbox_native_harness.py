@@ -478,6 +478,21 @@ def test_job03_report_is_exclusive_bounded_and_flushed():
     assert "CloseHandle(file)" in report
 
 
+def test_job03_report_write_failure_preserves_last_error_without_shadowing_parameter():
+    source = _breakaway_source()
+    report = source[
+        source.index("static BOOL write_report") :
+        source.index("static int breakaway_probe")
+    ]
+
+    assert "DWORD error, DWORD child_pid" in report
+    assert "DWORD write_error = GetLastError();" in report
+    assert "SetLastError(write_error);" in report
+    assert "DWORD error = GetLastError();" not in report
+    assert report.index("GetLastError()") < report.index("CloseHandle(file)")
+    assert report.index("CloseHandle(file)") < report.index("SetLastError(write_error)")
+
+
 def test_job03_owner_accepts_only_exact_access_denied_report_and_zero_exit():
     source = _breakaway_source()
     owner = source[source.index("static int owner_process") :]
