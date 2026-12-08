@@ -717,7 +717,7 @@ The generated executable must not be run except under a separately reviewed, one
 
 ### 7.9 T8.3-C — NATIVE-JOB-03 source implementation (2026-12-09)
 
-**Status: IMPLEMENTED — source review and portable tests pending; not compiled or executed.**
+**Status: IMPLEMENTED — source review complete; user-side portable tests pending; not compiled or executed.**
 
 The fixed source `tests/native/windows_job_breakaway_probe.c` and portable
 source-contract tests in `tests/test_algorithm_api_sandbox_native_harness.py`
@@ -751,7 +751,7 @@ failure cleanup. They are source-text checks, not a C compiler or native
 execution test.
 
 **Not performed:** MSVC compilation/link, native execution, or cleanup.
-NATIVE-JOB-03 remains **NOT TESTED** until the source review, portable tests,
+NATIVE-JOB-03 remains **NOT TESTED** until the portable tests,
 compile-only gate, and separately approved native-execution gate are complete.
 The existing NATIVE-JOB-02 executable and its compile evidence do not apply to
 this new source.
