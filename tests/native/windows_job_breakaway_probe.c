@@ -163,15 +163,14 @@ static int breakaway_probe(const wchar_t *id)
     if (!TerminateProcess(unexpected.hProcess, 73) &&
         GetLastError() != ERROR_ACCESS_DENIED) {
         fail(L"TerminateProcess(exact unexpected suspended child)");
-    } else {
-        wait_result = WaitForSingleObject(unexpected.hProcess, WAIT_MS);
-        child_exit_confirmed = wait_result == WAIT_OBJECT_0;
-        if (!child_exit_confirmed) {
-            if (wait_result == WAIT_FAILED) fail(L"wait unexpected child exit");
-            else {
-                SetLastError(WAIT_TIMEOUT);
-                fail(L"unexpected child exit timeout");
-            }
+    }
+    wait_result = WaitForSingleObject(unexpected.hProcess, WAIT_MS);
+    child_exit_confirmed = wait_result == WAIT_OBJECT_0;
+    if (!child_exit_confirmed) {
+        if (wait_result == WAIT_FAILED) fail(L"wait unexpected child exit");
+        else {
+            SetLastError(WAIT_TIMEOUT);
+            fail(L"unexpected child exit timeout");
         }
     }
     result = 3;
