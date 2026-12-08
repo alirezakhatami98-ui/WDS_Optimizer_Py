@@ -587,8 +587,11 @@ The following remain **NOT TESTED** until repeatable native evidence is reviewed
 Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
 
 **T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
-**T8.3-B implementation:** IN PROGRESS — fixed NATIVE-JOB-01 and NATIVE-JOB-02 helpers plus non-native source-contract tests added; NATIVE-JOB-02 compile/link verified for the latest cleanup-corrected source; NATIVE-JOB-03/04 and remaining matrix not implemented  
-**T8.3-C NATIVE-JOB-01 execution:** PASS — one approved execution on Windows 10 Pro 22H2 build 19045; other native tests NOT AUTHORIZED  
+**T8.3-B implementation:** IN PROGRESS — fixed NATIVE-JOB-01 and NATIVE-JOB-02 helpers plus non-native source-contract tests added; NATIVE-JOB-02 compile/link verified for the latest cleanup-corrected source; NATIVE-JOB-03 fixed helper implemented but not compiled or executed; NATIVE-JOB-04 and remaining matrix not implemented  
+**T8.3-C NATIVE-JOB-01 execution:** PASS — one approved execution on Windows 10 Pro 22H2 build 19045  
+**T8.3-C NATIVE-JOB-02 execution:** PASS — bounded helper result recorded in §7.8  
+**NATIVE-JOB-03:** source implementation present; portable tests pending; compile/link and native execution NOT AUTHORIZED  
+**Other native tests:** NOT AUTHORIZED  
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
 
 
