@@ -173,3 +173,96 @@ def test_successful_job_close_clears_handle_for_idempotent_final_cleanup():
     # Exclude the HANDLE job = NULL declaration; count only later assignments.
     assert len(re.findall(r"^\s*job = NULL;$", source, flags=re.MULTILINE)) == 2
     assert "if (job) {\n        if (CloseHandle(job)) {\n            job = NULL;" in source
+
+
+TREE_SOURCE = Path(__file__).parent / "native" / "windows_job_tree_probe.c"
+
+
+def _tree_source() -> str:
+    return TREE_SOURCE.read_text(encoding="utf-8")
+
+
+def test_job02_probe_is_separate_and_fixed_mode_only():
+    source = _tree_source()
+
+    assert "Fixed, benign NATIVE-JOB-02 feasibility probe" in source
+    assert "int wmain(" in source
+    assert 'L"--observer"' in source
+    assert 'L"--root"' in source
+    assert 'L"--child"' in source
+    assert 'L"--grandchild"' in source
+    assert "argv[3]" not in source
+    assert "cmd.exe" not in source.casefold()
+    assert "python.exe" not in source.casefold()
+    assert "system(" not in source.casefold()
+
+
+def test_job02_observer_is_created_before_test_job_and_verified_outside():
+    source = _tree_source()
+
+    observer_create = source.index('CreateProcessW(observer)')
+    job_create = source.index("CreateJobObjectW")
+    outside_check = source.index("verify observer is outside test Job")
+    assert observer_create < job_create < outside_check
+    assert "IsProcessInJob(observer.hProcess, job, &observer_in_test_job)" in source
+
+
+def test_job02_root_is_suspended_and_assigned_before_resume():
+    source = _tree_source()
+
+    configure = source.index("UpdateProcThreadAttribute(attributes")
+    create = source.index("CreateProcessW(root suspended in Job)")
+    verify = source.index("IsProcessInJob(root.hProcess, job, &in_job)")
+    resume = source.index("ResumeThread(root)")
+    assert configure < create < verify < resume
+    assert "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE" in source
+
+
+def test_job02_tree_is_bounded_and_exactly_three_processes_are_required():
+    source = _tree_source()
+
+    assert 'child_mode =\n            wcscmp(mode, L"--root") == 0 ? L"--child" : L"--grandchild";' in source
+    assert "accounting.ActiveProcesses != 3" in source
+    assert "WaitForMultipleObjects(3, processes, TRUE, WAIT_MS)" in source
+    assert "REPORT_TEXT" in source
+
+
+def test_job02_observer_uses_only_synchronize_handles_and_reports_independently():
+    source = _tree_source()
+
+    assert "OpenProcess(SYNCHRONIZE, FALSE, pids[i])" in source
+    assert "SetEvent(ready)" in source
+    assert "WaitForMultipleObjects(3, processes, TRUE, WAIT_MS)" in source
+    assert "observer-report.txt" in source
+    assert "report_matches(n.report)" in source
+
+
+def test_job02_last_job_handle_close_precedes_observer_confirmation():
+    source = _tree_source()
+
+    close_job = source.index("CloseHandle(last Job handle)")
+    observer_done = source.index("wait_event(observer_done)")
+    report_check = source.index("report_matches(n.report)")
+    assert close_job < observer_done < report_check
+    assert "job = NULL; job_closed = TRUE;" in source
+
+
+def test_job02_never_inherits_handles_or_uses_breakaway():
+    source = _tree_source()
+
+    assert source.count("CreateProcessW(") >= 3
+    assert "FALSE," in source
+    assert "bInheritHandles" not in source
+    assert "CREATE_BREAKAWAY_FROM_JOB" not in source
+    assert "JOB_OBJECT_LIMIT_BREAKAWAY_OK" not in source
+    assert "DuplicateHandle(" not in source
+
+
+def test_job02_evidence_is_retained_and_failure_cleanup_is_handle_scoped():
+    source = _tree_source()
+
+    assert "Evidence directory retained for review" in source
+    assert "TerminateProcess(tree_processes[i], 3)" in source
+    assert "TerminateJobObject(job, 3)" in source
+    assert "DeleteFileW(" not in source
+    assert "RemoveDirectoryW(" not in source
