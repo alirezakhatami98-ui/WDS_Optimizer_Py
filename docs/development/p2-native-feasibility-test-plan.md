@@ -234,8 +234,10 @@ The first implementation increment is deliberately limited to **NATIVE-JOB-01**:
 - Before calling `ResumeThread`, it independently checks `IsProcessInJob` against the intended Job handle. A failed or false check terminates the test path; there is no post-creation assignment fallback.
 - The Job handle is non-inheritable, process handle inheritance is disabled, and the child accepts no executable path, file path, script, command, or arbitrary payload. It writes one fixed marker under the current temporary directory, using its own PID in the filename.
 - The wait is bounded to 10 seconds. The helper deletes its marker only after a successful complete probe; failed evidence is not silently removed.
-- Failure cleanup now requests Job termination, waits for the process, attempts direct termination if needed, closes the final Job handle as a further kill-on-close measure, and waits again before closing the process handle. Failure to confirm exit is reported as fatal.
-- Marker verification also treats a marker-file close failure as a failed probe.
+- All three generated paths/command-line strings use `StringCchPrintfW` with the destination array capacity; truncation or formatting failure stops the probe before process execution (or enters failure cleanup after process creation).
+- Failure cleanup requests Job termination, waits for the process, attempts direct termination if needed, and closes the final Job handle as a further kill-on-close measure. A failed Job-handle close does not clear the stored handle; the final cleanup path retries it.
+- Every cleanup failure (termination, wait, handle close, or heap release) forces a nonzero result. Process exit is checked again after the final Job-handle close and before the process handle is released. If exit remains unconfirmed, the helper reports a fatal condition and preserves marker evidence; it does not claim cleanup succeeded.
+- Marker verification also treats a marker-file close failure as a failed probe. The marker is deleted only when the entire probe and cleanup path succeeds; a residual marker after failure is intentional evidence and must be inspected before manual cleanup.
 - The ordinary process creation call disables handle inheritance; the Job handle is explicitly non-inheritable. Neither breakaway flag nor `CREATE_BREAKAWAY_FROM_JOB` is used.
 - Build requires the Microsoft C compiler from a Visual Studio Developer Command Prompt. No build or native execution is performed by ordinary pytest.
 
