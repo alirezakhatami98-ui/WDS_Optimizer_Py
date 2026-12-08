@@ -321,11 +321,6 @@ cleanup:
         result = 3;
     }
 
-    if (process.hProcess && !CloseHandle(process.hProcess)) {
-        fail(L"CloseHandle(process)");
-        result = 3;
-    }
-
     if (attributes_initialized) DeleteProcThreadAttributeList(attributes);
 
     if (attribute_heap && !HeapFree(GetProcessHeap(), 0, attribute_heap)) {
@@ -352,6 +347,11 @@ cleanup:
             }
             result = 3;
         }
+    }
+
+    if (process.hProcess && !CloseHandle(process.hProcess)) {
+        fail(L"CloseHandle(process)");
+        result = 3;
     }
 
     if (result == 0 && !DeleteFileW(marker_path)) {
