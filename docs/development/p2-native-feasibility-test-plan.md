@@ -764,3 +764,23 @@ NATIVE-JOB-03 remains **NOT TESTED** until the compile-only gate and separately 
 The existing NATIVE-JOB-02 executable and its compile evidence do not apply to
 this new source.
 
+#### NATIVE-JOB-03 compile attempt and source correction — 2026-12-09
+
+The user's first MSVC compile/link attempt against the then-current
+`windows_job_breakaway_probe.c` failed with C4457 at the `write_report`
+failure branch: a local `DWORD error` shadowed the function's `error`
+parameter. The command used `/W4 /WX`; the warning was correctly treated as
+an error. No executable hash or successful compile/link result was produced.
+The attempt did not run the helper and did not perform native execution.
+
+The source correction renames only the local variable to `write_error` and
+preserves the existing `GetLastError()` → `CloseHandle(file)` →
+`SetLastError(write_error)` sequence. A portable source-contract test
+guards both the absence of the shadowing declaration and that sequence.
+Warning settings are not weakened and C4457 is not suppressed.
+
+**Status:** source correction committed; user-side portable retest pending.
+The corrected source has **NOT BEEN COMPILED OR EXECUTED**. The earlier failed
+compile attempt does not authorize a retry; compile/link requires separate
+explicit approval for the corrected source revision. Native execution and
+cleanup remain separate approvals.
