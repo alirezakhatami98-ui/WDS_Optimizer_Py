@@ -298,3 +298,15 @@ def test_job02_evidence_is_retained_and_failure_cleanup_is_handle_scoped():
     assert "TerminateJobObject(job, 3)" in source
     assert "DeleteFileW(" not in source
     assert "RemoveDirectoryW(" not in source
+
+def test_job02_failure_cleanup_confirms_tree_root_and_observer_exit():
+    source = _tree_source()
+    owner = source[source.index("static int owner_process") :]
+    cleanup = owner[owner.index("cleanup:") :]
+
+    assert "confirm_process_exit(tree_processes[i]" in cleanup
+    assert "confirm_process_exit(root.hProcess" in cleanup
+    assert "confirm_process_exit(observer.hProcess" in cleanup
+    assert "if (!cleanup_confirmed) result = 3;" in cleanup
+    assert "FATAL: process exit remains unconfirmed" in source
+    assert "(void)WaitForSingleObject(tree_processes[i], WAIT_MS)" not in cleanup
