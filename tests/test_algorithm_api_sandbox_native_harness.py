@@ -54,7 +54,7 @@ def test_probe_disables_handle_inheritance_and_bounds_wait():
     assert "CREATE_SUSPENDED" in source
     assert "CreateProcessW(" in source
     assert "NULL, NULL, FALSE," in source
-    assert re.search(r"#define PROBE_TIMEOUT_MS\s+10000UL", source)
+    assert re.search(r"#define PROBE_TIMEOUT_MS\\s+10000UL", source)
     assert "WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS)" in source
     assert "BOOL attributes_initialized = FALSE;" in source
     assert "if (attributes_initialized) DeleteProcThreadAttributeList(attributes);" in source
@@ -124,16 +124,16 @@ def test_probe_uses_bounded_string_formatting_for_all_paths():
 def test_job_handle_is_retained_when_close_fails():
     source = _source()
 
-    assert "if (CloseHandle(job)) {\n                    job = NULL;\n                } else {" in source
-    assert "if (job) {\n        if (CloseHandle(job)) {\n            job = NULL;" in source
+    assert "if (CloseHandle(job)) {\\n                    job = NULL;\\n                } else {" in source
+    assert "if (job) {\\n        if (CloseHandle(job)) {\\n            job = NULL;" in source
 
 
 def test_cleanup_failures_and_unconfirmed_exit_are_nonzero():
     source = _source()
 
-    assert 'fail(L"TerminateJobObject(cleanup)");\n            result = 3;' in source
-    assert 'fail(L"TerminateProcess(cleanup)");\n                result = 3;' in source
-    assert 'fail(L"HeapFree(attribute list)");\n        result = 3;' in source
+    assert 'fail(L"TerminateJobObject(cleanup)");\\n            result = 3;' in source
+    assert 'fail(L"TerminateProcess(cleanup)");\\n                result = 3;' in source
+    assert 'fail(L"HeapFree(attribute list)");\\n        result = 3;' in source
     assert "FATAL: process exit remains unconfirmed" in source
     assert "WaitForSingleObject(final confirmation)" in source
     assert "if (created && result != 0 && process.hProcess)" in source
@@ -170,5 +170,6 @@ def test_successful_job_close_clears_handle_for_idempotent_final_cleanup():
     source = _source()
 
     assert source.count("if (CloseHandle(job)) {") == 2
-    assert source.count("job = NULL;") == 2
-    assert "if (job) {\n        if (CloseHandle(job)) {\n            job = NULL;" in source
+    # Exclude the HANDLE job = NULL declaration; count only later assignments.
+    assert len(re.findall(r"^\\s*job = NULL;$", source, flags=re.MULTILINE)) == 2
+    assert "if (job) {\\n        if (CloseHandle(job)) {\\n            job = NULL;" in source
