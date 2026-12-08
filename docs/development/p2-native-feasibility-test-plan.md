@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 implementation in progress (not compiled or executed); NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 implementation complete and 44 portable source-contract tests passed (not compiled or executed); NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -587,10 +587,10 @@ The following remain **NOT TESTED** until repeatable native evidence is reviewed
 Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
 
 **T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
-**T8.3-B implementation:** IN PROGRESS — fixed NATIVE-JOB-01 and NATIVE-JOB-02 helpers plus non-native source-contract tests added; NATIVE-JOB-02 compile/link verified for the latest cleanup-corrected source; NATIVE-JOB-03 fixed helper implemented but not compiled or executed; NATIVE-JOB-04 and remaining matrix not implemented  
+**T8.3-B implementation:** IN PROGRESS — fixed NATIVE-JOB-01 and NATIVE-JOB-02 helpers plus non-native source-contract tests added; NATIVE-JOB-02 compile/link verified for the latest cleanup-corrected source; NATIVE-JOB-03 fixed helper implemented and 44 portable source-contract tests passed, but not compiled or executed; NATIVE-JOB-04 and remaining matrix not implemented  
 **T8.3-C NATIVE-JOB-01 execution:** PASS — one approved execution on Windows 10 Pro 22H2 build 19045  
 **T8.3-C NATIVE-JOB-02 execution:** PASS — bounded helper result recorded in §7.8  
-**NATIVE-JOB-03:** source implementation present; portable tests pending; compile/link and native execution NOT AUTHORIZED  
+**NATIVE-JOB-03:** source implementation present; 44 portable source-contract tests passed at commit `17825c7`; compile/link and native execution NOT AUTHORIZED  
 **Other native tests:** NOT AUTHORIZED  
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
 
@@ -717,7 +717,7 @@ The generated executable must not be run except under a separately reviewed, one
 
 ### 7.9 T8.3-C — NATIVE-JOB-03 source implementation (2026-12-09)
 
-**Status: IMPLEMENTED — source review complete; user-side portable tests pending; not compiled or executed.**
+**Status: IMPLEMENTED — source review complete; 44 user-side portable source-contract tests passed; not compiled or executed.**
 
 The fixed source `tests/native/windows_job_breakaway_probe.c` and portable
 source-contract tests in `tests/test_algorithm_api_sandbox_native_harness.py`
@@ -750,9 +750,10 @@ classification, suspended-child termination, report handling, and bounded
 failure cleanup. They are source-text checks, not a C compiler or native
 execution test.
 
+**Portable verification (user-run, 2026-12-09):** commit `17825c7`; `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` — 44 passed in 0.31s; `git diff --check` passed; working tree clean and branch synchronized with `origin/work/p2-windows-sandbox`.
+
 **Not performed:** MSVC compilation/link, native execution, or cleanup.
-NATIVE-JOB-03 remains **NOT TESTED** until the portable tests,
-compile-only gate, and separately approved native-execution gate are complete.
+NATIVE-JOB-03 remains **NOT TESTED** until the compile-only gate and separately approved native-execution gate are complete.
 The existing NATIVE-JOB-02 executable and its compile evidence do not apply to
 this new source.
 
