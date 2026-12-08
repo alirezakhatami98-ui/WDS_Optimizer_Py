@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** IMPLEMENTED — unexpected-child cleanup now retries exact-handle termination and retains the process handle if exit remains unconfirmed; portable retest pending; compilation and native execution are not authorized  
+**Status:** IMPLEMENTED; portable source-contract tests passed (48); MSVC compile/link PASS for the recorded source hash; native execution and cleanup NOT RUN / NOT AUTHORIZED  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -126,12 +126,12 @@ Evidence is retained; no automatic cleanup exists.
 
 **Current source correction:** Two cleanup gaps were corrected. First, Owner failure cleanup no longer stores an unused `job_termination_requested` variable; it directly checks the `TerminateJobObject` result and still performs bounded exit confirmation. Second, if the unexpectedly created suspended breakaway child does not become signaled after the first exact-handle `TerminateProcess` attempt and bounded wait, Probe makes one additional `TerminateProcess` attempt through the same `unexpected.hProcess` handle and performs a second bounded wait. It closes the process handle only if a wait confirms exit. Otherwise it reports a fatal unconfirmed-exit condition, returns nonzero, and retains the process handle until Probe exit. This is best-effort bounded cleanup: if both attempts fail to establish exit, the helper cannot claim the escaped child was terminated. Portable source-contract tests guard the order and conditional close. The correction has not yet been user-tested, compiled, or executed.
 
-**Next gate:** User-side portable tests and source review of both corrections. After those pass, prepare and review the exact MSVC compile-only command and source hash. Compile/link, native execution, and cleanup each require separate explicit approval. NATIVE-JOB-03 remains **NOT TESTED**.
+**Portable verification (user-run, 2026-12-09):** On commit `da7e013`, `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` reported **48 passed in 1.97s**; `git diff --check` passed; the working tree was clean. The user then explicitly approved compile/link only for the corrected source. The first attempt to inspect the compiler banner stopped the PowerShell script before compilation; the subsequent compile-only command completed successfully.
 
 ### Compile-only correction — C4457 shadowing diagnostic (2026-12-09)
 
-The first user-run MSVC compile/link attempt for NATIVE-JOB-03 failed under
-`/W4 /WX`: C4457 reported that the local `DWORD error` in the
+The first actual MSVC compile/link attempt for NATIVE-JOB-03 failed under
+`/W4 /WX`: C4457 reported that a local `DWORD error` in the
 `write_report` failure branch hid the function parameter `error`.
 The source now names that local value `write_error`, preserving the existing
 error-capture sequence: capture `GetLastError()`, close the file handle,
@@ -139,12 +139,43 @@ restore the captured error with `SetLastError(write_error)`, and return
 failure. Warning level and warning-as-error settings are unchanged; no warning
 is suppressed.
 
-A portable source-contract test now guards the non-shadowing name and the
-error-preservation order. This correction is source-only. The user must rerun
-the portable tests and `git diff --check`; the corrected source has not been
-compiled or executed. The failed compile attempt is not native execution
-evidence and does not authorize another compile attempt.
+A portable source-contract test guards the non-shadowing name and the
+error-preservation order. The corrected source subsequently passed the
+user-run portable tests and compile/link gate recorded below. The failed
+attempt is retained as historical evidence and is not execution evidence.
 
-**Next gate:** User-side portable retest, followed by source review and a
-separate explicit approval for compile/link of the corrected source hash.
-Native execution and cleanup remain separately gated.
+### Compile/link evidence — corrected NATIVE-JOB-03 source (2026-12-09)
+
+**Result: PASS — compile and link only. The executable was not run.**
+
+| Evidence item | Observed value |
+|---|---|
+| Repository branch | `work/p2-windows-sandbox` |
+| Repository commit | `da7e013` (`docs(p2): record Job03 compile failure and fix`) |
+| Portable source-contract tests | `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` — 48 passed in 1.97s |
+| Repository checks | `git diff --check` passed; working tree clean |
+| Source | `tests/native/windows_job_breakaway_probe.c` |
+| Source SHA-256 | `741BB4DDDD7A9803A2F3C62E3B988F3732BD644CDD8A406DAF34AC9419ED963C` |
+| Compile environment | Visual Studio 2022 Build Tools, HostX64/x64; compiler banner previously identified MSVC 19.44.35228 |
+| Compile/link options | `/nologo /W4 /WX /DUNICODE /D_UNICODE /TC`; link `/INCREMENTAL:NO`, `ole32.lib` |
+| Compiler/linker exit code | `0`; no warning or error reported |
+| Executable | `windows_job_breakaway_probe.exe`, 154,624 bytes |
+| Executable SHA-256 | `6F9D9E1FD502516581FCFD3B7C4D814990BCF380AF89F2CCF7862C0290440020` |
+| Object | `windows_job_breakaway_probe.obj`, 23,744 bytes |
+| Object SHA-256 | `488B1C5C5CF024299469E57D4D5D84F4D9E7A6391543B4870189CCF5883FAA65` |
+| Work directory | A unique directory under the user's effective `%TEMP%`; exact local path intentionally omitted |
+| Native execution | **NOT RUN** |
+| Cleanup | Not performed; executable, object, and work directory retained |
+
+The successful build establishes only that this exact source hash compiled
+and linked in the observed x64 MSVC environment with warnings treated as
+errors. It does not establish that the breakaway request is denied at runtime,
+that the caller is in the intended Job, that the Job handle cannot be
+transferred by other means, or that unexpected-child cleanup works.
+
+The generated executable and object remain in the recorded temporary work
+directory. No cleanup command was run. Native execution requires a separate
+source review, exact preflight and command review, and explicit user approval.
+Cleanup also requires a separate review and explicit approval. NATIVE-JOB-03
+remains **NOT TESTED** until the separately approved native test and evidence
+review are complete.
