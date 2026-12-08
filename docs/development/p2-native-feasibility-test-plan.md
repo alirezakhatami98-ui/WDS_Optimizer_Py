@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; native execution not authorized  
+**Status:** T8.3-B implementation in progress; T8.3-C execution procedure prepared for review; native execution not authorized  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -246,6 +246,204 @@ Non-native source-contract tests are in `tests/test_algorithm_api_sandbox_native
 **Not implemented in this increment:** NATIVE-JOB-02, NATIVE-JOB-03, NATIVE-JOB-04, NATIVE-SQLITE-01, NATIVE-SQLITE-02, and NATIVE-RECOVERY-01. The test matrix above remains NOT TESTED. In particular, this initial helper does not establish last-handle-close descendant termination, independent observer behavior, crash-window behavior, SQLite durability, or resource reconciliation.
 
 The fixed C helper is test infrastructure only. It does not modify `windows_process.py`, does not change the production launch path, and does not authorize or start a production Worker.
+
+## 7.2 T8.3-C — NATIVE-JOB-01 execution procedure (review copy; not authorized to run)
+
+This section is the exact proposed procedure for the first native run only. It is limited to the implemented fixed NATIVE-JOB-01 helper. It does not execute NATIVE-JOB-02/03/04, SQLite tests, recovery tests, quota tests, a Service, or a production Worker.
+
+**Authorization state:** prepared for user review only. Neither compilation nor execution is authorized by this document. The user must separately approve the exact procedure before any native command is run. Approval to prepare or review this section is not approval to execute it.
+
+### Scope and expected effects
+
+- Run only in the existing non-elevated Windows 10 Pro 22H2 build 19045 session. No elevation, privilege enabling, account changes, Service installation, or machine-wide configuration.
+- Require an existing Visual Studio Developer Command Prompt with `cl.exe` available. Do not install components or modify PATH/system settings. If unavailable, stop.
+- Compile only `tests/native/windows_job_probe.c`. Place the executable and object file in a new, uniquely named directory under the current user's `%TEMP%`; compilation does not modify repository files.
+- If execution is later authorized, the helper creates one unnamed disposable Job Object, configures `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, creates one copy of itself as a suspended child using `PROC_THREAD_ATTRIBUTE_JOB_LIST`, verifies `IsProcessInJob` before resuming the child, and waits at most 10 seconds.
+- The resumed child writes one fixed UTF-16 marker named `WDS-fixed-job-probe-<child PID>.txt` under `GetTempPathW`, flushes/closes it, and exits. The parent validates the exact contents. A completely successful run deletes the marker; a failed run preserves evidence.
+- No shell, Python interpreter, plugin, user algorithm, network operation, arbitrary command, caller-supplied path, persistent account, registry setting, ACL change, quota/volume change, or Windows Service is involved.
+- The probe uses the invoking user's existing token. It does not request elevation or enable privileges. The Job handle is not inherited or passed to the child.
+- Incompatible parent Job restrictions, unsupported attributes, or denied process creation are blockers. There is no weaker-containment fallback.
+
+### Phase A — read-only preflight
+
+Run from the repository root in the existing non-elevated PowerShell session. These commands inspect state only; they do not compile or execute the helper:
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+
+$repo = (Get-Location).Path
+$source = Join-Path $repo 'tests\native\windows_job_probe.c'
+if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+    throw "Expected source file not found: $source"
+}
+
+Write-Output '--- OS ---'
+Get-CimInstance Win32_OperatingSystem |
+    Select-Object Caption, Version, BuildNumber, OSArchitecture
+
+Write-Output '--- Current identity and elevation ---'
+whoami.exe
+whoami.exe /groups
+
+Write-Output '--- TEMP location and filesystem ---'
+$tempRoot = [System.IO.Path]::GetPathRoot($env:TEMP)
+Write-Output "TEMP=$env:TEMP"
+if ($tempRoot -match '^[A-Za-z]:\\
+
+Each native test report must include:
+- test ID and exact test command;
+- repository commit and test harness version;
+- Windows edition, release, build, architecture;
+- filesystem and volume type for disposable storage;
+- effective user SID redacted to a stable non-identifying label, token type, integrity level, and relevant enabled/disabled privileges;
+- API names, flags, attribute values, return values, and Win32 errors;
+- process/Job observations and independent wait results;
+- SQLite version, compile options, effective PRAGMA values, integrity result, and expected-vs-observed transaction states;
+- exact disposable resource counts/bytes before and after;
+- cleanup and evidence-preservation result;
+- any deviation, timeout, or inconclusive observation.
+
+Do not commit private user SIDs, account names, passwords, tokens, full local paths, or raw private diagnostics.
+
+## 9. Decision gates
+
+The following remain **NOT TESTED** until repeatable native evidence is reviewed:
+- process assigned to Job before initial execution;
+- last Job-handle close terminates all descendants;
+- no breakaway or leaked/inherited Job handle path in the production design;
+- creator/Service termination around process creation and resume;
+- SQLite process-crash consistency and durability;
+- SQLite behavior under bounded I/O failures and WAL recovery;
+- resource reconciliation without duplicate side effects;
+- cross-version and cross-filesystem behavior.
+
+Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
+
+**T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
+**T8.3-B implementation:** IN PROGRESS — NATIVE-JOB-01 fixed helper, failure-cleanup hardening, and non-native source-contract tests added; NATIVE-JOB-02/03 and remaining matrix not implemented  
+**T8.3-C native execution:** NOT AUTHORIZED  
+**Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
+) {
+    Get-Volume -DriveLetter $tempRoot.Substring(0, 1) |
+        Select-Object DriveLetter, FileSystem, FileSystemLabel, Size, SizeRemaining
+} else {
+    throw "TEMP is not on a simple local drive path; stop for review: $env:TEMP"
+}
+
+Write-Output '--- Compiler availability ---'
+$compiler = Get-Command cl.exe -ErrorAction Stop
+Write-Output $compiler.Source
+& $compiler.Source /Bv
+if ($LASTEXITCODE -ne 0) {
+    throw "Compiler version query failed with exit code $LASTEXITCODE"
+}
+~~~
+
+**Preflight stop conditions:** source missing; OS/build differs from the reference host; PowerShell is elevated; TEMP is not on a local drive; TEMP volume is not NTFS; filesystem cannot be established; or `cl.exe` is unavailable. Do not install tools, elevate, change TEMP, or choose another storage location to work around a stop condition. Report the output for review.
+
+### Phase B — compile only (requires separate approval)
+
+The following is the proposed compile command, shown for review and not to be run yet. It directs all compiler outputs to a unique TEMP directory and does not launch the executable.
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+
+$repo = (Get-Location).Path
+$source = Join-Path $repo 'tests\native\windows_job_probe.c'
+if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+    throw "Expected source file not found: $source"
+}
+
+$compiler = Get-Command cl.exe -ErrorAction Stop
+$runId = [guid]::NewGuid().ToString('N')
+$workDir = Join-Path $env:TEMP "WDS-P2-NATIVE-JOB01-$runId"
+New-Item -ItemType Directory -Path $workDir | Out-Null
+
+$exe = Join-Path $workDir 'windows_job_probe.exe'
+$obj = Join-Path $workDir 'windows_job_probe.obj'
+
+Push-Location $workDir
+try {
+    & $compiler.Source /nologo /W4 /WX /DUNICODE /D_UNICODE /TC "/Fo$obj" "/Fe$exe" $source
+    if ($LASTEXITCODE -ne 0) {
+        throw "Native helper compilation failed with exit code $LASTEXITCODE. Preserve $workDir for review."
+    }
+}
+finally {
+    Pop-Location
+}
+
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    throw "Compiler returned success but executable is missing. Preserve $workDir."
+}
+
+Write-Output "WORK_DIR=$workDir"
+Write-Output "EXE=$exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath $source
+Get-FileHash -Algorithm SHA256 -LiteralPath $exe
+~~~
+
+Compilation is a separate gate from execution. A warning promoted to an error by `/WX`, a compiler/linker failure, or a missing output is a stop. Do not weaken flags or alter the C source during the run. Preserve the work directory and report compiler output. Record source and executable SHA-256 values.
+
+### Phase C — execute once (requires further explicit approval)
+
+The proposed execution command below is not authorized at this stage. Do not run it until the user has reviewed the preflight output, exact source/executable hashes, and compiler output, and has explicitly approved this execution step.
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+
+# Set this to the exact EXE path printed by the approved Phase B.
+$exe = 'REPLACE_WITH_EXACT_REVIEWED_EXE_PATH'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    throw "Reviewed executable not found: $exe"
+}
+
+Write-Output "EXECUTABLE=$exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath $exe
+
+# One invocation only. Do not automatically retry on any nonzero result.
+$output = & $exe 2>&1
+$probeExitCode = $LASTEXITCODE
+$output | ForEach-Object { Write-Output $_ }
+Write-Output "PROBE_EXIT_CODE=$probeExitCode"
+
+if ($probeExitCode -ne 0) {
+    Write-Warning "Probe failed or cleanup was not fully confirmed. Preserve the complete work directory and marker evidence. Do not retry or delete anything."
+} else {
+    Write-Output 'Probe returned success. Preserve the work directory until evidence review.'
+}
+~~~
+
+Expected successful output includes:
+- `PASS: IsProcessInJob=TRUE while primary thread is suspended`
+- `PASS: fixed child ran only after Job membership verification`
+- `PROBE_EXIT_CODE=0`
+
+A nonzero exit code, timeout, missing marker, Win32 error, unexpected output, or uncertain cleanup is failed/inconclusive. Exit code 3 or any fatal cleanup message means process exit/cleanup was not fully confirmed: do not retry, kill unrelated processes, or remove the work directory. Preserve evidence and stop. Do not use `Stop-Process` or Task Manager as routine cleanup; the helper's failure path is part of the test.
+
+### Phase D — evidence and cleanup
+
+After the single invocation, report:
+- exact repository commit (`git rev-parse HEAD`) and source SHA-256;
+- OS/build/architecture, TEMP filesystem, compiler version, and executable SHA-256;
+- complete compiler output and probe output/exit code;
+- whether the marker was created and whether it remains;
+- any timeout, Win32 error, or cleanup warning.
+
+Do not share account names, raw user SID, access tokens, passwords, or unrelated local paths. Redact identity output while retaining whether the session was elevated and relevant token/integrity facts.
+
+Keep the unique work directory until output review. Only after exit code 0 and explicit confirmation that no process from that exact executable remains may that exact directory be removed. On nonzero result or uncertain process state, preserve the directory and marker evidence; cleanup requires separate review. Never use wildcard deletion.
+
+### What this one run can and cannot establish
+
+A pass is evidence only that this fixed helper, on this exact Windows build and process environment, created its child suspended with the specified Job-list attribute, observed Job membership before resume, and completed the marker round trip. It does not establish:
+- last-Job-handle-close termination of a child/grandchild tree (NATIVE-JOB-02);
+- resistance to arbitrary handle duplication or all breakaway paths (NATIVE-JOB-03);
+- Service crash/recovery behavior or every process-creation crash interleaving (NATIVE-JOB-04);
+- SQLite durability, I/O-failure behavior, resource reconciliation, or hard quota enforcement;
+- production Worker/Service safety or Windows support beyond the exact tested configuration.
+
+A passing result changes only NATIVE-JOB-01's evidence status after review. It does not authorize the next native test or any production component.
 
 ## 8. Evidence format
 
