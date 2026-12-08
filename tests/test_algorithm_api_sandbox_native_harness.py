@@ -569,7 +569,7 @@ def test_job03_probe_publishes_before_ready_event_and_waits_for_owner_ack():
 
     publish = probe.index("InterlockedExchange(&control->state, CONTROL_READY)")
     signal = probe.index("SetEvent(ready)", publish)
-    ack_wait = probe.index("WaitForSingleObject(acknowledgement, WAIT_MS)", signal)
+    ack_wait = probe.index("WaitForSingleObject(acknowledgement, PROBE_ACK_WAIT_MS)", signal)
     assert publish < signal < ack_wait
     assert "probe_child_handle = (ULONG_PTR)unexpected.hProcess;" in probe
     assert "child_creation_time" in probe
@@ -657,14 +657,33 @@ def test_job03_owner_failure_cleanup_retries_exact_probe_handle():
     owner = source[source.index("static int owner_process") :]
     cleanup = owner[owner.index("cleanup:") :]
 
+    first_wait = cleanup.index("WaitForSingleObject(probe.hProcess, PROBE_CLEANUP_WAIT_MS)")
     terminate_job = cleanup.index("TerminateJobObject(job, 91)")
-    first_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)")
+    post_job_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)", terminate_job)
     exact_terminate = cleanup.index("TerminateProcess(probe.hProcess, 92)")
-    second_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)", first_wait + 1)
+    second_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)", exact_terminate)
     job_close = cleanup.index('close_handle_checked(&job, L"CloseHandle(controlling Job)")')
-    assert terminate_job < first_wait < exact_terminate < second_wait < job_close
+    assert first_wait < terminate_job < post_job_wait < exact_terminate < second_wait < job_close
+    assert "SetEvent(acknowledgement)" in cleanup
     assert "FATAL: retaining Probe process handle until Owner exit" in cleanup
 
+
+
+def test_job03_probe_cleanup_windows_are_bounded_and_owner_waits_before_job_kill():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+    cleanup = owner[owner.index("cleanup:") :]
+
+    assert "#define PROBE_ACK_WAIT_MS 20000UL" in source
+    assert "#define PROBE_CLEANUP_WAIT_MS 25000UL" in source
+    assert "WaitForSingleObject(acknowledgement, PROBE_ACK_WAIT_MS)" in source
+    assert "WaitForSingleObject(probe.hProcess, PROBE_CLEANUP_WAIT_MS)" in cleanup
+    assert cleanup.index("SetEvent(acknowledgement)") < cleanup.index(
+        "WaitForSingleObject(probe.hProcess, PROBE_CLEANUP_WAIT_MS)"
+    )
+    assert cleanup.index("WaitForSingleObject(probe.hProcess, PROBE_CLEANUP_WAIT_MS)") < cleanup.index(
+        "TerminateJobObject(job, 91)"
+    )
 
 def test_job03_all_owned_process_handles_and_heap_cleanup_fail_closed():
     source = _breakaway_source()
