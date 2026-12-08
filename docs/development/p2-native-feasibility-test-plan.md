@@ -453,9 +453,9 @@ The post-run source inspection found marker creation using the child PID and del
 
 **Cleanup:** The unique work directory was intentionally retained pending separate review/authorization. No cleanup command was run.
 
-### 7.4 Proposed NATIVE-JOB-02 harness design (review only; not implemented or authorized)
+### 7.4 NATIVE-JOB-02 harness design and implementation (native execution not authorized)
 
-**Status:** design proposal only. NATIVE-JOB-02 remains NOT TESTED. This section authorizes neither implementation nor native execution.
+**Status:** design approved; fixed harness and portable source-contract tests implemented for review. NATIVE-JOB-02 remains NOT TESTED. No compile or native execution is authorized by the implementation approval.
 
 #### Preserve the NATIVE-JOB-01 evidence
 
@@ -513,6 +513,26 @@ If separately approved for implementation and later execution, this test would:
 The test must stop if the effective TEMP location is not the already-reviewed fixed local NTFS volume, the session is elevated, the OS/build differs from the approved host, or any prerequisite requires elevation or persistent machine changes. No cleanup is automatic. The work directory and any failure report remain until evidence review and separate cleanup approval.
 
 This test does not prove arbitrary malicious handle-duplication resistance, every possible breakaway/escape technique, Service crash behavior, NATIVE-JOB-03/04, SQLite durability, quota enforcement, or production Worker safety. It is one narrow native feasibility test for last-Job-handle-close termination of this fixed three-process tree on the exact tested Windows configuration.
+
+#### Implementation record — review pending
+
+The approved design has been implemented in a separate fixed source file, `tests/native/windows_job_tree_probe.c`. The NATIVE-JOB-01 helper remains unchanged.
+
+The implementation contains:
+- one Owner mode, one Observer mode, and fixed Root/Child/Grandchild modes selected only by internal arguments and a generated GUID correlation ID;
+- one unnamed Job configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`;
+- Observer creation before the test Job and an explicit check that Observer is outside that Job;
+- suspended Root creation with `PROC_THREAD_ATTRIBUTE_JOB_LIST`, followed by an `IsProcessInJob` check before resume;
+- a fixed three-process chain, per-run named readiness/coordination events, exclusive-create PID records, and a fixed observer report;
+- Owner-side verification of all three process memberships and exactly three active Job processes;
+- Observer-side `OpenProcess(SYNCHRONIZE)` handles retained before the Owner closes its sole Job handle;
+- bounded independent wait for all three process handles and report validation;
+- failure cleanup restricted to the exact process handles opened by the Owner, with the Job used for bounded tree termination if it has not yet been closed;
+- retention of the run directory and evidence on both success and failure; no automatic file or directory deletion.
+
+Portable static source-contract tests were added to `tests/test_algorithm_api_sandbox_native_harness.py`. These tests inspect source text only; they do not compile or execute the C program and do not establish native behavior.
+
+**Not yet performed:** local pytest, C compilation, native execution, or cleanup. The implementation is pending user-side portable-test review and source review. Compile-only and native execution are separate gates and require separate explicit approval. The exact compile command, preflight, and one-shot execution procedure must be reviewed and recorded before either gate is requested.
 
 #### Required review gates before implementation
 
