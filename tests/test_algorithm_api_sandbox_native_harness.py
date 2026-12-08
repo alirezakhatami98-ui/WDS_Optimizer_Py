@@ -310,3 +310,14 @@ def test_job02_failure_cleanup_confirms_tree_root_and_observer_exit():
     assert "if (!cleanup_confirmed) result = 3;" in cleanup
     assert "FATAL: process exit remains unconfirmed" in source
     assert "(void)WaitForSingleObject(tree_processes[i], WAIT_MS)" not in cleanup
+
+def test_job02_observer_uses_standard_startup_info_without_extended_flag():
+    source = _tree_source()
+    owner = source[source.index("static int owner_process") :]
+
+    assert "STARTUPINFOW observer_startup;" in owner
+    assert "STARTUPINFOEXW startup;" in owner
+    assert "observer_startup.cb = sizeof(observer_startup);" in owner
+    observer_create = owner.index("CreateProcessW(NULL, command, NULL, NULL, FALSE,")
+    assert "&observer_startup, &observer" in owner[observer_create:]
+    assert "startup.StartupInfo.cb = sizeof(startup);" in owner
