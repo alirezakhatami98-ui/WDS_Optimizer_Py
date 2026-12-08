@@ -234,9 +234,12 @@ The first implementation increment is deliberately limited to **NATIVE-JOB-01**:
 - Before calling `ResumeThread`, it independently checks `IsProcessInJob` against the intended Job handle. A failed or false check terminates the test path; there is no post-creation assignment fallback.
 - The Job handle is non-inheritable, process handle inheritance is disabled, and the child accepts no executable path, file path, script, command, or arbitrary payload. It writes one fixed marker under the current temporary directory, using its own PID in the filename.
 - The wait is bounded to 10 seconds. The helper deletes its marker only after a successful complete probe; failed evidence is not silently removed.
+- Failure cleanup now requests Job termination, waits for the process, attempts direct termination if needed, closes the final Job handle as a further kill-on-close measure, and waits again before closing the process handle. Failure to confirm exit is reported as fatal.
+- Marker verification also treats a marker-file close failure as a failed probe.
+- The ordinary process creation call disables handle inheritance; the Job handle is explicitly non-inheritable. Neither breakaway flag nor `CREATE_BREAKAWAY_FROM_JOB` is used.
 - Build requires the Microsoft C compiler from a Visual Studio Developer Command Prompt. No build or native execution is performed by ordinary pytest.
 
-Non-native source-contract tests are in `tests/test_algorithm_api_sandbox_native_harness.py`. They inspect the fixed helper source and assert the ordering of Job-list configuration, suspended process creation, pre-resume membership verification, and resume. These checks do not prove that the Windows APIs work on a real host.
+Non-native source-contract tests are in `tests/test_algorithm_api_sandbox_native_harness.py`. They inspect the fixed helper source and assert the ordering of Job-list configuration, suspended process creation, pre-resume membership verification, resume, bounded failure cleanup, and absence of breakaway configuration. These checks do not prove that the Windows APIs work on a real host.
 
 **Not implemented in this increment:** NATIVE-JOB-02, NATIVE-JOB-03, NATIVE-JOB-04, NATIVE-SQLITE-01, NATIVE-SQLITE-02, and NATIVE-RECOVERY-01. The test matrix above remains NOT TESTED. In particular, this initial helper does not establish last-handle-close descendant termination, independent observer behavior, crash-window behavior, SQLite durability, or resource reconciliation.
 
@@ -274,6 +277,6 @@ The following remain **NOT TESTED** until repeatable native evidence is reviewed
 Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
 
 **T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
-**T8.3-B implementation:** IN PROGRESS — NATIVE-JOB-01 fixed helper and non-native source-contract tests added; remaining test matrix not implemented  
+**T8.3-B implementation:** IN PROGRESS — NATIVE-JOB-01 fixed helper, failure-cleanup hardening, and non-native source-contract tests added; NATIVE-JOB-02/03 and remaining matrix not implemented  
 **T8.3-C native execution:** NOT AUTHORIZED  
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
