@@ -199,23 +199,55 @@ def test_job02_probe_is_separate_and_fixed_mode_only():
 
 def test_job02_observer_is_created_before_test_job_and_verified_outside():
     source = _tree_source()
+    owner = source[source.index("static int owner_process") :]
 
-    observer_create = source.index('CreateProcessW(observer)')
-    job_create = source.index("CreateJobObjectW")
-    outside_check = source.index("verify observer is outside test Job")
+    observer_create = owner.index(
+        "if (!CreateProcessW(NULL, command, NULL, NULL, FALSE,"
+    )
+    job_create = owner.index("job = CreateJobObjectW")
+    outside_check = owner.index(
+        "IsProcessInJob(observer.hProcess, job, &observer_in_test_job)"
+    )
     assert observer_create < job_create < outside_check
-    assert "IsProcessInJob(observer.hProcess, job, &observer_in_test_job)" in source
+    assert "if (observer_in_test_job)" in owner
 
 
 def test_job02_root_is_suspended_and_assigned_before_resume():
     source = _tree_source()
+    owner = source[source.index("static int owner_process") :]
 
-    configure = source.index("UpdateProcThreadAttribute(attributes")
-    create = source.index("CreateProcessW(root suspended in Job)")
-    verify = source.index("IsProcessInJob(root.hProcess, job, &in_job)")
-    resume = source.index("ResumeThread(root)")
+    configure = owner.index("UpdateProcThreadAttribute(attributes")
+    create = owner.index(
+        "if (!CreateProcessW(NULL, command, NULL, NULL, FALSE,\n"
+        "            CREATE_SUSPENDED"
+    )
+    verify = owner.index("IsProcessInJob(root.hProcess, job, &in_job)")
+    resume = owner.index("ResumeThread(root)")
     assert configure < create < verify < resume
-    assert "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE" in source
+    assert "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE" in owner
+
+
+def test_job02_tree_processes_open_their_matching_ready_events():
+    source = _tree_source()
+
+    assert "ready = open_event(names.ready_root, EVENT_MODIFY_STATE);" in source
+    assert "ready = open_event(names.ready_child, EVENT_MODIFY_STATE);" in source
+    assert "ready = open_event(names.ready_grandchild, EVENT_MODIFY_STATE);" in source
+    assert "ready_name" not in source
+
+
+def test_job02_named_event_wait_preserves_timeout_and_wait_errors():
+    source = _tree_source()
+    wait_helper = source[
+        source.index("static BOOL wait_named_event") :
+        source.index("static BOOL wait_event")
+    ]
+
+    assert "wait_result == WAIT_TIMEOUT" in wait_helper
+    assert "wait_result == WAIT_FAILED" in wait_helper
+    assert "error = GetLastError();" in wait_helper
+    assert "CloseHandle(event)" in wait_helper
+    assert "GetLastError() == ERROR_SUCCESS" not in wait_helper
 
 
 def test_job02_tree_is_bounded_and_exactly_three_processes_are_required():
