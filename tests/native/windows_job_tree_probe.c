@@ -365,6 +365,7 @@ static int owner_process(const wchar_t *id)
     HANDLE attribute_heap = NULL;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     SIZE_T attribute_bytes = 0;
+    STARTUPINFOW observer_startup;
     STARTUPINFOEXW startup;
     PROCESS_INFORMATION observer, root;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
@@ -375,9 +376,12 @@ static int owner_process(const wchar_t *id)
     BOOL attr_initialized = FALSE, job_closed = FALSE;
     int result = 3;
 
-    ZeroMemory(&n, sizeof(n)); ZeroMemory(&startup, sizeof(startup));
+    ZeroMemory(&n, sizeof(n));
+    ZeroMemory(&observer_startup, sizeof(observer_startup));
+    ZeroMemory(&startup, sizeof(startup));
     ZeroMemory(&observer, sizeof(observer)); ZeroMemory(&root, sizeof(root));
     ZeroMemory(&limits, sizeof(limits)); ZeroMemory(&accounting, sizeof(accounting));
+    observer_startup.cb = sizeof(observer_startup);
     startup.StartupInfo.cb = sizeof(startup);
     if (!make_names(id, &n)) return fail(L"make_names(owner)");
     if (!CreateDirectoryW(n.directory, NULL)) return fail(L"CreateDirectoryW(run)");
@@ -401,7 +405,7 @@ static int owner_process(const wchar_t *id)
     }
     if (!CreateProcessW(NULL, command, NULL, NULL, FALSE,
             CREATE_UNICODE_ENVIRONMENT, NULL, n.directory,
-            &startup.StartupInfo, &observer)) {
+            &observer_startup, &observer)) {
         fail(L"CreateProcessW(observer)"); goto cleanup;
     }
 
