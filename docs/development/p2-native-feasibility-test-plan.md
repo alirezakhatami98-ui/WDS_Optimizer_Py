@@ -257,7 +257,7 @@ This section is the exact proposed procedure for the first native run only. It i
 
 - Run only in the existing non-elevated Windows 10 Pro 22H2 build 19045 session. No elevation, privilege enabling, account changes, Service installation, or machine-wide configuration.
 - Require an existing Visual Studio Developer Command Prompt with `cl.exe` available. Do not install components or modify PATH/system settings. If unavailable, stop.
-- Compile only `tests/native/windows_job_probe.c`. Place the executable and object file in a new, uniquely named directory under the current user's `%TEMP%`; compilation does not modify repository files.
+- Compile only `tests/native/windows_job_probe.c`. Place the executable and object file in a new, uniquely named directory under the effective Windows temp directory returned by `[System.IO.Path]::GetTempPath()`; compilation does not modify repository files.
 - If execution is later authorized, the helper creates one unnamed disposable Job Object, configures `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, creates one copy of itself as a suspended child using `PROC_THREAD_ATTRIBUTE_JOB_LIST`, verifies `IsProcessInJob` before resuming the child, and waits at most 10 seconds.
 - The resumed child writes one fixed UTF-16 marker named `WDS-fixed-job-probe-<child PID>.txt` under `GetTempPathW`, flushes/closes it, and exits. The parent validates the exact contents. A completely successful run deletes the marker; a failed run preserves evidence.
 - No shell, Python interpreter, plugin, user algorithm, network operation, arbitrary command, caller-supplied path, persistent account, registry setting, ACL change, quota/volume change, or Windows Service is involved.
@@ -284,50 +284,20 @@ Get-CimInstance Win32_OperatingSystem |
 Write-Output '--- Current identity and elevation ---'
 whoami.exe
 whoami.exe /groups
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'This PowerShell session is elevated; stop. Do not continue as Administrator.'
+}
 
-Write-Output '--- TEMP location and filesystem ---'
-$tempRoot = [System.IO.Path]::GetPathRoot($env:TEMP)
-Write-Output "TEMP=$env:TEMP"
-if ($tempRoot -match '^[A-Za-z]:\\
-
-Each native test report must include:
-- test ID and exact test command;
-- repository commit and test harness version;
-- Windows edition, release, build, architecture;
-- filesystem and volume type for disposable storage;
-- effective user SID redacted to a stable non-identifying label, token type, integrity level, and relevant enabled/disabled privileges;
-- API names, flags, attribute values, return values, and Win32 errors;
-- process/Job observations and independent wait results;
-- SQLite version, compile options, effective PRAGMA values, integrity result, and expected-vs-observed transaction states;
-- exact disposable resource counts/bytes before and after;
-- cleanup and evidence-preservation result;
-- any deviation, timeout, or inconclusive observation.
-
-Do not commit private user SIDs, account names, passwords, tokens, full local paths, or raw private diagnostics.
-
-## 9. Decision gates
-
-The following remain **NOT TESTED** until repeatable native evidence is reviewed:
-- process assigned to Job before initial execution;
-- last Job-handle close terminates all descendants;
-- no breakaway or leaked/inherited Job handle path in the production design;
-- creator/Service termination around process creation and resume;
-- SQLite process-crash consistency and durability;
-- SQLite behavior under bounded I/O failures and WAL recovery;
-- resource reconciliation without duplicate side effects;
-- cross-version and cross-filesystem behavior.
-
-Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
-
-**T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
-**T8.3-B implementation:** IN PROGRESS — NATIVE-JOB-01 fixed helper, failure-cleanup hardening, and non-native source-contract tests added; NATIVE-JOB-02/03 and remaining matrix not implemented  
-**T8.3-C native execution:** NOT AUTHORIZED  
-**Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
-) {
-    Get-Volume -DriveLetter $tempRoot.Substring(0, 1) |
-        Select-Object DriveLetter, FileSystem, FileSystemLabel, Size, SizeRemaining
-} else {
-    throw "TEMP is not on a simple local drive path; stop for review: $env:TEMP"
+Write-Output '--- Effective Windows temp path and filesystem ---'
+$nativeTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+$tempRoot = [System.IO.Path]::GetPathRoot($nativeTemp)
+$drive = [System.IO.DriveInfo]::new($tempRoot)
+Write-Output "Effective temp path=$nativeTemp"
+Write-Output "Temp drive=$($drive.Name); type=$($drive.DriveType); filesystem=$($drive.DriveFormat)"
+if (-not $drive.IsReady -or $drive.DriveType -ne [System.IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS') {
+    throw 'Effective Windows temp path must be on a ready, fixed, NTFS volume; stop.'
 }
 
 Write-Output '--- Compiler availability ---'
@@ -343,7 +313,7 @@ if ($LASTEXITCODE -ne 0) {
 
 ### Phase B — compile only (requires separate approval)
 
-The following is the proposed compile command, shown for review and not to be run yet. It directs all compiler outputs to a unique TEMP directory and does not launch the executable.
+The following is the proposed compile command, shown for review and not to be run yet. It directs all compiler outputs to a unique directory under the effective Windows temp path and does not launch the executable.
 
 ~~~powershell
 $ErrorActionPreference = 'Stop'
@@ -355,8 +325,9 @@ if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
 }
 
 $compiler = Get-Command cl.exe -ErrorAction Stop
+$nativeTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $runId = [guid]::NewGuid().ToString('N')
-$workDir = Join-Path $env:TEMP "WDS-P2-NATIVE-JOB01-$runId"
+$workDir = Join-Path $nativeTemp "WDS-P2-NATIVE-JOB01-$runId"
 New-Item -ItemType Directory -Path $workDir | Out-Null
 
 $exe = Join-Path $workDir 'windows_job_probe.exe'
