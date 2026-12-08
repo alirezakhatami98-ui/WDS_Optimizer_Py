@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 implementation complete and 44 portable source-contract tests passed (not compiled or executed); NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 source implementation and portable tests complete, compile/link PASS for the recorded source hash (native execution not run); NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -591,10 +591,10 @@ The following remain **NOT TESTED** until repeatable native evidence is reviewed
 Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
 
 **T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
-**T8.3-B implementation:** IN PROGRESS — fixed NATIVE-JOB-01 and NATIVE-JOB-02 helpers plus non-native source-contract tests added; NATIVE-JOB-02 compile/link verified for the latest cleanup-corrected source; NATIVE-JOB-03 fixed helper implemented and 44 portable source-contract tests passed, but not compiled or executed; NATIVE-JOB-04 and remaining matrix not implemented  
+**T8.3-B implementation:** IN PROGRESS — fixed NATIVE-JOB-01 and NATIVE-JOB-02 helpers plus non-native source-contract tests added; NATIVE-JOB-02 compile/link verified for the latest cleanup-corrected source; NATIVE-JOB-03 fixed helper implemented, 48 portable source-contract tests passed at `da7e013`, and corrected source compiled/linked successfully (native execution not run); NATIVE-JOB-04 and remaining matrix not implemented  
 **T8.3-C NATIVE-JOB-01 execution:** PASS — one approved execution on Windows 10 Pro 22H2 build 19045  
 **T8.3-C NATIVE-JOB-02 execution:** PASS — bounded helper result recorded in §7.8  
-**NATIVE-JOB-03:** source implementation present; 44 portable source-contract tests passed at commit `17825c7`; compile/link and native execution NOT AUTHORIZED  
+**NATIVE-JOB-03:** source implementation present; 48 portable source-contract tests passed at commit `da7e013`; compile/link PASS for source SHA-256 `741BB4DDDD7A9803A2F3C62E3B988F3732BD644CDD8A406DAF34AC9419ED963C`; native execution NOT RUN and requires separate explicit approval  
 **Other native tests:** NOT AUTHORIZED  
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
 
@@ -784,3 +784,40 @@ The corrected source has **NOT BEEN COMPILED OR EXECUTED**. The earlier failed
 compile attempt does not authorize a retry; compile/link requires separate
 explicit approval for the corrected source revision. Native execution and
 cleanup remain separate approvals.
+
+
+### 7.10 T8.3-C — NATIVE-JOB-03 corrected source compile/link evidence (2026-12-09)
+
+**Result: PASS — compile and link only. The executable was not run.**
+
+| Evidence item | Observed value |
+|---|---|
+| Repository branch | `work/p2-windows-sandbox` |
+| Repository commit | `da7e013` (`docs(p2): record Job03 compile failure and fix`) |
+| Portable source-contract tests | `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` — 48 passed in 1.97s |
+| Repository checks | `git diff --check` passed; working tree clean |
+| Host | Windows 10 Pro 22H2, build 19045; non-elevated PowerShell session |
+| Source | `tests/native/windows_job_breakaway_probe.c` |
+| Source SHA-256 | `741BB4DDDD7A9803A2F3C62E3B988F3732BD644CDD8A406DAF34AC9419ED963C` |
+| Compile environment | Visual Studio 2022 Build Tools, HostX64/x64; compiler banner previously identified MSVC 19.44.35228 |
+| Compile/link options | `/nologo /W4 /WX /DUNICODE /D_UNICODE /TC`; link `/INCREMENTAL:NO`, `ole32.lib` |
+| Compiler/linker exit code | `0`; no warning or error reported |
+| Executable | `windows_job_breakaway_probe.exe`, 154,624 bytes |
+| Executable SHA-256 | `6F9D9E1FD502516581FCFD3B7C4D814990BCF380AF89F2CCF7862C0290440020` |
+| Object | `windows_job_breakaway_probe.obj`, 23,744 bytes |
+| Object SHA-256 | `488B1C5C5CF024299469E57D4D5D84F4D9E7A6391543B4870189CCF5883FAA65` |
+| Work directory | Unique directory under effective `%TEMP%`; exact local path intentionally omitted |
+| Native execution | **NOT RUN** |
+| Cleanup | Not performed; executable, object, and work directory retained |
+
+The successful build establishes only that this exact source hash compiled
+and linked in the observed x64 MSVC environment with warnings treated as
+errors. It does not establish runtime breakaway denial, Job membership,
+handle-transfer resistance, or unexpected-child cleanup behavior.
+
+The generated executable and object remain in the temporary work directory.
+No cleanup command was run. Native execution requires a separate review of
+the source, exact preflight, command, expected outcomes, and bounded failure
+behavior, followed by explicit user approval. Cleanup also requires separate
+review and approval. NATIVE-JOB-03 remains **NOT TESTED** until native
+execution and evidence review are complete.
