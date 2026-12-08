@@ -16,6 +16,7 @@
 #include <wchar.h>
 #include <stdint.h>
 #include <string.h>
+#include <strsafe.h>
 
 #ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
 #define PROC_THREAD_ATTRIBUTE_JOB_LIST \
@@ -43,8 +44,10 @@ static int write_fixed_marker(void)
     BOOL ok;
     temp_length = GetTempPathW(MAX_PATH, temp_directory);
     if (temp_length == 0 || temp_length >= MAX_PATH) return fail(L"GetTempPathW(child)");
-    if (swprintf(path, MAX_PATH, L"%lsWDS-fixed-job-probe-%lu.txt",
-                 temp_directory, GetCurrentProcessId()) < 0) {
+    if (FAILED(StringCchPrintfW(
+            path, ARRAYSIZE(path), L"%lsWDS-fixed-job-probe-%lu.txt",
+            temp_directory, GetCurrentProcessId()
+        ))) {
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return fail(L"construct child marker path");
     }
@@ -148,12 +151,12 @@ static int run_job_list_marker_probe(void)
     }
     temp_length = GetTempPathW(MAX_PATH, temp_directory);
     if (temp_length == 0 || temp_length >= MAX_PATH) return fail(L"GetTempPathW");
-    if (!quote_argument(executable, quoted_executable, MAX_PATH * 2) ||
-        swprintf(
-            command_line, MAX_PATH * 5,
+    if (!quote_argument(executable, quoted_executable, ARRAYSIZE(quoted_executable)) ||
+        FAILED(StringCchPrintfW(
+            command_line, ARRAYSIZE(command_line),
             L"%ls --fixed-marker-child",
             quoted_executable
-        ) < 0) {
+        ))) {
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return fail(L"construct fixed command line");
     }
@@ -211,11 +214,11 @@ static int run_job_list_marker_probe(void)
         goto cleanup;
     }
     created = TRUE;
-    if (swprintf(
-            marker_path, MAX_PATH,
+    if (FAILED(StringCchPrintfW(
+            marker_path, ARRAYSIZE(marker_path),
             L"%lsWDS-fixed-job-probe-%lu.txt",
             temp_directory, process.dwProcessId
-        ) < 0) {
+        ))) {
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         fail(L"construct expected marker path");
         goto cleanup;
@@ -261,47 +264,96 @@ static int run_job_list_marker_probe(void)
 cleanup:
     if (created && result != 0) {
         DWORD cleanup_wait;
+
         if (job && !TerminateJobObject(job, 2)) {
             fail(L"TerminateJobObject(cleanup)");
+            result = 3;
         }
+
         cleanup_wait = WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS);
         if (cleanup_wait != WAIT_OBJECT_0) {
-            if (cleanup_wait == WAIT_FAILED) fail(L"WaitForSingleObject(cleanup)");
-            else fwprintf(stderr, L"WARNING: process did not exit after Job termination; forcing termination\n");
+            if (cleanup_wait == WAIT_FAILED) {
+                fail(L"WaitForSingleObject(cleanup)");
+                result = 3;
+            } else {
+                fwprintf(stderr, L"WARNING: process did not exit after Job termination; forcing termination\n");
+            }
+
             if (!TerminateProcess(process.hProcess, 2)) {
                 fail(L"TerminateProcess(cleanup)");
+                result = 3;
             }
             cleanup_wait = WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS);
         }
+
         if (cleanup_wait != WAIT_OBJECT_0) {
-            if (cleanup_wait == WAIT_FAILED) fail(L"WaitForSingleObject(after force)");
-            else fwprintf(stderr, L"WARNING: process still active; closing final Job handle to enforce kill-on-close\n");
+            if (cleanup_wait == WAIT_FAILED) {
+                fail(L"WaitForSingleObject(after force)");
+                result = 3;
+            } else {
+                fwprintf(stderr, L"WARNING: process still active; closing the final Job handle to enforce kill-on-close\n");
+            }
+
             if (job) {
-                if (!CloseHandle(job)) fail(L"CloseHandle(job during cleanup)");
-                job = NULL;
+                if (CloseHandle(job)) {
+                    job = NULL;
+                } else {
+                    fail(L"CloseHandle(job during cleanup)");
+                    result = 3;
+                }
             }
+
             cleanup_wait = WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS);
         }
+
         if (cleanup_wait != WAIT_OBJECT_0) {
-            if (cleanup_wait == WAIT_FAILED) fail(L"WaitForSingleObject(after Job close)");
-            else fwprintf(stderr, L"FATAL: process exit could not be confirmed; preserve this test environment\n");
+            if (cleanup_wait == WAIT_FAILED) {
+                fail(L"WaitForSingleObject(after Job close)");
+            } else {
+                fwprintf(stderr, L"FATAL: process exit remains unconfirmed after termination attempts; preserve this test environment and any marker evidence\n");
+            }
             result = 3;
         }
     }
+
     if (process.hThread && !CloseHandle(process.hThread)) {
         fail(L"CloseHandle(thread)");
         result = 3;
     }
+
     if (process.hProcess && !CloseHandle(process.hProcess)) {
         fail(L"CloseHandle(process)");
         result = 3;
     }
+
     if (attributes_initialized) DeleteProcThreadAttributeList(attributes);
-    if (attribute_heap) HeapFree(GetProcessHeap(), 0, attribute_heap);
-    if (job && !CloseHandle(job)) {
-        fail(L"CloseHandle(job)");
+
+    if (attribute_heap && !HeapFree(GetProcessHeap(), 0, attribute_heap)) {
+        fail(L"HeapFree(attribute list)");
         result = 3;
     }
+
+    if (job) {
+        if (CloseHandle(job)) {
+            job = NULL;
+        } else {
+            fail(L"CloseHandle(job)");
+            result = 3;
+        }
+    }
+
+    if (created && result != 0 && process.hProcess) {
+        DWORD final_wait = WaitForSingleObject(process.hProcess, 0);
+        if (final_wait != WAIT_OBJECT_0) {
+            if (final_wait == WAIT_FAILED) {
+                fail(L"WaitForSingleObject(final confirmation)");
+            } else {
+                fwprintf(stderr, L"FATAL: process exit could not be confirmed; do not treat cleanup as successful\n");
+            }
+            result = 3;
+        }
+    }
+
     if (result == 0 && !DeleteFileW(marker_path)) {
         fail(L"DeleteFileW(marker)");
         result = 3;
