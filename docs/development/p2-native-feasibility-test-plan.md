@@ -633,7 +633,7 @@ A follow-up review identified a coverage gap in the failure path: the Owner's cl
 This Job-level accounting check covers members not yet represented by PID records, provided the Owner still has a valid Job handle. If the normal last-handle close has already occurred, the Job handle is no longer available for querying; in that path the independent Observer report and the Owner's known process handles remain the relevant evidence. A failed or ambiguous observer path after Job closure remains FAIL/INCONCLUSIVE; no post-close Job accounting is claimed.
 
 **Source change:** `tests/native/windows_job_tree_probe.c`  
-**Implementation commits:** `f26b33c` (Job-level cleanup accounting), `6975252` (explicit query-failure handling), and `78a8399` (diagnostic formatting cleanup).  
+**Implementation commits:** `f26b33c` (Job-level cleanup accounting), `6975252` (explicit query-failure handling), and `78a8399` (diagnostic formatting cleanup), and `3d43dec` (newline escape correction).  
 **Portable test guards:** three additional source-contract tests in `tests/test_algorithm_api_sandbox_native_harness.py`, commit `e723803`. These tests have not yet been run by the user against this revision.
 
 The earlier §7.5 compile-only evidence applies only to source SHA-256 `03656249BC265BC84A1C93744A8F235A9100E52680AC89C09FAC026FC049DEBF`. It does **not** apply to the corrected source. The corrected source has not been compiled or executed. The previously generated executable must not be used as evidence for, or executed as, the corrected source revision.
