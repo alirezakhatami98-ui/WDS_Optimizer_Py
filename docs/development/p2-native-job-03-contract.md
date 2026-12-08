@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** DESIGN APPROVED — implementation, compilation, and native execution are not authorized  
+**Status:** IMPLEMENTED — source review and portable tests pending; compilation and native execution are not authorized  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -92,3 +92,36 @@ This document records design approval only. The following require separate expli
 4. Clean up retained artifacts and disposable resources.
 
 Approval of any earlier stage does not authorize a later stage.
+
+
+## 7. Implementation record
+
+**Source:** `tests/native/windows_job_breakaway_probe.c`  
+**Portable tests:** `tests/test_algorithm_api_sandbox_native_harness.py`  
+**Implementation commit:** `3d03cad20eaa64d7149b5f0c2004d32eea3c3c72`  
+**Source-contract test commit:** `daeafed811d6967a68276eaf99b3a66c5704963a`
+
+The implementation uses a separate fixed executable. The Owner creates an
+unnamed Job with kill-on-close and no breakaway limits, marks the Job handle
+non-inheritable, creates the probe suspended with the Job-list process
+attribute, verifies membership in that exact Job, and resumes only after
+verification. The probe verifies it is in a Job immediately before its one
+fixed breakaway attempt.
+
+The breakaway attempt uses `CREATE_BREAKAWAY_FROM_JOB |
+CREATE_SUSPENDED` with handle inheritance disabled. Only
+`ERROR_ACCESS_DENIED` produces the expected-denial report. Any unexpected
+child remains suspended; the probe checks its membership through the exact
+process handle, terminates it without resuming, and performs a bounded wait.
+The Owner accepts only the exact expected report and a zero exit code.
+Evidence is retained; no automatic cleanup exists.
+
+**Current gate:** source implementation is present. Portable source-contract
+tests have been added but have not yet been run by the user against this
+revision. The source has not been compiled or executed. This implementation
+does not alter the production Service/Worker, Windows configuration, accounts,
+ACLs, quotas, volumes, or privileges.
+
+The next step is source review and user-side portable tests. Compile/link,
+native execution, and cleanup each require separate review and explicit
+approval. NATIVE-JOB-03 remains **NOT TESTED**.
