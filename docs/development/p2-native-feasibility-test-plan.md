@@ -43,7 +43,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 | ID | Feasibility question | Proposed method | Required outcome | Current status |
 |---|---|---|---|---|
 | NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | **PASS — Win10 Pro 22H2 build 19045; evidence recorded in §7.3** |
-| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | Compile-only PASS; native execution NOT TESTED |
+| NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | Compile-only PASS on pre-cleanup-correction source; current source uncompiled; native execution NOT TESTED |
 | NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | NOT TESTED |
 | NATIVE-JOB-04 | What happens when creator dies around process creation/assignment? | Fault-injected test harness around each boundary, with external observer and disposable Job | No runnable uncontained process; any ambiguous process blocks cleanup and is reported | NOT TESTED |
 | NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
@@ -617,3 +617,25 @@ The compile command invoked the Visual Studio environment script and MSVC with w
 
 The work directory is intentionally retained. No process was started from the generated executable, and no cleanup command was run. Native execution remains unauthorized until a separate review and explicit approval.
 
+
+
+### 7.6 NATIVE-JOB-02 failure-cleanup accounting correction
+
+A follow-up review identified a coverage gap in the failure path: the Owner's cleanup waited on individually opened process handles, but a failure before all PID records and process handles were acquired could leave an unrecorded Job member outside those per-process checks. The fixed helper now performs an additional Job-level check while the Owner still holds the Job handle:
+
+- after requesting `TerminateJobObject(job, 3)`, it repeatedly queries `JobObjectBasicAccountingInformation`;
+- it requires `ActiveProcesses == 0` before treating Job-member termination as confirmed;
+- polling is bounded by the existing 10-second `WAIT_MS` interval, with 50 ms sleeps between queries;
+- a query failure or timeout emits a fatal diagnostic, leaves cleanup unconfirmed, and forces a nonzero result;
+- only after this check does cleanup close the still-owned Job handle (which remains the configured kill-on-close fallback);
+- the existing exact-process-handle waits remain in place for the known Root/Child/Grandchild and Observer processes.
+
+This Job-level accounting check covers members not yet represented by PID records, provided the Owner still has a valid Job handle. If the normal last-handle close has already occurred, the Job handle is no longer available for querying; in that path the independent Observer report and the Owner's known process handles remain the relevant evidence. A failed or ambiguous observer path after Job closure remains FAIL/INCONCLUSIVE; no post-close Job accounting is claimed.
+
+**Source change:** `tests/native/windows_job_tree_probe.c`  
+**Implementation commits:** `f26b33c` (Job-level cleanup accounting) and `6975252` (explicit query-failure handling).  
+**Portable test guards:** three additional source-contract tests in `tests/test_algorithm_api_sandbox_native_harness.py`, commit `e723803`. These tests have not yet been run by the user against this revision.
+
+The earlier §7.5 compile-only evidence applies only to source SHA-256 `03656249BC265BC84A1C93744A8F235A9100E52680AC89C09FAC026FC049DEBF`. It does **not** apply to the corrected source. The corrected source has not been compiled or executed. The previously generated executable must not be used as evidence for, or executed as, the corrected source revision.
+
+**Next gate:** user pulls the current branch and runs the portable source-contract test file plus `git diff --check`. If those pass, conduct another source review and prepare a new compile-only command. Compile-only requires separate explicit approval; native execution remains separately unauthorized.
