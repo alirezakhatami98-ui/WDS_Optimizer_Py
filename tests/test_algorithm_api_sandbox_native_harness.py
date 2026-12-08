@@ -83,3 +83,26 @@ def test_probe_reports_failure_and_only_deletes_its_own_success_marker():
     assert "GetLastError()" in source
     assert "DeleteFileW(marker_path)" in source
     assert "if (result == 0) DeleteFileW(marker_path);" in source
+
+
+def test_failure_cleanup_waits_for_process_exit_before_closing_process_handle():
+    source = _source()
+
+    terminate = source.index("TerminateJobObject(job, 2)")
+    wait_after_terminate = source.index("WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS)", terminate)
+    force_terminate = source.index("TerminateProcess(process.hProcess, 2)", wait_after_terminate)
+    wait_after_force = source.index("WaitForSingleObject(process.hProcess, PROBE_TIMEOUT_MS)", force_terminate)
+    close_process = source.index("CloseHandle(process.hProcess)", wait_after_force)
+
+    assert terminate < wait_after_terminate < force_terminate < wait_after_force < close_process
+    assert "CloseHandle(job during cleanup)" in source
+    assert "WaitForSingleObject(after Job close)" in source
+
+
+def test_job_configuration_does_not_enable_breakaway():
+    source = _source()
+
+    assert "JOB_OBJECT_LIMIT_BREAKAWAY_OK" not in source
+    assert "JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK" not in source
+    assert "CREATE_BREAKAWAY_FROM_JOB" not in source
+    assert "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE" in source
