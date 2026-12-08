@@ -28,6 +28,8 @@
 #endif
 
 #define WAIT_MS 10000UL
+#define PROBE_ACK_WAIT_MS 20000UL
+#define PROBE_CLEANUP_WAIT_MS 25000UL
 #define ID_CHARS 39
 #define REPORT_CHARS 512
 #define CONTROL_READY 1L
@@ -285,7 +287,7 @@ static int breakaway_probe(
             if (!SetEvent(ready))
                 fail(L"SetEvent(child ready)");
             else
-                (void)WaitForSingleObject(acknowledgement, WAIT_MS);
+                (void)WaitForSingleObject(acknowledgement, PROBE_ACK_WAIT_MS);
         }
     }
 
@@ -590,16 +592,30 @@ cleanup:
     }
     if (result != 0 && job && probe.hProcess &&
         WaitForSingleObject(probe.hProcess, 0) != WAIT_OBJECT_0) {
-        if (!TerminateJobObject(job, 91))
-            fail(L"TerminateJobObject(failure cleanup)");
-        wait_result = WaitForSingleObject(probe.hProcess, WAIT_MS);
+        /*
+         * Give Probe time to perform its own two exact-handle termination
+         * attempts before the containing Job is used as the final fallback.
+         * This matters when emergency-Job assignment and Owner-side handle
+         * duplication both fail.
+         */
+        if (InterlockedCompareExchange(&control->state, 0, 0) == CONTROL_READY &&
+            !SetEvent(acknowledgement))
+            fail(L"SetEvent(Owner cleanup acknowledgement)");
+        wait_result = WaitForSingleObject(probe.hProcess, PROBE_CLEANUP_WAIT_MS);
         if (wait_result != WAIT_OBJECT_0) {
-            if (wait_result == WAIT_FAILED) fail(L"wait Probe after Job termination");
-            else { SetLastError(WAIT_TIMEOUT); fail(L"Probe exit unconfirmed after Job termination"); }
-            if (!TerminateProcess(probe.hProcess, 92) &&
-                GetLastError() != ERROR_ACCESS_DENIED)
-                fail(L"TerminateProcess(exact Probe cleanup)");
+            if (wait_result == WAIT_FAILED) fail(L"wait Probe self-cleanup");
+            else { SetLastError(WAIT_TIMEOUT); fail(L"Probe self-cleanup timeout"); }
+            if (!TerminateJobObject(job, 91))
+                fail(L"TerminateJobObject(failure cleanup)");
             wait_result = WaitForSingleObject(probe.hProcess, WAIT_MS);
+            if (wait_result != WAIT_OBJECT_0) {
+                if (wait_result == WAIT_FAILED) fail(L"wait Probe after Job termination");
+                else { SetLastError(WAIT_TIMEOUT); fail(L"Probe exit unconfirmed after Job termination"); }
+                if (!TerminateProcess(probe.hProcess, 92) &&
+                    GetLastError() != ERROR_ACCESS_DENIED)
+                    fail(L"TerminateProcess(exact Probe cleanup)");
+                wait_result = WaitForSingleObject(probe.hProcess, WAIT_MS);
+            }
         }
         probe_exit_confirmed = wait_result == WAIT_OBJECT_0;
         if (!probe_exit_confirmed) result = 3;
