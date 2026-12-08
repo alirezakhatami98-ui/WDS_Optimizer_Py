@@ -40,8 +40,6 @@ The test uses repository-authored fixed benign code only. It must not execute Py
 
 Use a single fixed attempt, a unique disposable correlation directory, bounded process and file counts, and explicit timeouts. Do not enumerate or terminate unrelated processes. Preserve logs and artifacts on failure or uncertainty. Cleanup requires its own review and approval.
 
-Use a single fixed attempt, a unique disposable correlation directory, bounded process and file counts, and explicit timeouts. Do not enumerate or terminate unrelated processes. Preserve logs and artifacts on failure or uncertainty. Cleanup requires its own review and approval.
-
 ## 3. Part B — Structural Job-handle transfer review
 
 The implementation review and portable source-contract tests must establish:
