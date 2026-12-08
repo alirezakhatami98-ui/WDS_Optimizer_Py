@@ -96,9 +96,9 @@ static BOOL write_report(const wchar_t *path, const wchar_t *result,
             (DWORD)(wcslen(report) * sizeof(wchar_t)), &written, NULL) ||
         written != (DWORD)(wcslen(report) * sizeof(wchar_t)) ||
         !FlushFileBuffers(file)) {
-        DWORD error = GetLastError();
+        DWORD write_error = GetLastError();
         CloseHandle(file);
-        SetLastError(error);
+        SetLastError(write_error);
         return FALSE;
     }
     return CloseHandle(file);
