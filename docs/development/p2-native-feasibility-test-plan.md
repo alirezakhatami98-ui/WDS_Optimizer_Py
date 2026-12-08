@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 revised design approved and implementation in progress (prior source tests and compile evidence are historical and do not apply to the revised source); NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 implementation on security review hold: current draft transfers PROCESS_DUP_HANDLE rights to Probe; safer Owner-pulls-child-handle design proposed; no compile or execution authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -839,3 +839,15 @@ failure paths. The implementation is still under source review. The previous
 hash and must not be used as evidence for this revision. The revised source
 has not been compiled or executed. Native execution and cleanup remain
 separately unauthorized.
+
+
+**NATIVE-JOB-03 security review hold (2026-12-09):** The current draft
+passes an Owner process handle with PROCESS_DUP_HANDLE rights into Probe.
+That would permit Probe to duplicate other Owner handles, including the
+controlling Job handle, and violates the intended isolation boundary. Do not
+compile or execute the current draft. A safer alternative is proposed in
+`p2-native-job-03-contract.md` §9: Probe publishes its local child-handle
+value; Owner duplicates that handle from Probe using the Owner-owned Probe
+process handle. This removes the Owner-process handle from Probe and reduces
+the explicit inherited list to the mapping and two events. Source changes
+require explicit user approval of that safer direction.
