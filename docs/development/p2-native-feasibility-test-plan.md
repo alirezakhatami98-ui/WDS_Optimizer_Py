@@ -453,6 +453,71 @@ The post-run source inspection found marker creation using the child PID and del
 
 **Cleanup:** The unique work directory was intentionally retained pending separate review/authorization. No cleanup command was run.
 
+### 7.4 Proposed NATIVE-JOB-02 harness design (review only; not implemented or authorized)
+
+**Status:** design proposal only. NATIVE-JOB-02 remains NOT TESTED. This section authorizes neither implementation nor native execution.
+
+#### Preserve the NATIVE-JOB-01 evidence
+
+Do not modify or rebuild `tests/native/windows_job_probe.c` for this test. Add a separate fixed source file, proposed path `tests/native/windows_job_tree_probe.c`, so the already-reviewed NATIVE-JOB-01 source and executable hashes remain auditable and unchanged.
+
+The new executable must remain a repository-authored, fixed benign test program. It must not accept arbitrary executable paths, shell commands, scripts, plugin source, environment overrides, or caller-selected process arguments beyond a generated test correlation ID. It must not launch Python, a shell, or any production component.
+
+#### Process roles and bounded topology
+
+Use one executable with explicit internal modes, each accepting only a generated per-test correlation ID:
+
+- **Owner:** creates and configures the disposable Job; launches the observer outside that Job; launches the root process suspended and atomically assigned through `PROC_THREAD_ATTRIBUTE_JOB_LIST`; verifies the tree; closes its sole Job handle; and collects the observer result.
+- **Observer:** runs outside the test Job. It receives no Job handle and opens only synchronization handles for the three expected tree processes. It waits for those process handles after the owner closes the Job handle and writes a bounded result report.
+- **Root, child, grandchild:** three fixed modes forming exactly one process chain. Root creates child, and child creates grandchild, using ordinary `CreateProcessW` calls with handle inheritance disabled and no breakaway flags. Each publishes its own PID and then waits on a per-test named event that the owner never signals during the successful path. They therefore remain alive until Job close terminates them.
+
+The observer should be launched before the test Job is created. The owner must independently verify that the observer is not a member of the test Job. The root must be created suspended with the preconfigured Job list, and its membership must be verified before resume, reusing the NATIVE-JOB-01 creation invariant.
+
+#### Coordination and proof of the last-handle condition
+
+- Generate an unpredictable per-test correlation ID and create a unique directory under the effective user TEMP path. All PID records and the observer report must be created with exclusive-create semantics, fixed names, bounded contents, and no caller-supplied paths.
+- Use per-test named synchronization events derived from the correlation ID. The observer and tree processes open only the specific events they need; no Job handle is placed in an event, command line, environment variable, file, or IPC message.
+- Each tree process writes one fixed-format PID record and signals its readiness event only after it is fully initialized and waiting. The owner waits for all three readiness signals and opens process handles for all three exact PIDs.
+- Before closing the Job, the owner independently verifies `IsProcessInJob` for root, child, and grandchild against the intended Job. It also queries `JobObjectBasicAccountingInformation` and requires exactly three active processes in the test Job. The observer must be confirmed outside the test Job.
+- The observer reads the three PID records, opens and retains only `SYNCHRONIZE` process handles for those PIDs, and signals an observer-ready event only after all three handles are open. The owner waits for this acknowledgement before closing the Job.
+- Create the Job handle as non-inheritable. Every process creation in this harness uses `bInheritHandles=FALSE`; no code path duplicates the Job handle, and no child or observer receives it. The owner is the sole process that ever owns the Job handle. This is a structural property of the fixed harness, not a claim that the test proves resistance to arbitrary malicious handle duplication.
+- The owner calls `CloseHandle` on its sole Job handle and records the successful return before waiting for the observer. The owner may remain alive only to collect the observer's report; it must not retain or reacquire any Job handle. This makes the tested trigger the last-handle close, not owner-process exit.
+- The observer waits, with a fixed timeout, until all three retained process handles are signaled. It reports each result independently. It must not attempt to query Job accounting after the last Job handle has closed, because it deliberately has no Job handle.
+
+#### Acceptance and failure handling
+
+A pass requires all of the following on the exact tested host:
+1. The observer is outside the test Job.
+2. Exactly three processes are observed active in the Job before closure; each of their process handles is independently verified as belonging to the expected Job.
+3. The observer has opened and retained synchronization handles for all three expected processes before the owner closes its sole Job handle.
+4. The owner's `CloseHandle(job)` succeeds.
+5. The observer independently reports all three process handles signaled within the fixed timeout.
+6. The observer itself exits and its complete report is readable and internally consistent.
+
+A timeout, missing PID record, process that exits before the close trigger, unexpected active-process count, failed process open, failed Job close, observer failure, or any ambiguous state is FAIL/INCONCLUSIVE. Do not convert it into a pass based only on the owner's exit or on a process-list snapshot.
+
+For failure cleanup, retain process handles to the exact three known tree processes. If a process survives the tested Job close, record the NATIVE-JOB-02 failure first, then use only those exact process handles for bounded emergency termination and wait confirmation. Do not hide the primary failure, retry the test, enumerate or terminate unrelated processes, or delete evidence. If exact-process cleanup cannot be confirmed, preserve all evidence and stop.
+
+The successful path must not signal the tree's release event; Job termination is the only expected reason those three blocked processes exit. All waits must be bounded. A proposed initial bound is 10 seconds per coordination/wait phase, subject to code review before implementation.
+
+#### Expected side effects and exclusions
+
+If separately approved for implementation and later execution, this test would:
+- compile one new fixed C source into a new unique directory under the existing effective user TEMP path;
+- create one unnamed disposable Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`;
+- create one observer process outside that Job and exactly three fixed test processes inside it;
+- create a small fixed set of uniquely named local synchronization events and PID/report files under that unique TEMP directory;
+- consume a bounded number of process handles, a maximum of four helper processes (owner, observer, root, child, grandchild: five total including the owner), and a small bounded amount of temporary storage;
+- make no account, Service, registry, ACL, quota, volume, firewall, privilege, or machine-wide configuration changes.
+
+The test must stop if the effective TEMP location is not the already-reviewed fixed local NTFS volume, the session is elevated, the OS/build differs from the approved host, or any prerequisite requires elevation or persistent machine changes. No cleanup is automatic. The work directory and any failure report remain until evidence review and separate cleanup approval.
+
+This test does not prove arbitrary malicious handle-duplication resistance, every possible breakaway/escape technique, Service crash behavior, NATIVE-JOB-03/04, SQLite durability, quota enforcement, or production Worker safety. It is one narrow native feasibility test for last-Job-handle-close termination of this fixed three-process tree on the exact tested Windows configuration.
+
+#### Required review gates before implementation
+
+Before implementation, review the complete source design, exact Windows APIs/rights/flags, event and PID-file format, command-line construction, process and handle ownership, failure cleanup, timeouts, static source guards, portable test coverage, compile command, preflight command, expected outputs, and exact cleanup procedure. Preserve NATIVE-JOB-01 unchanged. Implementation approval and native execution approval must be requested separately; approval of this proposal alone authorizes neither.
+
 ## 8. Evidence format
 
 Each native test report must include:
