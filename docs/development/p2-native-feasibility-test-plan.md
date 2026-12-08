@@ -507,7 +507,7 @@ If separately approved for implementation and later execution, this test would:
 - create one unnamed disposable Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`;
 - create one observer process outside that Job and exactly three fixed test processes inside it;
 - create a small fixed set of uniquely named local synchronization events and PID/report files under that unique TEMP directory;
-- consume a bounded number of process handles, a maximum of four helper processes (owner, observer, root, child, grandchild: five total including the owner), and a small bounded amount of temporary storage;
+- consume a bounded number of process handles and five processes total (owner, observer, root, child, and grandchild), with exactly three contained in the test Job, plus a small bounded amount of temporary storage;
 - make no account, Service, registry, ACL, quota, volume, firewall, privilege, or machine-wide configuration changes.
 
 The test must stop if the effective TEMP location is not the already-reviewed fixed local NTFS volume, the session is elevated, the OS/build differs from the approved host, or any prerequisite requires elevation or persistent machine changes. No cleanup is automatic. The work directory and any failure report remain until evidence review and separate cleanup approval.
