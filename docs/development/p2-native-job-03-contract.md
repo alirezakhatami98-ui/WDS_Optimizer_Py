@@ -39,7 +39,7 @@ The test uses repository-authored fixed benign code only. It must not execute Py
 
 ### 2.3 Bounds
 
-Use a single fixed attempt, a unique disposable correlation directory, bounded process and file counts, and explicit timeouts. Do not enumerate or terminate unrelated processes. Preserve logs and artifacts on failure or uncertainty. Cleanup requires its own review and approval.
+Use a single fixed attempt, a unique disposable correlation directory, bounded process and file counts, and explicit timeouts. The implementation uses a 10-second base wait, a 20-second Probe acknowledgement wait, and a 25-second Owner grace period for Probe's own exact-handle cleanup before the Owner uses the containing Job as a final fallback; subsequent Job/Probe waits are bounded to 10 seconds each. Do not enumerate or terminate unrelated processes. Preserve logs and artifacts on failure or uncertainty. Cleanup requires its own review and approval.
 
 ## 3. Part B — Structural Job-handle transfer review
 
