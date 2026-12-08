@@ -534,9 +534,9 @@ Portable static source-contract tests were added to `tests/test_algorithm_api_sa
 
 **Not yet performed:** local pytest, C compilation, native execution, or cleanup. The implementation is pending user-side portable-test review and source review. Compile-only and native execution are separate gates and require separate explicit approval. The exact compile command, preflight, and one-shot execution procedure must be reviewed and recorded before either gate is requested.
 
-#### Required review gates before implementation
+#### Required review gates before compile or native execution
 
-Before implementation, review the complete source design, exact Windows APIs/rights/flags, event and PID-file format, command-line construction, process and handle ownership, failure cleanup, timeouts, static source guards, portable test coverage, compile command, preflight command, expected outputs, and exact cleanup procedure. Preserve NATIVE-JOB-01 unchanged. Implementation approval and native execution approval must be requested separately; approval of this proposal alone authorizes neither.
+Before any compile or native execution, review the complete source, exact Windows APIs/rights/flags, event and PID-file format, command-line construction, process and handle ownership, failure cleanup, timeouts, static source guards, portable test coverage, exact compile command, preflight command, expected outputs, and cleanup procedure. Preserve NATIVE-JOB-01 unchanged. Compile-only approval and native execution approval must be requested separately; approval of the design or implementation authorizes neither.
 
 ## 8. Evidence format
 
