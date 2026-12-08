@@ -185,6 +185,20 @@ static BOOL wait_event(HANDLE event)
     return FALSE;
 }
 
+static BOOL confirm_process_exit(HANDLE process, const wchar_t *operation)
+{
+    DWORD result = WaitForSingleObject(process, WAIT_MS);
+    if (result == WAIT_OBJECT_0) return TRUE;
+    if (result == WAIT_FAILED) {
+        fail(operation);
+    } else {
+        SetLastError(WAIT_TIMEOUT);
+        fail(operation);
+    }
+    fwprintf(stderr, L"FATAL: process exit remains unconfirmed\\n");
+    return FALSE;
+}
+
 static int tree_process(const wchar_t *mode, const wchar_t *id)
 {
     ProbeNames names;
@@ -488,16 +502,52 @@ static int owner_process(const wchar_t *id)
 
 cleanup:
     if (result != 0) {
-        /* Emergency cleanup is restricted to the exact process handles opened above. */
+        BOOL cleanup_confirmed = TRUE;
+        /* Emergency termination is restricted to exact handles opened by this Owner. */
         for (int i = 0; i < 3; ++i) {
-            if (tree_processes[i]) (void)TerminateProcess(tree_processes[i], 3);
+            if (tree_processes[i] && !TerminateProcess(tree_processes[i], 3) &&
+                GetLastError() != ERROR_ACCESS_DENIED) {
+                fail(L"TerminateProcess(exact tree process)");
+                cleanup_confirmed = FALSE;
+            }
         }
-        if (job && !job_closed) {
-            (void)TerminateJobObject(job, 3);
+        if (job && !job_closed && !TerminateJobObject(job, 3)) {
+            fail(L"TerminateJobObject(cleanup)");
+            cleanup_confirmed = FALSE;
+        }
+        /* Closing the still-owned Job is also the configured kill-on-close fallback. */
+        if (job) {
+            if (CloseHandle(job)) job = NULL;
+            else {
+                fail(L"CloseHandle(Job during cleanup)");
+                cleanup_confirmed = FALSE;
+            }
         }
         for (int i = 0; i < 3; ++i) {
-            if (tree_processes[i]) (void)WaitForSingleObject(tree_processes[i], WAIT_MS);
+            if (tree_processes[i] &&
+                !confirm_process_exit(tree_processes[i],
+                                      L"WaitForSingleObject(tree cleanup)")) {
+                cleanup_confirmed = FALSE;
+            }
         }
+        /* Root may still be suspended and not yet represented by a PID record. */
+        if (root.hProcess &&
+            !confirm_process_exit(root.hProcess,
+                                  L"WaitForSingleObject(root cleanup)")) {
+            cleanup_confirmed = FALSE;
+        }
+        if (observer.hProcess) {
+            if (!TerminateProcess(observer.hProcess, 3) &&
+                GetLastError() != ERROR_ACCESS_DENIED) {
+                fail(L"TerminateProcess(observer cleanup)");
+                cleanup_confirmed = FALSE;
+            }
+            if (!confirm_process_exit(observer.hProcess,
+                                      L"WaitForSingleObject(observer cleanup)")) {
+                cleanup_confirmed = FALSE;
+            }
+        }
+        if (!cleanup_confirmed) result = 3;
     }
     if (job) CloseHandle(job);
     if (attr_initialized) DeleteProcThreadAttributeList(attributes);
@@ -507,8 +557,11 @@ cleanup:
     if (root.hProcess) CloseHandle(root.hProcess);
     if (observer.hThread) CloseHandle(observer.hThread);
     if (observer.hProcess) {
-        if (result != 0) (void)TerminateProcess(observer.hProcess, 3);
-        (void)WaitForSingleObject(observer.hProcess, WAIT_MS);
+        if (result == 0 &&
+            !confirm_process_exit(observer.hProcess,
+                                  L"WaitForSingleObject(observer final)")) {
+            result = 3;
+        }
         CloseHandle(observer.hProcess);
     }
     if (hold) CloseHandle(hold);
