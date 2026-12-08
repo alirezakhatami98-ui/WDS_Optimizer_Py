@@ -522,3 +522,17 @@ def test_job03_expected_report_marks_child_as_not_created_and_unknown_is_not_fal
     assert 'L"CHILD_IN_ANY_JOB=NOT_CREATED\\r\\n"' in source
     assert 'const wchar_t *child_job_state = L"UNKNOWN";' in source
     assert 'child_job_state = in_any_job ? L"TRUE" : L"FALSE";' in source
+
+
+
+def test_job03_unexpected_child_exit_wait_runs_even_if_termination_api_fails():
+    source = _breakaway_source()
+    probe = source[
+        source.index("/* Unexpected child is still suspended. Never call ResumeThread. */") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    terminate = probe.index("TerminateProcess(unexpected.hProcess, 73)")
+    wait = probe.index("WaitForSingleObject(unexpected.hProcess, WAIT_MS)")
+    assert terminate < wait
+    assert "child_exit_confirmed = wait_result == WAIT_OBJECT_0;" in probe
