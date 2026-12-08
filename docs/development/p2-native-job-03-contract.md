@@ -1,10 +1,10 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** IMPLEMENTED; portable source-contract tests passed (48); MSVC compile/link PASS for the recorded source hash; native execution and cleanup NOT RUN / NOT AUTHORIZED  
+**Status:** APPROVED DESIGN — IMPLEMENTATION IN PROGRESS; prior source and compile evidence are historical only and do not apply to the revised implementation; native execution and cleanup NOT AUTHORIZED  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
-**Related source:** `tests/native/windows_job_tree_probe.c`
+**Related source:** `tests/native/windows_job_breakaway_probe.c`
 
 ## 1. Purpose
 
@@ -29,30 +29,36 @@ The test uses repository-authored fixed benign code only. It must not execute Py
 ### 2.2 Expected and unexpected outcomes
 
 - **Expected denial:** `CreateProcessW` fails with `ERROR_ACCESS_DENIED`. Record the exact return state and error immediately. This is the only passing result for the breakaway attempt.
-- **Unexpected creation success:** Do not resume the returned primary thread. While it remains suspended, query `IsProcessInJob` for the exact returned process handle and record the result. Request termination through that exact handle and wait boundedly. If the wait does not confirm exit, make one further termination request through the same handle and perform a second bounded wait. Close the process handle only after a signaled wait. If exit remains unconfirmed, emit a fatal diagnostic, retain the handle until Probe exit, preserve evidence, and return nonzero. This is bounded best-effort cleanup, not proof that the child was terminated; the test is FAIL/INCONCLUSIVE regardless of whether the child is reported inside or outside the expected Job.
-- **Any other creation error, failed membership query, failed exit confirmation, or ambiguous state:** classify as FAIL/INCONCLUSIVE, preserve evidence, and stop. Do not retry process creation with different flags or use an uncontained fallback.
-
-The probe must confirm that the caller making the breakaway request is itself in the intended Job immediately before the attempt. A failed precondition invalidates the test; it is not evidence that breakaway was denied.
+- **Unexpected creation success:** Do not resume the returned primary thread. The Probe must first create a separate emergency Job configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, with no breakaway limits and a non-inheritable handle. It attempts to assign the still-suspended child to that Job and verifies membership through the exact process handle. The emergency Job handle remains owned only by the Probe; its last-handle close on Probe termination is an independent termination fallback.
+- The Owner pre-creates a fixed shared-memory control block and two synchronization events. It passes only those three coordination handles plus an Owner-process handle with `PROCESS_DUP_HANDLE` rights through an explicit `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. The controlling Job handle is non-inheritable and must not appear in that list. This is the sole reviewed exception to `bInheritHandles=FALSE` for the Owner-to-Probe launch. All other process creation calls continue to use `bInheritHandles=FALSE`.
+- The Probe duplicates the unexpected child's process handle into the Owner with only `PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`. It publishes the remote handle value, PID, and process creation time into the pre-established shared control block, then signals the ready event. The Probe waits boundedly for the Owner acknowledgement and retains its local process handle and emergency Job until the child exit state is resolved or the Probe itself exits.
+- The Owner validates the published handle by querying its PID and creation time against the shared record. It then independently requests termination and waits on that exact remote process handle. The Owner acknowledges only after its bounded independent attempt. It waits for Probe exit and performs a final bounded check through the remote process handle before closing it. No termination operation may target a PID.
+- **Transfer/handshake failure:** If the emergency Job assignment succeeds but handle transfer or publication fails, the Probe's emergency Job remains the fallback; the Owner terminates the Probe only through the existing exact process handle / containing Job and records FAIL/INCONCLUSIVE because it cannot independently verify the child. If emergency Job assignment fails but handle transfer succeeds, the Owner's exact remote process handle is the independent cleanup path. If both containment assignment and handle transfer fail, the Probe makes bounded exact-handle termination attempts while the child remains suspended. If exit cannot be confirmed, the result is FAIL/INCONCLUSIVE, the process handle is retained until Probe exit, and the report explicitly records that a suspended child may remain. No PASS or cleanup-success claim is permitted.
+- Any failed membership query, invalid remote handle, PID/creation-time mismatch, event failure, timeout, failed exit confirmation, or ambiguous state is FAIL/INCONCLUSIVE. Do not retry process creation with different flags or use an uncontained fallback.
 
 ### 2.3 Bounds
 
 Use a single fixed attempt, a unique disposable correlation directory, bounded process and file counts, and explicit timeouts. Do not enumerate or terminate unrelated processes. Preserve logs and artifacts on failure or uncertainty. Cleanup requires its own review and approval.
 
+Use a single fixed attempt, a unique disposable correlation directory, bounded process and file counts, and explicit timeouts. Do not enumerate or terminate unrelated processes. Preserve logs and artifacts on failure or uncertainty. Cleanup requires its own review and approval.
+
 ## 3. Part B — Structural Job-handle transfer review
 
-The implementation review and portable source-contract tests must establish the following for every process-creation path in the fixed harness:
+The implementation review and portable source-contract tests must establish:
 
 - The controlling Job handle is created non-inheritable and remains owned by the designated Owner process.
-- Every ordinary `CreateProcessW` call uses `bInheritHandles=FALSE`.
-- Any use of `STARTUPINFOEX` with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` is limited to explicitly required non-Job report/coordination handles. The Job handle must never appear in that list.
-- No `DuplicateHandle` call, handle-broker path, or other explicit Job-handle transfer exists.
+- The Owner-to-Probe launch uses `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` with exactly four handles: the shared-memory mapping, the child-ready event, the Owner-ack event, and an Owner process handle carrying only `PROCESS_DUP_HANDLE`. No other handle is in the list.
+- `bInheritHandles=TRUE` is used only for that one Owner-to-Probe launch because Windows requires inheritance for the explicit handle list. The controlling Job handle is not inheritable and is absent from the list. The attribute list is deleted and temporary inheritance flags/handles are closed on every bounded path.
+- Every other `CreateProcessW` call uses `bInheritHandles=FALSE`, including the unexpected breakaway-child attempt.
+- The Probe's emergency Job is non-inheritable, configured only with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and is never transferred to the Owner or child.
+- The only explicit `DuplicateHandle` operation transfers the suspended unexpected child's process handle into the Owner, with exactly `PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` access and a non-inheritable destination handle. It never duplicates the controlling or emergency Job handle.
+- The Owner validates the remote process handle against both the reported PID and process creation time before using it. Termination and exit confirmation use that exact process handle, never a PID-based termination API.
+- Shared-memory state is published before signaling the ready event. The Owner checks the state again if the Probe exits before the event is observed, so event notification is a wake-up mechanism rather than the sole record of publication.
 - Neither breakaway limit is enabled; no child-creation fallback removes the required Job assignment.
-- The Job handle is not placed in command-line arguments, environment variables, files, named-pipe messages, or any other IPC payload.
-- The observer receives only the exact process synchronization rights needed for observation and never receives a Job handle.
-- Every observed process is checked for expected Job membership where the test design requires it; ordinary child/grandchild creation is checked independently of the breakaway attempt.
+- No Job handle is placed in command-line arguments, environment variables, files, named-pipe messages, or any other IPC payload.
+- The report and shared control block are bounded and fixed-layout. The Owner accepts only the exact expected-denial report and a zero Probe exit code. Any unexpected child creation is FAIL/INCONCLUSIVE even if cleanup succeeds.
 
 The review must inspect actual API call sites and their flags/arguments, not rely only on comments or diagnostic strings. Portable tests are source-contract guards; they do not prove native Windows behavior.
-
 ## 4. Explicit limits on claims
 
 This test does **not** inspect undocumented process handle tables and must not use undocumented `NtQuerySystemInformation` handle enumeration. Such inspection is not necessary to establish the fixed harness's explicit transfer/inheritance contract and would not prove resistance to arbitrary malicious duplication.
@@ -179,3 +185,22 @@ source review, exact preflight and command review, and explicit user approval.
 Cleanup also requires a separate review and explicit approval. NATIVE-JOB-03
 remains **NOT TESTED** until the separately approved native test and evidence
 review are complete.
+
+
+## 8. Revised design approval and implementation gate (2026-12-09)
+
+The user explicitly approved the revised NATIVE-JOB-03 design. This approval
+covers implementation and portable source-contract tests only.
+
+The revised implementation must include the emergency Job fallback, explicit
+four-handle coordination list, shared-memory publication and acknowledgement,
+remote process-handle validation by PID and creation time, Owner-side exact
+handle termination/exit confirmation, and fail-closed reporting for every
+partial or ambiguous path. The earlier source implementation, its 48 portable
+test results, and its compile/link evidence are historical and do not apply to
+the revised source.
+
+**Current authorization:** implementation and portable tests only.
+MSVC compile/link, native execution, and cleanup each remain separately gated
+by source review and explicit user approval. No native binary may be run under
+this approval.
