@@ -66,7 +66,7 @@ static BOOL executable_command(const wchar_t *mode, const wchar_t *id,
 }
 
 static BOOL write_report(const wchar_t *path, const wchar_t *result,
-                         DWORD error, DWORD child_pid, BOOL child_in_job,
+                         DWORD error, DWORD child_pid, const wchar_t *child_job_state,
                          BOOL child_exit_confirmed)
 {
     wchar_t report[REPORT_CHARS];
@@ -75,8 +75,7 @@ static BOOL write_report(const wchar_t *path, const wchar_t *result,
     if (FAILED(StringCchPrintfW(report, ARRAYSIZE(report),
             L"RESULT=%ls\r\nWIN32_ERROR=%lu\r\nCHILD_PID=%lu\r\n"
             L"CHILD_IN_ANY_JOB=%ls\r\nCHILD_EXIT_CONFIRMED=%ls\r\n",
-            result, error, child_pid,
-            child_in_job ? L"TRUE" : L"FALSE",
+            result, error, child_pid, child_job_state,
             child_exit_confirmed ? L"TRUE" : L"FALSE"))) return FALSE;
     file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
                        FILE_ATTRIBUTE_NORMAL, NULL);
@@ -99,6 +98,7 @@ static int breakaway_probe(const wchar_t *id)
     wchar_t command[MAX_PATH * 4];
     PROCESS_INFORMATION unexpected;
     BOOL in_any_job = FALSE;
+    const wchar_t *child_job_state = L"UNKNOWN";
     DWORD create_error = ERROR_SUCCESS;
     DWORD wait_result;
     BOOL child_exit_confirmed = FALSE;
@@ -110,10 +110,10 @@ static int breakaway_probe(const wchar_t *id)
 
     /* The Owner separately verified membership in this exact Job pre-resume. */
     if (!IsProcessInJob(GetCurrentProcess(), NULL, &in_any_job) || !in_any_job) {
-        SetLastError(ERROR_INVALID_STATE);
+        DWORD membership_error = GetLastError();
         fail(L"probe is not in a Job immediately before breakaway attempt");
         (void)write_report(paths.report, L"INCONCLUSIVE_CALLER_NOT_IN_JOB",
-                           GetLastError(), 0, FALSE, FALSE);
+                           membership_error, 0, L"FALSE", FALSE);
         return 3;
     }
 
@@ -122,7 +122,7 @@ static int breakaway_probe(const wchar_t *id)
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         fail(L"build fixed breakaway child command");
         (void)write_report(paths.report, L"INCONCLUSIVE_COMMAND_BUILD",
-                           GetLastError(), 0, FALSE, FALSE);
+                           GetLastError(), 0, L"FALSE", FALSE);
         return 3;
     }
 
@@ -134,7 +134,7 @@ static int breakaway_probe(const wchar_t *id)
         if (create_error == ERROR_ACCESS_DENIED) {
             fwprintf(stdout, L"PASS: breakaway creation denied with ERROR_ACCESS_DENIED\n");
             if (!write_report(paths.report, L"EXPECTED_ACCESS_DENIED",
-                              create_error, 0, FALSE, FALSE)) {
+                              create_error, 0, L"FALSE", FALSE)) {
                 fail(L"write expected-denial report");
                 return 3;
             }
@@ -143,14 +143,15 @@ static int breakaway_probe(const wchar_t *id)
         fwprintf(stderr, L"INCONCLUSIVE: breakaway creation failed with Win32 error %lu\n",
                  create_error);
         (void)write_report(paths.report, L"INCONCLUSIVE_OTHER_CREATE_ERROR",
-                           create_error, 0, FALSE, FALSE);
+                           create_error, 0, L"FALSE", FALSE);
         return 3;
     }
 
     /* Unexpected child is still suspended. Never call ResumeThread. */
-    if (!IsProcessInJob(unexpected.hProcess, NULL, &in_any_job)) {
+    if (IsProcessInJob(unexpected.hProcess, NULL, &in_any_job)) {
+        child_job_state = in_any_job ? L"TRUE" : L"FALSE";
+    } else {
         fail(L"IsProcessInJob(unexpected suspended child)");
-        in_any_job = FALSE;
     }
     if (!TerminateProcess(unexpected.hProcess, 73) &&
         GetLastError() != ERROR_ACCESS_DENIED) {
@@ -168,7 +169,7 @@ static int breakaway_probe(const wchar_t *id)
     }
     result = 3;
     (void)write_report(paths.report, L"FAIL_UNEXPECTED_CHILD_CREATED",
-                       ERROR_SUCCESS, unexpected.dwProcessId, in_any_job,
+                       ERROR_SUCCESS, unexpected.dwProcessId, child_job_state,
                        child_exit_confirmed);
     CloseHandle(unexpected.hThread);
     CloseHandle(unexpected.hProcess);
