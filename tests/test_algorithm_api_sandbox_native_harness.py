@@ -540,6 +540,23 @@ def test_job03_unexpected_child_exit_wait_runs_even_if_termination_api_fails():
     assert terminate < wait
     assert "child_exit_confirmed = wait_result == WAIT_OBJECT_0;" in probe
 
+def test_job03_failure_cleanup_falls_back_to_exact_probe_termination():
+    source = _breakaway_source()
+    owner = source[source.index("static int owner_process") :]
+    cleanup = owner[owner.index("cleanup:") :]
+
+    job_terminate = cleanup.index("TerminateJobObject(job, 91)")
+    first_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)")
+    exact_terminate = cleanup.index("TerminateProcess(probe.hProcess, 92)")
+    second_wait = cleanup.index("WaitForSingleObject(probe.hProcess, WAIT_MS)", first_wait + 1)
+    job_close = cleanup.index('close_handle_checked(&job, L"CloseHandle(Job)")')
+    assert job_terminate < first_wait < exact_terminate < second_wait < job_close
+    assert "FATAL: probe exit remains unconfirmed after exact termination" in cleanup
+    assert "FATAL: retaining probe process handle until Owner exit" in cleanup
+    assert "if (probe_exit_confirmed &&" in cleanup
+    assert "else if (!probe_exit_confirmed)" in cleanup
+
+
 def test_job03_all_owned_process_handles_and_heap_cleanup_fail_closed():
     source = _breakaway_source()
     probe = source[
