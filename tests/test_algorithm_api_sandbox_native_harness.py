@@ -82,7 +82,8 @@ def test_probe_reports_failure_and_only_deletes_its_own_success_marker():
 
     assert "GetLastError()" in source
     assert "DeleteFileW(marker_path)" in source
-    assert "if (result == 0) DeleteFileW(marker_path);" in source
+    assert "if (result == 0 && !DeleteFileW(marker_path))" in source
+    assert 'fail(L"DeleteFileW(marker)");' in source
 
 
 def test_failure_cleanup_waits_for_process_exit_before_closing_process_handle():
