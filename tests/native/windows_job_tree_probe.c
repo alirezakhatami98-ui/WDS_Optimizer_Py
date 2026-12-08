@@ -180,7 +180,6 @@ static int tree_process(const wchar_t *mode, const wchar_t *id)
     PROCESS_INFORMATION child;
     wchar_t command[MAX_PATH * 5];
     const wchar_t *pid_path;
-    const wchar_t *ready_name;
     int result = 2;
 
     ZeroMemory(&names, sizeof(names));
@@ -191,11 +190,11 @@ static int tree_process(const wchar_t *mode, const wchar_t *id)
     hold = open_event(names.hold_event, SYNCHRONIZE);
     if (!hold) return fail(L"OpenEvent(hold)");
     if (wcscmp(mode, L"--root") == 0) {
-        pid_path = names.root_pid; ready_name = names.ready_root;
+        pid_path = names.root_pid;
     } else if (wcscmp(mode, L"--child") == 0) {
-        pid_path = names.child_pid; ready_name = names.ready_child;
+        pid_path = names.child_pid;
     } else {
-        pid_path = names.grandchild_pid; ready_name = names.ready_grandchild;
+        pid_path = names.grandchild_pid;
     }
     ready = open_event(ready_name, EVENT_MODIFY_STATE);
     if (!ready) { fail(L"OpenEvent(tree ready)"); goto done; }
