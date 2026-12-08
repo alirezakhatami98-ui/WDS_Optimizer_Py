@@ -195,7 +195,7 @@ static BOOL confirm_process_exit(HANDLE process, const wchar_t *operation)
         SetLastError(WAIT_TIMEOUT);
         fail(operation);
     }
-    fwprintf(stderr, L"FATAL: process exit remains unconfirmed\\n");
+    fwprintf(stderr, L"FATAL: process exit remains unconfirmed\n");
     return FALSE;
 }
 
