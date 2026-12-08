@@ -584,6 +584,14 @@ static int owner_process(const wchar_t *id)
     }
 
 cleanup:
+    /* Recover a published remote handle even if its wake-up event failed. */
+    if (!remote_valid && control &&
+        InterlockedCompareExchange(&control->state, 0, 0) == CONTROL_READY) {
+        if (validate_owner_child_handle(control, &remote_child))
+            remote_valid = TRUE;
+        else
+            fail(L"validate published child handle during Owner cleanup");
+    }
     if (result != 0 && job && probe.hProcess &&
         WaitForSingleObject(probe.hProcess, 0) != WAIT_OBJECT_0) {
         if (!TerminateJobObject(job, 91))
