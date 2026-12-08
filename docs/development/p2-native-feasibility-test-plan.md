@@ -573,3 +573,10 @@ Passing these tests on Windows 10 Pro build 19045 is evidence only for the teste
 **T8.3-B implementation:** IN PROGRESS — NATIVE-JOB-01 fixed helper, failure-cleanup hardening, and non-native source-contract tests added; NATIVE-JOB-02/03 and remaining matrix not implemented  
 **T8.3-C NATIVE-JOB-01 execution:** PASS — one approved execution on Windows 10 Pro 22H2 build 19045; other native tests NOT AUTHORIZED  
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
+
+
+#### Source-review correction record — compile gate remains closed
+
+A follow-up source review after the first portable-test run found that the tree-process readiness-event lookup referenced an undeclared `ready_name`. This was a compile-blocking defect that the initial text-contract tests did not detect. The implementation now selects the corresponding `ready_root`, `ready_child`, or `ready_grandchild` event directly. The same review corrected `wait_named_event` to distinguish `WAIT_TIMEOUT` from `WAIT_FAILED` without relying on stale `GetLastError()` state, initialized the PID arrays, and strengthened source guards to inspect actual process-creation calls rather than matching diagnostic strings.
+
+These are source edits only. They have not been compiled or executed. The portable tests must be rerun against the latest branch head. The remaining source review, including bounded failure-cleanup confirmation, is still pending; compile-only approval has not been requested or granted.
