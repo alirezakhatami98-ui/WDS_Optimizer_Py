@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 implementation on security review hold: current draft transfers PROCESS_DUP_HANDLE rights to Probe; safer Owner-pulls-child-handle design proposed; no compile or execution authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented; portable tests pending user run; compile/link and native execution not authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -823,31 +823,31 @@ review and approval. NATIVE-JOB-03 remains **NOT TESTED** until native
 execution and evidence review are complete.
 
 
-### NATIVE-JOB-03 revised implementation status (2026-12-09)
+### NATIVE-JOB-03 Owner-pulls-child-handle implementation status (2026-12-09)
 
-The user approved the revised NATIVE-JOB-03 design and implementation scope.
-The revised helper now introduces a Probe-owned emergency kill-on-close Job,
-an explicit four-handle Owner-to-Probe inheritance list (shared mapping, two
-events, and an Owner process handle with PROCESS_DUP_HANDLE), a single
-restricted DuplicateHandle transfer for the unexpected suspended child's
-process handle, shared-memory publication/acknowledgement, and Owner-side
-validation by PID plus process creation time.
+The user approved the safer Owner-pulls-child-handle direction. The current
+source removes the inherited Owner-process handle and all Probe-side
+`DuplicateHandle` calls. Probe receives only three explicitly inherited
+coordination handles: the shared control mapping and two synchronization
+events. The controlling Job remains non-inheritable and excluded from the
+handle list.
 
-Portable source-contract tests were expanded to cover these boundaries and
-failure paths. The implementation is still under source review. The previous
-48-test result and compile/link evidence apply only to the superseded source
-hash and must not be used as evidence for this revision. The revised source
-has not been compiled or executed. Native execution and cleanup remain
-separately unauthorized.
+If the fixed breakaway child is unexpectedly created, Probe keeps it
+suspended and publishes its local process-handle value, PID, and creation
+time in the shared control block. Owner uses its own exact `probe.hProcess`
+handle as the source process in `DuplicateHandle`, pulling a restricted
+non-inheritable child process handle into Owner. Owner validates that handle
+by PID and creation time before termination and wait. The Probe-owned
+emergency kill-on-close Job remains the independent fallback.
 
+The source-contract tests were rewritten to enforce the reversed transfer
+direction, absence of Owner-process access in Probe, exact three-handle
+inheritance, restricted Owner-side duplication, validation, acknowledgement,
+and fail-closed paths.
 
-**NATIVE-JOB-03 security review hold (2026-12-09):** The current draft
-passes an Owner process handle with PROCESS_DUP_HANDLE rights into Probe.
-That would permit Probe to duplicate other Owner handles, including the
-controlling Job handle, and violates the intended isolation boundary. Do not
-compile or execute the current draft. A safer alternative is proposed in
-`p2-native-job-03-contract.md` §9: Probe publishes its local child-handle
-value; Owner duplicates that handle from Probe using the Owner-owned Probe
-process handle. This removes the Owner-process handle from Probe and reduces
-the explicit inherited list to the mapping and two events. Source changes
-require explicit user approval of that safer direction.
+**Current gate:** source and tests are committed; user-side portable tests
+and `git diff --check` are pending. This revised source has **NOT BEEN
+COMPILED OR EXECUTED**. The earlier 48-test result and compile/link evidence
+apply only to the superseded source hash and must not be used for this
+revision. Compile/link, native execution, and cleanup remain separate
+authorization gates.
