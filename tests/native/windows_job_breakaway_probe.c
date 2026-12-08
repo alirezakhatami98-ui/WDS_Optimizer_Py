@@ -320,16 +320,38 @@ static int owner_process(const wchar_t *id)
     }
 
 cleanup:
-    if (result != 0 && job) {
-        if (!TerminateJobObject(job, 91))
-            fail(L"TerminateJobObject(failure cleanup)");
-        if (probe.hProcess) {
-            DWORD cleanup_wait = WaitForSingleObject(probe.hProcess, WAIT_MS);
+    if (result != 0 && probe.hProcess) {
+        BOOL job_termination_requested = FALSE;
+        DWORD cleanup_wait;
+
+        if (job) {
+            job_termination_requested = TerminateJobObject(job, 91);
+            if (!job_termination_requested)
+                fail(L"TerminateJobObject(failure cleanup)");
+        }
+
+        cleanup_wait = WaitForSingleObject(probe.hProcess, WAIT_MS);
+        if (cleanup_wait != WAIT_OBJECT_0) {
+            if (cleanup_wait == WAIT_FAILED)
+                fail(L"wait probe after Job termination");
+            else {
+                SetLastError(WAIT_TIMEOUT);
+                fail(L"probe exit unconfirmed after Job termination");
+            }
+
+            /* Independently target the exact probe process if Job cleanup did
+               not produce a confirmed exit. This is never a PID-based action. */
+            if (!TerminateProcess(probe.hProcess, 92) &&
+                GetLastError() != ERROR_ACCESS_DENIED)
+                fail(L"TerminateProcess(exact probe process cleanup)");
+
+            cleanup_wait = WaitForSingleObject(probe.hProcess, WAIT_MS);
             if (cleanup_wait != WAIT_OBJECT_0) {
-                if (cleanup_wait == WAIT_FAILED) fail(L"wait probe after Job termination");
+                if (cleanup_wait == WAIT_FAILED)
+                    fail(L"final wait after exact probe termination");
                 else {
                     SetLastError(WAIT_TIMEOUT);
-                    fail(L"probe exit unconfirmed after Job termination");
+                    fail(L"FATAL: probe exit remains unconfirmed after exact termination");
                 }
             }
         }
@@ -345,20 +367,25 @@ cleanup:
         !close_handle_checked(&probe.hThread, L"CloseHandle(probe thread cleanup)"))
         result = 3;
     if (probe.hProcess) {
-        if (result == 0) {
-            DWORD final_wait = WaitForSingleObject(probe.hProcess, WAIT_MS);
-            if (final_wait != WAIT_OBJECT_0) {
-                if (final_wait == WAIT_FAILED) fail(L"wait probe before final handle close");
-                else {
-                    SetLastError(WAIT_TIMEOUT);
-                    fail(L"probe exit not confirmed before final handle close");
-                }
-                result = 3;
+        BOOL probe_exit_confirmed = FALSE;
+        DWORD final_wait = WaitForSingleObject(probe.hProcess, WAIT_MS);
+        if (final_wait == WAIT_OBJECT_0) {
+            probe_exit_confirmed = TRUE;
+        } else {
+            if (final_wait == WAIT_FAILED) fail(L"wait probe before final handle close");
+            else {
+                SetLastError(WAIT_TIMEOUT);
+                fail(L"FATAL: probe exit remains unconfirmed before final handle close");
             }
+            result = 3;
         }
-        if (!close_handle_checked(&probe.hProcess,
+
+        if (probe_exit_confirmed &&
+            !close_handle_checked(&probe.hProcess,
                                  L"CloseHandle(probe process cleanup)"))
             result = 3;
+        else if (!probe_exit_confirmed)
+            fwprintf(stderr, L"FATAL: retaining probe process handle until Owner exit; process exit is unconfirmed\n");
     }
     fwprintf(stdout, L"Evidence directory retained for review: %ls\n", paths.directory);
     return result;
