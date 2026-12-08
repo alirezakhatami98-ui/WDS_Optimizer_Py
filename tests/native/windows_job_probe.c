@@ -134,6 +134,7 @@ static int run_job_list_marker_probe(void)
     DWORD resume_count;
     BOOL in_job = FALSE;
     BOOL created = FALSE;
+    BOOL attributes_initialized = FALSE;
     int result = 2;
 
     ZeroMemory(&startup, sizeof(startup));
@@ -189,6 +190,7 @@ static int run_job_list_marker_probe(void)
         fail(L"InitializeProcThreadAttributeList");
         goto cleanup;
     }
+    attributes_initialized = TRUE;
     jobs[0] = job;
     if (!UpdateProcThreadAttribute(
             attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
@@ -260,7 +262,7 @@ cleanup:
     if (created && result != 0 && job) TerminateJobObject(job, 2);
     if (process.hThread) CloseHandle(process.hThread);
     if (process.hProcess) CloseHandle(process.hProcess);
-    if (attributes) DeleteProcThreadAttributeList(attributes);
+    if (attributes_initialized) DeleteProcThreadAttributeList(attributes);
     if (attribute_heap) HeapFree(GetProcessHeap(), 0, attribute_heap);
     if (job) CloseHandle(job);
     if (result == 0) DeleteFileW(marker_path);
