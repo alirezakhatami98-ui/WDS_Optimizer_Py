@@ -61,7 +61,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 **Test shape:**
 1. Create a uniquely named or unnamed disposable Job.
 2. Configure required limits before creating the child, including `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; do not set either breakaway flag.
-3. Create a fixed test executable with a minimal environment and an explicit handle list containing only an independently reviewed test-report channel; do not inherit the Job handle.
+3. Create a fixed test executable with a minimal environment. This NATIVE-JOB-01 helper needs no inherited handles or report channel, so call `CreateProcessW` with handle inheritance disabled (`bInheritHandles=FALSE`). Do not pass the Job handle to the child. If a later test genuinely needs a report handle, that separate harness must use and review an explicit handle list containing only that channel.
 4. Supply the Job list through the extended process-creation attribute and request `CREATE_SUSPENDED`.
 5. While the primary thread is still suspended, independently query `IsProcessInJob` and verify the expected Job membership.
 6. Resume only the fixed test executable after successful verification. There is no fallback to post-creation assignment or an uncontained launch.
@@ -72,7 +72,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 - Process creation succeeds only with the intended Job assignment configuration.
 - The process is observed in the expected Job while its primary thread is still suspended and before `ResumeThread` is called.
 - The primary thread remains suspended until the independent membership check completes.
-- No unexpected inherited handles or alternate Job membership are observed.
+- No inherited handles are present in this helper's child process because handle inheritance is disabled; no alternate Job membership is observed.
 - Any unsupported attribute, assignment error, token restriction, or ambiguous state is a failure/blocker; do not fall back silently to an uncontained launch.
 
 **Important limitation:** this test establishes behavior for the tested creation path and Windows build. It does not by itself prove every Service-crash interleaving around the kernel process-creation call. That is addressed separately by NATIVE-JOB-04.
@@ -99,7 +99,7 @@ The test must distinguish “the owner process exited” from “the last Job ha
 
 The harness must:
 - create the Job handle as non-inheritable;
-- use an explicit handle list for any test child that needs a report channel;
+- use an explicit handle list only for a test child that genuinely needs a report channel; the current NATIVE-JOB-01 helper has no such channel and disables handle inheritance entirely;
 - not place a Job handle in the child handle list;
 - avoid duplicating the Job handle into the observer or helper;
 - set neither `JOB_OBJECT_LIMIT_BREAKAWAY_OK` nor `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`;
@@ -232,7 +232,7 @@ The first implementation increment is deliberately limited to **NATIVE-JOB-01**:
 
 - `tests/native/windows_job_probe.c` is a fixed Win32 C executable. It creates a disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, configures `PROC_THREAD_ATTRIBUTE_JOB_LIST`, and starts its own fixed marker-only child with `CREATE_SUSPENDED`.
 - Before calling `ResumeThread`, it independently checks `IsProcessInJob` against the intended Job handle. A failed or false check terminates the test path; there is no post-creation assignment fallback.
-- The Job handle is non-inheritable, process handle inheritance is disabled, and the child accepts no executable path, file path, script, command, or arbitrary payload. It writes one fixed marker under the current temporary directory, using its own PID in the filename.
+- The Job handle is non-inheritable, and process handle inheritance is disabled with `bInheritHandles=FALSE`. This helper has no report channel and therefore needs no inherited handles or explicit handle list. A future test that needs a report channel must define a separate explicit handle list and review it independently. The child accepts no executable path, file path, script, command, or arbitrary payload. It writes one fixed marker under the current temporary directory, using its own PID in the filename.
 - The wait is bounded to 10 seconds. The helper deletes its marker only after a successful complete probe; failed evidence is not silently removed.
 - All three generated paths/command-line strings use `StringCchPrintfW` with the destination array capacity; truncation or formatting failure stops the probe before process execution (or enters failure cleanup after process creation).
 - Failure cleanup requests Job termination, waits for the process, attempts direct termination if needed, and closes the final Job handle as a further kill-on-close measure. A failed Job-handle close does not clear the stored handle; the final cleanup path retries it.
@@ -241,7 +241,7 @@ The first implementation increment is deliberately limited to **NATIVE-JOB-01**:
 - The ordinary process creation call disables handle inheritance; the Job handle is explicitly non-inheritable. Neither breakaway flag nor `CREATE_BREAKAWAY_FROM_JOB` is used.
 - Build requires the Microsoft C compiler from a Visual Studio Developer Command Prompt. No build or native execution is performed by ordinary pytest.
 
-Non-native source-contract tests are in `tests/test_algorithm_api_sandbox_native_harness.py`. They inspect the fixed helper source and assert the ordering of Job-list configuration, suspended process creation, pre-resume membership verification, resume, bounded failure cleanup, and absence of breakaway configuration. These checks do not prove that the Windows APIs work on a real host.
+Non-native source-contract tests are in `tests/test_algorithm_api_sandbox_native_harness.py`. They inspect the fixed helper source and assert the ordering of Job-list configuration, suspended process creation, pre-resume membership verification, and resume; they also check bounded failure cleanup, success-only marker deletion, the single success transition, Job-handle nulling after successful close, and absence of breakaway configuration. These checks are source-level regression guards only: they do not execute C control flow, inject Win32 API failures, or prove that the Windows APIs work on a real host.
 
 **Not implemented in this increment:** NATIVE-JOB-02, NATIVE-JOB-03, NATIVE-JOB-04, NATIVE-SQLITE-01, NATIVE-SQLITE-02, and NATIVE-RECOVERY-01. The test matrix above remains NOT TESTED. In particular, this initial helper does not establish last-handle-close descendant termination, independent observer behavior, crash-window behavior, SQLite durability, or resource reconciliation.
 
