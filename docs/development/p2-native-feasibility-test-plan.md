@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B test protocol drafted; implementation and native execution not authorized  
+**Status:** T8.3-B implementation in progress; native execution not authorized  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -225,6 +225,23 @@ Stop immediately if:
 
 A failed test does not authorize weakening the accepted security requirements. It triggers redesign or an explicit decision to abandon the candidate architecture.
 
+
+## 7.1 T8.3-B initial harness implementation
+
+The first implementation increment is deliberately limited to **NATIVE-JOB-01**:
+
+- `tests/native/windows_job_probe.c` is a fixed Win32 C executable. It creates a disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, configures `PROC_THREAD_ATTRIBUTE_JOB_LIST`, and starts its own fixed marker-only child with `CREATE_SUSPENDED`.
+- Before calling `ResumeThread`, it independently checks `IsProcessInJob` against the intended Job handle. A failed or false check terminates the test path; there is no post-creation assignment fallback.
+- The Job handle is non-inheritable, process handle inheritance is disabled, and the child accepts no executable path, file path, script, command, or arbitrary payload. It writes one fixed marker under the current temporary directory, using its own PID in the filename.
+- The wait is bounded to 10 seconds. The helper deletes its marker only after a successful complete probe; failed evidence is not silently removed.
+- Build requires the Microsoft C compiler from a Visual Studio Developer Command Prompt. No build or native execution is performed by ordinary pytest.
+
+Non-native source-contract tests are in `tests/test_algorithm_api_sandbox_native_harness.py`. They inspect the fixed helper source and assert the ordering of Job-list configuration, suspended process creation, pre-resume membership verification, and resume. These checks do not prove that the Windows APIs work on a real host.
+
+**Not implemented in this increment:** NATIVE-JOB-02, NATIVE-JOB-03, NATIVE-JOB-04, NATIVE-SQLITE-01, NATIVE-SQLITE-02, and NATIVE-RECOVERY-01. The test matrix above remains NOT TESTED. In particular, this initial helper does not establish last-handle-close descendant termination, independent observer behavior, crash-window behavior, SQLite durability, or resource reconciliation.
+
+The fixed C helper is test infrastructure only. It does not modify `windows_process.py`, does not change the production launch path, and does not authorize or start a production Worker.
+
 ## 8. Evidence format
 
 Each native test report must include:
@@ -256,7 +273,7 @@ The following remain **NOT TESTED** until repeatable native evidence is reviewed
 
 Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
 
-**T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to prepare this plan received 2026-12-08  
-**T8.3-B implementation:** NOT STARTED  
+**T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
+**T8.3-B implementation:** IN PROGRESS — NATIVE-JOB-01 fixed helper and non-native source-contract tests added; remaining test matrix not implemented  
 **T8.3-C native execution:** NOT AUTHORIZED  
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
