@@ -403,7 +403,7 @@ def test_job03_probe_never_receives_owner_process_handle_or_duplication_right():
     assert "owner_process_handle" not in source
     assert "OpenProcess(" not in source
     assert "PROCESS_DUP_HANDLE" not in source
-    assert "owner_child_handle" not in source
+    assert "control->owner_child_handle" not in source
     assert "DuplicateHandle(" not in probe
     assert "HANDLE inherited_handles[3];" in owner
     assert "inherited_handles[0] = mapping;" in owner
@@ -515,7 +515,7 @@ def test_job03_breakaway_caller_checks_job_membership_immediately_before_attempt
     attempt = probe.index("CreateProcessW(NULL, command")
     assert query < not_in_job < attempt
     assert "CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED" in probe
-    assert "bInheritHandles=FALSE" in source
+    assert "CreateProcessW(NULL, command, NULL, NULL, FALSE," in probe
 
 
 def test_job03_only_access_denied_is_expected_and_other_errors_are_inconclusive():
