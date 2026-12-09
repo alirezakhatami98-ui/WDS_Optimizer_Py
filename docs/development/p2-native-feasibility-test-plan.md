@@ -195,10 +195,15 @@ table is restricted to the Worker hold-event handle, the exact child
 process handles needed for observation, and the already-signaled one-shot
 record-ready event; it is not scoped to one published child handle.
 
-The Controller-to-Owner bootstrap is also treated as a process-wide
-capability: Controller must close its bootstrap-capable Owner process handle
-after locally narrowing a second exact Owner handle to termination/wait/query
-rights, and before F0–F3. Owner's process-wide capability over Observer is
+The Controller-to-Owner bootstrap uses two temporary process-wide
+capabilities: `hOwnerBootstrap` over Owner as the target process handle and
+`hObserverDupSource` over Observer as the source handle value. Controller
+closes both immediately after the restricted Observer process handle has
+been duplicated into Owner and the bootstrap record has been published, before
+Owner resumes or enters F0–F3. The separate `hOwnerControl` termination/wait/
+query handle was created directly from the raw Owner process handle and remains
+for exact Owner termination and observation; `hObserverControl` remains for
+Observer identity and wait only. Owner's process-wide capability over Observer is
 closed after the initial receipt acknowledgement in F1/F2; in F3 it is
 retained only until the second Worker-handle transfer and complete child-set
 acknowledgement, then closed before the F3 fault barrier. Observer's
