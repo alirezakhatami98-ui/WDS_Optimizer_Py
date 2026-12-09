@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 55 portable source-contract tests PASS, static source review completed with no blocking issue identified; compile/link, native execution, and cleanup not authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 55 portable source-contract tests PASS, static source review completed; current source compile/link PASS (2026-12-09); native execution and cleanup not authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -44,7 +44,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 |---|---|---|---|---|
 | NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | **PASS — Win10 Pro 22H2 build 19045; evidence recorded in §7.3** |
 | NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | PASS on Windows 10 Pro 22H2 build 19045; compile evidence §7.7 and native result §7.8 |
-| NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | NOT TESTED |
+| NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | **COMPILE/LINK PASS; native execution NOT AUTHORIZED / NOT TESTED** — evidence in contract §11 |
 | NATIVE-JOB-04 | What happens when creator dies around process creation/assignment? | Fault-injected test harness around each boundary, with external observer and disposable Job | No runnable uncontained process; any ambiguous process blocks cleanup and is reported | NOT TESTED |
 | NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
 | NATIVE-SQLITE-02 | What happens on disk-full, write/flush failure, and WAL recovery? | Disposable bounded test volume/directory where safely achievable, or controlled fault injection at SQLite/VFS boundary; exercise checkpoint and reopen | Failures surface; no false success; committed state is reconciled; journal remains recoverable or service blocks | NOT TESTED |
@@ -861,3 +861,30 @@ authorization gates.
 **Static source review:** The current `tests/native/windows_job_breakaway_probe.c` was reviewed against the approved Owner-pulls-child design. The review confirmed the explicit three-handle coordination inheritance list, no inherited Owner-process handle, no Probe-side `PROCESS_DUP_HANDLE`, restricted Owner-side `DuplicateHandle` access, PID and creation-time validation, suspended unexpected-child handling, and bounded fail-closed cleanup logic. No blocking source-level defect was identified in this review. Portable source-contract tests and static review do not establish native Windows behavior or production security.
 
 **Current gate:** the revised source has **NOT BEEN COMPILED OR EXECUTED**. Compile/link, native execution, and cleanup remain separate authorization gates; none is authorized by this verification record.
+
+
+### 7.12 NATIVE-JOB-03 — current Owner-pulls-child compile/link evidence (2026-12-09)
+
+**Result: PASS — compile/link only; executable not run.** The current source was verified locally against branch commit `65dd4a5ffe17f6a4b49c68aa1c65a420c4b6a307`, Git blob `18ba578995f81802297195fe445defe5cd5d1c10`, and SHA-256 `9AE89828C8E8876FB2D1A0B8754727C0610F118509C3AE67D67E4019EB611783`. The working tree was clean.
+
+The user reported the following x64 MSVC environment and artifacts:
+
+| Evidence item | Observed value |
+|---|---|
+| Host | Windows 10 Pro 22H2, build 19045 |
+| Visual Studio | 2022 Build Tools 17.14.34 |
+| Compiler | MSVC 19.44.35228, HostX64/x64 |
+| Compile/link options | `/nologo /W4 /WX /DUNICODE /D_UNICODE /TC`; link `/INCREMENTAL:NO ole32.lib` |
+| Compiler output | `windows_job_breakaway_probe.c`; no warning or error shown |
+| Object | 34,083 bytes; SHA-256 `370383F317556E32D0A000398B462461A853D61600897C63138D120DC535B9A0` |
+| Executable | 164,864 bytes; SHA-256 `25E23FE7427963A56CD1D59F5B3019D4BABDA897CF050AB9D9703705427643FD` |
+| Work directory | `%TEMP%\\WDS-P2-NATIVE-JOB-03-COMPILE-7a9a9d4d756a4d89afd00151cf03fddd` |
+| Follow-up | Both output files re-read; sizes and hashes matched; `git status -sb` clean |
+| Native execution | **NOT RUN** |
+| Cleanup | **NOT PERFORMED**; retain both artifacts and directory |
+
+**Evidence qualification:** The supplied transcript omitted the explicit `cmd.exe /c` invocation line and explicit compiler/linker exit-code capture. No exit code is asserted in this record. The no-diagnostic compiler output, generated artifacts, and subsequent independent size/hash verification support the compile/link PASS classification.
+
+This result applies only to the exact source hash above. It does not establish runtime breakaway denial, Job membership, handle-transfer behavior, child termination, cleanup, or production security. The executable has not been launched.
+
+**Next gate:** Prepare and review a read-only native-execution preflight for the exact binary and host. It must cover binary identity, host/token preconditions, fixed invocation and expected outcomes, process/handle bounds, timeouts, failure behavior, retained evidence, and post-run verification. Native execution requires a separate explicit approval after the exact one-time command and effects are presented. Cleanup remains a distinct, unauthorized gate.
