@@ -310,8 +310,9 @@ cannot be completed reliably or finds an unlisted handle, Worker exits
 nonzero and the attempt fails closed. If the audit passes, Worker publishes
 the complete `WORKER_TREE_READY` record with fixed child count, all slots,
 and the audit result, signals the record-ready event, then unmaps its
-writable record view and closes the record section and record-ready event.
-It creates no further handles. Immediately before Owner's second Worker-handle
+writable record view and closes the record section, record-ready event, and
+all child-specific event-source handles while retaining its own hold-event
+handle. It creates no further handles. Immediately before Owner's second Worker-handle
 transfer, the remaining table must therefore contain only its own hold-event
 handle and the exact narrowed child process handles.
 
