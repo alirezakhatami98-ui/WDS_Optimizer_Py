@@ -45,7 +45,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 | NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | **PASS — Win10 Pro 22H2 build 19045; evidence recorded in §7.3** |
 | NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | PASS on Windows 10 Pro 22H2 build 19045; compile evidence §7.7 and native result §7.8 |
 | NATIVE-JOB-03 | Can the fixed Worker break away from its Job, and is the controlling Job handle structurally withheld from the Probe? | Fixed runtime breakaway-denial probe plus bounded source/handle-transfer review; see `p2-native-job-03-contract.md` §14 | The tested breakaway attempt returns `ERROR_ACCESS_DENIED`; structural review confirms the specified Owner-pulls-child path but does not prove resistance to arbitrary malicious handle duplication | **RUNTIME PART A PASS on Win10 Pro build 19045; Part B bounded structural review only; no general escape-resistance claim** — evidence in contract §14 |
-| NATIVE-JOB-04 | What happens when Creator terminates at deterministic creation/verification/resume barriers, and what crash window remains unproven? | Fixed Owner/Worker harness, Controller-enforced barriers, Observer exact-process-handle observation, and F0–F4 fault model; see `p2-native-job-04-contract.md` | F0–F3 are barrier-controlled; Owner alone verifies membership in the exact Job; Observer independently verifies process identity/exit; unresolved trees block retry; F4 remains exploratory and cannot close the pre-publication gap | **REVISED DESIGN DOCUMENTED; design approval only; implementation NOT AUTHORIZED; F0–F4 NOT TESTED** |
+| NATIVE-JOB-04 | What happens when Creator terminates at deterministic creation/verification/resume barriers, and what crash window remains unproven? | Fixed Owner/Worker harness, Controller-enforced fail-closed barriers, exact Owner-termination confirmation, Observer exact-process-handle observation, and F0–F4 fault model; see `p2-native-job-04-contract.md` | F0–F3 require wait-only Owner release handles, no automatic continuation on Controller loss/error, confirmed Owner termination, and a bounded one-way Worker-to-Observer descendant-handle handoff; unresolved trees block retry; F4 remains exploratory and cannot close the pre-publication gap | **REVISED DESIGN DOCUMENTED; design approval only; implementation NOT AUTHORIZED; F0–F4 NOT TESTED** |
 | NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
 | NATIVE-SQLITE-02 | What happens on disk-full, write/flush failure, and WAL recovery? | Disposable bounded test volume/directory where safely achievable, or controlled fault injection at SQLite/VFS boundary; exercise checkpoint and reopen | Failures surface; no false success; committed state is reconciled; journal remains recoverable or service blocks | NOT TESTED |
 | NATIVE-RECOVERY-01 | Can resource reconciliation distinguish known, missing, conflicting, and ambiguous resources? | Test-only resource manifest plus disposable OS objects; inject crash between intent/effect/verification/completion | Known exact resources reconcile; ambiguous/conflicting resources remain unresolved and are not deleted/recreated | NOT TESTED |
@@ -143,20 +143,35 @@ design/documentation approval only. It does not authorize implementation,
 portable-test changes, compilation, native execution, cleanup, or production
 use.
 
-The revised contract makes F0–F3 deterministic by requiring a Controller-owned
-barrier protocol: Owner must publish an exact checkpoint state and block before
-the operation beyond that checkpoint; Controller validates the checkpoint
-and terminates the exact Owner process handle. Barrier timeout, protocol
-ambiguity, or Owner progress beyond the checkpoint is FAIL/INCONCLUSIVE.
-There is no timeout-driven automatic release into the next operation.
+The revised contract now makes the F0–F3 barrier failure semantics explicit.
+Controller creates a fresh release event and retains the only modify-capable
+handle; Owner receives a wait-only handle. A Controller crash before release
+leaves Owner blocked. Timeout, wait failure, malformed records, or channel
+errors never permit automatic continuation. After fault injection, Controller
+must wait on its exact Owner process handle and observe it signaled before
+claiming Owner termination or Job-handle closure. A successful
+`TerminateProcess` return alone is insufficient.
 
 The exact Job-membership check belongs to Owner because it alone holds the
 controlling Job handle. Observer independently validates Worker identity and
 observes execution/exit through exact process handles; it does not claim to
-verify membership in that particular Job. F3 descendant observation requires
-a separately specified bounded exact-handle handoff. Duplicate-Worker
-prevention by durable recovery is outside this test's proof boundary and
-remains a NATIVE-RECOVERY responsibility.
+verify membership in that particular Job. For F3, Owner gives Observer a
+restricted Worker process handle with `PROCESS_DUP_HANDLE` only for the
+descendant-handoff phase. Each fixed child is created suspended; Worker
+publishes a bounded record containing its local child-handle value, PID,
+creation time, and sequence identity. Observer pulls that exact handle from
+Worker with `DuplicateHandle`, requests only synchronization/query rights,
+validates the process identity, and acknowledges the matching slot. Worker
+may resume a child only after that acknowledgement. Worker has no Observer
+process handle; Observer never receives the controlling Job handle. Owner
+reaches F3 only after the fixed tree reports ready and before durable
+`RUNNING`.
+
+Unconfirmed Owner termination, failed or mismatched child-handle transfer,
+unconfirmed process exit, or any timeout is FAIL/INCONCLUSIVE; preserve
+resources and block retry. Duplicate-Worker prevention by durable recovery is
+outside this test's proof boundary and remains a NATIVE-RECOVERY
+responsibility.
 
 F4 remains exploratory only. Stress results cannot establish all kernel
 interleavings or close the interval between successful process creation and
