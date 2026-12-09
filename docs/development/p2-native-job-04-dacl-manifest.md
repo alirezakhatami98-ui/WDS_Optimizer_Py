@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-04 Per-Object DACL Manifest
 
-**Status:** DESIGN PROPOSAL — documentation only; no implementation, portable tests, compile/link, native execution, ACL changes, or cleanup authorized
+**Status:** DESIGN ACCEPTED — approved DACL policy and manifest; documentation only. Acceptance does not authorize implementation, portable tests, compile/link, native execution, ACL changes, or cleanup
 **Branch:** work/p2-windows-sandbox
 **Parent:** p2-native-job-04-contract.md
 **Related:** p2-native-job-04-handle-audit-contract.md
@@ -111,7 +111,7 @@ Do not persist raw kernel object pointers. A missing field, descriptor mismatch,
 
 ## 8. Acceptance and limitations
 
-This manifest is accepted only as a **design proposal** until reconciled with every object creation call and the exact access masks in the parent contract. In particular, implementation review must verify that the chosen SDDL is accepted by the exact creation APIs on Windows 10 Pro build 19045 x64 and that the required create handles can be obtained without broadening participant handles.
+The protected two-ACE DACL policy and this per-object manifest are **accepted design decisions**. Before implementation, a separate technical reconciliation must verify every object creation call and exact access mask in the parent contract, including that the chosen SDDL is accepted by the exact creation APIs on Windows 10 Pro build 19045 x64 and that required creation handles can be obtained without broadening participant handles.
 
 The DACL does not isolate processes that share an owner SID, does not defend against a compromised trusted Controller/Owner/Observer, and does not replace exact handle-table audits. No Service identity, AppContainer identity, cross-version behavior, production Worker, elevation, persistent ACL change, account/volume/quota change, or machine-wide security change is covered.
 
