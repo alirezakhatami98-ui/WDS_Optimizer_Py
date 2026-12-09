@@ -216,7 +216,7 @@ acknowledgement, or unverifiable table is FAIL/INCONCLUSIVE. The standalone
 audit helper and the later in-process integration are separate gates. This
 remains a design inventory. The JOB-04 contract now specifies unnamed IPC objects, exact restricted `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` launch lists for Owner and Observer, the Owner-to-Worker restricted handoff, and an explicit Owner handle manifest. Exact SDK access masks, section/view rights, source-event masks, and the reliable audit mechanism must still be verified and reviewed before implementation. DACLs are defense in depth and are not the per-process isolation boundary for same-SID processes.
 
-**Open API-rights gate — `PROC_THREAD_ATTRIBUTE_JOB_LIST`:** Microsoft's public documentation does not specify a minimum access mask for the Job handle in this attribute. `JOB_OBJECT_SET_ATTRIBUTES` is documented for `SetInformationJobObject`, and `JOB_OBJECT_QUERY` is documented for `IsProcessInJob` when a Job handle is supplied. The candidate reduced Owner mask is therefore `JOB_OBJECT_QUERY | JOB_OBJECT_SET_ATTRIBUTES`, but whether it is accepted by `CreateProcessW` for `PROC_THREAD_ATTRIBUTE_JOB_LIST` remains unverified. A separately reviewed and explicitly approved reference-build feasibility test must resolve this. Do not infer `JOB_OBJECT_ASSIGN_PROCESS` from the separate `AssignProcessToJobObject` API, and do not silently widen to `JOB_OBJECT_ALL_ACCESS` if the candidate fails; stop and revise the design.
+**Owner Job-handle access decision:** Owner creates the Job with `CreateJobObjectW(NULL, NULL)`, which returns an unnamed, non-inheritable handle with `JOB_OBJECT_ALL_ACCESS`. Public documentation does not specify a minimum mask for `PROC_THREAD_ATTRIBUTE_JOB_LIST`; it documents `JOB_OBJECT_ASSIGN_PROCESS` for the separate `AssignProcessToJobObject` API. The baseline therefore retains the documented full-access handle only inside trusted Owner. It is never inherited or duplicated to Worker, Observer, Controller, or any other process. This is a deliberate trusted-Owner exception, not a Worker capability. A future reduced-mask optimization would require a separate version-specific design/test gate but is not required for JOB-04 acceptance.
 Controller's exact Owner process handle must include `PROCESS_DUP_HANDLE` for
 this bootstrap, plus only the independently required
 `PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` rights
@@ -367,56 +367,6 @@ The Controller-created F3 Worker hold event is passed to Owner and then Worker w
 
 F4 remains exploratory only. It includes both the process-creation return-to-publication gap and the remote-handle duplication-to-publication/acknowledgement gap. If duplication inserts a Worker handle into Observer but Owner dies before publishing its numeric target-table value, the handle is untracked: never guess its value, enumerate handles, reopen by PID, or terminate Observer to clear it while Worker fate is unresolved. Preserve all processes/resources/evidence, block retry and cleanup, and require a separately designed and approved independent reconciliation mechanism. Stress results cannot establish all kernel interleavings or close either gap. Even a PASS at F0–F3 does not prove
 production Service safety or eliminate this architectural limitation.
-
-#### NATIVE-JOB-04-JOB-LIST-ACCESS-01 — reduced Job-handle access feasibility
-
-**Purpose:** Determine whether the candidate reduced Job handle
-`JOB_OBJECT_QUERY | JOB_OBJECT_SET_ATTRIBUTES` is accepted for the complete
-JOB-04 Owner operation set, including `PROC_THREAD_ATTRIBUTE_JOB_LIST`, on
-the reference Windows 10 Pro build 19045. Microsoft's public documentation
-specifies the rights for `SetInformationJobObject` and
-`IsProcessInJob`, but does not publish a minimum mask for
-`PROC_THREAD_ATTRIBUTE_JOB_LIST`.
-
-**Fixed procedure (future implementation/native-execution gate):**
-1. Use one fixed benign probe executable, one unnamed disposable Job, and
-   one attempt. Do not use a shell, Python, plugin, arbitrary command, or
-   production component.
-2. Create the Job, duplicate its handle in-process with exactly
-   `JOB_OBJECT_QUERY | JOB_OBJECT_SET_ATTRIBUTES`, and verify the duplicate
-   has the exact mask. Retain the reduced duplicate as the sole controlling
-   Job handle; close the original `JOB_OBJECT_ALL_ACCESS` creation handle
-   before any tested process creation.
-3. Call `SetInformationJobObject` on the reduced handle to set only
-   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. A failure is recorded and stops
-   the attempt; do not broaden the handle.
-4. Build a `STARTUPINFOEX` attribute list containing exactly one
-   `PROC_THREAD_ATTRIBUTE_JOB_LIST` entry with the reduced Job handle.
-   Call `CreateProcessW` for the fixed probe with
-   `EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED` and
-   `bInheritHandles=FALSE`. No Job handle is inherited into the probe.
-5. If creation succeeds, narrow the returned process handle to
-   `PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`, close the broader
-   original and primary-thread handle, and call
-   `IsProcessInJob(hProcess, hReducedJob, &result)`. Require success and
-   `result=TRUE`.
-6. Close the sole reduced Job handle and require the exact suspended probe
-   process handle to become signaled within the declared bound. Preserve
-   bounded evidence and do not retry an ambiguous attempt.
-
-**Acceptance:** PASS only if the reduced handle supports the documented
-configuration/query operations, `CreateProcessW` accepts it in
-`PROC_THREAD_ATTRIBUTE_JOB_LIST`, exact membership is confirmed, and
-closing the sole reduced Job handle terminates the suspended probe within
-the bound. Any API failure, unexpected result, or unconfirmed process exit
-is FAIL/INCONCLUSIVE. A failure does not authorize adding
-`JOB_OBJECT_ASSIGN_PROCESS` or reverting to `JOB_OBJECT_ALL_ACCESS`;
-that requires a separately reviewed design change and explicit approval.
-
-**Authorization:** This is a test definition only. It does not authorize
-source implementation, compilation, native execution, retry, or cleanup.
-Each stage requires its own explicit approval for the exact source hash,
-commands, expected effects, and evidence-retention procedure.
 
 #### NATIVE-JOB-04-HANDLE-AUDIT-01 — effective handle-table audit feasibility
 
