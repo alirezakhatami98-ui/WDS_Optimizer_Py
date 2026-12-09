@@ -888,3 +888,30 @@ The user reported the following x64 MSVC environment and artifacts:
 This result applies only to the exact source hash above. It does not establish runtime breakaway denial, Job membership, handle-transfer behavior, child termination, cleanup, or production security. The executable has not been launched.
 
 **Next gate:** Prepare and review a read-only native-execution preflight for the exact binary and host. It must cover binary identity, host/token preconditions, fixed invocation and expected outcomes, process/handle bounds, timeouts, failure behavior, retained evidence, and post-run verification. Native execution requires a separate explicit approval after the exact one-time command and effects are presented. Cleanup remains a distinct, unauthorized gate.
+
+### NATIVE-JOB-03 post-execution correction — invalid STARTUPINFO (2026-12-09)
+
+The one separately authorized native invocation returned exit code 3.
+The retained breakaway-report.txt recorded
+RESULT=INCONCLUSIVE_OTHER_CREATE_ERROR, WIN32_ERROR=87,
+CHILD_PID=0, CHILD_IN_ANY_JOB=NOT_CREATED, and
+CHILD_EXIT_CONFIRMED=FALSE. The Owner's diagnostic confirmed that the
+Probe had been assigned to the intended Job while suspended. No Probe
+process remained in the subsequent process query.
+
+Inspection of the exact source used for that run found that the unexpected
+breakaway-child CreateProcessW call passed NULL as lpStartupInfo.
+The source correction supplies a zero-initialized STARTUPINFOW with its
+cb member set to sizeof(STARTUPINFOW). The call retains
+bInheritHandles=FALSE and CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED.
+A new portable source contract test guards initialization and use of this
+structure.
+
+The observed native run remains FAIL/INCONCLUSIVE; error 87 did not test
+whether Windows denies breakaway with error 5. The corrected source and new
+test have not yet been run locally by the user, and the corrected source has
+not been compiled or executed. The previous one-shot execution
+authorization is consumed. A new compile/link approval and a new one-time
+native-execution approval are required after review of the corrected
+revision. Preserve all prior evidence and artifacts; no cleanup is
+authorized.
