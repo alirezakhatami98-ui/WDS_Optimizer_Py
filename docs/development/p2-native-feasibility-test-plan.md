@@ -191,13 +191,16 @@ value in its own caller-side output variable; Worker publishes only its
 source child-handle value. A numeric handle value is never treated as valid
 in another process's table without this explicit transfer protocol.
 
-A separate bounded Owner-readable acknowledgement channel is required:
-Observer alone writes the attempt/sequence/phase-bound receipt record and
-signals its event; Owner has read-only record access and wait-only event
-access. Owner must validate the matching acknowledgement and close its
-temporary Observer process handle before publishing F1/F2 or calling
-`ResumeThread`; no checkpoint progression or Worker resume is allowed
-without that acknowledgement. F1/F2 Observer independently validates Worker
+The bounded transfer channel has two separate directions and events:
+Owner alone writes the target-handle transfer record and signals the
+transfer-ready event (Observer has read-only record access and wait-only
+event access); Observer alone writes the attempt/sequence/phase-bound receipt
+record and signals the acknowledgement event (Owner has read-only record
+access and wait-only event access). Each event is pre-created,
+non-inheritable, and has an explicit least-privilege DACL. Owner must validate
+the matching acknowledgement and close its temporary Observer process
+handle before publishing F1/F2 or calling `ResumeThread`; no checkpoint
+progression or Worker resume is allowed without that acknowledgement. F1/F2 Observer independently validates Worker
 identity and absence of the entry marker, but does not claim to verify that
 the primary thread remains suspended because no primary-thread handle is
 transferred. The suspended condition is supported by Owner's fixed
