@@ -779,7 +779,7 @@ preserves the existing `GetLastError()` → `CloseHandle(file)` →
 guards both the absence of the shadowing declaration and that sequence.
 Warning settings are not weakened and C4457 is not suppressed.
 
-**Status:** source correction committed; user-side portable retest pending.
+**Historical status:** the source correction was committed; portable retest was pending at the time. The later 48-test and compile/link result for that superseded revision is retained in §7.10; the current Owner-pulls-child revision is tracked in §7.11.
 The corrected source has **NOT BEEN COMPILED OR EXECUTED**. The earlier failed
 compile attempt does not authorize a retry; compile/link requires separate
 explicit approval for the corrected source revision. Native execution and
