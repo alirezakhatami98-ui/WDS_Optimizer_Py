@@ -191,7 +191,7 @@ The user explicitly approved the revised NATIVE-JOB-03 design. This approval
 covers implementation and portable source-contract tests only.
 
 The revised implementation must include the emergency Job fallback, explicit
-four-handle coordination list, shared-memory publication and acknowledgement,
+three-handle coordination list, shared-memory publication and acknowledgement,
 remote process-handle validation by PID and creation time, Owner-side exact
 handle termination/exit confirmation, and fail-closed reporting for every
 partial or ambiguous path. The earlier source implementation, its 48 portable
