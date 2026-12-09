@@ -135,7 +135,10 @@ stages.
 
 The detailed revised design, deterministic barrier protocol, role boundaries,
 acceptance criteria, and limitations are specified in
-`p2-native-job-04-contract.md`.
+`p2-native-job-04-contract.md`. The per-object protected-DACL proposal is
+recorded separately in `p2-native-job-04-dacl-manifest.md`; it remains a
+design proposal pending reconciliation with the exact object-creation APIs
+and access masks, not implementation authorization.
 
 **Design status:** the revised documentation is recorded after the user's
 approval of the five documentation corrections (2026-12-09). This remains
