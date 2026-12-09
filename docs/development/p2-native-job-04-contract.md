@@ -37,6 +37,8 @@ Both Owner and Observer are created suspended. After both exact process identiti
 
 The following object inventory is normative. “Owner” and “Observer” entries are the exact access on the handle inherited into that process, not the access on Controller's creator handle. All listed handles are non-inheritable after the launch completes.
 
+For each shared section/event, Controller's creator handle is temporary unless the table explicitly assigns Controller a retained role. Controller creates the object, makes the exact recipient-specific restricted duplicates, launches the relevant suspended process with only those duplicates in its handle list, and closes each temporary inheritable duplicate immediately after `CreateProcessW` returns. It closes the broad creator handle once all required restricted recipient handles and any explicitly retained Controller handle have been established. Controller retains only the release-record writer/release-event signal handles and checkpoint-record reader/checkpoint-event wait handles, plus its exact Owner/Observer process handles. It does not retain extra handles to the Owner/Observer transfer channels or Worker-to-Observer section/event.
+
 | Unnamed object | Creator / writer | Owner handle | Observer handle | Controller handle / purpose |
 |---|---|---|---|---|
 | Bootstrap record section | Controller writes; Owner reads | `SECTION_MAP_READ` | None | `SECTION_MAP_WRITE`; publishes attempt and exact Owner/Observer identities plus the duplicated Observer-handle value |
