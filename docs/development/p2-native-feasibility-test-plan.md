@@ -301,29 +301,31 @@ work or alternate resume/exit path between readiness signaling and the
 indefinite hold wait.
 
 After all expected children and Worker itself have reached `HOLD_READY`,
-Worker performs its final handle-table audit while its Worker-to-Observer
-record section and record-ready event are still available for the final
-publication. At audit time, the table may contain only: its own
-`SYNCHRONIZE`-only hold-event handle; one exact process handle per fixed child
-with only `SYNCHRONIZE + PROCESS_QUERY_LIMITED_INFORMATION` (no child
-process handle retains `PROCESS_DUP_HANDLE`);
-the Worker-to-Observer record section with write access only to Worker-owned
-slots; and the Worker-to-Observer record-ready event with
-`EVENT_MODIFY_STATE`. No primary-thread, event-source, acknowledgement,
-standard-I/O, diagnostic, or unrelated runtime handle may exist. If the audit
-cannot be completed reliably or finds an unlisted handle, Worker exits
-nonzero and the attempt fails closed. If the audit passes, Worker publishes
-the complete `WORKER_TREE_READY` record with fixed child count, all slots,
-and the audit result, signals the record-ready event, then unmaps its
-writable record view and closes the record section, record-ready event, and
-all child-specific event-source handles while retaining its own hold-event
-handle. It creates no further handles. Immediately before Owner's second Worker-handle
-transfer, the remaining table must therefore contain only its own hold-event
-handle and the exact narrowed child process handles.
+Worker writes the complete `WORKER_TREE_READY` record containing the fixed
+child count and all child slots into the Worker-to-Observer section. It then
+unmaps its writable record view, closes the record section, and closes all
+child-specific event-source handles while retaining its own hold-event
+handle. Before signaling record-ready, Worker audits its remaining handle
+table. That table must contain only its own `SYNCHRONIZE`-only hold-event
+handle, one exact process handle per fixed child with only
+`SYNCHRONIZE + PROCESS_QUERY_LIMITED_INFORMATION`, and the Worker-to-Observer
+record-ready event with `EVENT_MODIFY_STATE`. No primary-thread, event-source,
+acknowledgement, shared-section, standard-I/O, diagnostic, or unrelated
+runtime handle may remain. If the audit cannot be completed reliably or
+finds an unlisted handle, Worker exits nonzero and the attempt fails closed.
+If the audit passes, Worker signals the record-ready event and creates no
+further handles; it retains this bounded event handle until its own exit.
+Immediately before Owner's second Worker-handle transfer, the remaining table
+therefore contains only its own hold-event handle, the restricted child
+process handles, and the record-ready event. Observer already holds only
+`SYNCHRONIZE` on that event and must not request or retain a duplicate with
+modify access; the event is the only additional synchronization object
+exposed by the Worker-wide duplication capability.
 
-Observer consumes the complete `WORKER_TREE_READY` record and validates its
-attempt/sequence identity, fixed child count, slot uniqueness, field
-completeness, and reported audit result. At this preliminary stage Observer confirms through its initial limited
+Observer waits for the Worker-to-Observer record-ready event, which Worker
+signals only after its final handle-table audit passes, then consumes the
+complete `WORKER_TREE_READY` record and validates its attempt/sequence
+identity, fixed child count, slot uniqueness, and field completeness. At this preliminary stage Observer confirms through its initial limited
 Worker process handle that Worker itself remains nonsignaled, but does not
 claim to have validated child process handles or confirmed child liveness
 through child process handles. It writes a `WORKER_TREE_READY_ACK` record
