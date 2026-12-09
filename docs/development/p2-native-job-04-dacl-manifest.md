@@ -1,8 +1,8 @@
 # P2 — NATIVE-JOB-04 Per-Object DACL Manifest
 
-**Status:** DESIGN PROPOSAL — documentation only; no implementation, portable tests, compile/link, native execution, ACL changes, or cleanup authorized  
-**Branch:** work/p2-windows-sandbox  
-**Parent:** p2-native-job-04-contract.md  
+**Status:** DESIGN PROPOSAL — documentation only; no implementation, portable tests, compile/link, native execution, ACL changes, or cleanup authorized
+**Branch:** work/p2-windows-sandbox
+**Parent:** p2-native-job-04-contract.md
 **Related:** p2-native-job-04-handle-audit-contract.md
 
 ## 1. Decision and security boundary
