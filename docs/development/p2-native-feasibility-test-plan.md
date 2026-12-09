@@ -295,18 +295,23 @@ work or alternate resume/exit path between readiness signaling and the
 indefinite hold wait.
 
 After all expected children and Worker itself have reached `HOLD_READY`,
-Worker unmaps its writable Worker-to-Observer record view and closes the
-record section, record-ready event, and all event-source handles. Immediately
-before publishing `WORKER_TREE_READY`, Worker audits its final handle table.
-That table must contain only its own `SYNCHRONIZE`-only hold-event handle
-and one exact process handle per fixed child with
-`PROCESS_DUP_HANDLE + PROCESS_QUERY_LIMITED_INFORMATION + SYNCHRONIZE`.
-No primary-thread, event-source, acknowledgement, shared-section write/view,
-record-ready, standard-I/O, diagnostic, or unrelated runtime handle may
-remain. If the final audit cannot be completed reliably or finds an
-unlisted handle, Worker exits nonzero and the attempt fails closed. Worker
-publishes a complete `WORKER_TREE_READY` record with fixed child count,
-all slots, and the final audit result.
+Worker performs its final handle-table audit while its Worker-to-Observer
+record section and record-ready event are still available for the final
+publication. At audit time, the table may contain only: its own
+`SYNCHRONIZE`-only hold-event handle; one exact process handle per fixed child
+with `PROCESS_DUP_HANDLE + PROCESS_QUERY_LIMITED_INFORMATION + SYNCHRONIZE`;
+the Worker-to-Observer record section with write access only to Worker-owned
+slots; and the Worker-to-Observer record-ready event with
+`EVENT_MODIFY_STATE`. No primary-thread, event-source, acknowledgement,
+standard-I/O, diagnostic, or unrelated runtime handle may exist. If the audit
+cannot be completed reliably or finds an unlisted handle, Worker exits
+nonzero and the attempt fails closed. If the audit passes, Worker publishes
+the complete `WORKER_TREE_READY` record with fixed child count, all slots,
+and the audit result, signals the record-ready event, then unmaps its
+writable record view and closes the record section and record-ready event.
+It creates no further handles. Immediately before Owner's second Worker-handle
+transfer, the remaining table must therefore contain only its own hold-event
+handle and the exact narrowed child process handles.
 
 Observer consumes the complete `WORKER_TREE_READY` record and validates its
 attempt/sequence identity, fixed child count, slot uniqueness, field
