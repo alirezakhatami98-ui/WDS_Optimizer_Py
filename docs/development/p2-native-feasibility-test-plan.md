@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 55 portable source-contract tests PASS, static source review completed; current source compile/link PASS (2026-12-09); native execution and cleanup not authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 56 portable source-contract tests PASS, corrected source compile/link PASS, and corrected-source runtime breakaway-denial probe PASS on Windows 10 Pro build 19045 (2026-12-09); cleanup not authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -957,3 +957,50 @@ The corrected executable remains unexecuted. The prior one-time execution
 approval is consumed. A new exact preflight review and separate explicit
 approval are mandatory before one native execution. Cleanup remains a
 separate unauthorized gate.
+
+
+### 7.14 T8.3-C — NATIVE-JOB-03 corrected-source native execution result (2026-12-09)
+
+**Observed result: PASS for the bounded runtime breakaway-denial probe.** The
+user approved one execution after a read-only preflight and supplied the
+complete relevant runtime output.
+
+| Evidence item | Observed value |
+|---|---|
+| Branch / local HEAD at preflight | `work/p2-windows-sandbox` / `8316ab1e2f64ba33d1aa1960e254d61dcfaa2614` |
+| Source SHA-256 | `0915640D38AC18883068C6A1E58D6111871ACA7B006D2F273B5BB2EC8BEAD524` |
+| Executable SHA-256 | `22CB3DD85B91BDB093A65E7533FB70A75DA6EA750C1FF3B697D9710995B98D03` |
+| Executable size | 165,376 bytes |
+| Object SHA-256 | `36D4300E6785167D23980DE41D2E75BDB2291F1904A0DD31423D3F22E65F2772` |
+| Host | Windows 10 Pro, version 10.0.19045, build 19045, x64 |
+| Token | Non-elevated |
+| TEMP volume | C:, NTFS, Healthy; 53,828,767,744 bytes free at preflight |
+| Preflight | Read-only PASS; no existing Probe process |
+| Runtime diagnostics | Intended Job membership verified while suspended; breakaway creation denied with `ERROR_ACCESS_DENIED`; exactly one attempt |
+| Retained report | `RESULT=EXPECTED_ACCESS_DENIED`; `WIN32_ERROR=5`; `CHILD_PID=0`; `CHILD_IN_ANY_JOB=NOT_CREATED`; `CHILD_EXIT_CONFIRMED=FALSE` |
+| Exit code | `PROBE_EXIT_CODE=0` |
+| Evidence directory | `%TEMP%\\WDS-P2-JOB03-{D4384198-F19D-432E-9AF1-6E2B0E8350B5}` |
+| Independent post-run process query | `REMAINING_PROBE_PROCESSES=0` |
+| Cleanup | Not performed; evidence and compile artifacts retained |
+
+The false child-exit-confirmation field does not indicate a surviving child:
+the same report states `CHILD_PID=0` and `CHILD_IN_ANY_JOB=NOT_CREATED`,
+so no unexpected child was created. The separate post-run query found no
+remaining process with the Probe executable name.
+
+The evidence directory and report were located, but the supplied
+post-execution transcript did not display a report SHA-256 value. The report
+hash is therefore not recorded. No claim is made that it was verified.
+
+**Scope:** This PASS establishes the expected denial behavior for this exact
+fixed helper, binary, invocation, and Windows 10 Pro build 19045 x64 host.
+It does not establish general Windows process containment, arbitrary
+malicious handle-duplication resistance, cross-version compatibility,
+Service crash recovery, SQLite durability, hard quota enforcement, or
+production Service/Worker safety.
+
+**Authorization:** The single native-execution approval has been consumed.
+No repeat execution is authorized. Cleanup remains a separate unapproved
+gate. Preserve the evidence directory and compile artifacts. No elevation,
+Service installation, account/ACL/quota/volume changes, or production Worker
+activity is authorized by this result.
