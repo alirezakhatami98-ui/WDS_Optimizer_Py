@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 56 portable source-contract tests PASS, corrected source compile/link PASS, and corrected-source runtime breakaway-denial probe PASS on Windows 10 Pro build 19045 (2026-12-09); cleanup not authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 56 portable source-contract tests PASS, corrected source compile/link PASS, and corrected-source runtime breakaway-denial probe PASS on Windows 10 Pro build 19045 (2026-12-09); cleanup not authorized; NATIVE-JOB-04 design approved for documentation only, implementation and all later gates not authorized  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -45,7 +45,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 | NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | **PASS — Win10 Pro 22H2 build 19045; evidence recorded in §7.3** |
 | NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | PASS on Windows 10 Pro 22H2 build 19045; compile evidence §7.7 and native result §7.8 |
 | NATIVE-JOB-03 | Can a Worker or descendant escape containment or retain a Job handle? | No breakaway flags; non-inheritable Job handle; inspect inheritance/duplication paths; fixed child attempts documented benign creation scenarios | No descendant outside Job; no other process retains Job handle; all descendants terminate on last-handle close | **COMPILE/LINK PASS; native execution NOT AUTHORIZED / NOT TESTED** — evidence in contract §11 |
-| NATIVE-JOB-04 | What happens when creator dies around process creation/assignment? | Fault-injected test harness around each boundary, with external observer and disposable Job | No runnable uncontained process; any ambiguous process blocks cleanup and is reported | NOT TESTED |
+| NATIVE-JOB-04 | What happens when Creator terminates at controlled process-creation/verification/resume checkpoints, and what crash window remains unproven? | Fixed Owner/Worker harness, independent Controller/Observer, exact process-handle observation, and F0–F4 fault model in §4.4 | No Worker executes before verified Job membership; Owner termination after creation closes the last Job handle and terminates the contained tree; ambiguous state remains unresolved; F4 is explicitly exploratory and cannot close the in-call gap | **DESIGN APPROVED FOR DOCUMENTATION ONLY; implementation NOT AUTHORIZED; F0–F4 NOT TESTED** |
 | NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
 | NATIVE-SQLITE-02 | What happens on disk-full, write/flush failure, and WAL recovery? | Disposable bounded test volume/directory where safely achievable, or controlled fault injection at SQLite/VFS boundary; exercise checkpoint and reopen | Failures surface; no false success; committed state is reconciled; journal remains recoverable or service blocks | NOT TESTED |
 | NATIVE-RECOVERY-01 | Can resource reconciliation distinguish known, missing, conflicting, and ambiguous resources? | Test-only resource manifest plus disposable OS objects; inject crash between intent/effect/verification/completion | Known exact resources reconcile; ambiguous/conflicting resources remain unresolved and are not deleted/recreated | NOT TESTED |
@@ -133,23 +133,77 @@ stages.
 
 ### 4.4 NATIVE-JOB-04 — Creator termination at critical boundaries
 
-A test-only owner/surrogate and an external observer will exercise controlled fault points:
-- before process creation;
-- immediately before the process-creation API call;
-- immediately after successful return from process creation;
-- after independent Job-membership verification;
-- before and after the resume operation;
-- immediately after resume but before the durable RUNNING update.
+**Design status:** approved for documentation only (2026-12-09). This approval does not authorize implementation, portable-test changes, compilation, native execution, cleanup, or production use. Those are separate gates.
 
-The observer must be able to identify the exact disposable Job and child process without relying solely on a journal state written after the fault point.
+**Question:** If the process that owns the controlling Job handle terminates during the Worker creation/verification/resume lifecycle, can a Worker execute outside the intended Job, survive unsupervised, or be duplicated by a retry?
 
-**Acceptance:**
-- No child can execute before confirmed Job assignment.
-- If the owner exits after creation, last-handle close terminates the child and descendants.
-- If any state cannot be positively reconciled, the Run remains unresolved and no retry creates a second Worker.
-- No process is resumed on a fallback path that lacks Job assignment.
+#### Roles and ownership
 
-**Known limitation:** terminating the owner immediately before or after an API call cannot deterministically kill it inside the kernel transition itself. The test report must say so. If the remaining crash window cannot be bounded by API semantics and observed behavior, the architecture remains unproven and requires a stronger supervisor/creation design.
+The fixed test harness has four logical roles:
+
+1. **External Controller:** launches and supervises the test-only Owner and independent Observer, injects the selected termination fault, and collects final evidence. It is not a production Service.
+2. **Creator / Owner:** creates the disposable Job, configures `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, creates the fixed Worker using `PROC_THREAD_ATTRIBUTE_JOB_LIST` and `CREATE_SUSPENDED`, verifies membership, and resumes only after successful verification. It is the sole owner of the controlling Job handle.
+3. **Fixed Worker:** a repository-authored benign executable with no shell, Python, plugin loader, arbitrary command execution, or network behavior. Its test behavior is bounded and observable.
+4. **Independent Observer:** receives or independently establishes the exact Worker process identity and holds only the required process synchronization/query handles. It must never receive, inherit, duplicate, or retain the controlling Job handle.
+
+The Job handle is non-inheritable and must not appear in the explicit child handle list, arguments, environment, files, shared memory, or IPC. The Owner must not have a fallback that resumes a Worker whose Job membership has not been positively verified. Process termination and observation use exact process handles; a PID by itself is not an authority to terminate a process.
+
+A pre-created bounded control channel may be used to transfer the Owner's exact Worker process handle to the Observer using a restricted, non-inheritable duplicate. The Observer validates the process identity using PID, creation time, and the expected fixed executable identity before relying on that handle. The channel and all inherited handles must be explicitly enumerated and reviewed. The Observer does not need and must not receive a Job handle.
+
+#### Controlled fault points
+
+The accepted design consolidates the overlapping pre-call and resume checkpoints into the following five points:
+
+| Point | Injection boundary | Required observation / expected behavior |
+|---|---|---|
+| **F0 — Before API call** | Owner is at a controlled checkpoint immediately before calling `CreateProcessW`; no Worker has been created. | Controller terminates the exact Owner. No Worker exists and no Worker may be created by a retry until the previous operation is reconciled. |
+| **F1 — Post-return, pre-verification** | `CreateProcessW` returned success; the Owner has published/duplicated the exact Worker process handle to the Observer through the pre-established control channel, but has not yet performed independent Job-membership verification. | Controller terminates Owner. Worker is still suspended. The Observer confirms the exact process exits after the Owner's last controlling Job handle closes. |
+| **F2 — Verified, pre-resume** | Independent `IsProcessInJob` verification succeeded while the primary thread remains suspended; Owner has not called `ResumeThread`. | Controller terminates Owner. Worker must never execute and must become signaled through its exact process handle. |
+| **F3 — Post-resume, pre-RUNNING** | `ResumeThread` succeeded; the fixed Worker may have begun its bounded benign behavior; the durable `RUNNING` update has not yet been committed. | Controller terminates Owner. The Worker and any deliberately bounded descendants must terminate through last-Job-handle-close behavior. Recovery must not start a second Worker until the first process tree is positively reconciled. |
+| **F4 — In-call / pre-publication gap (exploratory only)** | Creator termination is stress-injected around the actual `CreateProcessW` call and the interval after API return but before the exact process handle has been published to the Observer. | Record only observed outcomes. This is not a deterministic fault point and cannot be used as proof that every kernel-transition or pre-publication interleaving is safe. Any unobserved or ambiguous process blocks acceptance and cleanup. |
+
+**Important boundary qualification:** F1 is deliberately injected only after the Observer has received the exact process handle. It therefore tests the post-return/pre-membership-verification state, but does not eliminate the smaller interval between successful API return and publication of the process handle. That interval belongs to F4 and remains an explicit limitation. The test must not describe F1 as an instantaneous interruption at the API return instruction.
+
+#### Test and evidence requirements
+
+- Use only one uniquely identified disposable Job and a fixed benign Worker per test attempt.
+- The Controller must terminate only the exact Owner process handle it created; it must not use broad process-name termination or PID-only termination.
+- The Observer must independently verify the Worker process identity and wait on the exact process handle. It must not infer process exit from Owner exit, timeout, a journal state, or a successful termination request.
+- For F1 and F2, the Worker must remain suspended; its entry-point marker must not appear.
+- For F3, any child/grandchild behavior must be fixed, bounded, and independently observed. The Observer must not hold a Job handle.
+- Every fault point has a bounded timeout. A timeout, lost handle, inaccessible process, contradictory report, or uncertain descendant state is FAIL/INCONCLUSIVE and blocks cleanup.
+- Record exact source and binary hashes, Windows build, token/elevation state, Job limits, API results, Win32 errors, process IDs plus creation times, handle-transfer results, exit observations, and retained evidence paths.
+- A successful test at F0–F3 is evidence only for the exact harness, invocation, and tested Windows configuration. It is not a proof of all possible scheduling interleavings or production Service safety.
+
+#### Acceptance criteria for F0–F3
+
+1. No Worker is created at F0; the operation remains safe to reconcile without creating a duplicate.
+2. At F1, the Worker is observed suspended and becomes signaled after Owner termination closes the last controlling Job handle.
+3. At F2, the independently verified in-Job Worker never executes before termination and becomes signaled.
+4. At F3, the Worker and all deliberately created descendants become signaled after Owner termination; no second Worker is started while the first tree is unresolved.
+5. No Worker is ever resumed through a path that lacks successful independent Job-membership verification.
+6. Any state that cannot be positively reconciled remains unresolved; no resource is released and no retry creates a second Worker.
+7. The Observer never holds the controlling Job handle, so the tested Owner handle is actually the last Job handle.
+
+F4 is not an acceptance substitute for F0–F3 and cannot close the in-call gap. A probabilistic stress result may be retained as diagnostic evidence only.
+
+#### Known architectural limitation — F4
+
+Terminating the Owner immediately before or after an API call cannot deterministically terminate it inside the kernel transition. User-mode fault injection cannot guarantee interruption at every instruction or inside the kernel's process-creation operation. In addition, F1 intentionally waits until the exact Worker process handle is published to the Observer, leaving the pre-publication interval unproven.
+
+If the Windows API contract and the tested creation mechanism cannot bound these intervals sufficiently for the production threat model, the architecture remains **UNPROVEN**. A stronger independent supervisor or different process-creation/ownership design must be evaluated before any production Worker is authorized. Do not convert repeated stress-test success into a guarantee.
+
+#### Authorization sequence
+
+The following approvals remain distinct and must be requested in order:
+1. design approval (granted for this documentation revision only);
+2. implementation and portable source-contract test approval;
+3. source review and compile/link approval for the exact source hash;
+4. read-only native preflight;
+5. explicit approval for each exact native execution;
+6. separate cleanup approval.
+
+No step grants the next step automatically. No Windows Service installation, elevation, account/ACL/volume/quota change, production Worker, or unsandboxed fallback is included.
 
 ## 5. SQLite durability and recovery tests
 
