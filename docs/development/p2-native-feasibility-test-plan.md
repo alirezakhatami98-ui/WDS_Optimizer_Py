@@ -278,16 +278,17 @@ readiness event only after successful validation; the Observer's separate
 child-process-handle pull/acknowledgement occurs later, after tree-ready, and
 must complete before the F3 barrier. Worker immediately
 closes its narrowed primary-thread handle after the single resume call. If either event-handle duplication or startup-record publication fails,
-the child remains suspended and Worker does not resume it. Worker reports the
-setup failure through the pre-created bounded failure channel; Owner aborts
-the disposable attempt by terminating the exact test Job, and the harness
-confirms process exits through exact process handles. The child validates the
-supplied startup record immediately after resume and performs no application
-work before validation; if validation fails, it exits immediately without
-signaling readiness or using any supplied handle. Worker treats missing
-readiness or early child exit as FAIL/INCONCLUSIVE and reports it to Owner;
-it does not terminate children directly. If Job termination or process exit
-cannot be confirmed, preserve the child/evidence. Worker publishes a bounded record containing its local child
+the child remains suspended and Worker does not resume it. Worker exits
+through its fixed failure path with a nonzero result; Owner observes the exact
+Worker process handle become signaled and aborts the disposable attempt by
+terminating/closing the exact test Job. The harness confirms process exits
+through exact process handles. The child validates the supplied startup
+record immediately after resume and performs no application work before
+validation; if validation fails, it exits immediately without signaling
+readiness or using any supplied handle. Worker treats missing readiness or
+early child exit as FAIL/INCONCLUSIVE and exits through the same fixed failure
+path; it does not terminate children directly. If Job termination or process
+exit cannot be confirmed, preserve the child/evidence. Worker publishes a bounded record containing its local child
 process-handle value, PID, creation time, and sequence identity. After every
 child and Worker itself reaches HOLD_READY, Worker closes transient event,
 acknowledgement, and shared-section write handles. Immediately before Owner's
