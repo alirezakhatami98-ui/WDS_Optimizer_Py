@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** OWNER-PULLS-CHILD-HANDLE IMPLEMENTED; 56 portable source-contract tests PASS; corrected source COMPILE/LINK PASS (2026-12-09); corrected-source native execution and cleanup NOT AUTHORIZED  
+**Status:** OWNER-PULLS-CHILD-HANDLE IMPLEMENTED; 56 portable source-contract tests PASS; corrected source COMPILE/LINK PASS; corrected-source NATIVE-JOB-03 runtime breakaway-denial probe PASS on Windows 10 Pro 22H2 build 19045 (2026-12-09); cleanup NOT AUTHORIZED  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -367,3 +367,56 @@ must precede any execution. The previous one-time execution approval is
 consumed. A new, separate explicit approval is required for one execution
 of this exact binary. No rerun, cleanup, elevation, Service installation,
 or production Worker activity is authorized by this compile/link result.
+
+
+### 14. NATIVE-JOB-03 corrected-source native execution result (2026-12-09)
+
+**Result: PASS for the bounded runtime breakaway-denial probe on the recorded host.** The user explicitly approved one execution of the corrected executable after the read-only preflight. The executable identity was revalidated immediately before launch.
+
+| Evidence item | Observed value |
+|---|---|
+| Branch / local HEAD at preflight | `work/p2-windows-sandbox` / `8316ab1e2f64ba33d1aa1960e254d61dcfaa2614` |
+| Source SHA-256 | `0915640D38AC18883068C6A1E58D6111871ACA7B006D2F273B5BB2EC8BEAD524` |
+| Executable SHA-256 | `22CB3DD85B91BDB093A65E7533FB70A75DA6EA750C1FF3B697D9710995B98D03` |
+| Executable size | 165,376 bytes |
+| Object SHA-256 | `36D4300E6785167D23980DE41D2E75BDB2291F1904A0DD31423D3F22E65F2772` |
+| Host | Windows 10 Pro, version 10.0.19045, build 19045, x64 |
+| Token | Non-elevated |
+| TEMP volume | C:, NTFS, Healthy; 53,828,767,744 bytes free at preflight |
+| Preflight | Read-only PASS; no existing Probe process |
+| Runtime output | Job membership verified while suspended; breakaway creation denied with `ERROR_ACCESS_DENIED`; exactly one breakaway attempt reported |
+| Report | `RESULT=EXPECTED_ACCESS_DENIED`; `WIN32_ERROR=5`; `CHILD_PID=0`; `CHILD_IN_ANY_JOB=NOT_CREATED`; `CHILD_EXIT_CONFIRMED=FALSE` |
+| Probe exit code | `0` |
+| Evidence directory | `%TEMP%\\WDS-P2-JOB03-{D4384198-F19D-432E-9AF1-6E2B0E8350B5}` |
+| Post-run process check | `REMAINING_PROBE_PROCESSES=0` |
+| Cleanup | **NOT PERFORMED**; evidence directory and compile artifacts retained |
+
+The supplied runtime output establishes that the probe was assigned to the
+intended Job while suspended and that its single fixed breakaway creation
+attempt failed specifically with Win32 error 5 (`ERROR_ACCESS_DENIED`).
+The helper emitted its expected PASS diagnostics and returned exit code zero.
+The report's `CHILD_EXIT_CONFIRMED=FALSE` is consistent with
+`CHILD_PID=0` and `CHILD_IN_ANY_JOB=NOT_CREATED`: no unexpected child
+was created, so there was no child whose exit could be confirmed.
+
+A separate read-only process query returned
+`REMAINING_PROBE_PROCESSES=0`. The evidence directory was found and its
+metadata was displayed. The attempted report-hash command did not produce a
+SHA-256 value in the supplied transcript; therefore the report's own hash is
+**not recorded**. This does not change the observed runtime result, but the
+report hash must not be claimed as verified.
+
+**Interpretation and limits:** NATIVE-JOB-03 Part A's expected runtime
+breakaway-denial behavior is PASS for this exact helper, binary, invocation,
+and Windows 10 Pro build 19045 x64 host. This does not prove arbitrary
+malicious handle-duplication resistance, every Windows escape technique,
+cross-version behavior, Service crash behavior, SQLite durability/recovery,
+hard quota enforcement, or production Service/Worker safety. Part B remains
+a bounded structural review of the fixed harness, not a general proof against
+compromise of the Owner process.
+
+**Authorization state:** The one-time native execution authorization is
+consumed. No repeat execution is authorized. Cleanup remains a separate,
+unapproved gate; preserve the evidence directory, executable, object, and
+work directory. No elevation, Service installation, account/ACL/quota/volume
+changes, or production Worker activity is authorized by this PASS.
