@@ -1,0 +1,118 @@
+# P2 — NATIVE-JOB-04 Per-Object DACL Manifest
+
+**Status:** DESIGN PROPOSAL — documentation only; no implementation, portable tests, compile/link, native execution, ACL changes, or cleanup authorized  
+**Branch:** work/p2-windows-sandbox  
+**Parent:** p2-native-job-04-contract.md  
+**Related:** p2-native-job-04-handle-audit-contract.md
+
+## 1. Decision and security boundary
+
+Use one protected-DACL template for every unnamed IPC section/event created by Controller, and the same template instantiated from the creating token for the unnamed controlling Job and Worker-created child-coordination events.
+
+The DACL is defense in depth, **not** the Owner/Observer/Worker isolation boundary. These test processes may share an account SID. The effective boundary remains: unnamed objects; no name-based reopen; exact per-process handles; exact DuplicateHandle desired-access masks; restricted PROC_THREAD_ATTRIBUTE_HANDLE_LIST inheritance; and separate directional section objects. A DACL granting the creator-owner broad rights does not make an inherited read-only handle writable.
+
+No object name, namespace alias, or fallback named-object lookup is permitted.
+
+## 2. Canonical descriptor template
+
+For each object, obtain the creating process token's **TokenOwner SID** with GetTokenInformation(TokenOwner); do not assume it equals TokenUser, the logon SID, an AppContainer SID, or a future Service SID. Convert that exact SID to its canonical SID string and record it in the manifest. Set the security descriptor owner explicitly to that SID.
+
+Instantiate this SDDL for the object, replacing <CREATOR_TOKEN_OWNER_SID> with the captured SID string:
+
+    O:<CREATOR_TOKEN_OWNER_SID>D:P(A;;GA;;;SY)(A;;GA;;;OW)
+
+Meaning:
+
+- O:<SID>: explicit owner is the creating token's captured TokenOwner SID.
+- D:P: an explicit DACL with SE_DACL_PROTECTED; do not inherit ACEs from a containing namespace/container.
+- (A;;GA;;;SY): Local System receives Generic All.
+- (A;;GA;;;OW): the object owner receives Generic All through the OWNER RIGHTS SID.
+- No ACE inheritance flags are set. No other allow/deny ACE is present.
+
+The OWNER RIGHTS ACE is deliberate: it makes owner access explicit instead of relying on implicit owner rights. The creator needs to create and provision the object, but recipients do not receive creator handles; they receive only the exact restricted duplicates listed in the parent contract. Generic All in this DACL is not a grant to every process running under the same user SID. It is an owner/SYSTEM DACL, and all objects remain unnamed.
+
+**Creation requirements:** construct a self-relative or absolute security descriptor with the explicit owner and protected DACL; pass it through a valid SECURITY_ATTRIBUTES whose bInheritHandle=FALSE. Do not rely on the process default DACL. Handle inheritability is a separate handle attribute: only the explicitly documented temporary duplicates used in a restricted handle list may be inheritable, and they must be closed after process creation and attribute-list deletion.
+
+**Fail closed** if TokenOwner cannot be read, SID conversion fails, the descriptor cannot be built, the owner SID read back from the object differs, the DACL is not protected, the ACE list/order/masks differ, or any unexpected ACE appears. Do not silently substitute TokenUser, the default DACL, a broader package/capability ACE, or a named object.
+
+## 3. Exact per-object manifest
+
+The following rows cover every unnamed section/event in the JOB-04 object inventory. Each instance gets its own runtime record containing the actual owner SID, fully instantiated SDDL, object type, creator PID/creation time, creation API, creation result, and verification result.
+
+| Object / instances | Creator | Owner SID source | Protected DACL | Creator's temporary access | Permitted recipient handles |
+|---|---|---|---|---|---|
+| Bootstrap record section | Controller | Controller TokenOwner | Canonical template | SECTION_MAP_READ + SECTION_MAP_WRITE + SECTION_QUERY + READ_CONTROL | Owner: SECTION_MAP_READ; Controller retains writer only until publication |
+| Observer baseline-audit record section | Controller | Controller TokenOwner | Canonical template | SECTION_MAP_READ + SECTION_MAP_WRITE + SECTION_QUERY + READ_CONTROL | Observer: SECTION_MAP_WRITE; Controller: SECTION_MAP_READ |
+| Owner release record section | Controller | Controller TokenOwner | Canonical template | SECTION_MAP_READ + SECTION_MAP_WRITE + SECTION_QUERY + READ_CONTROL | Owner: SECTION_MAP_READ; Controller: SECTION_MAP_WRITE |
+| Owner checkpoint record section | Controller | Controller TokenOwner | Canonical template | SECTION_MAP_READ + SECTION_MAP_WRITE + SECTION_QUERY + READ_CONTROL | Owner: SECTION_MAP_WRITE; Controller: SECTION_MAP_READ |
+| Owner→Observer transfer record section | Controller | Controller TokenOwner | Canonical template | SECTION_MAP_READ + SECTION_MAP_WRITE + SECTION_QUERY + READ_CONTROL | Owner: SECTION_MAP_WRITE; Observer: SECTION_MAP_READ |
+| Observer→Owner receipt-ack section | Controller | Controller TokenOwner | Canonical template | SECTION_MAP_READ + SECTION_MAP_WRITE + SECTION_QUERY + READ_CONTROL | Observer: SECTION_MAP_WRITE; Owner: SECTION_MAP_READ |
+| Owner→Observer capability-closed record section | Controller | Controller TokenOwner | Canonical template | SECTION_MAP_READ + SECTION_MAP_WRITE + SECTION_QUERY + READ_CONTROL | Owner: SECTION_MAP_WRITE; Observer: SECTION_MAP_READ |
+| Observer→Owner final-audit record section | Controller | Controller TokenOwner | Canonical template | SECTION_MAP_READ + SECTION_MAP_WRITE + SECTION_QUERY + READ_CONTROL | Observer: SECTION_MAP_WRITE; Owner: SECTION_MAP_READ |
+| Worker→Observer record section | Controller | Controller TokenOwner | Canonical template | SECTION_MAP_READ + SECTION_MAP_WRITE + SECTION_QUERY + READ_CONTROL | Worker (passed by Owner): SECTION_MAP_WRITE; Observer: SECTION_MAP_READ |
+| Observer baseline-audit event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Observer: EVENT_MODIFY_STATE; Controller: SYNCHRONIZE |
+| Owner release event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Controller: EVENT_MODIFY_STATE; Owner: SYNCHRONIZE |
+| Owner checkpoint-ready event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Owner: EVENT_MODIFY_STATE; Controller: SYNCHRONIZE |
+| Owner→Observer transfer-ready event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Owner: EVENT_MODIFY_STATE; Observer: SYNCHRONIZE |
+| Observer→Owner receipt-ack event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Observer: EVENT_MODIFY_STATE; Owner: SYNCHRONIZE |
+| Owner→Observer capability-closed event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Owner: EVENT_MODIFY_STATE; Observer: SYNCHRONIZE |
+| Observer→Owner final-audit event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Observer: EVENT_MODIFY_STATE; Owner: SYNCHRONIZE |
+| Worker→Observer record-ready event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Worker (passed by Owner): EVENT_MODIFY_STATE; Observer: SYNCHRONIZE |
+| F3 Worker hold event | Controller | Controller TokenOwner | Canonical template | SYNCHRONIZE + READ_CONTROL (no modify right retained or distributed) | Owner and Worker: SYNCHRONIZE only |
+| Per-child readiness event (one per fixed child) | Worker | Worker TokenOwner | Canonical template, instantiated from Worker token | SYNCHRONIZE + EVENT_MODIFY_STATE + READ_CONTROL | Child: EVENT_MODIFY_STATE; Worker waits with SYNCHRONIZE |
+| Per-child hold event (one per fixed child) | Worker | Worker TokenOwner | Canonical template, instantiated from Worker token | SYNCHRONIZE + READ_CONTROL | Child: SYNCHRONIZE; no participant receives modify access |
+
+All section creator handles are temporary except the exact Controller roles retained in the parent contract. The creator access above is an implementation target for the creation handle, not permission to pass that handle to a recipient. If a creation API cannot return the stated rights while applying the descriptor, stop and revise the design; do not request SECTION_ALL_ACCESS, EVENT_ALL_ACCESS, or GENERIC_ALL as a workaround. Recipient rights remain exactly those in the parent handle inventory.
+
+For sections, SECTION_MAP_WRITE / FILE_MAP_WRITE semantics are read/write-capable, not write-only. Directional sections contain only records owned by the designated writer. No per-slot OS-enforced write isolation is claimed.
+
+## 4. Unnamed controlling Job
+
+The unnamed Job object is created by Owner with an explicit descriptor using the same template instantiated from Owner's TokenOwner SID. Its creation handle is non-inheritable. The DACL is not used to authorize Worker access: Worker and descendants receive no Job handle.
+
+Owner's retained Job handle must request only the rights required by the fixed test: JOB_OBJECT_ASSIGN_PROCESS, JOB_OBJECT_SET_ATTRIBUTES, JOB_OBJECT_QUERY, JOB_OBJECT_TERMINATE, SYNCHRONIZE, and READ_CONTROL. If source/API review establishes that a listed right is not needed, remove it; never add WRITE_DAC, WRITE_OWNER, or JOB_OBJECT_ALL_ACCESS for convenience. The exact mask must be checked against every Job API call before implementation.
+
+## 5. Object classes outside this IPC DACL manifest
+
+Process and thread objects returned by CreateProcessW are governed by the already-approved lpProcessAttributes=NULL / lpThreadAttributes=NULL creation decision and their creator token's default process-object security descriptor. They are not shared IPC objects. Their process/thread **handle** rights and narrowing sequence remain governed by the parent process-handle manifest; this document does not silently change those accepted launch arguments.
+
+The per-child readiness/hold events are included because they are unnamed coordination objects created by Worker and passed through the restricted child handle list. No file, directory, registry, named-pipe, network, token, or Service IPC object is introduced by this manifest.
+
+## 6. Inheritance, protection, and descriptor mutation policy
+
+For every section/event/Job object:
+
+- Object name: absent; no named-object fallback.
+- Object DACL: protected; exactly the canonical two-ACE DACL; no inherited ACEs.
+- Object owner: exact creator TokenOwner SID captured at creation.
+- Object/handle inheritance: object DACL inheritance is disabled; the original creator handle is non-inheritable. Only separately duplicated handles explicitly named in a process's PROC_THREAD_ATTRIBUTE_HANDLE_LIST may temporarily carry HANDLE_FLAG_INHERIT.
+- Handle protection: HANDLE_FLAG_PROTECT_FROM_CLOSE is not used. Required close points are explicit in the parent lifecycle.
+- Post-creation security-descriptor operations: one read-only verification by the creator before recipient handles are distributed is permitted. No SetSecurityInfo, SetKernelObjectSecurity, owner replacement, DACL replacement, ACE addition/removal, or later security-descriptor mutation is permitted. No participant needs to query or mutate the descriptor after provisioning.
+- Verification: read back owner and DACL with a documented security query; compare owner SID, protected-DACL control bit, exact ACE count/order/type/flags/SID/mask; reject null/absent DACL, unprotected DACL, unexpected ACE, or owner mismatch. Record the descriptor fingerprint and exact runtime SDDL in bounded test evidence. Do not record unrelated security descriptors or unrelated system object data.
+
+The one permitted read-only verification must occur before any restricted recipient handle is distributed. If the API cannot verify the descriptor without requiring a broader retained handle, fail closed rather than widening a participant's rights.
+
+## 7. Required per-instance evidence
+
+Before implementation, the manifest schema must be represented in source-level constants/types and portable source-contract tests. At runtime, record for each object:
+
+1. stable logical object ID and per-attempt ID;
+2. object type and creation API;
+3. creator PID, creation time, and captured TokenOwner SID;
+4. owner SID read back from the object;
+5. exact instantiated SDDL or canonical ACE representation;
+6. DACL-protected status, ACE count/order, ACE flags, trustee SID, and access mask;
+7. creator-handle requested/granted access and inheritability;
+8. every recipient's exact granted handle access and post-launch inheritability;
+9. descriptor verification result and timestamp/phase;
+10. exact close points for creator and temporary inheritable handles.
+
+Do not persist raw kernel object pointers. A missing field, descriptor mismatch, unexpected ACE, uncertain creator identity, or unverifiable handle mask is FAIL/INCONCLUSIVE.
+
+## 8. Acceptance and limitations
+
+This manifest is accepted only as a **design proposal** until reconciled with every object creation call and the exact access masks in the parent contract. In particular, implementation review must verify that the chosen SDDL is accepted by the exact creation APIs on Windows 10 Pro build 19045 x64 and that the required create handles can be obtained without broadening participant handles.
+
+The DACL does not isolate processes that share an owner SID, does not defend against a compromised trusted Controller/Owner/Observer, and does not replace exact handle-table audits. No Service identity, AppContainer identity, cross-version behavior, production Worker, elevation, persistent ACL change, account/volume/quota change, or machine-wide security change is covered.
+
+**Gate:** documentation/design only. Implementation, portable tests, compile/link, native execution, ACL changes, and cleanup each require their own explicit review and approval.
