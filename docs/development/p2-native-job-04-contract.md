@@ -66,12 +66,16 @@ Controller is a fixed trusted test harness, but its process/thread handles are s
 
 | Controller handle | Exact access | Origin / purpose | Required close point |
 |---|---|---|---|
+| `hOwnerRaw` (transient) | `PROCESS_ALL_ACCESS`; non-inheritable | Full-access process handle returned by Owner's suspended `CreateProcessW`; used only to create `hOwnerBootstrap` | Immediately after `hOwnerBootstrap` is created |
+| `hObserverRaw` (transient) | `PROCESS_ALL_ACCESS`; non-inheritable | Full-access process handle returned by Observer's suspended `CreateProcessW`; used only to create `hObserverDupSource` and `hObserverControl` | Immediately after both restricted duplicates are created |
+| Owner primary-thread raw handle (transient) | `THREAD_ALL_ACCESS`; non-inheritable | Full-access thread handle returned by Owner's suspended `CreateProcessW` | Immediately after creating the restricted Owner primary-thread handle |
+| Observer primary-thread raw handle (transient) | `THREAD_ALL_ACCESS`; non-inheritable | Full-access thread handle returned by Observer's suspended `CreateProcessW` | Immediately after creating the restricted Observer primary-thread handle |
 | `hOwnerBootstrap` | `PROCESS_DUP_HANDLE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` | Non-inheritable duplicate of the full-access Owner process handle; target process handle for the one-time Observer-handle bootstrap | After local narrowing to `hOwnerControl`, before Owner resumes and before F0–F3 |
 | `hObserverDupSource` | `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` | Non-inheritable duplicate of the full-access Observer process handle; source process handle for inserting the restricted Observer handle into Owner | Immediately after the bootstrap transfer, before Owner resumes |
 | `hOwnerControl` | `PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` | Local non-inheritable narrowing duplicate of `hOwnerBootstrap`; Controller's exact Owner identity, termination, and wait handle | After Owner termination/reconciliation is confirmed |
 | `hObserverControl` | `PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` | Non-inheritable duplicate of the full-access Observer process handle; identity and wait only, never used for remote duplication | After Observer termination/reconciliation is confirmed |
-| Owner primary-thread handle | `THREAD_SUSPEND_RESUME` only | Non-inheritable narrowed handle returned by Owner's suspended `CreateProcessW`; resumes Owner exactly once after bootstrap | Immediately after `ResumeThread` returns exactly 1 |
-| Observer primary-thread handle | `THREAD_SUSPEND_RESUME` only | Non-inheritable narrowed handle returned by Observer's suspended `CreateProcessW`; resumes Observer exactly once for baseline audit | Immediately after `ResumeThread` returns exactly 1 |
+| Owner primary-thread handle | `THREAD_SUSPEND_RESUME` only | Non-inheritable `THREAD_SUSPEND_RESUME` duplicate of the transient raw Owner thread handle; resumes Owner exactly once after bootstrap | Immediately after `ResumeThread` returns exactly 1 |
+| Observer primary-thread handle | `THREAD_SUSPEND_RESUME` only | Non-inheritable `THREAD_SUSPEND_RESUME` duplicate of the transient raw Observer thread handle; resumes Observer exactly once for baseline audit | Immediately after `ResumeThread` returns exactly 1 |
 
 The two Controller process-wide capabilities (`hOwnerBootstrap` over Owner and `hObserverDupSource` over Observer) are closed before Owner starts its F0–F3 lifecycle. Controller retains only `hOwnerControl` and `hObserverControl` for the attempt. This does not model a compromised Controller; see the trust-boundary limitation in §6.
 
