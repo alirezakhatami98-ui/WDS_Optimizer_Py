@@ -42,7 +42,7 @@ For each shared section/event, Controller's creator handle is temporary unless t
 | Unnamed object | Creator / writer | Owner handle | Observer handle | Controller handle / purpose |
 |---|---|---|---|---|
 | Bootstrap record section | Controller writes; Owner reads | `SECTION_MAP_READ` | None | `SECTION_MAP_WRITE`; publishes attempt and exact Owner/Observer identities plus the duplicated Observer-handle value |
-| Observer baseline-audit record section | Observer writes; Controller reads | None | `SECTION_MAP_WRITE` during startup only; Observer closes it after publishing the result | `SECTION_MAP_READ` during startup only; Controller closes after validating the result |
+| Observer baseline-audit record section | Observer writes; Controller reads | None | `SECTION_MAP_WRITE` during startup only; Observer unmaps its writable view and closes it after publishing the result | `SECTION_MAP_READ` during startup only; Controller closes after validating the result |
 | Observer baseline-audit event | Observer signals after closing its record-section handle | None | `EVENT_MODIFY_STATE`; retained as a spent one-shot event | `SYNCHRONIZE`; Controller waits and closes after validation |
 | Owner release record section | Controller writes; Owner reads | `SECTION_MAP_READ` | None | `SECTION_MAP_WRITE`; publishes the attempt-bound release decision before signaling |
 | Owner release event | Controller signals | `SYNCHRONIZE` | None | `EVENT_MODIFY_STATE`; sole release authority |
@@ -115,7 +115,7 @@ The phrase "minimal Observer handle table" is not sufficient as an implementatio
 
 | Handle / object in Observer's table | Phase | Exact granted access | Origin / purpose | Duplication exposure and disposition |
 |---|---|---|---|---|
-| Observer baseline-audit record section | Startup only | `SECTION_MAP_WRITE`; Observer writes one bounded result, closes this handle before signaling | Controller-created restricted inherited handle; no name lookup | Controller reads and validates; Observer closes after publication |
+| Observer baseline-audit record section | Startup only | `SECTION_MAP_WRITE`; Observer writes one bounded result, closes this handle before signaling | Controller-created restricted inherited handle; no name lookup | Controller reads and validates; Observer unmaps its writable view and closes after publication |
 | Observer baseline-audit event | Startup only | `EVENT_MODIFY_STATE`; one-shot manual-reset event, signaled after the record-section handle is closed; no later Observer wait/decision depends on it | Controller-created restricted inherited handle | Owner may later duplicate this already-signaled spent event through its process-wide Observer capability; this has no effect on any later protocol decision |
 | Worker process handle | F1/F2 | `SYNCHRONIZE + PROCESS_QUERY_LIMITED_INFORMATION` | Owner-to-Observer transfer; validate identity, marker state, and exit | In F1/F2, no `PROCESS_DUP_HANDLE`; cannot be used by Observer to pull other Worker handles |
 | Worker process handle (initial) | F3 | `SYNCHRONIZE + PROCESS_QUERY_LIMITED_INFORMATION` | Initial Owner-to-Observer transfer; identity/entry-state observation only | No `PROCESS_DUP_HANDLE`; same limited handle class as F1/F2 |
