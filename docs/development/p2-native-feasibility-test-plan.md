@@ -224,7 +224,9 @@ Worker duplicates only that child's hold event into the child with
 `SYNCHRONIZE` and its dedicated readiness event with
 `EVENT_MODIFY_STATE`, then supplies the two numeric child-table handle values
 in a fixed-format bounded startup record containing attempt/slot identity and
-no arbitrary command or path. If either duplication or validation fails,
+no arbitrary command or path. The Worker-side child process handle is limited
+to `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE |
+PROCESS_TERMINATE`; no broader child-process access is permitted. If either duplication or validation fails,
 the child remains suspended and is not resumed; bounded exact-handle
 termination is attempted and uncertainty preserves the child/evidence.
 Worker also publishes a bounded record containing its local child-handle
