@@ -158,21 +158,35 @@ controlling Job handle. Observer independently validates Worker identity and
 observes execution/exit through exact process handles; it does not claim to
 verify membership in that particular Job.
 
-Before Owner enters any F0–F3 critical sequence, Controller must use its exact
-Owner and Observer process handles to provision Owner's handle table with a
-non-inheritable Observer process handle limited to
+Before Owner enters any F0–F3 critical sequence, Controller must use its
+exact Owner and Observer process handles to provision Owner's handle table
+with a non-inheritable Observer process handle limited to
 `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`.
-Controller validates Observer identity before this transfer; neither process
-may be reopened by PID. Owner uses only this pre-provisioned handle as the
-target of `DuplicateHandle` when transferring the exact Worker process handle
-to Observer. A separate bounded Owner-readable acknowledgement channel is
+Controller's exact Owner process handle must include `PROCESS_DUP_HANDLE` for
+this bootstrap, plus only the independently required
+`PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` rights
+for Owner termination, waiting, and identity checks; no `PROCESS_ALL_ACCESS`.
+Controller validates Observer identity before transfer and calls
+`DuplicateHandle` using its exact handles; neither process may be reopened
+by PID. Controller publishes the resulting target-process handle value in a
+one-time, fixed-size bootstrap record that Controller alone writes and Owner
+alone reads. The record binds the attempt and exact Owner/Observer identities.
+Before F0–F3, Owner validates the record and confirms that the supplied handle
+value resolves to the expected Observer PID and creation time; missing,
+stale, malformed, or mismatched state fails closed.
+
+Owner uses only this pre-provisioned handle as the target of
+`DuplicateHandle` when transferring the exact Worker process handle to
+Observer. A separate bounded Owner-readable acknowledgement channel is
 required: Observer alone writes the attempt/sequence/phase-bound receipt
 record and signals its event; Owner has read-only record access and wait-only
 event access. Observer acknowledges only after validating the received
 Worker handle's PID, creation time, and fixed executable identity. Owner must
 validate the matching acknowledgement and close its temporary Observer
-process handle before any Worker resume. F1/F2 Worker handles grant Observer
-only `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`; F3 additionally grants
+process handle before publishing F1/F2 or calling `ResumeThread`; no
+checkpoint progression or Worker resume is allowed without that
+acknowledgement. F1/F2 Worker handles grant Observer only
+`SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`; F3 additionally grants
 `PROCESS_DUP_HANDLE` so Observer can pull fixed child handles from Worker.
 
 For F3, each fixed child is created suspended; Worker publishes a bounded
@@ -182,9 +196,11 @@ sequence identity. Observer pulls that exact handle from Worker with
 process identity, and acknowledges the matching slot. Worker may resume a
 child only after that acknowledgement. Worker itself receives no Observer
 process handle; Observer never receives the controlling Job handle. Owner's
-temporary Observer process handle is used only for the Worker-handle transfer,
-then closed; source review must verify it is never used to duplicate the
-controlling Job handle.
+temporary Observer process handle is used only for the initial Worker-handle
+transfer, then closed; source review must verify it is never used to duplicate
+the controlling Job handle. These are the only permitted remote-handle
+duplication paths: Controller-to-Owner bootstrap, Owner-to-Observer Worker
+handle transfer, and the F3 Worker-to-Observer fixed child-handle pull.
 
 Before Controller terminates Owner at F3, Observer must positively confirm
 through every exact process handle that Worker and all expected descendants
