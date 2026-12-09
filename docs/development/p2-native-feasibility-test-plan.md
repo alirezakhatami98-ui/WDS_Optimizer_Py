@@ -271,8 +271,11 @@ only that child's hold event into the child with `SYNCHRONIZE` and its
 dedicated readiness event with `EVENT_MODIFY_STATE`, then supplies the two
 numeric child-table handle values in a fixed-format bounded startup record
 containing attempt/slot identity and no arbitrary command or path. Worker
-resumes the child only after the matching child-handle acknowledgement and
-immediately closes its narrowed primary-thread handle. If either duplication
+resumes the child only after both designated event-handle transfers
+succeed and the fixed startup record has been published and validated; the
+Observer's child-process-handle pull/acknowledgement occurs later, after
+tree-ready, and must complete before the F3 barrier. Worker immediately
+closes its narrowed primary-thread handle after the single resume call. If either duplication
 or validation fails, the child remains suspended and is not resumed; bounded
 exact-handle termination is attempted and uncertainty preserves the
 child/evidence. Worker publishes a bounded record containing its local child
