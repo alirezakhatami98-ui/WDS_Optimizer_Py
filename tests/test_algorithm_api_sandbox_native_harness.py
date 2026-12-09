@@ -187,12 +187,11 @@ def test_job02_probe_is_separate_and_fixed_mode_only():
 
     assert "Fixed, benign NATIVE-JOB-02 feasibility probe" in source
     assert "int wmain(" in source
-    assert 'L"--observer"' in source
-    assert 'L"--root"' in source
-    assert 'L"--child"' in source
-    assert 'L"--grandchild"' in source
-    assert "parse_handle(argv[3], &mapping)" in source
-    assert "parse_handle(argv[6], &owner_process)" in source
+    for mode in ("--observer", "--root", "--child", "--grandchild"):
+        assert f'L"{mode}"' in source
+    assert "if (argc == 3 && wcslen(argv[2]) == ID_CHARS - 1)" in source
+    assert "parse_handle(" not in source
+    assert "owner_process_handle" not in source
     assert "cmd.exe" not in source.casefold()
     assert "python.exe" not in source.casefold()
     assert "system(" not in source.casefold()
@@ -319,8 +318,18 @@ def test_job02_observer_uses_standard_startup_info_without_extended_flag():
     assert "STARTUPINFOW observer_startup;" in owner
     assert "STARTUPINFOEXW startup;" in owner
     assert "observer_startup.cb = sizeof(observer_startup);" in owner
-    observer_create = owner.index("CreateProcessW(NULL, command, NULL, NULL, TRUE,")
-    assert "&observer_startup, &observer" in owner[observer_create:]
+    observer_create = owner.index(
+        "if (!CreateProcessW(NULL, command, NULL, NULL, FALSE,\\n"
+        "            CREATE_UNICODE_ENVIRONMENT, NULL, n.directory,\\n"
+        "            &observer_startup, &observer))"
+    )
+    observer_block = owner[observer_create : owner.index(
+        'fail(L"CreateProcessW(observer)")', observer_create
+    )]
+    assert "FALSE," in observer_block
+    assert "CREATE_UNICODE_ENVIRONMENT" in observer_block
+    assert "EXTENDED_STARTUPINFO_PRESENT" not in observer_block
+    assert "&observer_startup, &observer" in observer_block
     assert "startup.StartupInfo.cb = sizeof(startup);" in owner
 
 
