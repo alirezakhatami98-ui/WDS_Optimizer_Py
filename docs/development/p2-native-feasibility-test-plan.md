@@ -268,8 +268,12 @@ Worker immediately narrows the returned process handle to
 and the primary-thread handle to `THREAD_SUSPEND_RESUME`, closing the
 original broad handles. Worker duplicates only that child's hold event into
 the child with `SYNCHRONIZE` and its dedicated readiness event with
-`EVENT_MODIFY_STATE`, then supplies the two numeric child-table handle
-values in a fixed-format bounded startup record containing attempt/slot
+`EVENT_MODIFY_STATE`. After both event transfers succeed, Worker narrows the
+child process handle a second time to only
+`SYNCHRONIZE + PROCESS_QUERY_LIMITED_INFORMATION` and closes the temporary
+handle carrying `PROCESS_DUP_HANDLE`; failure to narrow aborts before resume.
+Worker then supplies the two numeric child-table handle values in a
+fixed-format bounded startup record containing attempt/slot
 identity and no arbitrary command or path. Any same-process handle-narrowing failure aborts child startup before
 resume; Worker exits through its fixed nonzero failure path and Owner closes
 the sole controlling Job handle. Worker resumes the child only after both
@@ -301,7 +305,8 @@ Worker performs its final handle-table audit while its Worker-to-Observer
 record section and record-ready event are still available for the final
 publication. At audit time, the table may contain only: its own
 `SYNCHRONIZE`-only hold-event handle; one exact process handle per fixed child
-with `PROCESS_DUP_HANDLE + PROCESS_QUERY_LIMITED_INFORMATION + SYNCHRONIZE`;
+with only `SYNCHRONIZE + PROCESS_QUERY_LIMITED_INFORMATION` (no child
+process handle retains `PROCESS_DUP_HANDLE`);
 the Worker-to-Observer record section with write access only to Worker-owned
 slots; and the Worker-to-Observer record-ready event with
 `EVENT_MODIFY_STATE`. No primary-thread, event-source, acknowledgement,
