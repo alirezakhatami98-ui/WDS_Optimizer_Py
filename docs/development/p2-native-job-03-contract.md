@@ -278,3 +278,34 @@ The user explicitly approved compile/link only after the repository commit, sour
 **Scope and limits:** This proves only that the recorded source produced the recorded x64 object and executable artifacts in the observed MSVC environment. It does not prove runtime Job membership, breakaway denial, handle transfer behavior, process termination, cleanup, or production security. It does not authorize another compile, execution, or cleanup.
 
 **Next gate — native execution preflight:** The next work item is a read-only review of the exact source/binary identity, host/token preconditions, fixed invocation shape, expected Win32 outcomes, process and handle bounds, timeout behavior, failure/evidence retention, and post-run verification commands. No execution command is authorized or should be run until that preflight is presented and the user separately approves the exact one-time invocation. The generated executable and object must remain untouched in the recorded work directory. Cleanup requires its own separate review and explicit approval.
+
+## 12. NATIVE-JOB-03 runtime finding: invalid child startup information (2026-12-09)
+
+The first separately authorized one-shot native execution used the exact
+executable recorded in §11. The Owner successfully reported that the Probe
+was assigned to the intended Job while suspended. The Probe then attempted
+its single fixed breakaway child creation, but Windows returned
+ERROR_INVALID_PARAMETER (Win32 error 87), not the required
+ERROR_ACCESS_DENIED (error 5). The retained report recorded
+RESULT=INCONCLUSIVE_OTHER_CREATE_ERROR, CHILD_PID=0,
+CHILD_IN_ANY_JOB=NOT_CREATED, and CHILD_EXIT_CONFIRMED=FALSE. The
+process query after execution showed no remaining process named
+windows_job_breakaway_probe.exe.
+
+Source inspection identified the direct invalid parameter: the breakaway
+child CreateProcessW call supplied NULL for lpStartupInfo. The
+implementation correction introduces a zero-initialized STARTUPINFOW,
+sets cb = sizeof(STARTUPINFOW), and passes its address to that call.
+The child remains created with CREATE_BREAKAWAY_FROM_JOB |
+CREATE_SUSPENDED; handle inheritance remains disabled. No breakaway
+Job limit is enabled, and no other behavior is intentionally changed.
+
+A portable source-contract test now requires the initialized standard
+startup structure and its use at the breakaway child call site. The previous
+native result remains FAIL/INCONCLUSIVE and is not retroactively changed by
+this source correction. The corrected source has not yet been user-tested,
+compiled, or executed. Compile/link and any further native execution each
+require their own review and explicit authorization. The previous one-shot
+execution approval is consumed and does not authorize another run. Retain
+the prior execution evidence and compile artifacts; cleanup remains
+separately unauthorized.
