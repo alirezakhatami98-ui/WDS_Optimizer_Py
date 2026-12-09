@@ -264,63 +264,92 @@ must be verified during source review.
 
 For F3, each fixed child is created suspended with inheritance disabled.
 Worker immediately narrows the returned process handle to
-`PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` and the primary-thread handle to
-`THREAD_SUSPEND_RESUME`, closing the original broad handles. Worker duplicates
-only that child's hold event into the child with `SYNCHRONIZE` and its
-dedicated readiness event with `EVENT_MODIFY_STATE`, then supplies the two
-numeric child-table handle values in a fixed-format bounded startup record
-containing attempt/slot identity and no arbitrary command or path. Worker
-resumes the child only after both designated event-handle transfers
-succeed and the fixed startup record has been published. The child validates
-the supplied values before any other application work and signals its own
-readiness event only after successful validation; the Observer's separate
-child-process-handle pull/acknowledgement occurs later, after tree-ready, and
-must complete before the F3 barrier. Worker immediately
-closes its narrowed primary-thread handle after the single resume call. If either event-handle duplication or startup-record publication fails,
-the child remains suspended and Worker does not resume it. Worker exits
-through its fixed failure path with a nonzero result; Owner observes the exact
-Worker process handle become signaled and aborts the disposable attempt by
-closing its sole and last controlling Job handle under
-`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. The harness confirms process exits
-through exact process handles. The child validates the supplied startup
-record immediately after resume and performs no application work before
-validation; if validation fails, it exits immediately without signaling
-readiness or using any supplied handle. Worker treats missing readiness or
-early child exit as FAIL/INCONCLUSIVE and exits through the same fixed failure
-path; it does not terminate children directly. If Job termination or process
-exit cannot be confirmed, preserve the child/evidence. Worker publishes a bounded record containing its local child
-process-handle value, PID, creation time, and sequence identity. After every
-child and Worker itself reaches HOLD_READY, Worker closes transient event,
-acknowledgement, and shared-section write handles. Immediately before Owner's
-second F3 Worker-handle transfer, the final Worker table contains only its
-own `SYNCHRONIZE`-only hold-event handle and the exact narrowed child process
-handles. Observer pulls those child handles with only
-`SYNCHRONIZE + PROCESS_QUERY_LIMITED_INFORMATION`, validates the complete
-set, and acknowledges it. Worker then closes its child process handles;
-Observer closes the temporary second Worker handle. The initial limited
-Worker handle remains for exit observation. The final table must be audited
-and frozen before the process-wide duplication capability is granted.
+`PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`
+and the primary-thread handle to `THREAD_SUSPEND_RESUME`, closing the
+original broad handles. Worker duplicates only that child's hold event into
+the child with `SYNCHRONIZE` and its dedicated readiness event with
+`EVENT_MODIFY_STATE`, then supplies the two numeric child-table handle
+values in a fixed-format bounded startup record containing attempt/slot
+identity and no arbitrary command or path. Worker resumes the child only
+after both event-handle transfers succeed and the startup record is
+published, then closes the narrowed primary-thread handle. The child
+validates the supplied values before any application work; only after
+successful validation does it signal its own readiness event and enter the
+indefinite hold wait. If event duplication or startup-record publication
+fails before resume, the child remains suspended and Worker exits through
+its fixed nonzero failure path. If child-side validation fails after resume,
+the child exits without application work or a readiness signal. Owner
+observes the exact Worker process handle become signaled and aborts the
+attempt by closing its sole and last controlling Job handle under
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Unconfirmed process exit preserves
+the resources and makes the attempt FAIL/INCONCLUSIVE.
 
-Before Controller terminates Owner at F3, Observer must positively confirm
-through every exact process handle that Worker and all expected descendants
-are still nonsignaled. Each child signals its own dedicated readiness event at the fixed hold gate;
-Worker has wait-only access, observes the signal, and publishes the child's
-`HOLD_READY` record in the Worker-to-Observer section. The child's next
-operation after signaling is the indefinite wait on its nonsignaled hold
-event, with no intervening application work or alternate path. Worker
-publishes its own `HOLD_READY` record before entering its hold wait. Observer
-consumes every expected `HOLD_READY` record and validates each exact process
-handle before accepting tree-ready. The readiness signal/record is a protocol
-assertion backed by fixed source ordering, not a kernel assertion that the
-thread is already blocked inside the wait.
-A process already signaled, missing, or ambiguous invalidates the attempt;
-it cannot be counted as evidence that Job-handle closure terminated it.
-After confirmed Owner termination, Observer must confirm all those same
-process handles become signaled. Owner reaches F3 only after the fixed tree
-reports ready and before durable `RUNNING`.
+Worker waits for each child readiness signal, then publishes a bounded
+Worker-to-Observer record containing attempt/sequence ID, child role/slot,
+the local child process-handle value in Worker's table, PID, creation time,
+and readiness state. Worker publishes its own `HOLD_READY` record before
+entering its hold wait. The child readiness signal and Worker record are
+protocol assertions backed by fixed source ordering, not kernel assertions
+that a thread is already blocked inside its wait. There must be no application
+work or alternate resume/exit path between readiness signaling and the
+indefinite hold wait.
+
+After all expected children and Worker itself have reached `HOLD_READY`,
+Worker unmaps its writable Worker-to-Observer record view and closes the
+record section, record-ready event, and all event-source handles. Immediately
+before publishing `WORKER_TREE_READY`, Worker audits its final handle table.
+That table must contain only its own `SYNCHRONIZE`-only hold-event handle
+and one exact process handle per fixed child with
+`PROCESS_DUP_HANDLE + PROCESS_QUERY_LIMITED_INFORMATION + SYNCHRONIZE`.
+No primary-thread, event-source, acknowledgement, shared-section write/view,
+record-ready, standard-I/O, diagnostic, or unrelated runtime handle may
+remain. If the final audit cannot be completed reliably or finds an
+unlisted handle, Worker exits nonzero and the attempt fails closed. Worker
+publishes a complete `WORKER_TREE_READY` record with fixed child count,
+all slots, and the final audit result.
+
+Observer consumes the complete `WORKER_TREE_READY` record and validates its
+attempt/sequence identity, fixed child count, slot uniqueness, field
+completeness, and reported audit result. At this preliminary stage Observer
+does not claim to have validated child process handles or confirmed child
+liveness through process handles. It writes a `WORKER_TREE_READY_ACK` record
+to the existing Observer-to-Owner acknowledgement section and signals the
+existing Observer-to-Owner acknowledgement event. Owner validates this
+acknowledgement before proceeding.
+
+Only after the preliminary acknowledgement, Owner uses its retained exact
+Observer process handle to duplicate a second Worker process handle into
+Observer with
+`PROCESS_DUP_HANDLE + PROCESS_QUERY_LIMITED_INFORMATION + SYNCHRONIZE`.
+Owner explicitly publishes the returned Observer-table handle value in a
+distinct bounded transfer record. Observer validates that exact Worker
+handle and uses it as the source process for `DuplicateHandle` to pull each
+published child process handle from Worker's table. Each destination child
+handle is non-inheritable and requests only
+`SYNCHRONIZE + PROCESS_QUERY_LIMITED_INFORMATION`. Observer validates every
+child handle against the published PID, creation time, and expected fixed
+executable identity, and confirms Worker and every child process handle
+remain nonsignaled. Observer closes the temporary second Worker handle and
+writes an `OBSERVER_TREE_CONFIRMED` complete-set acknowledgement to Owner,
+bound to the attempt, sequence, expected child count, and every validated
+child slot/identity. Worker retains its child process handles until its own
+exit; it has no Observer acknowledgement dependency.
+
+Owner validates the `OBSERVER_TREE_CONFIRMED` acknowledgement, closes its
+pre-provisioned Observer process handle, and confirms both temporary
+process-wide duplication capabilities are closed. Only then may Owner
+publish the F3 checkpoint and block before committing durable `RUNNING`.
+Before terminating Owner, Controller requires Observer to confirm through
+each exact process handle that Worker and every expected descendant are
+still nonsignaled. Controller terminates only the exact Owner process handle
+and confirms that same handle becomes signaled. Observer must then confirm
+that Worker and every bounded descendant become signaled after the last
+controlling Job handle closes. A process already signaled, missing,
+ambiguous, or not confirmed within its bound makes the attempt
+FAIL/INCONCLUSIVE; it cannot be counted as a Job-close containment result.
 
 The shared control block is directional rather than jointly writable:
-Worker-to-Observer records and Observer-to-Worker acknowledgements use
+Worker-to-Observer records and Observer-to-Owner acknowledgements use
 separate sections with one writer per record/slot, fixed state transitions,
 interlocked publication/observation, attempt/sequence/slot binding, and
 fail-closed handling of partial, stale, duplicate, malformed, or conflicting
