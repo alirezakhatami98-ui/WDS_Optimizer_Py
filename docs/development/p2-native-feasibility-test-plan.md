@@ -161,12 +161,17 @@ verify membership in that particular Job.
 **Trust boundary:** Controller, Owner, Observer, and the repository-authored Worker/descendant helpers are fixed test-harness components. Worker is the process tree whose Job containment and termination behavior is under test, but its code is a benign fixed helper, not arbitrary user algorithm code. NATIVE-JOB-04 does not model malicious Worker behavior or a compromised Controller, Owner, or Observer. The process-wide `PROCESS_DUP_HANDLE` capabilities (Controller's `hOwnerBootstrap` to Owner and `hObserverDupSource` to Observer, Owner's `hObserver`, Owner's F3-only `hWorkerDupSource`, and Observer's second Worker handle) are not claims of isolation against trusted harness processes. Microsoft warns that this right can also duplicate a target process's pseudo handle to obtain maximum access. The raw `PROCESS_ALL_ACCESS` process handles returned by `CreateProcessW` are themselves temporary process-wide `PROCESS_DUP_HANDLE` capabilities; with the raw `THREAD_ALL_ACCESS` thread handles, they must be narrowed/closed before their suspended targets resume. JOB-04 therefore validates only the fixed helper's process-creation, Job-ownership, Owner-termination, and descendant-cleanup behavior; it does not establish resistance to malicious Worker code or production plugin escape attempts. See the JOB-04 contract's trust-boundary limitation.
 
 Controller creates Owner and Observer suspended with their exact restricted launch lists, then resumes Observer alone. Observer performs its in-process baseline audit and publishes a bounded result through its startup-only unnamed record section/event pair; it unmaps its writable view and closes the record-section handle before signaling the one-shot manual-reset event. Controller waits, validates and copies the result, then closes its baseline reader/waiter handles. Only after a valid baseline PASS may Controller use `hObserverDupSource` as the source handle value (with `GetCurrentProcess()` as `hSourceProcessHandle`) and `hOwnerBootstrap` as the target process handle to provision the still-suspended Owner with a non-inheritable Observer process handle limited to `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. Controller publishes the one-time bootstrap record and resumes Owner only after that setup is validated. Any baseline failure, malformed record, event timeout, or resume result other than exactly 1 prevents Owner from starting and is FAIL/INCONCLUSIVE.
-Controller retains only `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` on
-its own Observer handle; the `DuplicateHandle` source process is the
-current-process pseudo-handle, while the exact Owner process handle is the
-target and requires `PROCESS_DUP_HANDLE` plus its separately required
-termination/wait/query rights. Because the transferred
-`PROCESS_DUP_HANDLE` right is process-wide, Observer's handle table must be
+After bootstrap, Controller retains only `hObserverControl` with
+`SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` on Observer; during the
+bootstrap call, `hObserverDupSource` is the source handle value and carries
+`PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. The
+`DuplicateHandle` source process is the current-process pseudo-handle and the
+target process handle is `hOwnerBootstrap`, which carries
+`PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` only.
+The separate `hOwnerControl` carries
+`PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` for
+termination/wait/query. Because the transferred `PROCESS_DUP_HANDLE` right is
+process-wide, Observer's handle table must be
 minimal and audited: only enumerated test coordination objects and required
 process handles may be present, never the controlling Job, privileged/service
 handles, unrelated files/tokens, or secrets. No unrelated handles may be
