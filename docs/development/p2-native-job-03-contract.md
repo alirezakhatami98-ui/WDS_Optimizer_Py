@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** OWNER-PULLS-CHILD-HANDLE IMPLEMENTED; 55 portable source-contract tests PASS; source review completed with no blocking issue identified; compile/link, native execution, and cleanup NOT AUTHORIZED  
+**Status:** OWNER-PULLS-CHILD-HANDLE IMPLEMENTED; 55 portable source-contract tests PASS; static source review completed; current source COMPILE/LINK PASS (2026-12-09); native execution and cleanup NOT AUTHORIZED  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -91,9 +91,9 @@ Any other result is FAIL/INCONCLUSIVE. No result authorizes production Service i
 
 Implementation and portable source-contract testing were separately approved and completed. The following later stages still require separate explicit approvals after review of the exact source revision, commands, expected effects, and cleanup:
 
-1. Compile/link the exact reviewed source.
-2. Execute the exact compiled binary once under a reviewed preflight and bounded procedure.
-3. Clean up retained artifacts and disposable resources.
+1. **Compile/link — COMPLETE (2026-12-09)** for the exact source hash recorded in §11. The generated object and executable are retained.
+2. Execute the exact compiled binary once under a reviewed preflight and bounded procedure; this remains a separate approval gate and is not authorized.
+3. Clean up retained artifacts and disposable resources; this remains a separate approval gate and is not authorized.
 
 Approval of design, implementation, testing, or any earlier stage does not authorize a later stage.
 
@@ -243,4 +243,38 @@ and cleanup remain separate authorization gates.
 
 **Static source review:** The current Owner-pulls-child source was reviewed against the approved handle-transfer design and the relevant source-contract guards. The review confirmed the three-handle explicit inheritance list, absence of an inherited Owner-process handle and Probe-side `PROCESS_DUP_HANDLE`, Owner-side restricted child-handle duplication, PID/creation-time validation before use, suspended unexpected-child handling, and bounded fail-closed cleanup paths. No blocking source-level defect was identified in this review. This is not a native behavior test, formal verification, or a claim of production security.
 
-**Current authorization:** compile/link has not been performed for this revised source and is not authorized by the approvals recorded here. Native execution and cleanup also remain unauthorized and separately gated.
+**Current authorization:** compile/link for the exact current source is complete and recorded in §11. Native execution and cleanup remain unauthorized and separately gated.
+
+
+## 11. Current NATIVE-JOB-03 compile/link evidence and next gate (2026-12-09)
+
+**Result: PASS — compile and link only. The generated executable was not run.**
+
+| Evidence item | Observed value |
+|---|---|
+| Repository branch | `work/p2-windows-sandbox` |
+| Repository commit | `65dd4a5ffe17f6a4b49c68aa1c65a420c4b6a307` |
+| Source path | `tests/native/windows_job_breakaway_probe.c` |
+| Source Git blob | `18ba578995f81802297195fe445defe5cd5d1c10` |
+| Source SHA-256 | `9AE89828C8E8876FB2D1A0B8754727C0610F118509C3AE67D67E4019EB611783` |
+| Host | Windows 10 Pro 22H2, build 19045; PowerShell session, no elevation reported |
+| Toolchain | Visual Studio 2022 Build Tools 17.14.34; MSVC 19.44.35228; HostX64/x64 |
+| Compile/link options | `/nologo /W4 /WX /DUNICODE /D_UNICODE /TC`; link `/INCREMENTAL:NO ole32.lib` |
+| Compiler output | `windows_job_breakaway_probe.c`; no warning or error shown |
+| Compiler/linker exit status | Output files were produced; command transcript omitted the explicit `cmd.exe` invocation and explicit exit-code capture, so the exact process exit code is not independently recorded. The follow-up verified both output files and hashes. |
+| Object | `windows_job_breakaway_probe.obj`, 34,083 bytes |
+| Object SHA-256 | `370383F317556E32D0A000398B462461A853D61600897C63138D120DC535B9A0` |
+| Executable | `windows_job_breakaway_probe.exe`, 164,864 bytes |
+| Executable SHA-256 | `25E23FE7427963A56CD1D59F5B3019D4BABDA897CF050AB9D9703705427643FD` |
+| Work directory | `%TEMP%\\WDS-P2-NATIVE-JOB-03-COMPILE-7a9a9d4d756a4d89afd00151cf03fddd` |
+| Follow-up verification | Both files existed with the recorded sizes and hashes; `git status -sb` showed a clean branch |
+| Native execution | **NOT RUN** |
+| Cleanup | **NOT PERFORMED**; preserve the work directory and files |
+
+The user explicitly approved compile/link only after the repository commit, source blob, and source SHA-256 were verified. The source hash matches the current Owner-pulls-child implementation reviewed in §10. The compile output contained no warning or error, and the subsequent independent file check confirmed the expected object and executable sizes and hashes.
+
+**Evidence qualification:** The supplied compile transcript did not include the explicit `cmd.exe /c ...` line or a captured compiler/linker exit code. Therefore the record does not invent an exit code; the successful output generation, no-diagnostic compiler output, and independent artifact/hash verification support the compile/link PASS classification. The executable has not been launched.
+
+**Scope and limits:** This proves only that the recorded source produced the recorded x64 object and executable artifacts in the observed MSVC environment. It does not prove runtime Job membership, breakaway denial, handle transfer behavior, process termination, cleanup, or production security. It does not authorize another compile, execution, or cleanup.
+
+**Next gate — native execution preflight:** The next work item is a read-only review of the exact source/binary identity, host/token preconditions, fixed invocation shape, expected Win32 outcomes, process and handle bounds, timeout behavior, failure/evidence retention, and post-run verification commands. No execution command is authorized or should be run until that preflight is presented and the user separately approves the exact one-time invocation. The generated executable and object must remain untouched in the recorded work directory. Cleanup requires its own separate review and explicit approval.
