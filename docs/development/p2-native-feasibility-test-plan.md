@@ -277,10 +277,13 @@ the supplied values before any other application work and signals its own
 readiness event only after successful validation; the Observer's separate
 child-process-handle pull/acknowledgement occurs later, after tree-ready, and
 must complete before the F3 barrier. Worker immediately
-closes its narrowed primary-thread handle after the single resume call. If either duplication
-or validation fails, the child remains suspended and is not resumed; bounded
-exact-handle termination is attempted and uncertainty preserves the
-child/evidence. Worker publishes a bounded record containing its local child
+closes its narrowed primary-thread handle after the single resume call. If either event-handle duplication or startup-record publication fails,
+the child remains suspended and is not resumed; bounded exact-handle
+termination is attempted. The child validates the supplied startup record
+immediately after resume and performs no application work before validation;
+if validation fails, it exits immediately without signaling readiness or
+using any supplied handle. Worker treats missing readiness or early child
+exit as FAIL/INCONCLUSIVE, and uncertainty preserves the child/evidence. Worker publishes a bounded record containing its local child
 process-handle value, PID, creation time, and sequence identity. After every
 child and Worker itself reaches HOLD_READY, Worker closes transient event,
 acknowledgement, and shared-section write handles. Immediately before Owner's
