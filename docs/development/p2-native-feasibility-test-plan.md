@@ -174,7 +174,14 @@ handles, unrelated files/tokens, or secrets. No unrelated handles may be
 added while Owner retains this capability.
 
 The JOB-04 contract now defines an explicit Observer handle-table manifest
-and a staged Worker handle-table inventory for F3. The initial Worker handle
+and a staged Worker handle-table inventory for F3. The audit is an
+in-process operation: Observer and Worker audit their own tables, and Owner
+also audits its own table wherever the contract relies on Owner-table
+minimality. No external process receives PROCESS_DUP_HANDLE merely to audit
+another process. The standalone
+`p2-native-job-04-handle-audit-contract.md` first tests the candidate audit
+mechanism against a controlled self-owned fixture; passing that test does
+not by itself validate Observer or Worker integration. The initial Worker handle
 is limited and carries no duplication right. Only after Worker has created
 and resumed the fixed descendants, all processes have reached HOLD_READY,
 transient handles have been closed, and the final Worker table has been
@@ -198,12 +205,20 @@ and their close/narrow steps are mandatory acceptance conditions. The manifest e
 process, event, and directional-section handles and their exact rights;
 prohibits ambient/inherited standard-I/O, diagnostic, Job, Service,
 privileged, token, unrelated file, directory, network, or secret-bearing
-handles; and requires complete handle-table audits after initialization and
-after transfers, before the relevant fault point. Any unlisted handle or
-unverifiable table is FAIL/INCONCLUSIVE. This remains a design inventory:
-the concrete object names, DACLs, mapping/view rights, source-event masks,
-and reliable audit mechanism must be fixed and reviewed before
-implementation.
+handles; and requires an Observer baseline audit after initialization, a final
+Observer audit only after Owner has closed its process-wide
+PROCESS_DUP_HANDLE capability and sent a phase-bound closure notification,
+a final Worker audit before its tree-ready signal, and Owner self-audits at
+the declared quiescent checkpoints. Observer publishes a final-audit
+acknowledgement only after its local audit passes; Owner must validate it
+before entering F1/F2/F3. The capability-closed notification and final-audit
+acknowledgement use pre-created, bounded, directional channels included in
+the audited manifests. Any unlisted handle, missing notification, failed
+acknowledgement, or unverifiable table is FAIL/INCONCLUSIVE. The standalone
+audit helper and the later in-process integration are separate gates. This
+remains a design inventory: the concrete object names, DACLs, mapping/view
+rights, source-event masks, and reliable audit mechanism must be fixed and
+reviewed before implementation.
 Controller's exact Owner process handle must include `PROCESS_DUP_HANDLE` for
 this bootstrap, plus only the independently required
 `PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` rights
