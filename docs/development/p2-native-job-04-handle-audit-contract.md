@@ -1,9 +1,9 @@
 # P2 — NATIVE-JOB-04-HANDLE-AUDIT-01 Contract: Effective Handle-Table Audit Feasibility
 
-**Status:** DESIGN DOCUMENTED ONLY; implementation, portable tests, compile/link, native execution, and cleanup NOT AUTHORIZED  
-**Date:** 2026-12-09  
-**Branch:** `work/p2-windows-sandbox`  
-**Parent:** `p2-native-job-04-contract.md`, Observer and Worker handle-table audit requirements  
+**Status:** DESIGN DOCUMENTED ONLY; implementation, portable tests, compile/link, native execution, and cleanup NOT AUTHORIZED
+**Date:** 2026-12-09
+**Branch:** `work/p2-windows-sandbox`
+**Parent:** `p2-native-job-04-contract.md`, Observer and Worker handle-table audit requirements
 **Plan:** `p2-native-feasibility-test-plan.md`, §4.4
 
 ## 1. Purpose and decision to be made
