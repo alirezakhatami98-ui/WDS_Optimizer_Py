@@ -883,7 +883,7 @@ The user reported the following x64 MSVC environment and artifacts:
 | Native execution | **NOT RUN** |
 | Cleanup | **NOT PERFORMED**; retain both artifacts and directory |
 
-**Evidence qualification:** The supplied transcript omitted the explicit `cmd.exe /c` invocation line and explicit compiler/linker exit-code capture. No exit code is asserted in this record. The no-diagnostic compiler output, generated artifacts, and subsequent independent size/hash verification support the compile/link PASS classification.
+**Evidence qualification:** The supplied terminal transcript omitted the explicit `cmd.exe /c` invocation line and did not print the numeric compiler/linker exit code. The PowerShell nonzero-exit guard completed without throwing; the compiler output showed the source filename without a warning/error diagnostic; and the subsequent independent artifact size/hash verification passed. The exact numeric exit code is not separately recorded.
 
 This result applies only to the exact source hash above. It does not establish runtime breakaway denial, Job membership, handle-transfer behavior, child termination, cleanup, or production security. The executable has not been launched.
 
