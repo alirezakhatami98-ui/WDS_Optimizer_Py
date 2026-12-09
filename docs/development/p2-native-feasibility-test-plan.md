@@ -145,9 +145,10 @@ use.
 
 The revised contract now makes the F0–F3 barrier failure semantics explicit.
 Controller creates a fresh release event and retains the only modify-capable
-handle; Owner receives a wait-only handle. A Controller crash before release
-leaves Owner blocked. Timeout, wait failure, malformed records, or channel
-errors never permit automatic continuation. After fault injection, Controller
+handle; Owner receives a wait-only handle. A Controller crash before release leaves the event nonsignaled; Owner waits
+only for its fixed bound and then exits without continuing. Timeout, wait
+failure, malformed records, or channel errors never permit automatic
+continuation. After fault injection, Controller
 must wait on its exact Owner process handle and observe it signaled before
 claiming Owner termination or Job-handle closure. A successful
 `TerminateProcess` return alone is insufficient.
