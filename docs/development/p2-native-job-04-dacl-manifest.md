@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-04 Per-Object DACL Manifest
 
-**Status:** DESIGN ACCEPTED — approved DACL policy and manifest; documentation only. Acceptance does not authorize implementation, portable tests, compile/link, native execution, ACL changes, or cleanup
+**Status:** DESIGN REVISED — delegated technical revision recorded; documentation only. The prior `OW:GA` proposal is superseded by `OW:RC`. Native validation is required before implementation. No implementation, portable tests, compile/link, native execution, ACL changes, or cleanup is authorized
 **Branch:** work/p2-windows-sandbox
 **Parent:** p2-native-job-04-contract.md
 **Related:** p2-native-job-04-handle-audit-contract.md
@@ -9,7 +9,7 @@
 
 Use one protected-DACL template for every unnamed IPC section/event created by Controller, and the same template instantiated from the creating token for the unnamed controlling Job and Worker-created child-coordination events.
 
-The DACL is defense in depth, **not** the Owner/Observer/Worker isolation boundary. These test processes may share an account SID. The effective boundary remains: unnamed objects; no name-based reopen; exact per-process handles; exact DuplicateHandle desired-access masks; restricted PROC_THREAD_ATTRIBUTE_HANDLE_LIST inheritance; and separate directional section objects. A DACL granting the creator-owner broad rights does not make an inherited read-only handle writable.
+The DACL is defense in depth, **not** the Owner/Observer/Worker isolation boundary. These test processes may share an account SID. The effective JOB-04 boundary remains: unnamed objects; no name-based reopen; exact per-process handles; exact DuplicateHandle desired-access masks; restricted PROC_THREAD_ATTRIBUTE_HANDLE_LIST inheritance; and separate directional section objects. The revised owner ACE deliberately grants only READ_CONTROL, not Generic All. This is intended to prevent a restricted same-owner object handle from being upgraded through DuplicateHandle, but must be verified on the exact Windows build. It does not prevent a same-SID process that obtains PROCESS_DUP_HANDLE over another process from duplicating that process's already-open creator handles; process-object access is a separate boundary.
 
 No object name, namespace alias, or fallback named-object lookup is permitted.
 
@@ -19,17 +19,17 @@ For each object, obtain the creating process token's **TokenOwner SID** with Get
 
 Instantiate this SDDL for the object, replacing <CREATOR_TOKEN_OWNER_SID> with the captured SID string:
 
-    O:<CREATOR_TOKEN_OWNER_SID>D:P(A;;GA;;;SY)(A;;GA;;;OW)
+    O:<CREATOR_TOKEN_OWNER_SID>D:P(A;;GA;;;SY)(A;;RC;;;OW)
 
 Meaning:
 
 - O:<SID>: explicit owner is the creating token's captured TokenOwner SID.
 - D:P: an explicit DACL with SE_DACL_PROTECTED; do not inherit ACEs from a containing namespace/container.
 - (A;;GA;;;SY): Local System receives Generic All.
-- (A;;GA;;;OW): the object owner receives Generic All through the OWNER RIGHTS SID.
+- (A;;RC;;;OW): the object owner receives only READ_CONTROL through the OWNER RIGHTS SID. The presence of this ACE makes owner rights explicit and suppresses the owner's implicit READ_CONTROL and WRITE_DAC grants; only READ_CONTROL is re-granted.
 - No ACE inheritance flags are set. No other allow/deny ACE is present.
 
-The OWNER RIGHTS ACE is deliberate: it makes owner access explicit instead of relying on implicit owner rights. The creator needs to create and provision the object, but recipients do not receive creator handles; they receive only the exact restricted duplicates listed in the parent contract. Generic All in this DACL is not a grant to every process running under the same user SID. It is an owner/SYSTEM DACL, and all objects remain unnamed.
+The creator still receives the API-defined creation handle (often broad) as a temporary trusted setup capability. It must verify the descriptor, create only the exact restricted recipient duplicates, and close the creator handle before the recipient can run. A recipient that has only a restricted handle must not be assumed unable to request a broader duplicate solely from API intuition: the exact DuplicateHandle/DACL interaction is a mandatory native negative test. OW:RC does not protect a creator handle from a same-SID process that separately obtains PROCESS_DUP_HANDLE over the creator process. That process-object capability is outside this object DACL and remains a production-security blocker.
 
 **Creation requirements:** construct a self-relative or absolute security descriptor with the explicit owner and protected DACL; pass it through a valid SECURITY_ATTRIBUTES whose bInheritHandle=FALSE. Do not rely on the process default DACL. Handle inheritability is a separate handle attribute: only the explicitly documented temporary duplicates used in a restricted handle list may be inheritable, and they must be closed after process creation and attribute-list deletion.
 
@@ -50,7 +50,7 @@ The following rows cover every unnamed section/event in the JOB-04 object invent
 | Owner→Observer capability-closed record section | Controller | Controller TokenOwner | Canonical template | CreateFileMappingW returns an API-defined broad creator handle; do not distribute it. First perform the one permitted read-only descriptor verification, then duplicate only the listed recipient masks and close the original | Owner: SECTION_MAP_WRITE; Observer: SECTION_MAP_READ |
 | Observer→Owner final-audit record section | Controller | Controller TokenOwner | Canonical template | CreateFileMappingW returns an API-defined broad creator handle; do not distribute it. First perform the one permitted read-only descriptor verification, then duplicate only the listed recipient masks and close the original | Observer: SECTION_MAP_WRITE; Owner: SECTION_MAP_READ |
 | Worker→Observer record section | Controller | Controller TokenOwner | Canonical template | CreateFileMappingW returns an API-defined broad creator handle; do not distribute it. First perform the one permitted read-only descriptor verification, then duplicate only the listed recipient masks and close the original | Worker (passed by Owner): SECTION_MAP_WRITE; Observer: SECTION_MAP_READ |
-| Observer baseline-audit event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Observer: EVENT_MODIFY_STATE; Controller: SYNCHRONIZE |
+| Observer baseline-audit event | Controller | Controller TokenOwner | Canonical template | EVENT_ALL_ACCESS (temporary CreateEventW creator handle; close after verification/duplication) | Observer: EVENT_MODIFY_STATE; Controller: SYNCHRONIZE |
 | Owner release event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Controller: EVENT_MODIFY_STATE; Owner: SYNCHRONIZE |
 | Owner checkpoint-ready event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Owner: EVENT_MODIFY_STATE; Controller: SYNCHRONIZE |
 | Owner→Observer transfer-ready event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Owner: EVENT_MODIFY_STATE; Observer: SYNCHRONIZE |
@@ -58,11 +58,11 @@ The following rows cover every unnamed section/event in the JOB-04 object invent
 | Owner→Observer capability-closed event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Owner: EVENT_MODIFY_STATE; Observer: SYNCHRONIZE |
 | Observer→Owner final-audit event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Observer: EVENT_MODIFY_STATE; Owner: SYNCHRONIZE |
 | Worker→Observer record-ready event | Controller | Controller TokenOwner | Canonical template | EVENT_MODIFY_STATE + SYNCHRONIZE + READ_CONTROL | Worker (passed by Owner): EVENT_MODIFY_STATE; Observer: SYNCHRONIZE |
-| F3 Worker hold event | Controller | Controller TokenOwner | Canonical template | SYNCHRONIZE + READ_CONTROL (no modify right retained or distributed) | Owner and Worker: SYNCHRONIZE only |
+| F3 Worker hold event | Controller | Controller TokenOwner | Canonical template | EVENT_ALL_ACCESS (temporary CreateEventW creator handle; no modify-capable recipient handle) | Owner and Worker: SYNCHRONIZE only |
 | Per-child readiness event (one per fixed child) | Worker | Worker TokenOwner | Canonical template, instantiated from Worker token | SYNCHRONIZE + EVENT_MODIFY_STATE + READ_CONTROL | Child: EVENT_MODIFY_STATE; Worker waits with SYNCHRONIZE |
 | Per-child hold event (one per fixed child) | Worker | Worker TokenOwner | Canonical template, instantiated from Worker token | SYNCHRONIZE + READ_CONTROL | Child: SYNCHRONIZE; no participant receives modify access |
 
-All section creator handles are temporary except the exact Controller roles retained in the parent contract. CreateFileMappingW does not accept a desired-access parameter and returns a broad creator handle; treat that handle as setup-only, never inherit or distribute it, perform the one permitted read-only descriptor verification, then create the exact restricted recipient duplicates and close the original before launching/resuming a recipient. Do not retain SECTION_ALL_ACCESS after provisioning. For events, use CreateEventEx with the exact creator access stated in the table rather than accepting an unnecessarily broad default handle. If an API cannot produce the required restricted handle set, stop and revise the design; do not request broader participant rights as a workaround. Recipient rights remain exactly those in the parent handle inventory.
+All section creator handles are temporary except the exact Controller roles retained in the parent contract. CreateFileMappingW does not accept a desired-access parameter and returns a broad creator handle; treat that handle as setup-only, never inherit or distribute it, perform the one permitted read-only descriptor verification, then create the exact restricted recipient duplicates and close the original before launching/resuming a recipient. Do not retain SECTION_ALL_ACCESS after provisioning. For events, use CreateEventW with explicit SECURITY_ATTRIBUTES containing the manifest descriptor and bInheritHandle=FALSE. Microsoft documents that the returned handle has EVENT_ALL_ACCESS; treat it as a temporary trusted creator handle, verify the descriptor through it, duplicate only the exact recipient masks, then close it before launching/resuming any recipient. Do not use CreateEventEx with a reduced creator mask under this OW:RC proposal unless a separately reviewed API-specific access-check analysis and native test proves the required creation/verification sequence. If an API cannot produce and verify the required restricted recipient handles, stop and revise the design; do not request broader participant rights as a workaround. Recipient rights remain exactly those in the parent handle inventory.
 
 For sections, SECTION_MAP_WRITE / FILE_MAP_WRITE semantics are read/write-capable, not write-only. Directional sections contain only records owned by the designated writer. No per-slot OS-enforced write isolation is claimed.
 
@@ -111,8 +111,8 @@ Do not persist raw kernel object pointers. A missing field, descriptor mismatch,
 
 ## 8. Acceptance and limitations
 
-The protected two-ACE DACL policy and this per-object manifest are **accepted design decisions**. Before implementation, a separate technical reconciliation must verify every object creation call and exact access mask in the parent contract, including that the chosen SDDL is accepted by the exact creation APIs on Windows 10 Pro build 19045 x64 and that required creation handles can be obtained without broadening participant handles.
+The revised protected two-ACE DACL (SYSTEM:GA, OWNER RIGHTS:RC) and this per-object manifest are the current design recommendation, replacing the earlier OWNER RIGHTS:GA proposal. They are not yet implementation-ready. Before implementation, a separate technical reconciliation and native validation on Windows 10 Pro build 19045 x64 must prove: (1) the exact SDDL is accepted by each creation API; (2) the creator can perform required descriptor verification and provisioning; (3) a recipient holding each restricted handle cannot use DuplicateHandle to obtain disallowed object rights; and (4) creator handles are closed before recipient execution. Failure or ambiguity means FAIL/INCONCLUSIVE and requires redesign, not broader recipient rights.
 
-The DACL does not isolate processes that share an owner SID, does not defend against a compromised trusted Controller/Owner/Observer, and does not replace exact handle-table audits. No Service identity, AppContainer identity, cross-version behavior, production Worker, elevation, persistent ACL change, account/volume/quota change, or machine-wide security change is covered.
+The DACL does not isolate processes that share an owner SID, does not defend against a compromised trusted Controller/Owner/Observer, and does not prevent a same-SID process with PROCESS_DUP_HANDLE over a creator process from duplicating that process's broad creator handles. The latter requires a separate process-identity/access-control boundary for any malicious-code threat model; OW:RC is not a substitute. It also does not replace exact handle-table audits. No Service identity, AppContainer identity, cross-version behavior, production Worker, elevation, persistent ACL change, account/volume/quota change, or machine-wide security change is covered.
 
 **Gate:** documentation/design only. Implementation, portable tests, compile/link, native execution, ACL changes, and cleanup each require their own explicit review and approval.
