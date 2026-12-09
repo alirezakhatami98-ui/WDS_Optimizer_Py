@@ -237,9 +237,7 @@ child only after that acknowledgement. Worker itself receives no Observer
 process handle; Observer never receives the controlling Job handle. Owner's
 temporary Observer process handle is used only for the initial Worker-handle
 transfer, then closed; source review must verify it is never used to duplicate
-the controlling Job handle. These are the only permitted remote-handle
-duplication paths: Controller-to-Owner bootstrap, Owner-to-Observer Worker
-handle transfer, and the F3 Worker-to-Observer fixed child-handle pull.
+the controlling Job handle. The four permitted remote-handle duplication paths are Controller-to-Owner bootstrap, Owner-to-Observer Worker-handle transfer, F3 Worker-to-child hold/readiness event-handle delivery, and F3 Worker-to-Observer fixed child-process-handle pull. The Worker-side child process handle is restricted to `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE`; no broader child-process access is permitted.
 
 Before Controller terminates Owner at F3, Observer must positively confirm
 through every exact process handle that Worker and all expected descendants
