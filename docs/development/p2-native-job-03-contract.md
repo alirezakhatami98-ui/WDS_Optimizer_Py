@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** OWNER-PULLS-CHILD-HANDLE IMPLEMENTED; 55 portable source-contract tests PASS; static source review completed; current source COMPILE/LINK PASS (2026-12-09); native execution and cleanup NOT AUTHORIZED  
+**Status:** OWNER-PULLS-CHILD-HANDLE IMPLEMENTED; 56 portable source-contract tests PASS; corrected source COMPILE/LINK PASS (2026-12-09); corrected-source native execution and cleanup NOT AUTHORIZED  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -309,3 +309,61 @@ require their own review and explicit authorization. The previous one-shot
 execution approval is consumed and does not authorize another run. Retain
 the prior execution evidence and compile artifacts; cleanup remains
 separately unauthorized.
+
+
+## 13. Corrected-source portable verification and compile/link evidence (2026-12-09)
+
+**Portable verification (user-run):** On branch `work/p2-windows-sandbox`,
+commit `8316ab1`, the user reported:
+
+- `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` —
+  **56 passed in 0.71s**.
+- `git diff --check` — passed.
+- `git status -sb` — clean and synchronized with
+  `origin/work/p2-windows-sandbox`.
+
+**Compile/link result: PASS — compile and link only; executable not run.**
+The user explicitly approved this compile/link stage for commit `8316ab1`.
+The supplied PowerShell transcript establishes:
+
+| Evidence item | Observed value |
+|---|---|
+| Branch / commit | `work/p2-windows-sandbox` / `8316ab1` |
+| Source | `tests/native/windows_job_breakaway_probe.c` |
+| Source SHA-256 | `0915640D38AC18883068C6A1E58D6111871ACA7B006D2F273B5BB2EC8BEAD524` |
+| Source before/after compile | Identical SHA-256 |
+| Toolchain | Visual Studio 2022 Build Tools 17.14.34; MSVC 19.44.35228; x64 |
+| Compile/link options | `/nologo /W4 /WX /DUNICODE /D_UNICODE /TC`; link `/INCREMENTAL:NO ole32.lib` |
+| Compiler/linker exit code | `0` |
+| Compiler output | Source filename shown; no warning or error diagnostic shown |
+| Object | `windows_job_breakaway_probe.obj`, 34,125 bytes |
+| Object SHA-256 | `36D4300E6785167D23980DE41D2E75BDB2291F1904A0DD31423D3F22E65F2772` |
+| Executable | `windows_job_breakaway_probe.exe`, 165,376 bytes |
+| Executable SHA-256 | `22CB3DD85B91BDB093A65E7533FB70A75DA6EA750C1FF3B697D9710995B98D03` |
+| Work directory | `%TEMP%\\WDS-P2-NATIVE-JOB-03-COMPILE-2c589b24d4294f269eea99436d35d5a3` |
+| Final repository status | Clean; `work/p2-windows-sandbox...origin/work/p2-windows-sandbox` |
+| Native execution | **NOT RUN** |
+| Cleanup | **NOT PERFORMED**; preserve the object, executable, and work directory |
+
+The first PowerShell attempt stopped before compilation because the clean
+`git status --porcelain` output was null and the script called `.Trim()`
+on it. The status check was corrected to use an array and check Git's exit
+code. The successful subsequent transcript explicitly records
+`COMPILE_EXIT_CODE=0`, verifies both artifacts, records their sizes and
+full SHA-256 hashes, and confirms that the source hash did not change.
+No executable invocation appears in the supplied transcript.
+
+**Interpretation:** This is a successful compile/link result for the exact
+corrected source hash and recorded x64 toolchain. It supersedes neither the
+earlier runtime FAIL/INCONCLUSIVE result nor its evidence. In particular,
+the earlier error 87 did not establish the required runtime breakaway
+denial with ERROR_ACCESS_DENIED (5). The corrected executable's runtime
+behavior remains **NOT TESTED**.
+
+**Next authorization gate:** A read-only native-execution preflight and
+review of the exact binary, host/token conditions, fixed invocation, bounded
+effects, timeout/failure handling, evidence retention, and post-run checks
+must precede any execution. The previous one-time execution approval is
+consumed. A new, separate explicit approval is required for one execution
+of this exact binary. No rerun, cleanup, elevation, Service installation,
+or production Worker activity is authorized by this compile/link result.
