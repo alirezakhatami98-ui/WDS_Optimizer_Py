@@ -281,7 +281,8 @@ closes its narrowed primary-thread handle after the single resume call. If eithe
 the child remains suspended and Worker does not resume it. Worker exits
 through its fixed failure path with a nonzero result; Owner observes the exact
 Worker process handle become signaled and aborts the disposable attempt by
-terminating/closing the exact test Job. The harness confirms process exits
+closing its sole and last controlling Job handle under
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. The harness confirms process exits
 through exact process handles. The child validates the supplied startup
 record immediately after resume and performs no application work before
 validation; if validation fails, it exits immediately without signaling
