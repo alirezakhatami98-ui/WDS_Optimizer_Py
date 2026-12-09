@@ -908,10 +908,52 @@ A new portable source contract test guards initialization and use of this
 structure.
 
 The observed native run remains FAIL/INCONCLUSIVE; error 87 did not test
-whether Windows denies breakaway with error 5. The corrected source and new
-test have not yet been run locally by the user, and the corrected source has
-not been compiled or executed. The previous one-shot execution
-authorization is consumed. A new compile/link approval and a new one-time
-native-execution approval are required after review of the corrected
-revision. Preserve all prior evidence and artifacts; no cleanup is
-authorized.
+whether Windows denies breakaway with error 5. The corrected source and new test were subsequently verified by the user:
+56 portable tests passed and the corrected source passed compile/link only.
+The exact source and artifact hashes, sizes, toolchain, and retained work
+directory are recorded in the NATIVE-JOB-03 contract, §13. The corrected
+executable has NOT been run. The previous one-shot execution authorization
+is consumed; a new one-time native-execution approval is required after
+review of the exact preflight and invocation. Preserve all prior evidence
+and artifacts; no cleanup is authorized.
+
+
+### 7.13 NATIVE-JOB-03 corrected-source verification and compile/link result (2026-12-09)
+
+The user pulled commit `8316ab1` on `work/p2-windows-sandbox` and
+reported **56 passed in 0.71s** for
+`pytest tests/test_algorithm_api_sandbox_native_harness.py -q`.
+`git diff --check` passed and the working tree was clean and synchronized
+with the remote-tracking branch.
+
+The user separately approved compile/link only for the corrected
+`tests/native/windows_job_breakaway_probe.c`. The user-reported result:
+
+| Evidence item | Observed value |
+|---|---|
+| Commit | `8316ab1` |
+| Source SHA-256 | `0915640D38AC18883068C6A1E58D6111871ACA7B006D2F273B5BB2EC8BEAD524` |
+| Source hash before/after | Identical |
+| Toolchain | Visual Studio 2022 Build Tools 17.14.34; MSVC 19.44.35228; x64 |
+| Compile/link options | `/nologo /W4 /WX /DUNICODE /D_UNICODE /TC`; link `/INCREMENTAL:NO ole32.lib` |
+| Exit code | `0` |
+| Object | 34,125 bytes; SHA-256 `36D4300E6785167D23980DE41D2E75BDB2291F1904A0DD31423D3F22E65F2772` |
+| Executable | 165,376 bytes; SHA-256 `22CB3DD85B91BDB093A65E7533FB70A75DA6EA750C1FF3B697D9710995B98D03` |
+| Work directory | `%TEMP%\\WDS-P2-NATIVE-JOB-03-COMPILE-2c589b24d4294f269eea99436d35d5a3` |
+| Native execution | **NOT RUN** |
+| Cleanup | **NOT PERFORMED**; retain all artifacts |
+
+The first PowerShell attempt stopped before compilation because it called
+`.Trim()` on the null output of a clean `git status --porcelain`.
+The status check was changed to an array-based check with an explicit Git
+exit-code guard. The subsequent transcript recorded compile/link exit code
+zero, unchanged source hash, both artifact sizes and full hashes, and a
+clean final repository status.
+
+This is compile/link evidence only. It does not resolve the prior native
+FAIL/INCONCLUSIVE result (Win32 error 87), and it does not demonstrate that
+the corrected breakaway call now fails with ERROR_ACCESS_DENIED (5).
+The corrected executable remains unexecuted. The prior one-time execution
+approval is consumed. A new exact preflight review and separate explicit
+approval are mandatory before one native execution. Cleanup remains a
+separate unauthorized gate.
