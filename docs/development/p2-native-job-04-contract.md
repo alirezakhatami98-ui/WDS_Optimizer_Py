@@ -39,16 +39,16 @@ The following object inventory is normative. “Owner” and “Observer” entr
 
 | Unnamed object | Creator / writer | Owner handle | Observer handle | Controller handle / purpose |
 |---|---|---|---|---|
-| Bootstrap record section | Controller writes; Owner reads | Read-only view/handle | None | Write access; publishes attempt and exact Owner/Observer identities plus the duplicated Observer-handle value |
+| Bootstrap record section | Controller writes; Owner reads | `SECTION_MAP_READ` | None | `SECTION_MAP_WRITE`; publishes attempt and exact Owner/Observer identities plus the duplicated Observer-handle value |
 | Owner release event | Controller signals | `SYNCHRONIZE` | None | `EVENT_MODIFY_STATE`; sole release authority |
 | Owner checkpoint-ready event | Owner signals | `EVENT_MODIFY_STATE` | None | `SYNCHRONIZE`; waits for checkpoint |
-| Owner→Observer transfer record section | Owner writes | Write access to Owner-owned slots | Read-only | None | 
+| Owner→Observer transfer record section | Owner writes | `SECTION_MAP_WRITE` to Owner-owned slots | `SECTION_MAP_READ` | None | 
 | Owner→Observer transfer-ready event | Owner signals | `EVENT_MODIFY_STATE` | `SYNCHRONIZE` | None |
-| Observer→Owner receipt-ack section | Observer writes | Read-only | Write access to Observer-owned slots | None |
+| Observer→Owner receipt-ack section | Observer writes | `SECTION_MAP_READ` | `SECTION_MAP_WRITE` to Observer-owned slots | None |
 | Observer→Owner receipt-ack event | Observer signals | `SYNCHRONIZE` | `EVENT_MODIFY_STATE` | None |
-| Owner→Observer capability-closed record section | Owner writes | Write access to Owner-owned slot | Read-only | None |
+| Owner→Observer capability-closed record section | Owner writes | `SECTION_MAP_WRITE` to Owner-owned slot | `SECTION_MAP_READ` | None |
 | Owner→Observer capability-closed event | Owner signals | `EVENT_MODIFY_STATE` | `SYNCHRONIZE` | None |
-| Observer→Owner final-audit record section | Observer writes | Read-only | Write access to Observer-owned slot | None |
+| Observer→Owner final-audit record section | Observer writes | `SECTION_MAP_READ` | `SECTION_MAP_WRITE` to Observer-owned slot | None |
 | Observer→Owner final-audit event | Observer signals | `SYNCHRONIZE` | `EVENT_MODIFY_STATE` | None |
 
 The transfer channel is serialized: one fixed record section has distinct fixed slots/sequence values for F1, F2, F3 initial, and F3 second Worker-handle transfer; the single auto-reset transfer-ready event is signaled once per published record. Owner may publish the next slot only after validating the prior receipt acknowledgement. The record's attempt ID, phase, monotonically increasing sequence, target handle value, PID, creation time, and fixed executable identity are published before signaling. Observer validates all fields before acknowledging. The acknowledgement section has separate fixed slots for receipt, tree-ready, complete-set, and final-audit acknowledgements; one-writer-per-slot and the existing state/memory-ordering rules apply. No participant gets a generally writable view.
@@ -68,28 +68,28 @@ The Owner table is now an explicit design requirement, not merely a statement th
 
 | Handle / object in Owner's table | Phase / lifetime | Exact access or constraint | Origin / purpose | Required close point |
 |---|---|---|---|---|
-| Controlling Job handle | All phases after creation | Only the minimum Job rights needed to configure `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, use the Job in `PROC_THREAD_ATTRIBUTE_JOB_LIST`, and perform required queries; expected mask must be frozen from SDK/API requirements before implementation | Created by Owner; sole controlling handle | Last controlling handle; Owner process termination closes it |
-| Worker process handle | F1–F3 | `PROCESS_QUERY_INFORMATION + SYNCHRONIZE` (subject to API-rights verification for `IsProcessInJob`); no `PROCESS_DUP_HANDLE` or `PROCESS_TERMINATE` | Exact process returned by `CreateProcessW`; identity, membership, marker/exit checks and source handle for restricted transfer | Owner exit; no PID reopen |
-| Worker primary-thread handle | F1/F2: creation until no longer needed; F3: until one authorized resume | `THREAD_SUSPEND_RESUME` only after same-process narrowing; no query/context/set rights unless separately justified | Exact primary thread returned by `CreateProcessW` | F1/F2: close before checkpoint once no resume is possible; F3: close immediately after `ResumeThread` returns exactly 1 |
+| Controlling Job handle | All phases after creation | `JOB_OBJECT_ASSIGN_PROCESS | JOB_OBJECT_QUERY | JOB_OBJECT_SET_ATTRIBUTES`; verify each required operation against the Windows SDK on the reference build | Owner creates it, narrows the returned handle to this mask, and closes the broader creation handle; sole controlling handle | Last controlling handle; Owner process termination closes it |
+| Worker process handle | F1–F3 | `PROCESS_QUERY_INFORMATION | SYNCHRONIZE`; no `PROCESS_DUP_HANDLE` or `PROCESS_TERMINATE` | Exact process returned by `CreateProcessW`; Owner narrows the returned handle to this mask and closes the broader original handle; identity, membership, marker/exit checks and source handle for restricted transfer | Owner exit; no PID reopen |
+| Worker primary-thread handle | F1/F2: creation until no longer needed; F3: until one authorized resume | `THREAD_SUSPEND_RESUME` only after same-process narrowing; no query/context/set rights | Exact primary thread returned by `CreateProcessW`; Owner narrows the returned handle and closes the broader original handle | F1/F2: close before checkpoint once no resume is possible; F3: close immediately after `ResumeThread` returns exactly 1 |
 | Observer process handle | F0–F3, phase-bounded | `PROCESS_DUP_HANDLE + PROCESS_QUERY_LIMITED_INFORMATION + SYNCHRONIZE` | Controller's one explicit bootstrap duplication into Owner; process-wide capability over Observer | F0/F1/F2 after receipt/closure handshake; F3 after complete-set acknowledgement and before closure notification/final audit |
-| Bootstrap record section | Startup only | Read-only | Controller-created restricted inherited handle; validates attempt and Observer handle value | Close after successful validation and before F0 |
+| Bootstrap record section | Startup only | `SECTION_MAP_READ` | Controller-created restricted inherited handle; validates attempt and Observer handle value | Close after successful validation and before F0 |
 | Owner release event | F0–F3 | `SYNCHRONIZE` only | Controller-created restricted inherited handle | Owner exit |
 | Owner checkpoint-ready event | F0–F3 | `EVENT_MODIFY_STATE` only | Controller-created restricted inherited handle | Owner exit |
-| Owner→Observer transfer record section | F1–F3 | Write access only to Owner-owned fixed slots | Controller-created restricted inherited handle | Owner exit |
+| Owner→Observer transfer record section | F1–F3 | `SECTION_MAP_WRITE` to Owner-owned fixed slots | Controller-created restricted inherited handle | Owner exit |
 | Owner→Observer transfer-ready event | F1–F3 | `EVENT_MODIFY_STATE` only | Controller-created restricted inherited handle | Owner exit |
-| Observer→Owner receipt-ack section | F1–F3 | Read-only | Controller-created restricted inherited handle | Owner exit |
+| Observer→Owner receipt-ack section | F1–F3 | `SECTION_MAP_READ` | Controller-created restricted inherited handle | Owner exit |
 | Observer→Owner receipt-ack event | F1–F3 | `SYNCHRONIZE` only | Controller-created restricted inherited handle | Owner exit |
-| Owner→Observer capability-closed record section | F0–F3 | Write access only to Owner-owned slot | Controller-created restricted inherited handle | Owner exit |
+| Owner→Observer capability-closed record section | F0–F3 | `SECTION_MAP_WRITE` to Owner-owned slot | Controller-created restricted inherited handle | Owner exit |
 | Owner→Observer capability-closed event | F0–F3 | `EVENT_MODIFY_STATE` only | Controller-created restricted inherited handle | Owner exit |
-| Observer→Owner final-audit record section | F0–F3 | Read-only | Controller-created restricted inherited handle | Owner exit |
+| Observer→Owner final-audit record section | F0–F3 | `SECTION_MAP_READ` | Controller-created restricted inherited handle | Owner exit |
 | Observer→Owner final-audit event | F0–F3 | `SYNCHRONIZE` only | Controller-created restricted inherited handle | Owner exit |
-| Worker→Observer record section | F3 | Write view / `SECTION_MAP_WRITE` handle; exact API mask to be verified | Controller-created object; Owner receives restricted handle and passes a temporary inheritable duplicate to Worker | Owner exit; temporary inheritable duplicate closes immediately after Worker creation |
+| Worker→Observer record section | F3 | `SECTION_MAP_WRITE` handle; Worker maps only a `FILE_MAP_WRITE` view | Controller-created object; Owner receives restricted handle and passes a temporary inheritable duplicate to Worker | Owner exit; temporary inheritable duplicate closes immediately after Worker creation |
 | Worker→Observer record-ready event | F3 | `EVENT_MODIFY_STATE` only | Controller-created object; Owner passes a temporary inheritable duplicate to Worker | Owner exit; temporary inheritable duplicate closes immediately after Worker creation |
 | F3 Worker hold event | F3 | `SYNCHRONIZE` only | Controller-created object; Controller retains sole `EVENT_MODIFY_STATE`; Owner passes wait-only duplicate to Worker | Owner exit; temporary inheritable duplicate closes immediately after Worker creation |
 | Audit temporary duplicate/query handles | Audit window only | Zero requested access for identity/type inspection; no broader duplicate access | Created by the in-process audit module | Close before final complete-table snapshot |
 | Runtime/standard-I/O/diagnostic handles | All | **Prohibited** unless separately specified and added to this manifest | No ambient console, pipe, file, logging, crash, telemetry, or runtime handle is allowed | N/A |
 
-The Job and Worker masks above are intentionally subject to a pre-implementation SDK/API-rights verification item; they must not be guessed from a nominal constant or silently widened. If a documented API requires a broader mask than the table permits, stop and revise this design explicitly. The exact Owner manifest must be reconciled against every create/open/duplicate/close call and the audit module's temporary handles before implementation approval.
+The Job mask is the explicit candidate minimum: `JOB_OBJECT_ASSIGN_PROCESS` for `PROC_THREAD_ATTRIBUTE_JOB_LIST`, `JOB_OBJECT_SET_ATTRIBUTES` for the KILL_ON_JOB_CLOSE configuration, and `JOB_OBJECT_QUERY` for the exact Job membership check. The Worker process handle uses `PROCESS_QUERY_INFORMATION` for `IsProcessInJob` and `SYNCHRONIZE` for exit observation. These exact operation-to-right mappings must still be verified against the Windows SDK/API documentation on the reference build before implementation; if any operation requires a different mask, stop and revise this table explicitly rather than widening it silently. If a documented API requires a broader mask than the table permits, stop and revise this design explicitly. The exact Owner manifest must be reconciled against every create/open/duplicate/close call and the audit module's temporary handles before implementation approval.
 
 ### Observer and remote-duplication handle manifest
 
