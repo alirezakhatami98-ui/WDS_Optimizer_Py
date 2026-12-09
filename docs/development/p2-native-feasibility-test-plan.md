@@ -270,9 +270,11 @@ original broad handles. Worker duplicates only that child's hold event into
 the child with `SYNCHRONIZE` and its dedicated readiness event with
 `EVENT_MODIFY_STATE`, then supplies the two numeric child-table handle
 values in a fixed-format bounded startup record containing attempt/slot
-identity and no arbitrary command or path. Worker resumes the child only
-after both event-handle transfers succeed and the startup record is
-published, then closes the narrowed primary-thread handle. The child
+identity and no arbitrary command or path. Any same-process handle-narrowing failure aborts child startup before
+resume; Worker exits through its fixed nonzero failure path and Owner closes
+the sole controlling Job handle. Worker resumes the child only after both
+event-handle transfers succeed and the startup record is published, then
+closes the narrowed primary-thread handle. The child
 validates the supplied values before any application work; only after
 successful validation does it signal its own readiness event and enter the
 indefinite hold wait. If event duplication or startup-record publication
