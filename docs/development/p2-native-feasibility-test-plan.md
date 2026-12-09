@@ -197,8 +197,7 @@ retained only until the second Worker-handle transfer and complete child-set
 acknowledgement, then closed before the F3 fault barrier. Observer's
 process-wide capability over Worker exists only after F3 tree-ready and the
 final Worker table audit, and is closed immediately after all exact child
-handles have been pulled and acknowledged. The three capability lifetimes
-and their close/narrow steps are mandatory acceptance conditions. The manifest enumerates the permitted
+handles have been pulled and acknowledged. The four process-wide capability lifetimes (Controller→Owner bootstrap, Owner→Observer, Owner's `hWorkerDupSource` over Worker, and Observer's second Worker handle) and their close/narrow steps are mandatory acceptance conditions. The manifest enumerates the permitted
 process, event, and directional-section handles and their exact rights;
 prohibits ambient/inherited standard-I/O, diagnostic, Job, Service,
 privileged, token, unrelated file, directory, network, or secret-bearing
