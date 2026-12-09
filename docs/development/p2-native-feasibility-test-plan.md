@@ -365,6 +365,12 @@ production Service safety or eliminate this architectural limitation.
 
 #### NATIVE-JOB-04-HANDLE-AUDIT-01 — effective handle-table audit feasibility
 
+The detailed standalone test contract is
+`p2-native-job-04-handle-audit-contract.md`. It defines the bounded fixture,
+candidate APIs, exact per-handle checks, quiescence, evidence, and
+PASS/FAIL/INCONCLUSIVE criteria.
+
+
 **Question:** Can the test harness reliably enumerate and verify the effective handle tables of the fixed Worker and Observer on the reference Windows 10 Pro build 19045, including each handle's numeric value, object type/identity, granted access, and inheritance state, so the staged process-wide PROCESS_DUP_HANDLE capabilities are demonstrably bounded?
 
 **Required investigation:**
