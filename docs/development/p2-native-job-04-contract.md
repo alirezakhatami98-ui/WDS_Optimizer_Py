@@ -50,7 +50,16 @@ For each selected F0–F3 attempt, the harness must pre-create a bounded control
 5. Controller independently reads and validates the checkpoint record and exact Owner identity. It then terminates Owner through the exact Owner process handle; it does not signal release.
 6. Observer records the exact process states and bounded exit observations. If Owner exits or the checkpoint protocol becomes ambiguous before Controller validates it, result is FAIL/INCONCLUSIVE.
 
-The release object exists only to make the barrier protocol explicit and testable; in the fault-injection case the Controller deliberately does not release Owner. A timeout, lost event, malformed/stale record, mismatched correlation ID, or uncertain Owner state is FAIL/INCONCLUSIVE. **No timeout or error path may automatically release Owner into the next operation.**
+The barrier objects and access rights are part of the security contract, not implementation details:
+
+- The Controller creates a fresh, per-attempt release event and retains the only handle with `EVENT_MODIFY_STATE`. Owner receives a non-inheritable handle with `SYNCHRONIZE` only; it cannot signal or reset the release event. No other process receives modify rights.
+- The checkpoint-ready object has the inverse narrow access: Owner may signal it, while Controller may wait and read the published record. The control channel and event objects are created before the tested operation and are never reused across attempts.
+- The release event starts nonsignaled. In a normal non-faulted control path, Controller must first publish a matching, bounded release record and only then signal the event. In every F0–F3 fault-injection attempt, Controller deliberately does not signal it.
+- Owner may pass the barrier only when its wait returns `WAIT_OBJECT_0` and the matching release record is valid. `WAIT_TIMEOUT`, `WAIT_FAILED`, any other wait result, malformed/stale records, or channel errors must cause Owner to stop without performing the protected next operation. No error or timeout path may be interpreted as permission to continue.
+- If Controller crashes or exits before signaling release, the event remains nonsignaled because Owner retains its wait-only handle. Owner remains blocked; it must not infer release from Controller-process exit, a timeout, or loss of the Controller's other handles. The test is then FAIL/INCONCLUSIVE and resources are preserved.
+- After validating the checkpoint, Controller calls `TerminateProcess` only on its exact Owner process handle, then performs a bounded wait on that same handle. Only `WAIT_OBJECT_0` confirms Owner termination. A timeout, wait error, or other result leaves Job-handle closure and Worker fate unproven; mark FAIL/INCONCLUSIVE and preserve all resources. A successful `TerminateProcess` return by itself is not proof that Owner has terminated or that its Job handle has closed.
+
+The release object exists to make the barrier protocol explicit and testable; in the fault-injection case the Controller deliberately does not release Owner. **No timeout, Controller failure, wait error, or malformed message may automatically release Owner into the next operation.**
 
 Each checkpoint is a distinct fresh test attempt with one disposable Job and at most one Worker. Do not combine several fault points into one attempt.
 
@@ -83,7 +92,11 @@ Each checkpoint is a distinct fresh test attempt with one disposable Job and at 
 - After successful resume, Owner publishes F3 and blocks before committing the durable `RUNNING` transition.
 - Controller validates F3 and terminates Owner.
 - Observer confirms Worker and every deliberately created bounded descendant become signaled after the last controlling Job handle closes.
-- For descendants, the implementation must define before approval a bounded exact-handle observation protocol: each child identity is published with PID and creation time; Observer obtains a restricted process handle through a reviewed handoff, validates identity, and waits on that exact handle. PID-only termination or exit inference is prohibited. The handoff must not expose the controlling Job handle or give Worker access to Observer's process.
+- Before resuming the Worker in an F3 attempt, Owner transfers Observer a non-inheritable Worker process handle with only `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. This extra `PROCESS_DUP_HANDLE` right is specific to the F3 descendant-observation protocol; F1/F2 need only the synchronization and identity-query rights. Observer never receives a Job handle.
+- For each fixed descendant, Worker creates it suspended, without handle inheritance and without breakaway flags. Worker retains the exact child process handle and publishes a fixed-size slot containing the attempt/sequence ID, child role, local child-handle value in the Worker's handle table, PID, and creation time into the pre-created bounded shared control block.
+- Observer uses its exact Worker process handle as the source process in `DuplicateHandle`, and the published child-handle value as the source handle. The destination is Observer's own process; the destination handle is non-inheritable and requests only `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`. The operation is one-way: Worker receives no Observer-process handle and no right to duplicate handles from Observer.
+- Observer validates the duplicated handle against the published PID and creation time and checks the expected fixed helper image identity using the preflighted executable identity. It writes an acknowledgement bound to the same attempt/sequence/child slot and signals that slot's acknowledgement event. Worker may resume the child only after it observes and validates that matching acknowledgement. A failed, late, mismatched, or unverifiable handoff leaves the child suspended and makes the attempt FAIL/INCONCLUSIVE; it must not fall back to PID-based observation or termination.
+- Child slots, records, descendants, and waits have fixed upper bounds established before implementation. The Worker reports tree-ready only after all expected child handles have been acknowledged and the fixed children have been resumed. Owner may publish the F3 barrier only after that tree-ready state, and before committing durable `RUNNING`. Observer then waits on its exact Worker and descendant process handles after Owner termination.
 - This test may demonstrate process containment behavior for its fixed tree. It does not prove durable recovery will avoid a duplicate Worker; that belongs to NATIVE-RECOVERY.
 
 ## 5. F4 — Exploratory in-call / pre-publication gap
@@ -99,9 +112,10 @@ F4 is never a substitute for F0–F3 and cannot close the architectural gap. If 
 ## 6. Process identity, handles, and evidence
 
 - Controller terminates only the exact Owner process handle it created.
-- Observer's Worker process handle is restricted to the minimum rights needed for synchronization and identity queries; any additional rights such as `PROCESS_DUP_HANDLE` must be justified and separately reviewed.
-- A PID is only an identifier. Validate process creation time and expected fixed executable identity after obtaining a handle; never use PID alone for termination.
-- All handle transfers use a pre-created bounded channel, explicit access masks, non-inheritable destination handles, and acknowledgements. No generic handle-transfer facility is permitted.
+- Observer's Worker process handle is restricted by test phase: F1/F2 use `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`; F3 additionally grants `PROCESS_DUP_HANDLE` solely so Observer can pull the published child handle from the fixed Worker. No broader process access is permitted.
+- For F3, the only permitted remote-handle duplication is the fixed Worker-to-Observer child-handle handoff described in §4. The source process is the exact Worker handle already held by Observer; the source handle value comes from the matching bounded child record; destination rights are `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`; destination inheritance is disabled.
+- A PID is only an identifier. Validate process creation time and expected fixed executable identity after obtaining a handle; never use PID alone for termination or exit inference.
+- All handle transfers use pre-created bounded channels, explicit access masks, non-inheritable destination handles, sequence-bound acknowledgements, and fixed record/child limits. No generic handle-transfer facility is permitted.
 - The controlling Job handle remains Owner-only. Observer must not retain a Job handle, even for post-termination accounting.
 - Record source/binary hashes, Windows build, architecture, token/elevation state, Job limits, checkpoint records, API return values, Win32 errors, PID plus creation time, handle-transfer results, entry markers, exit observations, timeouts, and retained evidence paths.
 - Each attempt has explicit process-count, record-size, and timeout bounds. On uncertainty, preserve resources and evidence; do not clean up.
@@ -110,15 +124,16 @@ F4 is never a substitute for F0–F3 and cannot close the architectural gap. If 
 
 F0–F3 can be reported as bounded PASS only when all applicable criteria are met:
 
-1. The Controller validated the correct checkpoint record and terminated the exact Owner handle while Owner was blocked at that barrier.
+1. The Controller validated the correct checkpoint record, terminated only the exact Owner process handle, and then observed that same process handle become signaled within the declared bound. A successful `TerminateProcess` return without the subsequent signaled state is insufficient.
 2. F0: no Worker was created by the attempt.
-3. F1: Observer received and validated the exact Worker handle; Worker remained suspended; after Owner termination the Worker handle became signaled.
-4. F2: Owner's exact `IsProcessInJob(hWorker, hExpectedJob)` succeeded before the barrier; Worker remained suspended, emitted no entry marker, and became signaled after Owner termination.
-5. F3: Worker and all fixed bounded descendants were independently observed through exact process handles and became signaled after Owner termination.
-6. No Worker was resumed without successful exact-Job verification.
+3. F1: Observer received and validated the exact Worker handle; Worker remained suspended; after confirmed Owner termination, the Worker handle became signaled.
+4. F2: Owner's exact `IsProcessInJob(hWorker, hExpectedJob)` succeeded before the barrier; Worker remained suspended, emitted no entry marker, and became signaled after confirmed Owner termination.
+5. F3: Worker and every fixed bounded descendant were independently observed through exact process handles and became signaled after confirmed Owner termination. Every descendant handle was obtained and validated through the specified one-way handoff before the child was resumed.
+6. No Worker or descendant was resumed without the required successful exact-Job verification / matching child-handle acknowledgement.
 7. No retry or second Worker was started while the first attempt/tree remained unresolved.
-8. Observer never held the controlling Job handle; Owner's Job handle was the last controlling handle.
-9. Every process, event, and evidence record was reconciled within its bound; no ambiguous result was converted to PASS.
+8. Observer never held the controlling Job handle; Owner's Job handle was the sole and last controlling handle. Source review must verify that no duplicate or transferred controlling Job handle exists.
+9. If Owner termination, any process exit, any handle transfer, or any reconciliation step is unconfirmed or times out, the result is FAIL/INCONCLUSIVE and resources/evidence remain preserved. No ambiguous result may be converted to PASS.
+10. Every process, event, and evidence record was reconciled within its declared bound.
 
 F4 is diagnostic only and is not part of acceptance. A successful F0–F3 run proves only the exact harness, binary, invocation, and Windows configuration tested. It is not a proof of every scheduling interleaving, all process escape techniques, durable journal recovery, or production Service/Worker safety.
 
