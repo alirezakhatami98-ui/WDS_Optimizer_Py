@@ -44,6 +44,7 @@ The phrase "minimal Observer handle table" is not sufficient as an implementatio
 | Worker-to-Observer record section | F3 | Read-only view | Worker publishes bounded child process-handle values, identities, and readiness states | Observer cannot modify Worker records |
 | Observer-to-Worker child-acknowledgement event(s) | F3 | `EVENT_MODIFY_STATE` for the designated per-child acknowledgement event(s) only | Observer signals after validating each exact child process handle | Worker has wait-only access; no cross-slot signalling rights |
 | Observer-to-Worker acknowledgement record section | F3 | Write access only to Observer-owned acknowledgement slots | Observer publishes per-child attempt/sequence/slot-bound acknowledgements | Worker has read-only access; Worker cannot rewrite acknowledgements |
+| Owner / Controller process or thread handles | All | **No Observer handle** | Observer does not control or terminate Owner/Controller; Controller alone owns the exact Owner handle used for fault injection | No Owner/Controller process or thread handle may be inherited, opened, or transferred into Observer |
 | Controller / Owner checkpoint and release objects | F0–F3 | **No Observer handle** | Used only by Controller and Owner under §4 | Must not be inherited, opened, or duplicated into Observer |
 | Job handle or any Service/privileged handle | All | **Prohibited** | Not required by Observer | Presence is an immediate source-review failure |
 
