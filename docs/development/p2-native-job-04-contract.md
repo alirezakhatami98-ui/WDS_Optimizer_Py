@@ -41,10 +41,10 @@ The phrase "minimal Observer handle table" is not sufficient as an implementatio
 | Owner-to-Observer transfer record section | F1–F3 | Read-only view | Owner publishes target-table Worker-handle value and bound identity/sequence/phase | Observer cannot alter Owner's transfer record |
 | Observer-to-Owner receipt-acknowledgement event | F1–F3 | `EVENT_MODIFY_STATE` | Observer signals only after validating the exact received Worker handle | Owner has wait-only access; Observer is the sole writer/signal authority |
 | Observer-to-Owner acknowledgement record section | F1–F3 | Write access limited to Observer-owned acknowledgement slots | Observer publishes attempt/sequence/phase-bound receipt acknowledgement | Owner has read-only access; no shared generally writable view |
-| Owner-to-Observer capability-closed event | F1–F3 | Observer: SYNCHRONIZE; Owner: EVENT_MODIFY_STATE | Owner signals only after closing its process-wide PROCESS_DUP_HANDLE handle to Observer | Pre-created, phase-bound one-shot notification; included in Observer's exact table |
-| Owner-to-Observer capability-closed record | F1–F3 | Observer: read-only; Owner: write access to its designated record | Owner publishes attempt/phase/sequence-bound closure confirmation | Observer cannot modify the record |
-| Observer-to-Owner final-audit event | F1–F3 | Owner: SYNCHRONIZE; Observer: EVENT_MODIFY_STATE | Observer signals only after its final in-process audit passes | Owner cannot signal/reset it |
-| Observer-to-Owner final-audit record | F1–F3 | Owner: read-only; Observer: write access limited to its final-audit slot | Observer publishes attempt/phase/sequence-bound final audit result | Owner validates before checkpoint; no generally writable shared view |
+| Owner-to-Observer capability-closed event | F0–F3 | Observer: SYNCHRONIZE; Owner: EVENT_MODIFY_STATE | Owner signals only after closing its process-wide PROCESS_DUP_HANDLE handle to Observer | Pre-created, phase-bound one-shot notification; included in Observer's exact table |
+| Owner-to-Observer capability-closed record | F0–F3 | Observer: read-only; Owner: write access to its designated record | Owner publishes attempt/phase/sequence-bound closure confirmation | Observer cannot modify the record |
+| Observer-to-Owner final-audit event | F0–F3 | Owner: SYNCHRONIZE; Observer: EVENT_MODIFY_STATE | Observer signals only after its final in-process audit passes | Owner cannot signal/reset it |
+| Observer-to-Owner final-audit record | F0–F3 | Owner: read-only; Observer: write access limited to its final-audit slot | Observer publishes attempt/phase/sequence-bound final audit result | Owner validates before checkpoint; no generally writable shared view |
 | Worker-to-Observer record-ready event | F3 | `SYNCHRONIZE` | Observer waits for Worker’s complete child identity / HOLD_READY records | Observer cannot signal/reset it |
 | Worker-to-Observer record section | F3 | Read-only view | Worker publishes bounded child process-handle values, identities, and readiness states | Observer cannot modify Worker records |
 | Owner / Controller process or thread handles | All | **No Observer handle** | Observer does not control or terminate Owner/Controller; Controller alone owns the exact Owner handle used for fault injection | No Owner/Controller process or thread handle may be inherited, opened, or transferred into Observer |
@@ -113,6 +113,7 @@ Each checkpoint is a distinct fresh test attempt with one disposable Job and at 
 
 ### F0 — Before CreateProcessW
 
+- Before the F0 checkpoint, Owner closes its pre-provisioned process-wide `PROCESS_DUP_HANDLE` handle to Observer, publishes the phase-bound capability-closed record, and signals the pre-created notification event. Observer validates the notification, performs its final in-process table audit (with no Worker process handle present), and publishes the final-audit acknowledgement. Owner validates that acknowledgement before proceeding.
 - Owner reaches the barrier immediately before the single fixed `CreateProcessW` call.
 - No Worker process has been created; the process handle output is not yet populated.
 - Controller validates the F0 record and terminates Owner while it is blocked.
