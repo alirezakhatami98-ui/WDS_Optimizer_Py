@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented; portable tests pending user run; compile/link and native execution not authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 55 portable source-contract tests PASS, static source review completed with no blocking issue identified; compile/link, native execution, and cleanup not authorized; NATIVE-JOB-04 and remaining native tests not yet authorized or completed  
 **Date:** 2026-12-08  
 **Branch:** `work/p2-windows-sandbox`  
 **Related documents:**
@@ -757,7 +757,7 @@ classification, suspended-child termination, report handling, and bounded
 failure cleanup. They are source-text checks, not a C compiler or native
 execution test.
 
-**Prior portable verification (user-run, 2026-12-09):** commit `17825c7`; 44 passed in 0.31s; `git diff --check` passed. A subsequent source review identified an unused cleanup-state variable and a gap in unexpected-child cleanup after an unconfirmed first wait. The source now removes the unused variable and makes a second bounded exact-handle termination attempt, retaining the process handle if exit remains unconfirmed. New source-contract guards cover the revised ordering; user-side retest is pending.
+**Historical portable verification (user-run, 2026-12-09):** commit `17825c7`; 44 passed in 0.31s; `git diff --check` passed. A subsequent source review identified an unused cleanup-state variable and a gap in unexpected-child cleanup after an unconfirmed first wait. The source was corrected to remove the unused variable and make a second bounded exact-handle termination attempt, retaining the process handle if exit remains unconfirmed. The later revised Owner-pulls-child implementation and its latest test result are recorded in §7.11.
 
 **Not performed:** MSVC compilation/link, native execution, or cleanup.
 NATIVE-JOB-03 remains **NOT TESTED** until the compile-only gate and separately approved native-execution gate are complete.
@@ -845,9 +845,19 @@ direction, absence of Owner-process access in Probe, exact three-handle
 inheritance, restricted Owner-side duplication, validation, acknowledgement,
 and fail-closed paths.
 
-**Current gate:** source and tests are committed; user-side portable tests
-and `git diff --check` are pending. This revised source has **NOT BEEN
-COMPILED OR EXECUTED**. The earlier 48-test result and compile/link evidence
-apply only to the superseded source hash and must not be used for this
-revision. Compile/link, native execution, and cleanup remain separate
+**Historical gate note:** At the time this implementation note was first
+written, user-side portable tests were pending. The subsequent user-run
+verification and source review are recorded in §7.11. This revised source has
+**NOT BEEN COMPILED OR EXECUTED**. The earlier 48-test result and compile/link
+evidence apply only to the superseded source hash and must not be used for
+this revision. Compile/link, native execution, and cleanup remain separate
 authorization gates.
+
+
+### 7.11 NATIVE-JOB-03 — latest Owner-pulls-child verification and source review (2026-12-09)
+
+**Portable verification (user-run):** On local HEAD and the displayed `origin/work/p2-windows-sandbox` ref at commit `5d8e71c`, the user ran `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` and reported **55 passed in 1.12s**. `git diff --check` passed and `git status -sb` showed a clean working tree. The attempted `git pull` failed because the host could not connect to GitHub over HTTPS; both the displayed local HEAD and remote-tracking ref were already `5d8e71c`. The test result is reported from the user's local environment.
+
+**Static source review:** The current `tests/native/windows_job_breakaway_probe.c` was reviewed against the approved Owner-pulls-child design. The review confirmed the explicit three-handle coordination inheritance list, no inherited Owner-process handle, no Probe-side `PROCESS_DUP_HANDLE`, restricted Owner-side `DuplicateHandle` access, PID and creation-time validation, suspended unexpected-child handling, and bounded fail-closed cleanup logic. No blocking source-level defect was identified in this review. Portable source-contract tests and static review do not establish native Windows behavior or production security.
+
+**Current gate:** the revised source has **NOT BEEN COMPILED OR EXECUTED**. Compile/link, native execution, and cleanup remain separate authorization gates; none is authorized by this verification record.
