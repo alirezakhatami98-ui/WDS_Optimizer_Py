@@ -175,7 +175,22 @@ Do not record raw kernel object pointers, secrets, unrelated process command lin
 
 For JOB-04 acceptance, FAIL and INCONCLUSIVE both mean the minimal-table property is unproven. Neither permits substituting count-only checks, source review, assumed structure layouts, or a weakened handle manifest.
 
-## 8. Implementation review gates (not granted)
+## 8. JOB-04 integration boundary — in-process audits only
+
+The standalone helper specified in §§2–7 validates whether the candidate audit mechanism can inspect its own controlled handle table on the reference build. A PASS for that helper does **not** by itself prove the Observer or Worker manifests, and it does not authorize an external process to inspect either table.
+
+If the standalone feasibility gate passes and JOB-04 implementation is separately approved, the same reviewed audit module must be integrated into each fixed test process that relies on a minimal-table assertion:
+
+1. **Observer baseline:** Observer audits its own table after initialization and before Owner receives its process-wide `PROCESS_DUP_HANDLE` capability over Observer.
+2. **Worker final table:** Worker audits its own table after all fixed descendants reach their declared hold gates, after its writable record view and child-specific event-source handles are closed, and immediately before it signals `WORKER_TREE_READY`. The exact expected table is the Worker manifest in the JOB-04 contract.
+3. **Observer final table:** After all phase-specific Worker/child handles have been received and the temporary second Worker handle has been closed, Owner closes its process-wide `PROCESS_DUP_HANDLE` handle to Observer. Owner then publishes the pre-created, phase-bound capability-closed record and signals its notification event. Observer validates the notification, audits its own final table, and publishes the final-audit acknowledgement. Owner must validate that acknowledgement before the selected F1/F2/F3 checkpoint. This ordering prevents a concurrent Owner-side remote handle insertion during Observer's final audit.
+4. **Owner table:** Owner also audits its own table at each quiescent checkpoint where the JOB-04 design relies on its table containing only enumerated handles. The Owner manifest must explicitly include its controlling Job handle, temporary process-wide duplication capability, process/thread handles, channels, and any unavoidable runtime handles.
+
+The capability-closed notification and final-audit acknowledgement are pre-created protocol objects, not dynamically added after the audit starts. Their handles, exact access masks, record ownership, DACLs, sequence binding, wait bounds, and failure behavior must be included in the JOB-04 manifest. A missing or invalid closure notification, audit failure, final-acknowledgement failure, or timeout is FAIL/INCONCLUSIVE; Owner must not enter the fault checkpoint. The Observer audit acknowledgement is not proof of Worker exit or Job containment; those remain separate JOB-04 observations.
+
+No process is granted a new `PROCESS_DUP_HANDLE` capability to perform auditing. The audit module runs inside the process whose table is being checked. The standalone helper remains a feasibility test only; a separately approved integration implementation and portable tests must validate that the module is invoked at the correct barriers and that its own temporary handles are closed before the final snapshot. The audit's reliance on a system-wide handle snapshot does not authorize logging or retaining information about unrelated processes; only the target process's validated entries may be reported.
+
+## 9. Implementation review gates (not granted)
 
 If the design is later approved for implementation, source review must specifically check:
 
@@ -193,7 +208,7 @@ If the design is later approved for implementation, source review must specifica
 
 The implementation must not be used to audit a production Worker or Service until this standalone feasibility gate passes and the JOB-04 design is separately reviewed.
 
-## 9. Authorization sequence and exclusions
+## 10. Authorization sequence and exclusions
 
 The authorization stages remain separate:
 
@@ -206,7 +221,7 @@ The authorization stages remain separate:
 
 The user's current approval covers preparation and recording of this test design only. Implementation, portable-test changes, compilation, native execution, cleanup, production Worker activity, Service installation, elevation, account/ACL/volume/quota changes, and any unsandboxed fallback remain **NOT AUTHORIZED**.
 
-## 10. References
+## 11. References
 
 - Microsoft, `NtQuerySystemInformation`: explicitly warns that the function and returned structures are internal and subject to change or removal.
 - Microsoft, `NtQueryObject`: `ObjectTypeInformation` (TypeName) is used only to cross-check the zero-access audit duplicate. `ObjectBasicInformation` describes that duplicate's access, not the original handle's; it is not used as the source for the original handle's granted-access mask.
