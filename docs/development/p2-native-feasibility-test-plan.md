@@ -264,8 +264,7 @@ must be verified during source review.
 
 For F3, each fixed child is created suspended with inheritance disabled.
 Worker immediately narrows the returned process handle to
-`PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE |
-PROCESS_TERMINATE` and the primary-thread handle to
+`PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` and the primary-thread handle to
 `THREAD_SUSPEND_RESUME`, closing the original broad handles. Worker duplicates
 only that child's hold event into the child with `SYNCHRONIZE` and its
 dedicated readiness event with `EVENT_MODIFY_STATE`, then supplies the two
