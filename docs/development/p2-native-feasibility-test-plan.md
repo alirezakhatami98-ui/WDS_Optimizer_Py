@@ -1,8 +1,8 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 56 portable source-contract tests PASS, corrected source compile/link PASS, and corrected-source runtime breakaway-denial probe PASS on Windows 10 Pro build 19045 (2026-12-09); cleanup not authorized; NATIVE-JOB-04 design approved for documentation only, implementation and all later gates not authorized  
-**Date:** 2026-12-08  
-**Branch:** `work/p2-windows-sandbox`  
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 56 portable source-contract tests PASS, corrected source compile/link PASS, and corrected-source runtime breakaway-denial probe PASS on Windows 10 Pro build 19045 (2026-12-09); cleanup not authorized; NATIVE-JOB-04 design approved for documentation only, implementation and all later gates not authorized
+**Date:** 2026-12-08
+**Branch:** `work/p2-windows-sandbox`
 **Related documents:**
 - `p2-sandbox-service-contract.md`
 - `p2-ipc-threat-model.md`
@@ -832,12 +832,12 @@ The following remain **NOT TESTED** until repeatable native evidence is reviewed
 
 Passing these tests on Windows 10 Pro build 19045 is evidence only for the tested build, configuration, helper, and disposable resources. Additional supported Windows versions and storage configurations require separate runs.
 
-**T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08  
-**T8.3-B implementation:** IN PROGRESS — fixed NATIVE-JOB-01 and NATIVE-JOB-02 helpers plus non-native source-contract tests added; NATIVE-JOB-02 compile/link verified for the latest cleanup-corrected source; NATIVE-JOB-03 fixed helper implemented, 48 portable source-contract tests passed at `da7e013`, and corrected source compiled/linked successfully (native execution not run); NATIVE-JOB-04 and remaining matrix not implemented  
-**T8.3-C NATIVE-JOB-01 execution:** PASS — one approved execution on Windows 10 Pro 22H2 build 19045  
-**T8.3-C NATIVE-JOB-02 execution:** PASS — bounded helper result recorded in §7.8  
-**NATIVE-JOB-03:** source implementation present; 48 portable source-contract tests passed at commit `da7e013`; compile/link PASS for source SHA-256 `741BB4DDDD7A9803A2F3C62E3B988F3732BD644CDD8A406DAF34AC9419ED963C`; native execution NOT RUN and requires separate explicit approval  
-**Other native tests:** NOT AUTHORIZED  
+**T8.3-B protocol:** REVIEWED — corrections applied to suspended creation and last-Job-handle observation; user approval to implement the Test Harness received 2026-12-08
+**T8.3-B implementation:** IN PROGRESS — fixed NATIVE-JOB-01 and NATIVE-JOB-02 helpers plus non-native source-contract tests added; NATIVE-JOB-02 compile/link verified for the latest cleanup-corrected source; NATIVE-JOB-03 fixed helper implemented, 48 portable source-contract tests passed at `da7e013`, and corrected source compiled/linked successfully (native execution not run); NATIVE-JOB-04 and remaining matrix not implemented
+**T8.3-C NATIVE-JOB-01 execution:** PASS — one approved execution on Windows 10 Pro 22H2 build 19045
+**T8.3-C NATIVE-JOB-02 execution:** PASS — bounded helper result recorded in §7.8
+**NATIVE-JOB-03:** source implementation present; 48 portable source-contract tests passed at commit `da7e013`; compile/link PASS for source SHA-256 `741BB4DDDD7A9803A2F3C62E3B988F3732BD644CDD8A406DAF34AC9419ED963C`; native execution NOT RUN and requires separate explicit approval
+**Other native tests:** NOT AUTHORIZED
 **Production Service / production Worker / real quota configuration:** NOT AUTHORIZED
 
 
@@ -898,8 +898,8 @@ A follow-up review identified a coverage gap in the failure path: the Owner's cl
 
 This Job-level accounting check covers members not yet represented by PID records, provided the Owner still has a valid Job handle. If the normal last-handle close has already occurred, the Job handle is no longer available for querying; in that path the independent Observer report and the Owner's known process handles remain the relevant evidence. A failed or ambiguous observer path after Job closure remains FAIL/INCONCLUSIVE; no post-close Job accounting is claimed.
 
-**Source change:** `tests/native/windows_job_tree_probe.c`  
-**Implementation commits:** `f26b33c` (Job-level cleanup accounting), `6975252` (explicit query-failure handling), and `78a8399` (diagnostic formatting cleanup), and `3d43dec` (newline escape correction).  
+**Source change:** `tests/native/windows_job_tree_probe.c`
+**Implementation commits:** `f26b33c` (Job-level cleanup accounting), `6975252` (explicit query-failure handling), and `78a8399` (diagnostic formatting cleanup), and `3d43dec` (newline escape correction).
 **Portable test guards:** three additional source-contract tests in `tests/test_algorithm_api_sandbox_native_harness.py`, commit `e723803`. These tests have not yet been run by the user against this revision.
 
 The earlier §7.5 compile-only evidence applies only to source SHA-256 `03656249BC265BC84A1C93744A8F235A9100E52680AC89C09FAC026FC049DEBF`. It does **not** apply to the corrected source. The corrected source has not been compiled or executed. The previously generated executable must not be used as evidence for, or executed as, the corrected source revision.
