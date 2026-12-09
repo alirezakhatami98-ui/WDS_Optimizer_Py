@@ -319,8 +319,8 @@ def test_job02_observer_uses_standard_startup_info_without_extended_flag():
     assert "STARTUPINFOEXW startup;" in owner
     assert "observer_startup.cb = sizeof(observer_startup);" in owner
     observer_create = owner.index(
-        "if (!CreateProcessW(NULL, command, NULL, NULL, FALSE,\\n"
-        "            CREATE_UNICODE_ENVIRONMENT, NULL, n.directory,\\n"
+        "if (!CreateProcessW(NULL, command, NULL, NULL, FALSE,\n"
+        "            CREATE_UNICODE_ENVIRONMENT, NULL, n.directory,\n"
         "            &observer_startup, &observer))"
     )
     observer_block = owner[observer_create : owner.index(
