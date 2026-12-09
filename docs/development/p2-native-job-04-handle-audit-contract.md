@@ -209,7 +209,7 @@ The user's current approval covers preparation and recording of this test design
 ## 10. References
 
 - Microsoft, `NtQuerySystemInformation`: explicitly warns that the function and returned structures are internal and subject to change or removal.
-- Microsoft, `NtQueryObject`: describes `ObjectBasicInformation` (including GrantedAccess) and `ObjectTypeInformation` (TypeName); use is dynamically resolved.
+- Microsoft, `NtQueryObject`: `ObjectTypeInformation` (TypeName) is used only to cross-check the zero-access audit duplicate. `ObjectBasicInformation` describes that duplicate's access, not the original handle's; it is not used as the source for the original handle's granted-access mask.
 - Microsoft, `GetHandleInformation`: documents `HANDLE_FLAG_INHERIT` and `HANDLE_FLAG_PROTECT_FROM_CLOSE`.
 - Microsoft, `CompareObjectHandles`: documented comparison of whether two handles refer to the same underlying kernel object.
 - Microsoft, `GetProcessHandleCount`: count-only cross-check; not a complete handle inventory.
