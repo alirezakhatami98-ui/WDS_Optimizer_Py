@@ -317,9 +317,10 @@ handle and the exact narrowed child process handles.
 
 Observer consumes the complete `WORKER_TREE_READY` record and validates its
 attempt/sequence identity, fixed child count, slot uniqueness, field
-completeness, and reported audit result. At this preliminary stage Observer
-does not claim to have validated child process handles or confirmed child
-liveness through process handles. It writes a `WORKER_TREE_READY_ACK` record
+completeness, and reported audit result. At this preliminary stage Observer confirms through its initial limited
+Worker process handle that Worker itself remains nonsignaled, but does not
+claim to have validated child process handles or confirmed child liveness
+through child process handles. It writes a `WORKER_TREE_READY_ACK` record
 to the existing Observer-to-Owner acknowledgement section and signals the
 existing Observer-to-Owner acknowledgement event. Owner validates this
 acknowledgement before proceeding.
