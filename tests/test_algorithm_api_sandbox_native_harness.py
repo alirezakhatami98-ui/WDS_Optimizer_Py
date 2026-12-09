@@ -756,3 +756,20 @@ def test_job03_has_no_production_or_machine_configuration_side_effects():
     )
     for token in forbidden:
         assert token not in source
+
+def test_job03_breakaway_child_create_uses_initialized_standard_startup_info():
+    source = _breakaway_source()
+    probe = source[
+        source.index("static int breakaway_probe") :
+        source.index("static BOOL read_expected_report")
+    ]
+
+    assert "STARTUPINFOW child_startup;" in probe
+    assert "ZeroMemory(&child_startup, sizeof(child_startup));" in probe
+    assert "child_startup.cb = sizeof(child_startup);" in probe
+    create_call = probe[
+        probe.index("if (!CreateProcessW(NULL, command") :
+        probe.index("create_error = GetLastError();")
+    ]
+    assert "NULL, paths.directory, &child_startup, &unexpected" in create_call
+    assert "NULL, paths.directory, NULL, &unexpected" not in create_call
