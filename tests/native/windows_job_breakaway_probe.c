@@ -172,6 +172,7 @@ static int breakaway_probe(
     ProbePaths paths;
     wchar_t command[MAX_PATH * 4];
     PROCESS_INFORMATION unexpected;
+    STARTUPINFOW child_startup;
     ProbeControl *control = NULL;
     HANDLE emergency_job = NULL;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION emergency_limits;
@@ -186,6 +187,8 @@ static int breakaway_probe(
 
     ZeroMemory(&paths, sizeof(paths));
     ZeroMemory(&unexpected, sizeof(unexpected));
+    ZeroMemory(&child_startup, sizeof(child_startup));
+    child_startup.cb = sizeof(child_startup);
     ZeroMemory(&emergency_limits, sizeof(emergency_limits));
     control = (ProbeControl *)MapViewOfFile(
         mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(*control));
@@ -235,7 +238,7 @@ static int breakaway_probe(
     if (!CreateProcessW(NULL, command, NULL, NULL, FALSE,
             CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED |
                 CREATE_UNICODE_ENVIRONMENT,
-            NULL, paths.directory, NULL, &unexpected)) {
+            NULL, paths.directory, &child_startup, &unexpected)) {
         create_error = GetLastError();
         if (create_error == ERROR_ACCESS_DENIED) {
             fwprintf(stdout, L"PASS: breakaway creation denied with ERROR_ACCESS_DENIED\n");
