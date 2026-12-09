@@ -216,9 +216,7 @@ acknowledgement use pre-created, bounded, directional channels included in
 the audited manifests. Any unlisted handle, missing notification, failed
 acknowledgement, or unverifiable table is FAIL/INCONCLUSIVE. The standalone
 audit helper and the later in-process integration are separate gates. This
-remains a design inventory: the concrete object names, DACLs, mapping/view
-rights, source-event masks, and reliable audit mechanism must be fixed and
-reviewed before implementation.
+remains a design inventory. The JOB-04 contract now specifies unnamed IPC objects, exact restricted `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` launch lists for Owner and Observer, the Owner-to-Worker restricted handoff, and an explicit Owner handle manifest. Exact SDK access masks, section/view rights, source-event masks, and the reliable audit mechanism must still be verified and reviewed before implementation. DACLs are defense in depth and are not the per-process isolation boundary for same-SID processes.
 Controller's exact Owner process handle must include `PROCESS_DUP_HANDLE` for
 this bootstrap, plus only the independently required
 `PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` rights
@@ -260,8 +258,7 @@ Owner alone writes the target-handle transfer record and signals the
 transfer-ready event (Observer has read-only record access and wait-only
 event access); Observer alone writes the attempt/sequence/phase-bound receipt
 record and signals the acknowledgement event (Owner has read-only record
-access and wait-only event access). Each event is pre-created,
-non-inheritable, and has an explicit least-privilege DACL. Owner must validate the matching initial acknowledgement before publishing
+access and wait-only event access). Each event is pre-created and unnamed. Controller supplies exact restricted handles through the suspended Owner/Observer launch lists; temporary inheritable duplicates exist only during the corresponding `CreateProcessW` call and are closed immediately afterward. After launch, each received handle must have inheritance disabled. DACLs are defense in depth, not the separation boundary for same-SID processes. Owner must validate the matching initial acknowledgement before publishing
 F1/F2 or calling `ResumeThread`; no checkpoint progression or Worker resume
 is allowed without that acknowledgement. Owner closes its temporary Observer
 process handle after the initial acknowledgement in F1/F2. In F3, Owner
@@ -362,11 +359,7 @@ Worker-to-Observer records and Observer-to-Owner acknowledgements use
 separate sections with one writer per record/slot, fixed state transitions,
 interlocked publication/observation, attempt/sequence/slot binding, and
 fail-closed handling of partial, stale, duplicate, malformed, or conflicting
-records. Event and section handles are non-inheritable and use explicitly
-documented least-privilege access masks; no broad shared read/write mapping
-or convenience rights are permitted. Exact DACLs, section rights, event
-rights, record layout, and memory-ordering operations must be fixed before
-implementation. If directional access cannot be enforced and verified, the
+records. After launch, event and section handles are non-inheritable and use explicitly documented least-privilege access masks; no broad shared read/write mapping or convenience rights are permitted. The Controller-created unnamed IPC objects are delivered only through exact restricted handle lists. DACLs are defense in depth and cannot distinguish Owner from Observer when they share a SID. Exact section rights, mapping-view rights, event rights, record layout, and memory-ordering operations must be fixed before implementation. If directional access cannot be enforced and verified, the
 attempt fails closed.
 
 Unconfirmed Owner termination, failed or mismatched child-handle transfer,
@@ -386,7 +379,7 @@ candidate APIs, exact per-handle checks, quiescence, evidence, and
 PASS/FAIL/INCONCLUSIVE criteria.
 
 
-**Question:** Can the test harness reliably enumerate and verify the effective handle tables of the fixed Worker and Observer on the reference Windows 10 Pro build 19045, including each handle's numeric value, object type/identity, granted access, and inheritance state, so the staged process-wide PROCESS_DUP_HANDLE capabilities are demonstrably bounded?
+**Question:** Can the standalone helper reliably audit its own deliberately constructed handle table on the reference Windows 10 Pro build 19045—including numeric handle values, object type/identity, exact granted access, and inheritance state—and can the same reviewed module later be integrated and invoked in-process by Owner, Observer, and Worker against their respective exact manifests? The standalone fixture does not remotely inspect Worker or Observer and does not by itself prove their integration.
 
 **Required investigation:**
 - Compare the observed tables against deliberately constructed, fixed inventories containing known process, event, section/mapping, and synchronization handles.
@@ -395,7 +388,7 @@ PASS/FAIL/INCONCLUSIVE criteria.
 - Cross-check the audit output against the helper's source-level handle-creation/close inventory and controlled known-handle fixtures. A count-only match or source review alone is not an effective-table audit.
 - Record access denied, unsupported information class, inconsistent snapshots, races, unknown handles, or inability to determine an access mask as FAIL/INCONCLUSIVE. Do not close unknown handles or weaken the manifest.
 
-**Acceptance:** The selected method reliably identifies every handle and verifies the exact properties required by the JOB-04 Observer and Worker manifests on the tested build. If no method can do so, the minimal-table property is unproven and JOB-04 cannot pass; redesign the capability boundary rather than substituting GetProcessHandleCount or an assumed undocumented behavior.
+**Acceptance:** The selected method reliably identifies every handle and verifies the exact properties required by the standalone fixture on the tested build. If that gate passes, separate integration tests must show that Owner, Observer, and Worker invoke the same module at the exact declared quiescent points and match the Owner, Observer, and Worker manifests in `p2-native-job-04-contract.md`. The fixture PASS alone does not establish those integrations. If no method can do so, the minimal-table property is unproven and JOB-04 cannot pass; redesign the capability boundary rather than substituting GetProcessHandleCount or an assumed undocumented behavior.
 
 **Authorization boundary:** This is a test-plan definition only. It does not authorize implementation, portable tests, compilation, native execution, or cleanup. Each later stage requires its own explicit approval for the exact source, commands, expected effects, and evidence-retention procedure.
 
