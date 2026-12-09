@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-03 Contract: Breakaway and Job-Handle Transfer
 
-**Status:** OWNER-PULLS-CHILD-HANDLE IMPLEMENTED IN SOURCE; portable tests pending user run; compile/link, native execution, and cleanup NOT AUTHORIZED  
+**Status:** OWNER-PULLS-CHILD-HANDLE IMPLEMENTED; 55 portable source-contract tests PASS; source review completed with no blocking issue identified; compile/link, native execution, and cleanup NOT AUTHORIZED  
 **Date:** 2026-12-09  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.3  
@@ -46,11 +46,11 @@ Use a single fixed attempt, a unique disposable correlation directory, bounded p
 The implementation review and portable source-contract tests must establish:
 
 - The controlling Job handle is created non-inheritable and remains owned by the designated Owner process.
-- The Owner-to-Probe launch uses `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` with exactly four handles: the shared-memory mapping, the child-ready event, the Owner-ack event, and an Owner process handle carrying only `PROCESS_DUP_HANDLE`. No other handle is in the list.
-- `bInheritHandles=TRUE` is used only for that one Owner-to-Probe launch because Windows requires inheritance for the explicit handle list. The controlling Job handle is not inheritable and is absent from the list. The attribute list is deleted and temporary inheritance flags/handles are closed on every bounded path.
+- The Owner-to-Probe launch uses `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` with exactly three handles: the shared-memory mapping, the child-ready event, and the Owner-ack event. No Owner-process handle and no Job handle is in the list.
+- `bInheritHandles=TRUE` is used only for that one Owner-to-Probe launch because Windows requires inheritance for the explicit handle list. The controlling Job handle is non-inheritable and absent from the list. The three coordination handles are the only explicitly inherited handles. The attribute list is deleted on the bounded cleanup path.
 - Every other `CreateProcessW` call uses `bInheritHandles=FALSE`, including the unexpected breakaway-child attempt.
 - The Probe's emergency Job is non-inheritable, configured only with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and is never transferred to the Owner or child.
-- The only explicit `DuplicateHandle` operation transfers the suspended unexpected child's process handle into the Owner, with exactly `PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` access and a non-inheritable destination handle. It never duplicates the controlling or emergency Job handle.
+- The normal Owner handoff and its bounded cleanup-recovery call site use `DuplicateHandle` only to transfer the suspended unexpected child's process handle into the Owner, with exactly `PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` access and a non-inheritable destination handle. Neither call duplicates the controlling or emergency Job handle.
 - The Owner validates the remote process handle against both the reported PID and process creation time before using it. Termination and exit confirmation use that exact process handle, never a PID-based termination API.
 - Shared-memory state is published before signaling the ready event. The Owner checks the state again if the Probe exits before the event is observed, so event notification is a wake-up mechanism rather than the sole record of publication.
 - Neither breakaway limit is enabled; no child-creation fallback removes the required Job assignment.
@@ -89,14 +89,13 @@ Any other result is FAIL/INCONCLUSIVE. No result authorizes production Service i
 
 ## 6. Authorization sequence
 
-This document records design approval only. The following require separate explicit approvals after review of exact source, commands, expected effects, and cleanup:
+Implementation and portable source-contract testing were separately approved and completed. The following later stages still require separate explicit approvals after review of the exact source revision, commands, expected effects, and cleanup:
 
-1. Implement the fixed NATIVE-JOB-03 helper and source-contract tests.
-2. Compile/link the exact reviewed source.
-3. Execute the exact compiled binary once under a reviewed preflight and bounded procedure.
-4. Clean up retained artifacts and disposable resources.
+1. Compile/link the exact reviewed source.
+2. Execute the exact compiled binary once under a reviewed preflight and bounded procedure.
+3. Clean up retained artifacts and disposable resources.
 
-Approval of any earlier stage does not authorize a later stage.
+Approval of design, implementation, testing, or any earlier stage does not authorize a later stage.
 
 
 ## 7. Implementation record
@@ -229,8 +228,19 @@ The source implementation now:
 controlling Job remains non-inheritable and excluded from the explicit handle
 list.
 
-The revised source and portable source-contract tests are committed, but
-user-side test execution is pending. This source has **NOT BEEN COMPILED OR
-EXECUTED**. Prior 48-test and compile/link evidence belongs to the superseded
-source hash and does not apply. Compile/link, native execution, and cleanup
-remain separate authorization gates.
+The revised source and portable source-contract tests are committed. The
+user ran `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` on
+commit `5d8e71c` and reported **55 passed in 1.12s**; `git diff --check`
+passed and the working tree was clean. This revised source has **NOT BEEN
+COMPILED OR EXECUTED**. Prior 48-test and compile/link evidence belongs to
+the superseded source hash and does not apply. Compile/link, native execution,
+and cleanup remain separate authorization gates.
+
+
+## 10. Current source review and portable verification (2026-12-09)
+
+**Portable verification (user-run):** On local HEAD and the displayed `origin/work/p2-windows-sandbox` ref at commit `5d8e71c`, `pytest tests/test_algorithm_api_sandbox_native_harness.py -q` reported **55 passed in 1.12s**. `git diff --check` passed and `git status -sb` showed a clean working tree. The attempted `git pull` could not connect to GitHub over HTTPS; the displayed local HEAD and remote tracking ref were already both `5d8e71c`. This is a user-reported local test result, not a test executed by the assistant.
+
+**Static source review:** The current Owner-pulls-child source was reviewed against the approved handle-transfer design and the relevant source-contract guards. The review confirmed the three-handle explicit inheritance list, absence of an inherited Owner-process handle and Probe-side `PROCESS_DUP_HANDLE`, Owner-side restricted child-handle duplication, PID/creation-time validation before use, suspended unexpected-child handling, and bounded fail-closed cleanup paths. No blocking source-level defect was identified in this review. This is not a native behavior test, formal verification, or a claim of production security.
+
+**Current authorization:** compile/link has not been performed for this revised source and is not authorized by the approvals recorded here. Native execution and cleanup also remain unauthorized and separately gated.
