@@ -721,7 +721,7 @@ The generated executable must not be run except under a separately reviewed, one
 
 ### 7.9 T8.3-C — NATIVE-JOB-03 source implementation (2026-12-09)
 
-**Status: IMPLEMENTED — source correction adds exact-process termination fallback; new portable test added; user-side retest pending; not compiled or executed.**
+**Historical implementation status:** this earlier revision added an exact-process termination fallback and a portable source-contract test. It was superseded by the Owner-pulls-child-handle revision; see §7.11 for the latest verification. The current revision has not been compiled or executed.
 
 The fixed source `tests/native/windows_job_breakaway_probe.c` and portable
 source-contract tests in `tests/test_algorithm_api_sandbox_native_harness.py`
@@ -786,9 +786,9 @@ explicit approval for the corrected source revision. Native execution and
 cleanup remain separate approvals.
 
 
-### 7.10 T8.3-C — NATIVE-JOB-03 corrected source compile/link evidence (2026-12-09)
+### 7.10 T8.3-C — historical NATIVE-JOB-03 compile/link evidence (superseded source, 2026-12-09)
 
-**Result: PASS — compile and link only. The executable was not run.**
+**Historical result: PASS — compile and link only for the superseded source hash. This evidence does not apply to the current Owner-pulls-child source; the executable was not run.**
 
 | Evidence item | Observed value |
 |---|---|
