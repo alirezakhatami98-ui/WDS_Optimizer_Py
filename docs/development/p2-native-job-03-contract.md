@@ -273,7 +273,7 @@ and cleanup remain separate authorization gates.
 
 The user explicitly approved compile/link only after the repository commit, source blob, and source SHA-256 were verified. The source hash matches the current Owner-pulls-child implementation reviewed in §10. The compile output contained no warning or error, and the subsequent independent file check confirmed the expected object and executable sizes and hashes.
 
-**Evidence qualification:** The supplied compile transcript did not include the explicit `cmd.exe /c ...` line or a captured compiler/linker exit code. Therefore the record does not invent an exit code; the successful output generation, no-diagnostic compiler output, and independent artifact/hash verification support the compile/link PASS classification. The executable has not been launched.
+**Evidence qualification:** The supplied terminal transcript omitted the explicit `cmd.exe /c ...` invocation line and did not print the numeric compiler/linker exit code. The PowerShell nonzero-exit guard completed without throwing, and the compiler output showed the source filename without a warning/error diagnostic. The subsequent independent artifact/hash verification also passed. The exact numeric exit code is therefore not separately recorded. The executable has not been launched.
 
 **Scope and limits:** This proves only that the recorded source produced the recorded x64 object and executable artifacts in the observed MSVC environment. It does not prove runtime Job membership, breakaway denial, handle transfer behavior, process termination, cleanup, or production security. It does not authorize another compile, execution, or cleanup.
 
