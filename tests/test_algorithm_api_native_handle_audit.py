@@ -75,6 +75,12 @@ def test_fixture_has_exact_five_types_and_ten_persistent_handles():
     assert "CreateJobObjectW(&sa, NULL)" in text
 
 
+def test_section_fixture_uses_frozen_createfilemapping_access_mask():
+    text = source()
+    assert "#define SECTION_ACCESS_EXPECTED (0x000F0007UL)" in text
+    assert "Frozen reference-build mask for CreateFileMapping(PAGE_READWRITE)" in text
+
+
 def test_audit_duplicate_is_zero_access_noninheritable_and_not_same_access():
     text = source()
     inspect = text[text.index("static BOOL inspect_fixture("):text.index("static void append_fixture_evidence(")]
