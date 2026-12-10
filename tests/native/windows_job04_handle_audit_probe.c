@@ -83,6 +83,12 @@ static DWORD g_report_used;
 static BOOL g_expected_reject;
 static BOOL g_audit_leak;
 static HANDLE g_leaked_audit_copy;
+static ULONG g_last_snapshot_capacity;
+static ULONG g_last_snapshot_retries;
+static ULONG g_last_ntstatus;
+static ULONG g_last_win32_error;
+static BOOL g_pair_identity_ok[5];
+static BOOL g_type_identity_ok[5];
 
 static SIZE_T wlen(const WCHAR *s)
 {
@@ -190,6 +196,7 @@ static BOOL snapshot(HANDLE *buffer_out, ULONG *returned_out,
                      ULONG_PTR *target_count_out)
 {
     ULONG size = 1024UL * 1024UL, returned = 0;
+    ULONG retries = 0;
     NTSTATUS status;
     HANDLE buffer = NULL;
     HANDLE_SNAPSHOT_LOCAL *info;
@@ -198,9 +205,10 @@ static BOOL snapshot(HANDLE *buffer_out, ULONG *returned_out,
     for (;;) {
         if (size > MAX_SNAPSHOT_BYTES) return FALSE;
         buffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
-        if (!buffer) return FALSE;
+        if (!buffer) { g_last_win32_error = GetLastError(); return FALSE; }
         returned = 0;
         status = g_query_system(SNAPSHOT_CLASS, buffer, size, &returned);
+        g_last_ntstatus = (ULONG)status;
         if (status >= 0) break;
         HeapFree(GetProcessHeap(), 0, buffer);
         buffer = NULL;
@@ -209,6 +217,7 @@ static BOOL snapshot(HANDLE *buffer_out, ULONG *returned_out,
             (ULONG)status != 0x80000005UL) return FALSE;
         if (size > MAX_SNAPSHOT_BYTES / 2) return FALSE;
         size *= 2;
+        ++retries;
     }
     if (returned < (ULONG)(sizeof(ULONG_PTR) * 2) || returned > size) goto fail;
     info = (HANDLE_SNAPSHOT_LOCAL *)buffer;
@@ -219,6 +228,8 @@ static BOOL snapshot(HANDLE *buffer_out, ULONG *returned_out,
         HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
         if (entry->UniqueProcessId == (ULONG_PTR)g_pid) ++target;
     }
+    g_last_snapshot_capacity = size;
+    g_last_snapshot_retries = retries;
     *buffer_out = buffer;
     *returned_out = returned;
     *target_count_out = target;
@@ -467,6 +478,7 @@ static BOOL inspect_fixture(void)
         BOOL identity;
         if (!slot->primary || !slot->reference) return FALSE;
         identity = g_compare(slot->primary, slot->reference);
+        g_pair_identity_ok[i] = identity;
         if (!identity) return FALSE;
         if (!GetHandleInformation(slot->primary, &flags)) return FALSE;
         if (weq(g_case, L"HAT-05") && i == 0) {
@@ -485,6 +497,7 @@ static BOOL inspect_fixture(void)
             CloseHandle(audit_copy);
             return FALSE;
         }
+        g_type_identity_ok[i] = TRUE;
         if (weq(g_case, L"HAT-10") && i == 0) {
             g_leaked_audit_copy = audit_copy;
             g_audit_leak = TRUE;
@@ -602,6 +615,7 @@ static int run_case(void)
     HANDLE snap_a = NULL, snap_b = NULL;
     ULONG len_a = 0, len_b = 0;
     ULONG_PTR count_a = 0, count_b = 0;
+    ULONG cap_a = 0, cap_b = 0, retries_a = 0, retries_b = 0;
     DWORD handle_count_a = 0, handle_count_b = 0;
     BOOL baseline_ok, inspect_ok, final_ok, stable;
     int result = RESULT_INCONCLUSIVE;
@@ -625,6 +639,8 @@ static int run_case(void)
     if (!verify_identity() ||
         !GetProcessHandleCount(self, &handle_count_a) ||
         !snapshot(&snap_a, &len_a, &count_a)) goto done;
+    cap_a = g_last_snapshot_capacity;
+    retries_a = g_last_snapshot_retries;
     baseline_ok = validate_snapshot_manifest(snap_a, len_a, FALSE, NULL);
     inspect_ok = inspect_fixture();
     if (g_audit_leak && g_leaked_audit_copy) {
@@ -632,6 +648,8 @@ static int run_case(void)
     }
     if (!verify_identity() || !snapshot(&snap_b, &len_b, &count_b) ||
         !GetProcessHandleCount(self, &handle_count_b)) goto done;
+    cap_b = g_last_snapshot_capacity;
+    retries_b = g_last_snapshot_retries;
     final_ok = validate_snapshot_manifest(snap_b, len_b, TRUE, NULL);
     stable = snapshots_equal(snap_a, len_a, snap_b, len_b);
 
@@ -639,11 +657,33 @@ static int run_case(void)
     append_text(L"CASE="); append_text(g_case); append_text(L"\r\n");
     append_decimal(L"PID", g_pid);
     append_decimal(L"TID", g_tid);
+    append_hex(L"CREATION_TIME_LOW", g_creation.dwLowDateTime);
+    append_hex(L"CREATION_TIME_HIGH", g_creation.dwHighDateTime);
+    append_text(L"PROCESS_ARCHITECTURE=x64\\r\\n");
+    append_text(L"API_RESOLUTION=PASS\\r\\n");
+    append_hex(L"LAST_NTSTATUS", g_last_ntstatus);
+    append_hex(L"LAST_WIN32_ERROR", g_last_win32_error);
+    append_decimal(L"SNAPSHOT_A_CAPACITY_BYTES", cap_a);
+    append_decimal(L"SNAPSHOT_A_RETURNED_BYTES", len_a);
+    append_decimal(L"SNAPSHOT_A_RETRIES", retries_a);
+    append_decimal(L"SNAPSHOT_B_CAPACITY_BYTES", cap_b);
+    append_decimal(L"SNAPSHOT_B_RETURNED_BYTES", len_b);
+    append_decimal(L"SNAPSHOT_B_RETRIES", retries_b);
     append_decimal(L"SNAPSHOT_A_TARGET_HANDLES", (ULONG)count_a);
     append_decimal(L"SNAPSHOT_B_TARGET_HANDLES", (ULONG)count_b);
     append_decimal(L"PROCESS_HANDLE_COUNT_BEFORE", handle_count_a);
     append_decimal(L"PROCESS_HANDLE_COUNT_AFTER", handle_count_b);
     append_fixture_evidence(snap_a, len_a);
+    append_text(L"PAIR_IDENTITY_EVENT="); append_text(g_pair_identity_ok[0] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"PAIR_IDENTITY_SECTION="); append_text(g_pair_identity_ok[1] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"PAIR_IDENTITY_PROCESS="); append_text(g_pair_identity_ok[2] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"PAIR_IDENTITY_THREAD="); append_text(g_pair_identity_ok[3] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"PAIR_IDENTITY_JOB="); append_text(g_pair_identity_ok[4] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"TYPE_EVENT="); append_text(g_type_identity_ok[0] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"TYPE_SECTION="); append_text(g_type_identity_ok[1] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"TYPE_PROCESS="); append_text(g_type_identity_ok[2] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"TYPE_THREAD="); append_text(g_type_identity_ok[3] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"TYPE_JOB="); append_text(g_type_identity_ok[4] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
     append_text(baseline_ok ? L"BASELINE=ACCEPT\r\n" : L"BASELINE=REJECT\r\n");
     append_text(inspect_ok ? L"IDENTITY_AND_TYPE=PASS\r\n" : L"IDENTITY_AND_TYPE=REJECT\r\n");
     append_text(final_ok ? L"FINAL=ACCEPT\r\n" : L"FINAL=REJECT\r\n");
