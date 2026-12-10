@@ -91,6 +91,14 @@ def test_creator_provisions_exact_restricted_handle_before_recipient_resume():
     assert "write_new_text(handoff_path, handoff)" in creator
     assert "CloseHandle(Creator broad object)" in creator
     assert "CloseHandle(Creator recipient process)" in creator
+    assert "CREATOR_TOKEN_USER=%ls" in creator
+    assert "RECIPIENT_TOKEN_OWNER=%ls" in creator
+    assert "SDDL=%ls" in creator
+    assert "CREATOR_OBJECT_ACCESS=0x%08lX" in creator
+    assert "RECIPIENT_HANDLE_ACCESS=0x%08lX" in creator
+    assert creator.index("CloseHandle(Creator broad object)") < creator.index(
+        "write_new_text(handoff_path, handoff)"
+    )
 
     creator_wait = controller.index("wait_exit(creator.hProcess")
     recipient_resume = controller.index("ResumeThread(recipient.hThread)")
@@ -123,6 +131,10 @@ def test_handle_audit_uses_system_extended_snapshot_and_zero_access_identity_che
     assert "query_object(audit_copy, 2" in audit
     assert "GetHandleInformation(handle, &flags)" in audit
     assert "attrs1 != attrs2" in audit
+    recipient = source[source.index("static BOOL recipient_mode(") :
+                       source.index("static BOOL quote(")]
+    assert "CompareObjectHandles" in recipient
+    assert recipient.index("CompareObjectHandles") < recipient.index("if (test->control)")
 
 
 def test_each_tested_duplicate_requires_nonimpersonating_thread():
@@ -162,6 +174,9 @@ def test_probe_has_read_only_reference_build_preflight():
     assert "actual.dwBuildNumber != 19045" in preflight
     assert "PROCESSOR_ARCHITECTURE_AMD64" in preflight
     assert "TokenElevation" in preflight
+    assert "GetProductInfo(10, 0, 0, 0, &product)" in preflight
+    assert "PRODUCT_PROFESSIONAL" in preflight
+    assert "GetDiskFreeSpaceExW" in preflight
     assert "PREFLIGHT_READ_ONLY=PASS" in preflight
     assert "CreateProcessW(" not in preflight
     assert "CreateEventW(" not in preflight
