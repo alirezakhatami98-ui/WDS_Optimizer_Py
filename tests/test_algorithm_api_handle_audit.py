@@ -15,7 +15,7 @@ from handle_audit_snapshot import (  # noqa: E402
 )
 
 HEADER = struct.Struct("<QQ")
-ENTRY = struct.Struct("<QQQQIHHII")
+ENTRY = struct.Struct("<QQQIHHII")
 PID = 4242
 
 
