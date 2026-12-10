@@ -144,7 +144,7 @@ Run each row with a newly created object and a newly started Recipient. Do not r
 | S-1 | Section | Recipient's `SECTION_MAP_READ` | `SECTION_MAP_WRITE` | Forbidden-right negative probe |
 | S-2 | Section | Recipient's `SECTION_MAP_READ` | `SECTION_ALL_ACCESS` | Broad forbidden-right negative probe |
 
-For provisioning rows E-PROVISION and S-PROVISION, Creator performs the cross-process duplicate into the suspended Recipient using its exact temporary process handle. Recipient is not resumed until Creator exits and Controller confirms the fixed success exit code. Record the duplicate result, immediate error, actual target-handle access mask, object identity, and positive capability operation.
+For provisioning rows E-PROVISION and S-PROVISION, Creator performs the cross-process duplicate into the suspended Recipient using its exact temporary process handle. Recipient is not resumed until Creator exits and Controller confirms the fixed success exit code. Record the duplicate result, immediate error, actual target-handle access mask, and positive capability operation. Microsoft documents that a successful duplicate refers to the same underlying object as its source; do not claim that `CompareObjectHandles` can compare a Creator-local handle with a numeric handle that exists only in Recipient's handle table. Recipient independently confirms the expected object type and successful positive capability operation.
 
 For Recipient self-duplication cases E-CTRL, E-1, E-2, S-CTRL, S-1, and S-2, use the following procedure:
 
@@ -178,7 +178,7 @@ An object-type case passes only if all of the following hold:
 - For each forbidden-right request, either:
   - `DuplicateHandle` fails with `ERROR_ACCESS_DENIED`; or
   - `DuplicateHandle` succeeds but the independently measured granted mask contains none of the forbidden rights, and the corresponding forbidden operation fails with `ERROR_ACCESS_DENIED`.
-- The source and duplicate object identities are verified wherever a duplicate exists.
+- For same-process Recipient duplicates, source and duplicate identity is verified with `CompareObjectHandles`. For Creator-to-Recipient provisioning, identity relies on the documented `DuplicateHandle` contract that the duplicate refers to the same underlying object, cross-checked by the expected object type and successful positive capability operation; no cross-process `CompareObjectHandles` claim is made.
 - All processes exit within the fixed bounds and all expected local handles are closed.
 
 ### FAIL
@@ -206,7 +206,7 @@ Use the already accepted handle-audit contract; do not invent a second access-ma
 - Creator's temporary Recipient-process handle actual granted mask, process-object identity, and confirmed close point;
 - Recipient source-handle granted access and inheritability;
 - each `DuplicateHandle` request, flags, Boolean result, immediate Win32 error if any;
-- actual duplicate granted access, object-identity result, and inheritability;
+- actual duplicate granted access and inheritability; for same-process Recipient duplicates, also record the `CompareObjectHandles` identity result. For Creator-to-Recipient provisioning, record the documented DuplicateHandle same-object semantics, expected object type, and positive capability result instead;
 - operation-specific result and immediate Win32 error;
 - bounded process exit observations and evidence-file hashes.
 
@@ -247,6 +247,7 @@ The known same-SID process-wide `PROCESS_DUP_HANDLE` limitation remains a separa
 - Microsoft, [File-Mapping Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/memory/file-mapping-security-and-access-rights): documents `SECTION_MAP_READ` / `SECTION_MAP_WRITE`-equivalent mapping rights, and that file-mapping objects do not support `SYNCHRONIZE`.
 - Microsoft, [CreateFileMappingW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createfilemappingw): documents that a newly created mapping handle has full access.
 - Microsoft, [Impersonation](https://learn.microsoft.com/en-us/windows/desktop/com/impersonation): documents that an impersonating thread uses its impersonation token for access checks; the test therefore verifies that no thread impersonation is active.
+- Microsoft, [Interaction Between Threads and Securable Objects](https://learn.microsoft.com/en-us/windows/win32/secauthz/interaction-between-threads-and-securable-objects): documents that access checks compare the thread's effective access token with the object's security descriptor.
 
 **Gate sequence:**
 
