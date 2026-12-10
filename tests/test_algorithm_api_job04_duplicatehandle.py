@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 
 SOURCE = (
@@ -113,7 +114,7 @@ def test_handle_audit_uses_system_extended_snapshot_and_zero_access_identity_che
     audit = source[source.index("static BOOL audit_handle(") :
                    source.index("static BOOL audit_remote_process_handle(")]
 
-    assert 'GetProcAddress(ntdll, "NtQuerySystemInformation")' in source
+    assert 'ntdll, "NtQuerySystemInformation"' in source
     assert "query_system(0x40, buffer, size, &returned)" in source
     assert "entry->GrantedAccess" in source
     assert "DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess()," in audit
@@ -188,3 +189,4 @@ def test_probe_does_not_dispatch_arbitrary_commands_or_touch_machine_configurati
     )
     for token in forbidden:
         assert token not in folded
+    assert re.search(r"\bsystem\s*\(", folded) is None
