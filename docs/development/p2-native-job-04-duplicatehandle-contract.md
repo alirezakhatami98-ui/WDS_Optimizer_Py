@@ -217,13 +217,17 @@ Evidence must be written to a unique disposable directory with exclusive creatio
 - Maximum concurrently live test processes: Controller, Creator, Recipient.
 - Maximum tested objects: one object per case; no more than one case active at a time.
 - Maximum Section size: 4 KiB.
-- Each process wait and each IPC wait: 10 seconds.
-- No retries of a failed or ambiguous case.
-- On timeout or ambiguity, Controller terminates only the exact Creator/Recipient process handles it created, waits boundedly on those same handles, and preserves evidence. A successful `TerminateProcess` call alone is not proof of exit.
-- If exit cannot be confirmed, retain handles/evidence and report INCONCLUSIVE. Do not launch another case.
+- Each process wait and each IPC wait is bounded to 10 seconds.
+- No retries of a failed or ambiguous case and no next case after a failure.
+- On timeout or ambiguity, Controller terminates only the exact Creator/Recipient process handles it created, then waits boundedly on those same handles. A successful `TerminateProcess` call alone is not proof of exit.
+- If the bounded wait does not confirm exit, Controller enters a fail-stop loop on that exact process handle. It performs repeated bounded waits, retains the process handle and evidence, and does not launch another case or perform cleanup. A `WAIT_FAILED` result is logged and followed by a one-second delay before another bounded wait; it is not interpreted as process exit.
+- The fail-stop loop can remain active indefinitely while the process remains unsignaled or its state cannot be established. Manually terminating Controller would cause Windows to close Controller-owned handles and would end this retention guarantee; no claim of handle persistence after Controller termination is made.
+- Once the exact process handle becomes signaled, Controller may close it and return an INCONCLUSIVE/FAIL result. The evidence directory remains.
 - No cleanup of the evidence directory or prior test artifacts is performed by the helper.
 
-The exact implementation must also include a read-only preflight that confirms the expected branch/source identity, non-elevated token, supported Windows build, absence of prior instances of this exact helper, and sufficient temporary-directory availability. Preflight itself must not create kernel objects, alter ACLs, or execute the test.
+The read-only helper preflight checks the supported Windows build, architecture, edition, non-elevated token, temporary free space, and absence of another running instance of the exact same executable path. If a same-basename process cannot be inspected sufficiently to establish that it is a different executable, preflight fails closed.
+
+The repository branch, expected Git commit, and source-file SHA-256 cannot be established by the compiled helper itself. They must be checked externally in the read-only PowerShell preflight before the binary is invoked. The executable SHA-256 must also be compared with the approved binary hash. Preflight itself must not create kernel objects, alter ACLs, or execute the test.
 
 ## 9. Acceptance boundary and next gates
 
@@ -238,26 +242,35 @@ This test validates two distinct paths for the exact Event and Section handles o
 
 The known same-SID process-wide `PROCESS_DUP_HANDLE` limitation remains a separate production-security blocker and is not closed by a PASS here.
 
-## 10. Implementation checkpoint — 2026-12-10
+## 10. Implementation checkpoint and source-review update — 2026-12-10
 
-The separately approved implementation/static-test increment has added:
+The separately approved implementation/static-test increment added:
 
 - `tests/native/windows_job04_duplicatehandle_probe.c`
 - `tests/test_algorithm_api_job04_duplicatehandle.py`
 
 The source implements a fixed Controller/Creator/Recipient topology and the eight Event/Section cases in §5. It uses unnamed objects, the exact `OW:RC` descriptor, non-inheritable process/object handles, suspended Recipient startup, Creator-to-Recipient provisioning, same-process Recipient duplication, operation-specific probes, and bounded evidence files. It does not launch arbitrary commands or modify machine-wide configuration.
 
-**This is an implementation draft, not a compile-ready or accepted result.** The portable tests have been authored but have not been run in the user's environment. No compile/link or native execution has occurred.
+**User-reported portable result at commit `ec734e2`:** 11 passed. That result predates the subsequent source and test changes recorded below and must not be attributed to the current HEAD. The current revision has not yet been retested by the user. No compile/link or native execution has occurred.
 
-Known gaps that must be resolved during source review before compile/link approval:
+### 10.1 Source corrections made after the initial review
 
-1. The current audit code validates the selected process/object handles, their granted masks, type, identity, and inheritance attributes. It does not yet integrate the complete exact-table inventory, unexpected-handle rejection, and full pre/post inventory consistency controls from `p2-native-job-04-handle-audit-contract.md`.
-2. The helper's read-only preflight checks Windows 10 Pro build 19045 x64, non-elevation, and temporary free space. It does not independently verify the repository branch/source hash or absence of another running instance of the same helper; those remain external preflight checks or implementation work.
-3. Runtime evidence includes the instantiated SDDL, token SIDs, process creation times, access masks, operation results, and close points, but source/binary SHA-256 and evidence-file SHA-256 must be captured externally. Creator-side failure paths also need review to ensure enough diagnostic evidence is retained for every failure.
-4. If termination of a helper process cannot be confirmed within the bounded wait, the Controller avoids explicitly closing that process handle and stops the test. The behavior and evidence-retention boundary for a still-live process must be reviewed; it is not a successful cleanup result.
-5. The native `SystemExtendedHandleInformation` and `NtQueryObject` layouts remain undocumented implementation dependencies and require exact-build compile/source review and native validation. No portability claim is made.
+- `NtQuerySystemInformation(SystemExtendedHandleInformation)` now retries only the explicit buffer-size statuses `STATUS_INFO_LENGTH_MISMATCH`, `STATUS_BUFFER_TOO_SMALL`, and `STATUS_BUFFER_OVERFLOW`. Other NTSTATUS failures stop immediately.
+- A successful system query must return a nonzero, bounded byte length large enough for the header; the handle count must fit completely inside the returned byte range. The previous fallback that treated the allocation size as the returned length was removed.
+- The `NtQueryObject(ObjectTypeInformation)` result now validates the returned length, the `UNICODE_STRING` length/alignment/maximum length, and that its Buffer and complete string range lie inside the returned output buffer before dereferencing it.
+- Native query failures and malformed returned lengths emit NTSTATUS/length diagnostics to stderr. These are diagnostics, not a substitute for complete structured evidence.
+- The read-only preflight now enumerates same-basename processes, opens them with query-limited rights, resolves their full image paths, and rejects another instance of this exact executable. If a candidate cannot be inspected, preflight fails closed.
+- If a bounded process wait cannot establish exit, Controller now enters a fail-stop loop retaining the exact process handle and evidence. It does not start another case. The loop uses repeated bounded waits and throttles repeated `WAIT_FAILED` observations. The retention guarantee applies only while Controller remains alive.
 
-These gaps are FAIL/INCONCLUSIVE blockers, not permissions to weaken the DACL, requested access masks, audit requirements, or process topology.
+### 10.2 Remaining blockers — compile gate remains closed
+
+1. **Complete handle-table inventory is not integrated.** The current helper still audits selected process/object handles. It does not compare the complete Creator/Recipient handle tables with exact allowlists, reject every unlisted handle, or enforce the full pre/post snapshot consistency contract in `p2-native-job-04-handle-audit-contract.md`. This remains a separate blocking prerequisite; selected-handle checks must not be described as a complete-table audit.
+2. **Repository/source identity remains external.** The helper cannot independently verify the Git branch/commit or its source-file hash. The read-only PowerShell preflight must check the expected branch, exact commit, clean working tree, and source SHA-256. It must also compare the compiled executable SHA-256 with the approved binary hash before any invocation.
+3. **Evidence hashing remains external.** The helper does not calculate its own source/binary SHA-256 or the final evidence-file SHA-256. The approved external procedure must capture these hashes and retain the output. Creator/Recipient failure paths still require a dedicated review to ensure every failure writes a structured, phase-specific diagnostic record; stderr diagnostics alone do not satisfy the evidence contract.
+4. **Fail-stop is intentionally blocking.** If process exit remains uncertain, Controller may wait indefinitely while retaining its exact handle. An operator must not terminate Controller if that retention is required. If Controller is terminated externally, Windows closes its handles; no persistence across Controller termination is claimed.
+5. **Undocumented native interfaces remain.** `SystemExtendedHandleInformation`, its local structure definition, and `NtQueryObject` layouts remain undocumented dependencies. Their exact-build behavior and layout assumptions require further source review, compile/link, and separately approved native validation. No portability claim is made.
+
+These gaps remain FAIL/INCONCLUSIVE blockers. They do not permit weakening the DACL, requested access masks, audit requirements, or process topology.
 
 ## 11. Authoritative API references
 
