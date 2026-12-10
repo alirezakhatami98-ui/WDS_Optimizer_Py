@@ -19,8 +19,10 @@ ENTRY = struct.Struct("<QQQIHHII")
 PID = 4242
 
 
-def record(handle, *, pid=PID, obj=0xABC000 + handle, access=0x1000,
+def record(handle, *, pid=PID, obj=None, access=0x1000,
            type_index=7, attrs=0):
+    if obj is None:
+        obj = 0xABC000 + handle
     return ENTRY.pack(obj, pid, handle, access, 0, type_index, attrs, 0)
 
 
