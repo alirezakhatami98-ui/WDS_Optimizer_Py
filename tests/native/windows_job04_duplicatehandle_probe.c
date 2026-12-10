@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <wchar.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <strsafe.h>
 #include <objbase.h>
 
@@ -352,6 +353,7 @@ static BOOL find_access_snapshot(
     PFN_NT_QUERY_SYSTEM_INFORMATION query_system,
     HANDLE handle, DWORD *granted, ULONG *attributes)
 {
+    if (!query_system) return FALSE;
     return find_access_snapshot_for_pid(
         query_system, GetCurrentProcessId(), handle, granted, attributes);
 }
