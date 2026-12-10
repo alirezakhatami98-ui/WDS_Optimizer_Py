@@ -351,6 +351,7 @@ def test_control_records_reject_integer_overflow_and_accept_exact_terminators():
     assert "#include <errno.h>" in source
     assert "errno = 0;" in parser
     assert "errno == ERANGE" in parser
+    assert "**cursor < L'0' || **cursor > L'9'" in parser
     assert "end[1] == L'\\n'" in parser
     assert "end[2] == L'\\0'" in parser
     assert "raw_pid > MAXDWORD" in creator
