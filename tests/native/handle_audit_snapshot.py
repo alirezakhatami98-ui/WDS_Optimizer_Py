@@ -38,6 +38,8 @@ def parse_snapshot(data: bytes, *, returned_length: int | None = None) -> Snapsh
     """Parse a bounded x64 snapshot buffer; reject truncation and overflow."""
     if not isinstance(data, bytes):
         raise SnapshotError("snapshot must be immutable bytes")
+    if len(data) > MAX_SNAPSHOT_BYTES:
+        raise SnapshotError("snapshot input exceeds byte limit")
     length = len(data) if returned_length is None else returned_length
     if not isinstance(length, int) or length < _HEADER.size or length > len(data):
         raise SnapshotError("invalid returned length")
