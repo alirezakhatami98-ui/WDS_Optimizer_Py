@@ -1,7 +1,7 @@
-"""Bounded parser/comparator for x64 SystemExtendedHandleInformation snapshots.
+"""Bounded parser and baseline/delta comparators for x64 handle snapshots.
 
-This is a test-only feasibility component. It does not call Windows APIs and does
-not claim that the undocumented native structure is stable across Windows builds.
+This is a test-only feasibility component. A stable baseline is used only to
+measure changes made by the fixture; it does not certify ambient handles safe.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 
 
 class SnapshotError(ValueError):
-    """Raised when a captured snapshot is malformed or incomplete."""
+    """Raised when a captured snapshot is malformed or inconsistent."""
 
 
 @dataclass(frozen=True)
@@ -74,40 +74,78 @@ def target_inventory(snapshot: Snapshot, process_id: int) -> dict[int, HandleEnt
     return result
 
 
+def _same_entry(left: HandleEntry, right: HandleEntry) -> bool:
+    return (
+        left.object_token,
+        left.granted_access,
+        left.object_type_index,
+        left.attributes,
+        left.process_id,
+    ) == (
+        right.object_token,
+        right.granted_access,
+        right.object_type_index,
+        right.attributes,
+        right.process_id,
+    )
+
+
+def compare_baseline(
+    first: Snapshot, second: Snapshot, *, process_id: int
+) -> None:
+    """Require two pre-fixture snapshots to contain the same unchanged inventory."""
+    before = target_inventory(first, process_id)
+    after = target_inventory(second, process_id)
+    if set(before) != set(after):
+        raise SnapshotError("baseline handle set changed")
+    for handle, entry in before.items():
+        if not _same_entry(entry, after[handle]):
+            raise SnapshotError(f"baseline fields changed for handle {handle}")
+
+
 def compare_inventory(
-    before: Snapshot,
-    after: Snapshot,
+    baseline: Snapshot,
+    current: Snapshot,
     *,
     process_id: int,
-    expected: Mapping[int, tuple[int, int, int]],
+    expected_fixture: Mapping[int, tuple[int, int, int]],
 ) -> None:
-    """Require exact handle values and exact (access, type-index, attributes)."""
-    first = target_inventory(before, process_id)
-    second = target_inventory(after, process_id)
-    expected_values = set(expected)
-    if set(first) != expected_values:
-        raise SnapshotError("baseline handle set differs from exact allowlist")
-    if set(second) != expected_values:
-        raise SnapshotError("final handle set differs from exact allowlist")
+    """Require baseline preservation plus exactly the declared fixture delta."""
+    ambient = target_inventory(baseline, process_id)
+    observed = target_inventory(current, process_id)
+    for handle, entry in ambient.items():
+        candidate = observed.get(handle)
+        if candidate is None:
+            raise SnapshotError(f"baseline handle {handle} is missing")
+        if not _same_entry(entry, candidate):
+            raise SnapshotError(f"baseline fields changed for handle {handle}")
 
-    for handle, entry in first.items():
-        access, type_index, attributes = expected[handle]
+    fixture_values = set(expected_fixture)
+    observed_new = set(observed) - set(ambient)
+    if observed_new != fixture_values:
+        raise SnapshotError(
+            "fixture delta differs from expectation "
+            f"(missing={sorted(fixture_values - observed_new)}, "
+            f"unexpected={sorted(observed_new - fixture_values)})"
+        )
+    for handle, entry in observed.items():
+        if handle in ambient:
+            continue
+        access, type_index, attributes = expected_fixture[handle]
         if (entry.granted_access, entry.object_type_index, entry.attributes) != (
             access, type_index, attributes
         ):
-            raise SnapshotError(f"baseline fields mismatch for handle {handle}")
-        final = second[handle]
-        if (
-            final.granted_access,
-            final.object_type_index,
-            final.attributes,
-            final.object_token,
-            final.process_id,
-        ) != (
-            entry.granted_access,
-            entry.object_type_index,
-            entry.attributes,
-            entry.object_token,
-            entry.process_id,
-        ):
-            raise SnapshotError(f"pre/post snapshot mismatch for handle {handle}")
+            raise SnapshotError(f"fixture fields mismatch for handle {handle}")
+
+
+def compare_pre_post(
+    before: Snapshot, after: Snapshot, *, process_id: int
+) -> None:
+    """Require exact target handle sets and all captured fields to remain stable."""
+    first = target_inventory(before, process_id)
+    second = target_inventory(after, process_id)
+    if set(first) != set(second):
+        raise SnapshotError("pre/post handle set changed")
+    for handle, entry in first.items():
+        if not _same_entry(entry, second[handle]):
+            raise SnapshotError(f"pre/post fields changed for handle {handle}")
