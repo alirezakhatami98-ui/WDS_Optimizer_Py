@@ -91,7 +91,7 @@ def test_type_information_string_bounds_are_validated():
 
 def test_original_handle_attributes_and_exact_access_are_checked():
     text = source()
-    assert "entry->GrantedAccess != slot->expected_access" in text
+    assert "entry->GrantedAccess != expected_access" in text
     assert "GetHandleInformation(handle, &flags)" in text
     assert "HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE" in text
     assert "entry->HandleAttributes != expected_attrs" in text
@@ -113,8 +113,9 @@ def test_negative_native_fixtures_are_explicit_and_fail_closed():
     text = source()
     for case in ("HAT-01", "HAT-02", "HAT-03", "HAT-04", "HAT-05", "HAT-06", "HAT-10"):
         assert f'L"{case}"' in text
-    assert "g_fixture[0].expected_access = SYNCHRONIZE;" in text
+    assert "g_fixture[0].expected_primary_access = SYNCHRONIZE;" in text
     assert "g_fixture[0].primary = audit_section;" in text
+    assert "g_fixture[0].expected_primary_access = SECTION_ACCESS_EXPECTED;" in text
     assert "g_expected_reject = TRUE;" in text
     assert "RESULT_INVALID_FIXTURE_ACCEPTED" not in text
     assert "RESULT=INVALID_FIXTURE_ACCEPTED" in text
