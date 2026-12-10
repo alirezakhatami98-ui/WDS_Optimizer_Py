@@ -372,3 +372,18 @@ def test_creator_process_capability_is_audited_as_exact_process_object():
 
     assert "attrs != 0" in remote_audit
     assert 'audit_handle(recipient_process, expected_access, L"Process")' in remote_audit
+
+
+
+def test_recipient_evidence_paths_use_escaped_windows_separators():
+    source = _source()
+
+    paths = source[
+        source.index("static BOOL make_evidence_paths(") :
+        source.index("static BOOL wait_exit(")
+    ]
+
+    assert 'L"%ls\\\\recipient-handoff-%u.txt"' in paths
+    assert 'L"%ls\\\\recipient-report-%u.txt"' in paths
+    assert r'L"%ls\recipient-handoff-%u.txt"' not in paths
+    assert r'L"%ls\recipient-report-%u.txt"' not in paths
