@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+from pathlib import Path
+import re
+
+
+SOURCE = Path(__file__).parent / "native" / "windows_job04_handle_audit_probe.c"
+
+
+def source() -> str:
+    return SOURCE.read_text(encoding="utf-8")
+
+
+def test_helper_is_fixed_win32_only_custom_entrypoint():
+    text = source()
+    assert "void WINAPI AuditEntry(void)" in text
+    assert "/ENTRY:AuditEntry /SUBSYSTEM:WINDOWS /NODEFAULTLIB" in text
+    assert "CreateProcessW(" not in text
+    assert "CreateProcessAsUser" not in text
+    assert "WinExec(" not in text
+    assert "system(" not in text
+    assert "cmd.exe" not in text.casefold()
+    assert "python.exe" not in text.casefold()
+
+
+def test_helper_resolves_only_required_native_audit_apis_dynamically():
+    text = source()
+    assert 'GetProcAddress(\\n        g_ntdll, "NtQuerySystemInformation")' in text
+    assert 'GetProcAddress(\\n        g_ntdll, "NtQueryObject")' in text
+    assert 'GetProcAddress(\\n        g_kernelbase, "CompareObjectHandles")' in text
+    assert "return g_query_system && g_query_object && g_compare;" in text
+
+
+def test_snapshot_query_is_bounded_and_validates_returned_extent():
+    text = source()
+    snap = text[text.index("static BOOL snapshot("):text.index("static HANDLE_ENTRY_EX_LOCAL *find_entry")]
+    assert "MAX_SNAPSHOT_BYTES" in snap
+    assert "status >= 0" in snap
+    assert "0xC0000004UL" in snap
+    assert "0xC0000023UL" in snap
+    assert "0x80000005UL" in snap
+    assert "returned < (ULONG)(sizeof(ULONG_PTR) * 2)" in snap
+    assert "returned > size" in snap
+    assert "count > capacity" in snap
+
+
+def test_exact_allowlist_rejects_unknown_missing_and_duplicate_handles():
+    text = source()
+    assert "g_expected_handle_values[10]" in text
+    assert "entry->HandleValue == (ULONG_PTR)handle" in text
+    assert "return found == 1 ? match : NULL;" in text
+    assert "seen != 10 + (weq(g_case, L\\"HAT-02\\") ? 1 : 0)" in text
+    assert "if (!handle) return FALSE;" in text
+    assert "prior->HandleValue == entry->HandleValue" in text
+
+
+def test_fixture_has_exact_five_types_and_ten_persistent_handles():
+    text = source()
+    for type_name in ('L"Event"', 'L"Section"', 'L"Process"', 'L"Thread"', 'L"Job"'):
+        assert type_name in text
+    assert "g_fixture[5]" in text
+    assert "g_expected_handle_values[10]" in text
+    assert "OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION |" in text
+    assert "OpenThread(THREAD_QUERY_LIMITED_INFORMATION |" in text
+    assert "CreateFileMappingW(INVALID_HANDLE_VALUE, &sa" in text
+    assert "4096, NULL" in text
+    assert "CreateJobObjectW(&sa, NULL)" in text
+
+
+def test_audit_duplicate_is_zero_access_noninheritable_and_not_same_access():
+    text = source()
+    inspect = text[text.index("static BOOL inspect_fixture("):text.index("static BOOL snapshots_equal(")]
+    assert "GetCurrentProcess(), &audit_copy," in inspect
+    assert "0, FALSE, 0" in inspect
+    assert "DUPLICATE_SAME_ACCESS" not in inspect
+    assert "g_compare(audit_copy, slot->reference)" in inspect
+    assert "query_type(audit_copy, slot->type_name)" in inspect
+    assert "CloseHandle(audit_copy)" in inspect
+
+
+def test_type_information_string_bounds_are_validated():
+    text = source()
+    query = text[text.index("static BOOL query_type("):text.index("static BOOL close_checked(")]
+    assert "uintptr_t base" in query
+    assert "uintptr_t limit" in query
+    assert "name < base || name > limit" in query
+    assert "type->TypeName.MaximumLength < type->TypeName.Length" in query
+    assert "(uintptr_t)type->TypeName.MaximumLength > limit - name" in query
+
+
+def test_original_handle_attributes_and_exact_access_are_checked():
+    text = source()
+    assert "entry->GrantedAccess != slot->expected_access" in text
+    assert "GetHandleInformation(handle, &flags)" in text
+    assert "HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE" in text
+    assert "entry->HandleAttributes != expected_attrs" in text
+    assert "g_compare(slot->primary, slot->reference)" in text
+
+
+def test_pre_post_snapshots_compare_exact_sets_and_relevant_fields():
+    text = source()
+    compare = text[text.index("static BOOL snapshots_equal("):text.index("static BOOL parse_command_line(")]
+    assert "xe->GrantedAccess != match->GrantedAccess" in compare
+    assert "xe->ObjectTypeIndex != match->ObjectTypeIndex" in compare
+    assert "xe->HandleAttributes != match->HandleAttributes" in compare
+    assert "xe->Object != match->Object" in compare
+    assert "if (!find_entry(x, alen, (HANDLE)ye->HandleValue)) return FALSE;" in compare
+    assert "verify_identity()" in text
+
+
+def test_negative_native_fixtures_are_explicit_and_fail_closed():
+    text = source()
+    for case in ("HAT-01", "HAT-02", "HAT-03", "HAT-04", "HAT-05", "HAT-06", "HAT-10"):
+        assert f'L"{case}"' in text
+    assert "g_fixture[0].expected_access = SYNCHRONIZE;" in text
+    assert "g_fixture[0].primary = audit_section;" in text
+    assert "g_expected_reject = TRUE;" in text
+    assert "RESULT_INVALID_FIXTURE_ACCEPTED" not in text
+    assert "RESULT=INVALID_FIXTURE_ACCEPTED" in text
+
+
+def test_h10_intentionally_retains_only_the_declared_audit_duplicate():
+    text = source()
+    inspect = text[text.index("static BOOL inspect_fixture("):text.index("static BOOL snapshots_equal(")]
+    assert "g_leaked_audit_copy = audit_copy;" in inspect
+    assert "g_audit_leak = TRUE;" in inspect
+    assert "weq(g_case, L\\"HAT-10\\")" in inspect
+
+
+def test_report_is_exclusive_bounded_flushed_and_created_after_snapshot_b():
+    text = source()
+    writer = text[text.index("static BOOL append_report_file("):text.index("static BOOL get_creation_time(")]
+    run = text[text.index("static int run_case("):text.index("/* Link with")]
+    assert "CREATE_NEW" in writer
+    assert "MAX_REPORT_BYTES" in text
+    assert "FlushFileBuffers(file)" in writer
+    assert "CloseHandle(file)" in writer
+    assert run.index("snapshot(&snap_b") < run.index("append_report_file()")
+
+
+def test_no_cleanup_or_machine_configuration_apis():
+    folded = source().casefold()
+    forbidden = (
+        "deletefilew(", "removedirectoryw(", "createservicew(",
+        "changeserviceconfig", "setsecurityinfo(", "setkernelobjectsecurity(",
+        "regsetvalue", "formatvolume", "fsutil", "adjusttokenprivileges(",
+        "duplicate_close_source",
+    )
+    for token in forbidden:
+        assert token not in folded
+
+
+def test_command_line_requires_fixed_case_and_quoted_report_path():
+    text = source()
+    assert "GetCommandLineW()" in text
+    assert "if (*p != L'\\"') return FALSE;" in text
+    assert "MAX_PATH - 1" in text
+    assert "HAT-10" in text
