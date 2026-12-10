@@ -471,7 +471,8 @@ static BOOL parse_u64(const wchar_t *text, ULONG_PTR *value)
     unsigned long long parsed;
     if (!text || !*text || !value) return FALSE;
     parsed = _wcstoui64(text, &end, 10);
-    if (!end || *end || parsed == 0 ||
+    if (!end || (*end && !(*end == L'\r' &&
+            (end[1] == L'\n' || end[1] == L'\0'))) || parsed == 0 ||
         parsed > (unsigned long long)(ULONG_PTR)(~(ULONG_PTR)0)) return FALSE;
     *value = (ULONG_PTR)parsed;
     return TRUE;
@@ -645,7 +646,9 @@ static BOOL recipient_mode(
     const wchar_t *handoff_path, const wchar_t *report_path,
     const ProbeCase *test)
 {
-    wchar_t text[FILE_CHARS];
+    wchar_t text[REPORT_CHARS];
+    wchar_t recipient_user[184], recipient_owner[184];
+    FILETIME recipient_creation;
     ULONG_PTR raw_handle = 0;
     HANDLE source = NULL, duplicate = NULL;
     DWORD source_access = test->section ? SECTION_MAP_READ : SYNCHRONIZE;
@@ -655,7 +658,13 @@ static BOOL recipient_mode(
     DWORD duplicate_error = ERROR_SUCCESS;
     wchar_t report[REPORT_CHARS];
     if (!read_small_text(handoff_path, text, ARRAYSIZE(text)) ||
-        !parse_u64(text, &raw_handle)) return FALSE;
+        !parse_u64(text, &raw_handle) ||
+        !get_token_sid_text(GetCurrentProcess(), TokenUser,
+                            recipient_user, ARRAYSIZE(recipient_user)) ||
+        !get_token_sid_text(GetCurrentProcess(), TokenOwner,
+                            recipient_owner, ARRAYSIZE(recipient_owner)) ||
+        !get_process_creation(GetCurrentProcess(), &recipient_creation))
+        return FALSE;
     source = (HANDLE)raw_handle;
     if (!audit_handle(source, source_access, test->section ? L"Section" : L"Event"))
         goto done;
