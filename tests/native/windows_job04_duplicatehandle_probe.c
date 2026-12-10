@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <wchar.h>
 #include <stdint.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <strsafe.h>
 #include <objbase.h>
@@ -536,15 +537,34 @@ done:
     return ok;
 }
 
-static BOOL parse_u64(const wchar_t *text, ULONG_PTR *value)
+static BOOL parse_decimal_field(
+    const wchar_t **cursor, unsigned long long *value, BOOL has_next)
 {
     wchar_t *end = NULL;
     unsigned long long parsed;
-    if (!text || !*text || !value) return FALSE;
-    parsed = _wcstoui64(text, &end, 10);
-    if (!end || (*end && !(*end == L'\r' &&
-            (end[1] == L'\n' || end[1] == L'\0'))) || parsed == 0 ||
-        parsed > (unsigned long long)(ULONG_PTR)(~(ULONG_PTR)0)) return FALSE;
+    if (!cursor || !*cursor || !value || !**cursor) return FALSE;
+    errno = 0;
+    parsed = _wcstoui64(*cursor, &end, 10);
+    if (end == *cursor || errno == ERANGE) return FALSE;
+    if (has_next) {
+        if (*end != L' ') return FALSE;
+        *cursor = end + 1;
+    } else {
+        if (*end != L'\\0') return FALSE;
+        *cursor = end;
+    }
+    *value = parsed;
+    return TRUE;
+}
+
+static BOOL parse_u64(const wchar_t *text, ULONG_PTR *value)
+{
+    const wchar_t *cursor = text;
+    unsigned long long parsed;
+    if (!text || !*text || !value ||
+        !parse_decimal_field(&cursor, &parsed, FALSE) || parsed == 0 ||
+        parsed > (unsigned long long)(ULONG_PTR)(~(ULONG_PTR)0))
+        return FALSE;
     *value = (ULONG_PTR)parsed;
     return TRUE;
 }
@@ -581,8 +601,8 @@ static BOOL creator_mode(
     wchar_t recipient_user[184], recipient_owner[184];
     FILETIME creator_creation;
     DWORD creator_object_access = 0, creator_object_attrs = 0;
-    wchar_t *end = NULL;
-    unsigned long long raw_process_handle, raw_pid;
+    const wchar_t *cursor;
+    unsigned long long raw_process_handle, raw_pid, creation_low, creation_high;
     HANDLE recipient = NULL, object = NULL, target_handle = NULL;
     PSECURITY_DESCRIPTOR sd = NULL;
     wchar_t *sddl = NULL;
@@ -596,14 +616,19 @@ static BOOL creator_mode(
     BOOL ok = FALSE;
     if (!read_small_text(control_path, control, ARRAYSIZE(control))) goto done;
     stage = L"PARSE_CONTROL_RECORD";
-    raw_process_handle = _wcstoui64(control, &end, 10);
-    if (!end || *end != L' ' || raw_process_handle == 0) goto done;
-    raw_pid = _wcstoui64(end + 1, &end, 10);
-    if (!end || *end != L' ' || raw_pid == 0 || raw_pid > MAXDWORD) goto done;
-    expected_creation.dwLowDateTime = (DWORD)_wcstoui64(end + 1, &end, 10);
-    if (!end || *end != L' ') goto done;
-    expected_creation.dwHighDateTime = (DWORD)_wcstoui64(end + 1, &end, 10);
-    if (!end || *end) goto done;
+    cursor = control;
+    if (!parse_decimal_field(&cursor, &raw_process_handle, TRUE) ||
+        !parse_decimal_field(&cursor, &raw_pid, TRUE) ||
+        !parse_decimal_field(&cursor, &creation_low, TRUE) ||
+        !parse_decimal_field(&cursor, &creation_high, FALSE) ||
+        raw_process_handle == 0 || raw_pid == 0 ||
+        raw_pid > MAXDWORD || creation_low > MAXDWORD ||
+        creation_high > MAXDWORD ||
+        raw_process_handle >
+            (unsigned long long)(ULONG_PTR)(~(ULONG_PTR)0))
+        goto done;
+    expected_creation.dwLowDateTime = (DWORD)creation_low;
+    expected_creation.dwHighDateTime = (DWORD)creation_high;
     recipient = (HANDLE)(ULONG_PTR)raw_process_handle;
     pid = (DWORD)raw_pid;
     stage = L"PROCESS_AND_TOKEN_VALIDATION";
