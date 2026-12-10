@@ -13,6 +13,15 @@ The DACL is defense in depth, **not** the Owner/Observer/Worker isolation bounda
 
 No object name, namespace alias, or fallback named-object lookup is permitted.
 
+The restricted-handle feasibility gate is defined in
+`p2-native-job-04-duplicatehandle-contract.md`. It must establish both
+successful Creator-to-recipient provisioning of the minimum required rights
+and denial of recipient self-upgrade for Event and Section objects before
+this template can be considered viable for those object types. That probe
+does not test Job Object duplication; the controlling Job remains Owner-only,
+and no Event/Section result is evidence about Job Object behavior. No
+implementation may rely on an untested object-type extrapolation.
+
 ## 2. Canonical descriptor template
 
 For each object, obtain the creating process token's **TokenOwner SID** with GetTokenInformation(TokenOwner); do not assume it equals TokenUser, the logon SID, an AppContainer SID, or a future Service SID. Convert that exact SID to its canonical SID string and record it in the manifest. Set the security descriptor owner explicitly to that SID.
