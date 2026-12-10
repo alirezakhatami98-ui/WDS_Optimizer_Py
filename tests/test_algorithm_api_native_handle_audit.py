@@ -95,6 +95,24 @@ def test_type_information_string_bounds_are_validated():
     assert "(uintptr_t)type->TypeName.MaximumLength > limit - name" in query
 
 
+def test_report_overflow_is_fail_closed():
+    text = source()
+    append = text[text.index("static void append_text("):text.index("static void append_hex(")]
+    writer = text[text.index("static BOOL append_report_file("):text.index("static BOOL get_creation_time(")]
+    assert "g_report_overflow = TRUE;" in append
+    assert "if (g_report_overflow) return FALSE;" in writer
+
+
+def test_helper_command_line_requires_absolute_fixed_report_path_and_no_extra_args():
+    text = source()
+    parser = text[text.index("static BOOL report_path_is_absolute_and_fixed("):text.index("static int run_case(")]
+    assert 'return weq(leaf, L"helper-report.txt");' in parser
+    assert "path[1] == L':' && path[2] == L'\\\\'" in parser
+    assert "path[0] == L'\\\\' && path[1] == L'\\\\'" in parser
+    assert "if (*p != L'\\0') return FALSE;" in parser
+    assert "return report_path_is_absolute_and_fixed(g_report_path);" in parser
+
+
 def test_pointer_report_uses_real_line_terminators():
     text = source()
     pointer_writer = text[text.index("static void append_ptrhex("):text.index("static void append_decimal(")]
