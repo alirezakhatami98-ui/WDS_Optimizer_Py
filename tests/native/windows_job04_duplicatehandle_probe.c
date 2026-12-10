@@ -306,7 +306,7 @@ static BOOL find_access_snapshot_for_pid(
 {
     BYTE *buffer = NULL;
     ULONG size = MIN_SNAPSHOT_BYTES, returned = 0;
-    NTSTATUS status = STATUS_UNSUCCESSFUL;
+    NTSTATUS status = 0;
     BOOL found = FALSE;
     ULONG_PTR i, matches;
     SIZE_T header = FIELD_OFFSET(
@@ -333,11 +333,17 @@ static BOOL find_access_snapshot_for_pid(
         if (status != STATUS_INFO_LENGTH_MISMATCH &&
             status != STATUS_BUFFER_TOO_SMALL &&
             status != STATUS_BUFFER_OVERFLOW) {
+            fwprintf(stderr,
+                L"NtQuerySystemInformation failed: NTSTATUS=0x%08lX\\n",
+                (ULONG)status);
             HeapFree(GetProcessHeap(), 0, buffer);
             SetLastError(ERROR_INVALID_DATA);
             return FALSE;
         }
         if (size >= MAX_SNAPSHOT_BYTES) {
+            fwprintf(stderr,
+                L"NtQuerySystemInformation buffer cap reached: NTSTATUS=0x%08lX; SIZE=%lu\\n",
+                (ULONG)status, size);
             HeapFree(GetProcessHeap(), 0, buffer);
             SetLastError(ERROR_MORE_DATA);
             return FALSE;
@@ -348,6 +354,9 @@ static BOOL find_access_snapshot_for_pid(
 
     /* A successful query must report a real, bounded byte count. */
     if (returned < header || returned > size) {
+        fwprintf(stderr,
+            L"NtQuerySystemInformation returned invalid length: NTSTATUS=0x%08lX; RETURNED=%lu; CAPACITY=%lu\\n",
+            (ULONG)status, returned, size);
         HeapFree(GetProcessHeap(), 0, buffer);
         SetLastError(ERROR_INVALID_DATA);
         return FALSE;
@@ -425,8 +434,12 @@ static BOOL audit_handle(
     status = query_object(audit_copy, 2, type_buffer,
                           sizeof(type_buffer), &returned);
     if (status < 0 || returned < sizeof(OBJECT_TYPE_INFORMATION_LOCAL) ||
-        returned > sizeof(type_buffer))
+        returned > sizeof(type_buffer)) {
+        fwprintf(stderr,
+            L"NtQueryObject(ObjectTypeInformation) invalid result: NTSTATUS=0x%08lX; RETURNED=%lu; CAPACITY=%zu\\n",
+            (ULONG)status, returned, sizeof(type_buffer));
         goto done;
+    }
     {
         OBJECT_TYPE_INFORMATION_LOCAL *type =
             (OBJECT_TYPE_INFORMATION_LOCAL *)type_buffer;
