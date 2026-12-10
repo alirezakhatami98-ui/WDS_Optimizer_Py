@@ -753,24 +753,43 @@ static BOOL recipient_mode(
     BOOL duplicate_ok = FALSE, operation_ok = FALSE, pass = FALSE;
     BOOL source_closed = FALSE, duplicate_closed = FALSE;
     DWORD duplicate_error = ERROR_SUCCESS, duplicate_options = 0;
+    DWORD failure_error = ERROR_SUCCESS;
+    const wchar_t *stage = L"READ_HANDOFF";
     wchar_t report[REPORT_CHARS];
-    if (!read_small_text(handoff_path, text, ARRAYSIZE(text)) ||
-        !parse_u64(text, &raw_handle) ||
-        !get_token_sid_text(GetCurrentProcess(), TokenUser,
+    if (!read_small_text(handoff_path, text, ARRAYSIZE(text))) {
+        write_failure_record(report_path, L"RECIPIENT", test->id,
+                             stage, GetLastError());
+        return FALSE;
+    }
+    stage = L"PARSE_HANDOFF_HANDLE";
+    if (!parse_u64(text, &raw_handle)) {
+        write_failure_record(report_path, L"RECIPIENT", test->id,
+                             stage, ERROR_INVALID_DATA);
+        return FALSE;
+    }
+    stage = L"READ_TOKEN_AND_PROCESS_IDENTITY";
+    if (!get_token_sid_text(GetCurrentProcess(), TokenUser,
                             recipient_user, ARRAYSIZE(recipient_user)) ||
         !get_token_sid_text(GetCurrentProcess(), TokenOwner,
                             recipient_owner, ARRAYSIZE(recipient_owner)) ||
-        !get_process_creation(GetCurrentProcess(), &recipient_creation))
+        !get_process_creation(GetCurrentProcess(), &recipient_creation)) {
+        write_failure_record(report_path, L"RECIPIENT", test->id,
+                             stage, GetLastError());
         return FALSE;
+    }
     source = (HANDLE)raw_handle;
+    stage = L"AUDIT_RESTRICTED_SOURCE_HANDLE";
     if (!audit_handle(source, source_access, test->section ? L"Section" : L"Event"))
         goto done;
     if (test->provisioning) {
+        stage = L"PROVISIONING_POSITIVE_OPERATION";
         operation_ok = recipient_operation(source, test, &operation_error);
         pass = operation_ok;
         goto done;
     }
+    stage = L"CHECK_THREAD_IMPERSONATION";
     if (!no_thread_impersonation()) goto done;
+    stage = L"RECIPIENT_SELF_DUPLICATION";
     if (test->control) {
         duplicate_options = DUPLICATE_SAME_ACCESS;
         duplicate_ok = DuplicateHandle(GetCurrentProcess(), source,
@@ -787,6 +806,7 @@ static BOOL recipient_mode(
         }
         goto done;
     }
+    stage = L"AUDIT_DUPLICATE_ACCESS";
     actual_access = 0;
     if (!find_access_snapshot(
             (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
@@ -795,12 +815,14 @@ static BOOL recipient_mode(
         (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0 ||
         !audit_handle(duplicate, actual_access,
                       test->section ? L"Section" : L"Event")) goto done;
+    stage = L"VERIFY_DUPLICATE_OBJECT_IDENTITY";
     {
         PFN_COMPARE_OBJECT_HANDLES compare =
             (PFN_COMPARE_OBJECT_HANDLES)GetProcAddress(
                 GetModuleHandleW(L"kernel32.dll"), "CompareObjectHandles");
         if (!compare || !compare(source, duplicate)) goto done;
     }
+    stage = L"RUN_OPERATION_PROBE";
     if (test->control) {
         if (actual_access != source_access) goto done;
         operation_ok = recipient_operation(duplicate, test, &operation_error);
@@ -815,6 +837,7 @@ static BOOL recipient_mode(
         }
     }
 done:
+    if (!pass) failure_error = GetLastError();
     if (duplicate) {
         duplicate_closed = close_checked(&duplicate, L"CloseHandle(Recipient duplicate)");
         if (!duplicate_closed) pass = FALSE;
@@ -824,8 +847,9 @@ done:
         if (!source_closed) pass = FALSE;
     }
     if (FAILED(StringCchPrintfW(report, ARRAYSIZE(report),
-            L"CASE=%ls\r\nRESULT=%ls\r\nDUPLICATE_RESULT=%ls\r\n"
-            L"DUPLICATE_ERROR=%lu\r\nACTUAL_ACCESS=0x%08lX\r\n"
+            L"CASE=%ls\r\nRESULT=%ls\r\nSTAGE=%ls\r\n"
+            L"LAST_ERROR_AT_FAILURE_EXIT_BEST_EFFORT=%lu\r\n"
+            L"DUPLICATE_RESULT=%ls\r\nDUPLICATE_ERROR=%lu\r\nACTUAL_ACCESS=0x%08lX\r\n"
             L"OPERATION_OK=%ls\r\nOPERATION_ERROR=%lu\r\n"
             L"RECIPIENT_PID=%lu\r\nRECIPIENT_CREATE_LOW=%lu\r\n"
             L"RECIPIENT_CREATE_HIGH=%lu\r\nRECIPIENT_TOKEN_USER=%ls\r\n"
@@ -833,6 +857,7 @@ done:
             L"DUPLICATE_HANDLE_CLOSED=%ls\r\nREQUESTED_ACCESS=0x%08lX\r\n"
             L"DUPLICATE_OPTIONS=0x%08lX\r\nSOURCE_ACCESS=0x%08lX\r\n",
             test->id, pass ? L"PASS" : L"FAIL_OR_INCONCLUSIVE",
+            stage, failure_error,
             test->provisioning ? L"PROVISIONED_BY_CREATOR" :
                 (duplicate_ok ? L"SUCCEEDED" : L"FAILED"),
             duplicate_error, actual_access,
