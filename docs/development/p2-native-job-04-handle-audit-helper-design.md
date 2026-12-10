@@ -1,0 +1,213 @@
+# P2 — NATIVE-JOB-04-HANDLE-AUDIT-01: Standalone Handle-Table Audit Helper Design
+
+**Status:** DESIGN APPROVED; documentation only. Implementation, portable-test changes, compile/link, native execution, ACL/security-descriptor changes, and cleanup are not authorized by this document.
+**Target branch:** `work/p2-windows-sandbox`
+**Reference host:** Windows 10 Pro 22H2, build 19045, x64
+**Related contracts:**
+- `p2-native-job-04-handle-audit-contract.md`
+- `p2-native-job-04-duplicatehandle-contract.md`
+- `p2-native-job-04-contract.md`
+- `p2-native-feasibility-test-plan.md`
+
+## 1. Purpose and decision
+
+Build a small, independent, repository-authored native feasibility helper that validates whether the candidate handle-audit mechanism can compare a process's **complete effective handle table** against an exact, predeclared allowlist.
+
+This helper is deliberately separate from `windows_job04_duplicatehandle_probe.c`. It is a test of the audit mechanism itself, not a test of Event/Section access policy, Job containment, a production Worker, or Service recovery. Its result is a prerequisite for later integration of in-process audits into Creator, Recipient, Observer, Owner, or Worker. A PASS here does not prove those later process-specific manifests.
+
+The helper must fail closed. An unknown, missing, duplicate, uninspectable, structurally invalid, or inconsistent handle is never ignored, guessed, or automatically closed. Any uncertainty yields FAIL/INCONCLUSIVE and preserves evidence.
+
+## 2. Scope and hard boundaries
+
+### Included
+
+- One fixed executable, one process under audit, and a bounded, source-defined fixture.
+- Unnamed disposable kernel objects only.
+- Runtime-resolved `NtQuerySystemInformation(SystemExtendedHandleInformation)`, `NtQueryObject(ObjectTypeInformation)`, and `CompareObjectHandles`.
+- Complete enumeration of the target PID's handles, exact allowlist comparison, exact granted-access and handle-attribute checks, object identity/type cross-checks, and two-snapshot consistency.
+- Deterministic positive and negative audit fixtures.
+- Bounded local evidence, retained for review.
+
+### Explicitly excluded
+
+- No Service, production Worker, Python, plugin, shell, arbitrary command, network, named kernel objects, or user-supplied executable.
+- No elevation, privilege enabling, account changes, real WDS-state ACL changes, volume/quota changes, or machine-wide configuration.
+- No cross-process hostile `PROCESS_DUP_HANDLE` attack simulation.
+- No attempt to inspect or alter unrelated processes beyond filtering the system snapshot to the exact helper PID.
+- No cleanup or deletion of evidence/artifacts.
+- No compile/link or native execution authorization.
+
+The test remains tied to the reference host. Undocumented NT information-class layouts may change; no cross-version guarantee is implied.
+
+## 3. Roles and process model
+
+### 3.1 Audit Helper (the target)
+
+The helper creates and owns the entire fixture, reaches a single-threaded audit barrier, audits its own table, writes its bounded report, and exits. The audited process is the only process whose complete table is compared with an allowlist.
+
+No helper thread, runtime subsystem, logger, telemetry component, crash reporter, or background facility may create or close handles during the audit interval. The implementation must avoid lazy initialization after the barrier. If a required runtime or library creates an unmanifested handle, the fixture is not ready for audit and must fail closed.
+
+### 3.2 Controller (external launcher)
+
+Controller launches the fixed helper suspended with handle inheritance disabled, then resumes it. It retains only a restricted process handle sufficient for synchronization and, if needed, limited process query; it must not retain `PROCESS_DUP_HANDLE` or use `DUPLICATE_CLOSE_SOURCE` against the helper during the audit. The initial broad process/thread handles returned by process creation must be narrowed and closed before the helper reaches its audit barrier.
+
+Controller does not inspect, mutate, or repair the helper's handle table. It observes only the exact helper process handle and the bounded report. A timeout or uncertain process state is inconclusive; Controller must not guess a PID-based replacement handle or silently start another attempt.
+
+### 3.3 No third role
+
+There is no Recipient, Worker, Service, or separate process with a handle-table mutation capability over the target during the audit. The fixture may create one fixed benign child solely to provide known Process/Thread handle types, but the child receives no inherited handles and no process-wide duplication capability over the parent. If that extra process is not required to validate the audit API on the reference host, omit it; the implementation must justify every process and handle in advance.
+
+## 4. Fixture manifest
+
+Before implementation, freeze a table listing every handle expected at the audit barrier. The manifest is generated by fixed source logic, not inferred from the observed snapshot.
+
+Each manifest row must include:
+
+- stable fixture slot name;
+- creator and owning PID;
+- runtime numeric handle value (recorded only after creation);
+- expected object type and independently retained reference identity;
+- exact expected `GrantedAccess` mask;
+- exact `HANDLE_FLAG_INHERIT` and `HANDLE_FLAG_PROTECT_FROM_CLOSE` state;
+- whether the handle is permitted in the baseline and final tables;
+- creation point, intended lifetime, and exact close point;
+- whether the handle is used as an independent reference for identity comparison.
+
+Candidate fixture types are Event, Section/File Mapping, Process, Thread, and Job, subject to safe construction without elevation or persistent changes. The final fixture set must remain as small as possible while covering every required type and access/attribute case. Do not create a type merely to increase coverage if its construction adds an unjustified capability or process.
+
+The manifest must explicitly distinguish:
+1. **Expected persistent fixture handles** present in both snapshots.
+2. **Temporary audit handles** created only while inspecting entries; these must all be closed before the final snapshot and absent from it.
+3. **Deliberate negative-control handles** that are present only in the test case designed to prove rejection. They are still described in the case's exact manifest; they are not silently tolerated by the normal allowlist.
+
+No wildcard entries, access-mask subsets, “at least N handles” rules, or unknown-handle exceptions are permitted.
+
+## 5. Snapshot and exact comparison algorithm
+
+### 5.1 Snapshot acquisition
+
+Resolve `NtQuerySystemInformation` dynamically from `ntdll.dll`. Query class `SystemExtendedHandleInformation` (candidate class value `0x40`). Buffer growth is bounded, integer-overflow checked, and retried only for documented buffer-size status values already specified by the handle-audit contract. Validate returned byte length, header size, entry count, architecture-dependent structure extent, and every entry boundary before dereferencing.
+
+A successful NTSTATUS is not sufficient. Missing API, unexpected status, malformed buffer, impossible count, unknown layout, or incomplete enumeration is FAIL/INCONCLUSIVE. Do not fall back to `GetProcessHandleCount` or a different undocumented structure.
+
+Filter entries by both the helper PID and its recorded process creation identity. For each target entry, preserve only the fields required for comparison and diagnostics. Raw kernel object pointers are transient, in-memory comparison aids only; never write them to reports or persist them.
+
+### 5.2 Exact allowlist comparison
+
+For each snapshot:
+
+1. Build a complete set of all entries owned by the exact helper PID.
+2. Reject duplicate numeric handle values and duplicate matching entries.
+3. Compare the observed numeric handle-value set with the manifest's expected set.
+4. Reject every unexpected handle, missing handle, duplicate slot, or manifest collision.
+5. For every matched handle, compare exact granted-access mask and exact handle attributes; no subset/superset acceptance.
+6. Call `GetHandleInformation` on the original in-process handle and compare inherit/protect flags with the manifest.
+7. Verify expected object type and identity using the accepted zero-requested-access audit-duplicate method, `CompareObjectHandles`, and `NtQueryObject(ObjectTypeInformation)`. Never request `DUPLICATE_SAME_ACCESS` for an audit duplicate and never infer the original handle's access from the duplicate.
+8. Close each temporary audit duplicate through checked close logic before proceeding to the final snapshot.
+
+An unknown handle is never closed. The helper must not “repair” a mismatch by closing it, reopening by PID, or adjusting the manifest to match the observed table.
+
+### 5.3 Two-snapshot consistency
+
+At the declared quiescent barrier:
+
+- Snapshot A is captured before any per-handle temporary audit duplicates are opened.
+- The complete target-process handle set is compared against the exact manifest and every expected handle is inspected.
+- All temporary audit handles are closed and their closure is checked.
+- Snapshot B is captured after the audit handles are closed.
+- Snapshot A and Snapshot B must have identical target-process handle-value sets and identical relevant per-entry fields (granted access, attributes, object type identity evidence available within the same snapshot, and the target PID association).
+- `GetProcessHandleCount` before/after is recorded only as a secondary count consistency check. It never substitutes for set comparison.
+
+The helper must verify its own PID and creation time at both ends. Any mismatch, missing entry, duplicate, unexpected entry, inability to prove temporary-handle closure, or snapshot instability is FAIL/INCONCLUSIVE.
+
+Two matching snapshots are a consistency check, not a mathematical proof that no external mutation occurred between observations. The design therefore also requires that no other process retain `PROCESS_DUP_HANDLE` over the helper and that the helper remain single-threaded and quiescent. This is a source-review and launch-ordering assumption, not an OS-enforced isolation guarantee.
+
+## 6. Deterministic test cases
+
+Each case starts from a fresh fixture and a fresh exact manifest. No case reuses a potentially contaminated process or table.
+
+| Case | Deliberate condition | Required audit result |
+|---|---|---|
+| HAT-01 | Normal exact fixture | PASS; exact observed set equals allowlist |
+| HAT-02 | One extra unlisted handle | REJECT |
+| HAT-03 | One expected handle has excessive granted access | REJECT |
+| HAT-04 | Wrong object type in an expected slot | REJECT |
+| HAT-05 | Inherit flag set where manifest requires non-inheritable | REJECT |
+| HAT-06 | One expected handle absent | REJECT |
+| HAT-07 | Duplicate/ambiguous matching snapshot entry, if safely injectable at parser boundary | REJECT/INCONCLUSIVE |
+| HAT-08 | Snapshot buffer malformed, truncated, or count exceeds returned extent through a deterministic parser fixture | REJECT |
+| HAT-09 | Pre/post snapshot differs | REJECT/INCONCLUSIVE |
+| HAT-10 | Temporary audit duplicate remains open at final snapshot | REJECT |
+
+Negative cases must be deterministic and local to the helper's own fixture or pure parser test inputs. Do not mutate unrelated processes or system state to induce a race. If an OS-level inconsistent snapshot cannot be safely and deterministically induced, test the comparison/parser boundary with fixed synthetic buffers and explicitly state that this does not simulate a kernel race.
+
+The helper must not continue to later cases after a process, handle, or evidence state becomes ambiguous. Each case's outcome and reason must be explicit.
+
+## 7. Evidence and reporting
+
+The bounded report must include:
+
+- test ID, case ID, result, phase, and fixed helper version;
+- OS version/build/architecture and process architecture;
+- PID and process creation time;
+- API-resolution results and NTSTATUS/Win32 errors;
+- snapshot buffer capacities, returned lengths, entry counts, retry count, and target-process entry counts;
+- expected and observed handle counts;
+- for each manifest slot: numeric handle value, expected/observed type, exact access mask, inherit/protect flags, identity comparison result, and outcome;
+- explicit counts and bounded identifiers for unexpected, missing, duplicate, and mismatched entries;
+- pre/post set and field-consistency result;
+- temporary audit-handle create/close results;
+- each positive/negative case result;
+- final process exit code and evidence-file SHA-256.
+
+Never log raw kernel object pointers, unrelated process handles, unrelated process command lines, credentials, or secret data. Source and executable SHA-256 values must be captured by the external read-only preflight against the exact repository revision and binary; the helper must not self-assert these values as trusted provenance. Evidence files are exclusive-created, bounded, flushed, and retained. If evidence writing fails, the case cannot pass.
+
+## 8. Result classification
+
+**PASS** only when:
+- all required APIs resolve and all structures are validated on the reference host;
+- the baseline and final target handle sets exactly equal the case allowlist;
+- every expected handle's exact access, type, identity, and attributes are verified;
+- every temporary audit handle is closed and absent from the final table;
+- pre/post snapshots match on all required fields;
+- every positive control passes and every negative control is rejected;
+- evidence is complete, bounded, and internally consistent.
+
+**FAIL** when a deterministic test demonstrates that an invalid inventory is accepted, a required property mismatches, or a temporary audit handle remains.
+
+**INCONCLUSIVE** when APIs/layouts are unavailable or ambiguous, enumeration is incomplete, access is denied, evidence is incomplete, or a race/consistency condition cannot be resolved.
+
+For JOB-04 integration, FAIL and INCONCLUSIVE both mean the minimal-table property remains unproven. Neither permits weakening the manifest or substituting source review/count-only checks.
+
+## 9. Implementation sequence after separate approval
+
+If implementation is later approved, proceed in this order:
+
+1. Add the design contract and test matrix to repository documentation.
+2. Implement a pure, bounded parser/comparator for captured snapshot buffers, with synthetic malformed-buffer tests.
+3. Implement the fixed native helper and exact manifest fixture.
+4. Add portable source-contract tests for API resolution, bounds checks, allowlist comparison, temporary-handle closure, pre/post comparison, fail-closed behavior, and forbidden operations.
+5. Review source and tests; resolve every finding before any compile request.
+6. Request separate compile/link approval for an exact source commit and command.
+7. If compile/link passes, review exact binary hash and read-only preflight; request separate one-time native execution approval.
+8. Review retained evidence. Cleanup remains a separate approval.
+
+No step above is implicitly authorized by approval of this design.
+
+## 10. Relationship to existing JOB-04 helper
+
+The existing `tests/native/windows_job04_duplicatehandle_probe.c` remains a selected-handle access-right probe. It must not be described as a complete handle-table audit. This standalone feasibility helper is a prerequisite, not a replacement, for later integration. After a successful standalone audit, a separate implementation and test change must integrate the audit at each exact JOB-04 process barrier and define the complete per-role allowlist, including unavoidable runtime and evidence handles.
+
+## 11. Open design constraints
+
+Before implementation approval, the source-level design review must settle:
+
+- exact minimal fixture handle inventory and exact access masks for the reference build;
+- whether a fixed child process is necessary to cover Process/Thread object types or whether those types should be covered in a separately scoped fixture;
+- how the helper avoids CRT/runtime lazy handle creation after the barrier;
+- exact handling of object type-index resolution and same-snapshot identity comparisons without persisting kernel pointers;
+- deterministic parser injection interfaces for malformed and inconsistent snapshots;
+- exact evidence format, byte limits, and hash procedure;
+- exact Controller launch and restricted-handle narrowing sequence.
+
+If any of these cannot be resolved without broadening privileges, introducing a process-wide duplication capability, or changing machine state, stop and revise the design before implementation.
