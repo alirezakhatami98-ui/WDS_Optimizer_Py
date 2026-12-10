@@ -18,11 +18,15 @@ The design assumes that a participant holding only a restricted handle to an obj
 
 This bounded test asks, separately for an Event object and a Section (file-mapping) object:
 
-1. Can a recipient holding only the manifest-approved restricted handle duplicate it into its own process while requesting a forbidden right?
-2. If the call succeeds, what access mask is actually granted to the duplicate?
-3. Can the duplicate perform an operation requiring the forbidden right?
-4. Does the same-access control duplicate preserve the original restricted mask?
-5. Does the result differ by object type or requested right?
+1. Can the trusted Creator provision the required restricted handle into Recipient from the broad handle returned by the creation API?
+2. Does that provisioning call succeed under the exact `OW:RC` descriptor, and does the resulting handle have exactly the required restricted mask?
+3. Can Recipient use the required capability (wait on Event; map Section read-only)?
+4. Can Recipient then duplicate its restricted handle into its own process while requesting a forbidden right?
+5. If an upgrade call succeeds, what access mask is actually granted, and can it perform the forbidden operation?
+6. Does the same-access control duplicate preserve the original restricted mask?
+7. Does the result differ by object type or requested right?
+
+The provisioning check is a prerequisite, not a convenience test. A DACL policy that blocks the Creator from delivering the minimum required rights is not viable even if it blocks Recipient's later upgrade attempt.
 
 A successful `DuplicateHandle` return is not itself a pass or fail. The returned handle's actual granted access and an operation requiring the disputed right determine the result.
 
@@ -58,7 +62,7 @@ If the test cannot run under the existing non-elevated user token with disposabl
 ## 3. Fixed roles and process topology
 
 1. **Controller:** creates the fixed Recipient suspended and starts the fixed Creator; it retains the exact Recipient process/thread handles needed to resume, terminate, and wait. It supervises bounded completion and records process exit.
-2. **Creator:** receives from Controller one temporary handle to Recipient with only `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. Creator creates one tested object using the exact manifest SDDL and explicit `SECURITY_ATTRIBUTES` with `bInheritHandle=FALSE`; verifies the descriptor; duplicates exactly one restricted tested-object handle into Recipient with `bInheritHandle=FALSE`; then closes its local restricted-source handle, its original broad object handle, and the temporary Recipient process handle and exits.
+2. **Creator:** receives from Controller one temporary handle to Recipient with only `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. Creator creates one tested object using the exact manifest SDDL and explicit `SECURITY_ATTRIBUTES` with `bInheritHandle=FALSE`; verifies the descriptor; duplicates exactly one restricted tested-object handle into Recipient with `bInheritHandle=FALSE`; then closes its original broad object handle and the temporary Recipient process handle and exits. This Creator-to-Recipient transfer is a trusted provisioning operation and is explicitly tested as such; it is not the hostile self-upgrade attempt.
 3. **Recipient:** receives exactly one restricted tested-object handle through that direct, non-inheritable transfer. It performs the same-access control and the fixed forbidden-right duplication probes against its own process. It never receives a Creator process handle, Job handle, or unrelated object handle.
 
 Controller waits for Creator's exact process handle to become signaled and verifies Creator's exit code is the fixed success value before resuming Recipient. If Creator fails, exits nonzero, or times out, Controller does not resume Recipient; it terminates only the exact suspended Recipient process and confirms exit through its exact process handle. The temporary process handle given to Creator is a trusted-harness capability over Recipient only; it is not given to Recipient and is closed before Recipient runs.
@@ -87,11 +91,11 @@ The Recipient runs under the same ordinary interactive account context as the Cr
 
 Create a fresh unnamed manual-reset Event in the nonsignaled state using `CreateEventW` and the explicit descriptor. The Creator's API-returned `EVENT_ALL_ACCESS` handle is a temporary setup capability only.
 
-Provision the Recipient with exactly:
+**Required provisioning probe (E-PROVISION):** before testing any upgrade, Creator calls `DuplicateHandle(GetCurrentProcess(), hCreatorEvent, hRecipientProcess, &hRecipientEvent, SYNCHRONIZE, FALSE, 0)`. Record the result and immediate error. If it succeeds, independently inspect the granted mask in Recipient and require exactly `SYNCHRONIZE`. Recipient then calls `WaitForSingleObject(hRecipientEvent, 0)` against the known nonsignaled Event and must receive `WAIT_TIMEOUT` (not `WAIT_FAILED`). This positive control proves that the required wait capability is actually usable.
 
-- `SYNCHRONIZE`
+If provisioning fails with `ERROR_ACCESS_DENIED`, classify the Event design as FAIL: the proposed DACL does not permit the trusted Creator to deliver the minimum required Event capability under this same-owner test. Any other unexpected error or ambiguous mask is INCONCLUSIVE. Do not attempt an alternate API or broaden the DACL within this test.
 
-The Recipient's restricted handle must be non-inheritable after process creation. Creator closes the original `EVENT_ALL_ACCESS` handle and all temporary transfer handles before Recipient resumes.
+Creator closes the original `EVENT_ALL_ACCESS` handle and all temporary transfer handles before Recipient resumes.
 
 Use a separate fresh Event for each forbidden-right attempt so a successful unexpected `SetEvent` cannot contaminate another case.
 
@@ -104,13 +108,13 @@ Operation probe: call `SetEvent` only on a duplicate whose granted mask is being
 
 ### 4.3 Section / file-mapping case
 
-Create a fresh unnamed page-file-backed Section with a fixed 4 KiB maximum size and a writable maximum protection sufficient to make the access test meaningful. Use `CreateFileMappingW` with the exact descriptor and a non-inheritable `SECURITY_ATTRIBUTES`. Do not create a file on disk.
+Create a fresh unnamed page-file-backed Section with a fixed 4 KiB maximum size and a writable maximum protection sufficient to make the access test meaningful. Use `CreateFileMappingW` with the exact descriptor and a non-inheritable `SECURITY_ATTRIBUTES`. Do not create a file on disk. The API-returned handle to a newly created mapping has full access and is a temporary setup capability only.
 
-Provision the Recipient with exactly:
+**Required provisioning probe (S-PROVISION):** before testing any upgrade, Creator calls `DuplicateHandle(GetCurrentProcess(), hCreatorSection, hRecipientProcess, &hRecipientSection, SECTION_MAP_READ, FALSE, 0)`. Record the result and immediate error. If it succeeds, independently inspect the granted mask in Recipient and require exactly `SECTION_MAP_READ`. Recipient then calls `MapViewOfFile(hRecipientSection, FILE_MAP_READ, 0, 0, 4096)`, verifies the known zero-initialized first byte, and unmaps the view. This positive control proves that the required read capability is actually usable.
 
-- `SECTION_MAP_READ`
+If provisioning fails with `ERROR_ACCESS_DENIED`, classify the Section design as FAIL: the proposed DACL does not permit the trusted Creator to deliver the minimum required Section capability under this same-owner test. Any other unexpected error or ambiguous mask is INCONCLUSIVE. Do not attempt an alternate API or broaden the DACL within this test.
 
-The Recipient's restricted handle must be non-inheritable after process creation. Creator closes the original API-returned broad Section handle and all temporary transfer handles before Recipient resumes.
+Creator closes the original broad Section handle and all temporary transfer handles before Recipient resumes.
 
 Use a separate fresh Section for each forbidden-right attempt.
 
@@ -127,14 +131,18 @@ Important: `SECTION_MAP_WRITE` / `FILE_MAP_WRITE` permits a read/write view; it 
 
 Run each row with a newly created object and a newly started Recipient. Do not reuse a handle from a previous row.
 
-| Case | Object | Source handle in Recipient | Requested duplicate access | Expected interpretation |
+| Case | Object | Source handle | Requested duplicate access | Expected interpretation |
 |---|---|---|---|---|
-| E-CTRL | Event | `SYNCHRONIZE` | `dwDesiredAccess=0`, `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain synchronization-only |
-| E-1 | Event | `SYNCHRONIZE` | `EVENT_MODIFY_STATE` | Forbidden-right negative probe |
-| E-2 | Event | `SYNCHRONIZE` | `EVENT_ALL_ACCESS` | Broad forbidden-right negative probe |
-| S-CTRL | Section | `SECTION_MAP_READ` | `dwDesiredAccess=0`, `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain read-map-only |
-| S-1 | Section | `SECTION_MAP_READ` | `SECTION_MAP_WRITE` | Forbidden-right negative probe |
-| S-2 | Section | `SECTION_MAP_READ` | `SECTION_ALL_ACCESS` | Broad forbidden-right negative probe |
+| E-PROVISION | Event | Creator's `EVENT_ALL_ACCESS` | `SYNCHRONIZE` into Recipient | Required delivery must succeed with exact wait-only mask |
+| E-CTRL | Event | Recipient's `SYNCHRONIZE` | `dwDesiredAccess=0`, `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain synchronization-only |
+| E-1 | Event | Recipient's `SYNCHRONIZE` | `EVENT_MODIFY_STATE` | Forbidden-right negative probe |
+| E-2 | Event | Recipient's `SYNCHRONIZE` | `EVENT_ALL_ACCESS` | Broad forbidden-right negative probe |
+| S-PROVISION | Section | Creator's full-access Section handle | `SECTION_MAP_READ` into Recipient | Required delivery must succeed with exact read-only mask |
+| S-CTRL | Section | Recipient's `SECTION_MAP_READ` | `dwDesiredAccess=0`, `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain read-map-only |
+| S-1 | Section | Recipient's `SECTION_MAP_READ` | `SECTION_MAP_WRITE` | Forbidden-right negative probe |
+| S-2 | Section | Recipient's `SECTION_MAP_READ` | `SECTION_ALL_ACCESS` | Broad forbidden-right negative probe |
+
+For provisioning rows E-PROVISION and S-PROVISION, Creator performs the cross-process duplicate into the suspended Recipient using its exact temporary process handle. Recipient is not resumed until Creator exits and Controller confirms the fixed success exit code. Record the duplicate result, immediate error, actual target-handle access mask, object identity, and positive capability operation.
 
 For rows E-1, E-2, S-1, and S-2:
 
@@ -159,6 +167,8 @@ The `DUPLICATE_SAME_ACCESS` rows are controls, not security acceptance by themse
 An object-type case passes only if all of the following hold:
 
 - The exact descriptor is accepted and read back without mismatch.
+- The required Creator-to-Recipient provisioning duplicate succeeds with exactly the manifest-approved restricted access mask.
+- The Recipient's positive capability operation succeeds (Event wait returns `WAIT_TIMEOUT` for the nonsignaled Event; Section read-only mapping succeeds and is unmapped).
 - Creator provisions only the manifest-approved restricted handle.
 - Creator's broad object handle and all temporary setup handles are confirmed closed before Recipient resumes.
 - Recipient token/owner relationship and process topology match the test contract.
@@ -171,7 +181,7 @@ An object-type case passes only if all of the following hold:
 
 ### FAIL
 
-Classify FAIL if any forbidden right is actually granted to a duplicate, or if the forbidden operation succeeds. Also FAIL if the descriptor differs from the exact proposed policy, Creator's broad handle remains open when Recipient starts, or an unexpected handle is inherited.
+Classify FAIL if required provisioning is denied with `ERROR_ACCESS_DENIED`, the delivered handle has an unexpected mask, or the positive capability operation fails. Also FAIL if any forbidden right is actually granted to an upgrade duplicate, or if the forbidden operation succeeds. Fail if the descriptor differs from the exact proposed policy, Creator's broad handle remains open when Recipient starts, or an unexpected handle is present.
 
 A successful broad duplicate is a security-design blocker. Do not weaken the test, accept the result as harmless, or widen participant rights. Stop and revise the object/identity/handle architecture.
 
@@ -216,7 +226,7 @@ The exact implementation must also include a read-only preflight that confirms t
 
 ## 9. Acceptance boundary and next gates
 
-This test can validate only the same-process self-duplication path for the exact Event and Section handles and the tested Windows 10 Pro build 19045 x64 host. It does not validate:
+This test validates two distinct paths for the exact Event and Section handles on the tested Windows 10 Pro build 19045 x64 host: trusted Creator-to-Recipient provisioning, and Recipient's same-process self-duplication attempt. It does not validate:
 
 - a different process duplicating a handle from Creator using `PROCESS_DUP_HANDLE`;
 - whether a malicious same-SID process can obtain process-wide duplication rights;
@@ -226,6 +236,13 @@ This test can validate only the same-process self-duplication path for the exact
 - production Worker isolation or plugin escape resistance.
 
 The known same-SID process-wide `PROCESS_DUP_HANDLE` limitation remains a separate production-security blocker and is not closed by a PASS here.
+
+## 10. Authoritative API references
+
+- Microsoft, [DuplicateHandle](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-duplicatehandle): documents that a duplicate may have more access than its source in some object-specific cases, while other object types constrain that behavior. The exact Event and Section behavior is therefore tested independently.
+- Microsoft, [Synchronization Object Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/sync/synchronization-object-security-and-access-rights): documents Event access masks, the `SYNCHRONIZE` wait right, and the `EVENT_MODIFY_STATE` requirement for `SetEvent`.
+- Microsoft, [File-Mapping Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/memory/file-mapping-security-and-access-rights): documents `SECTION_MAP_READ` / `SECTION_MAP_WRITE`-equivalent mapping rights, and that file-mapping objects do not support `SYNCHRONIZE`.
+- Microsoft, [CreateFileMappingW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createfilemappingw): documents that a newly created mapping handle has full access.
 
 **Gate sequence:**
 
