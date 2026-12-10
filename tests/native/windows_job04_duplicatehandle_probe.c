@@ -480,7 +480,9 @@ static BOOL audit_remote_process_handle(
         return FALSE;
     pid = GetProcessId(recipient_process);
     if (pid != expected_pid || granted != expected_access ||
-        (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0) return FALSE;
+        attrs != 0 ||
+        !audit_handle(recipient_process, expected_access, L"Process"))
+        return FALSE;
     if (!GetProcessTimes(recipient_process, &creation, &exit_time,
                          &kernel_time, &user_time)) return FALSE;
     return CompareFileTime(&creation, expected_creation) == 0;
