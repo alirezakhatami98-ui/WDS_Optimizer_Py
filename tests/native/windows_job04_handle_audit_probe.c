@@ -478,25 +478,19 @@ static void count_manifest_differences(
     HANDLE_SNAPSHOT_LOCAL *info = (HANDLE_SNAPSHOT_LOCAL *)buffer;
     HANDLE_SNAPSHOT_LOCAL *baseline = (HANDLE_SNAPSHOT_LOCAL *)baseline_buffer;
     ULONG_PTR count = info->NumberOfHandles;
-    ULONG_PTR baseline_count = baseline->NumberOfHandles;
     ULONG_PTR unexpected = 0, missing = 0;
     for (ULONG_PTR i = 0; i < count; ++i) {
         HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
         if (entry->UniqueProcessId != (ULONG_PTR)g_pid) continue;
         if (!find_entry(baseline, baseline_returned,
                         (HANDLE)entry->HandleValue) &&
-            !is_fixture_handle(entry->HandleValue) &&
-            !(g_case[4] == L'2' && g_unlisted_handle &&
-              entry->HandleValue == (ULONG_PTR)g_unlisted_handle) &&
-            !(g_audit_leak && g_leaked_audit_copy &&
-              entry->HandleValue == (ULONG_PTR)g_leaked_audit_copy))
+            !is_fixture_handle(entry->HandleValue))
             ++unexpected;
     }
     for (ULONG i = 0; i < 10; ++i) {
         HANDLE handle = (HANDLE)g_expected_handle_values[i];
         if (!find_entry(info, returned, handle)) ++missing;
     }
-    (void)baseline_count;
     if (unexpected_count) *unexpected_count = unexpected;
     if (missing_count) *missing_count = missing;
 }
