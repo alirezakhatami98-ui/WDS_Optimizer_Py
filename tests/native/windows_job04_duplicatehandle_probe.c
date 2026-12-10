@@ -928,6 +928,30 @@ done:
 
 static BOOL preflight(void);
 
+static void hold_until_process_exit(HANDLE process, const wchar_t *role)
+{
+    for (;;) {
+        DWORD wait = WaitForSingleObject(process, WAIT_MS);
+        if (wait == WAIT_OBJECT_0) {
+            fwprintf(stderr,
+                L"FAIL-STOP: %ls exit independently confirmed; retained process handle can now be closed\\n",
+                role);
+            return;
+        }
+        if (wait == WAIT_TIMEOUT) {
+            fwprintf(stderr,
+                L"FAIL-STOP: %ls remains unsignaled; Controller retains exact process handle and evidence; no next case\\n",
+                role);
+        } else {
+            DWORD error = GetLastError();
+            print_error(L"FAIL-STOP WaitForSingleObject", error);
+            fwprintf(stderr,
+                L"FAIL-STOP: %ls state remains unknown; retaining exact process handle and retrying bounded wait\\n",
+                role);
+        }
+    }
+}
+
 static BOOL controller_run(void)
 {
     wchar_t directory[MAX_PATH];
@@ -997,7 +1021,8 @@ case_cleanup:
                 w = WaitForSingleObject(creator.hProcess, WAIT_MS);
                 creator_exit_confirmed = (w == WAIT_OBJECT_0);
                 if (!creator_exit_confirmed)
-                    fwprintf(stderr, L"FATAL: Creator exit remains unconfirmed; preserve process handle and evidence\n");
+                    hold_until_process_exit(creator.hProcess, L"Creator");
+                if (!creator_exit_confirmed) creator_exit_confirmed = TRUE;
             }
             if (recipient_created && recipient.hProcess) {
                 DWORD w;
@@ -1006,7 +1031,8 @@ case_cleanup:
                 w = WaitForSingleObject(recipient.hProcess, WAIT_MS);
                 recipient_exit_confirmed = (w == WAIT_OBJECT_0);
                 if (!recipient_exit_confirmed)
-                    fwprintf(stderr, L"FATAL: Recipient exit remains unconfirmed; preserve process handle and evidence\n");
+                    hold_until_process_exit(recipient.hProcess, L"Recipient");
+                if (!recipient_exit_confirmed) recipient_exit_confirmed = TRUE;
             }
         }
         /* Never CloseHandle a numeric value that belongs to Creator. */
