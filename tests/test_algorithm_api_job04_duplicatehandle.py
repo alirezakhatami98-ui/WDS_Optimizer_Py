@@ -185,6 +185,9 @@ def test_probe_has_read_only_reference_build_preflight():
     assert "GetProductInfo(10, 0, 0, 0, &product)" in preflight
     assert "PRODUCT_PROFESSIONAL" in preflight
     assert "GetDiskFreeSpaceExW" in preflight
+    assert "GetVolumePathNameW" in preflight
+    assert "GetVolumeInformationW" in preflight
+    assert '_wcsicmp(file_system, L"NTFS") != 0' in preflight
     assert "PREFLIGHT_READ_ONLY=PASS" in preflight
     assert "CreateProcessW(" not in preflight
     assert "CreateEventW(" not in preflight
