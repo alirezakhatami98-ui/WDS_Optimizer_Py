@@ -285,7 +285,7 @@ static HANDLE_ENTRY_EX_LOCAL *find_entry(
 
 static BOOL query_type(HANDLE handle, const WCHAR *expected)
 {
-    BYTE storage[1024];
+    __declspec(align(8)) BYTE storage[1024];
     ULONG returned = 0;
     NTSTATUS status = g_query_object(handle, OBJECT_TYPE_INFORMATION_CLASS,
                                      storage, sizeof(storage), &returned);
