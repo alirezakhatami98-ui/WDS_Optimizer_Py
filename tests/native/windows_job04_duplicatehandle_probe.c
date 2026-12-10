@@ -909,8 +909,11 @@ static BOOL preflight(void)
     PFN_RTL_GET_VERSION rtl_get_version;
     HANDLE token = NULL;
     TOKEN_ELEVATION elevation;
-    DWORD needed = 0;
+    DWORD needed = 0, product = 0;
     SYSTEM_INFO system;
+    wchar_t temp_path[MAX_PATH];
+    DWORD temp_length = 0;
+    ULARGE_INTEGER available_bytes;
     ntdll = GetModuleHandleW(L"ntdll.dll");
     rtl_get_version = ntdll ? (PFN_RTL_GET_VERSION)GetProcAddress(
         ntdll, "RtlGetVersion") : NULL;
@@ -926,6 +929,12 @@ static BOOL preflight(void)
     GetNativeSystemInfo(&system);
     if (system.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_AMD64 ||
         sizeof(void *) != 8) return FALSE;
+    if (!GetProductInfo(10, 0, 0, 0, &product) ||
+        product != PRODUCT_PROFESSIONAL) return FALSE;
+    temp_length = GetTempPathW(ARRAYSIZE(temp_path), temp_path);
+    if (!temp_length || temp_length >= ARRAYSIZE(temp_path) ||
+        !GetDiskFreeSpaceExW(temp_path, &available_bytes, NULL, NULL) ||
+        available_bytes.QuadPart < 16ULL * 1024ULL * 1024ULL) return FALSE;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return FALSE;
     if (!GetTokenInformation(token, TokenElevation, &elevation,
                              sizeof(elevation), &needed)) {
