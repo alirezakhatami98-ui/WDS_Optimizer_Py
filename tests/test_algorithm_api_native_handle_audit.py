@@ -74,8 +74,12 @@ def test_audit_duplicate_is_zero_access_noninheritable_and_not_same_access():
     assert "GetCurrentProcess(), &audit_copy," in inspect
     assert "0, FALSE, 0" in inspect
     assert "DUPLICATE_SAME_ACCESS" not in inspect
-    assert "g_compare(audit_copy, slot->reference)" in inspect
+    assert "HANDLE handles[2] = { slot->primary, slot->reference };" in inspect
+    assert "HANDLE comparison_reference = j ? slot->primary : slot->reference;" in inspect
+    assert "g_compare(audit_copy, comparison_reference)" in inspect
     assert "query_type(audit_copy, slot->type_name)" in inspect
+    assert "g_audit_duplicates_created" in inspect
+    assert "g_audit_duplicates_closed" in inspect
     assert "CloseHandle(audit_copy)" in inspect
 
 
