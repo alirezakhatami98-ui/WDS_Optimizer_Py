@@ -453,6 +453,7 @@ static BOOL audit_handle(
             type->TypeName.MaximumLength < type->TypeName.Length ||
             name < base || name > limit ||
             (uintptr_t)type->TypeName.Length > limit - name ||
+            (uintptr_t)type->TypeName.MaximumLength > limit - name ||
             type->TypeName.Length != expected_len * sizeof(wchar_t) ||
             wmemcmp(type->TypeName.Buffer, expected_type, expected_len) != 0)
             goto done;
