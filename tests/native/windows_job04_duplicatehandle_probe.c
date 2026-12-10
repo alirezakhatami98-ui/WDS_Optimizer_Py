@@ -38,6 +38,11 @@
 #define RESULT_FAIL 2
 #define RESULT_INCONCLUSIVE 3
 
+/* NTSTATUS values used to classify bounded native-query retries. */
+#define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xC0000004L)
+#define STATUS_BUFFER_TOO_SMALL     ((NTSTATUS)0xC0000023L)
+#define STATUS_BUFFER_OVERFLOW      ((NTSTATUS)0x80000005L)
+
 typedef NTSTATUS (NTAPI *PFN_NT_QUERY_SYSTEM_INFORMATION)(
     ULONG, PVOID, ULONG, PULONG);
 typedef NTSTATUS (NTAPI *PFN_NT_QUERY_OBJECT)(
@@ -295,12 +300,18 @@ static BOOL find_access_snapshot_for_pid(
 {
     BYTE *buffer = NULL;
     ULONG size = MIN_SNAPSHOT_BYTES, returned = 0;
-    NTSTATUS status;
+    NTSTATUS status = STATUS_UNSUCCESSFUL;
     BOOL found = FALSE;
-    if (!query_system || !granted || !attributes || !handle) return FALSE;
     ULONG_PTR i, matches;
+    SIZE_T header = FIELD_OFFSET(
+        SYSTEM_HANDLE_INFORMATION_EX_LOCAL, Handles);
+    if (!query_system || !granted || !attributes || !handle || pid == 0)
+        return FALSE;
+
     for (;;) {
-        BYTE *grown = buffer
+        BYTE *grown;
+        returned = 0;
+        grown = buffer
             ? (BYTE *)HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, buffer, size)
             : (BYTE *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
         if (!grown) {
@@ -311,23 +322,37 @@ static BOOL find_access_snapshot_for_pid(
         buffer = grown;
         status = query_system(0x40, buffer, size, &returned);
         if (status >= 0) break;
+
+        /* Retry only statuses that explicitly mean the output buffer is short. */
+        if (status != STATUS_INFO_LENGTH_MISMATCH &&
+            status != STATUS_BUFFER_TOO_SMALL &&
+            status != STATUS_BUFFER_OVERFLOW) {
+            HeapFree(GetProcessHeap(), 0, buffer);
+            SetLastError(ERROR_INVALID_DATA);
+            return FALSE;
+        }
         if (size >= MAX_SNAPSHOT_BYTES) {
             HeapFree(GetProcessHeap(), 0, buffer);
             SetLastError(ERROR_MORE_DATA);
             return FALSE;
         }
-        size *= 2;
-        if (size > MAX_SNAPSHOT_BYTES) size = MAX_SNAPSHOT_BYTES;
+        size = (size > MAX_SNAPSHOT_BYTES / 2)
+            ? MAX_SNAPSHOT_BYTES : size * 2;
+    }
+
+    /* A successful query must report a real, bounded byte count. */
+    if (returned < header || returned > size) {
+        HeapFree(GetProcessHeap(), 0, buffer);
+        SetLastError(ERROR_INVALID_DATA);
+        return FALSE;
     }
     {
         SYSTEM_HANDLE_INFORMATION_EX_LOCAL *info =
             (SYSTEM_HANDLE_INFORMATION_EX_LOCAL *)buffer;
-        SIZE_T header = FIELD_OFFSET(
-            SYSTEM_HANDLE_INFORMATION_EX_LOCAL, Handles);
-        SIZE_T available = returned ? returned : size;
-        if (available < header ||
-            info->NumberOfHandles >
-                (available - header) / sizeof(info->Handles[0])) {
+        SIZE_T available = (SIZE_T)returned;
+        SIZE_T capacity = (available - header) /
+            sizeof(info->Handles[0]);
+        if (info->NumberOfHandles > (ULONG_PTR)capacity) {
             HeapFree(GetProcessHeap(), 0, buffer);
             SetLastError(ERROR_INVALID_DATA);
             return FALSE;
@@ -388,16 +413,27 @@ static BOOL audit_handle(
                          &audit_copy, 0, FALSE, 0)) return FALSE;
     same = compare(handle, audit_copy);
     if (!same) goto done;
+
     ZeroMemory(type_buffer, sizeof(type_buffer));
+    returned = 0;
     status = query_object(audit_copy, 2, type_buffer,
                           sizeof(type_buffer), &returned);
-    if (status < 0 || returned < sizeof(OBJECT_TYPE_INFORMATION_LOCAL))
+    if (status < 0 || returned < sizeof(OBJECT_TYPE_INFORMATION_LOCAL) ||
+        returned > sizeof(type_buffer))
         goto done;
     {
         OBJECT_TYPE_INFORMATION_LOCAL *type =
             (OBJECT_TYPE_INFORMATION_LOCAL *)type_buffer;
+        uintptr_t base = (uintptr_t)type_buffer;
+        uintptr_t limit = base + (uintptr_t)returned;
+        uintptr_t name = (uintptr_t)type->TypeName.Buffer;
         size_t expected_len = wcslen(expected_type);
-        if (!type->TypeName.Buffer ||
+        if (limit < base || !type->TypeName.Buffer ||
+            type->TypeName.Length == 0 ||
+            (type->TypeName.Length % sizeof(wchar_t)) != 0 ||
+            type->TypeName.MaximumLength < type->TypeName.Length ||
+            name < base || name > limit ||
+            (uintptr_t)type->TypeName.Length > limit - name ||
             type->TypeName.Length != expected_len * sizeof(wchar_t) ||
             wmemcmp(type->TypeName.Buffer, expected_type, expected_len) != 0)
             goto done;
