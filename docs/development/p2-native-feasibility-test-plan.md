@@ -10,6 +10,10 @@
 - `p2-snapshot-data-plane-contract.md`
 - `p2-durable-journal-recovery-contract.md`
 - `p2-threat-protection-checklist.md`
+- `p2-native-job-04-contract.md`
+- `p2-native-job-04-dacl-manifest.md`
+- `p2-native-job-04-handle-audit-contract.md`
+- `p2-native-job-04-duplicatehandle-contract.md`
 
 ## 1. Purpose and authorization boundary
 
@@ -45,6 +49,7 @@ The user's current reference environment is Windows 10 Pro 22H2, build 19045, on
 | NATIVE-JOB-01 | Can a process be assigned to a preconfigured Job before its initial thread executes? | Fixed helper created suspended with `PROC_THREAD_ATTRIBUTE_JOB_LIST`; independent membership check before resume | Child remains suspended until Job membership is verified; no uncontained fallback | **PASS — Win10 Pro 22H2 build 19045; evidence recorded in §7.3** |
 | NATIVE-JOB-02 | Does closing the last Job handle terminate all contained descendants? | Disposable Job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; fixed helper spawns bounded child/grandchild; owner closes its only Job handle | All known process handles become signaled; observer holds no Job handle | PASS on Windows 10 Pro 22H2 build 19045; compile evidence §7.7 and native result §7.8 |
 | NATIVE-JOB-03 | Can the fixed Worker break away from its Job, and is the controlling Job handle structurally withheld from the Probe? | Fixed runtime breakaway-denial probe plus bounded source/handle-transfer review; see `p2-native-job-03-contract.md` §14 | The tested breakaway attempt returns `ERROR_ACCESS_DENIED`; structural review confirms the specified Owner-pulls-child path but does not prove resistance to arbitrary malicious handle duplication | **RUNTIME PART A PASS on Win10 Pro build 19045; Part B bounded structural review only; no general escape-resistance claim** — evidence in contract §14 |
+| NATIVE-JOB-04-DUPHANDLE-01 | Can a recipient holding a restricted Event or Section handle duplicate it with forbidden rights under the proposed `OW:RC` DACL? | Fixed Creator/Recipient harness; separate unnamed Event and Section cases; same-process self-duplication; exact granted-access audit and operation-specific probes; see `p2-native-job-04-duplicatehandle-contract.md` | Same-access controls preserve restricted masks; forbidden rights are denied or absent from the actual duplicate mask and corresponding operations fail with `ERROR_ACCESS_DENIED`; Creator broad handles are closed before Recipient runs | **DESIGN PROPOSAL DOCUMENTED; implementation and all execution gates NOT AUTHORIZED** |
 | NATIVE-JOB-04 | What happens when Creator terminates at deterministic creation/verification/resume barriers, and what crash window remains unproven? | Fixed Owner/Worker harness, Controller-enforced fail-closed barriers, Controller-preprovisioned restricted Observer-process handle in Owner only after Observer's startup baseline audit passes through a one-shot Controller-validated channel, explicit Observer and staged F3 Worker handle-table manifests/audits, a limited initial Worker-handle transfer from `hWorker`, plus an F3-only second Worker handle duplicated from the separate Owner `hWorkerDupSource` already carrying `PROCESS_DUP_HANDLE`, explicit target-handle publication and attempt-bound acknowledgements for both transfers, exact Owner-termination confirmation, Observer exact-process-handle observation, F0–F4 fault model, F3 per-process hold-readiness signals, restricted child hold/readiness event handles inherited through the exact two-entry PROC_THREAD_ATTRIBUTE_HANDLE_LIST and delivered through fixed startup argument records, directional shared-control sections, and least-privilege event/section handles; see `p2-native-job-04-contract.md` | F0–F3 require wait-only Owner release handles, no automatic continuation on Controller loss/error, confirmed Owner termination, Controller's retained `hObserverControl` wait/query-only handle plus a separate bootstrap-only `hObserverDupSource` process-wide capability that is closed before Owner resumes, an audited minimal Observer handle table because Owner's transferred `PROCESS_DUP_HANDLE` right is process-wide, an initial Worker handle without duplication rights, a second F3-only Worker handle with `PROCESS_DUP_HANDLE` only after Worker has created/resumed the fixed children, reached HOLD_READY, closed the writable record section and child-specific event-source handles, and passed its final table audit (leaving only the hold event, restricted child process handles, and record-ready event), restricted child handles pulled and acknowledged before the second Worker handle is closed, no unsupported Observer claim that it independently verified primary-thread suspension, per-child readiness signaling, restricted two-handle inheritance lists, and fixed startup argument records, and proof that the F3 Worker/tree are alive immediately before Owner termination; directional single-writer records and explicit per-object access masks are mandatory; unresolved trees or untracked handles block retry/cleanup; F4 remains exploratory and cannot close either the process-creation or remote-handle pre-publication gap | **REVISED DESIGN DOCUMENTED; design approval only; implementation NOT AUTHORIZED; F0–F4 NOT TESTED** |
 | NATIVE-SQLITE-01 | Are SQLite transactions recoverable and durable under process termination and bounded I/O failures? | Disposable database; explicit journal mode and synchronous setting; kill test writer at controlled transaction boundaries; reopen and integrity/reconciliation checks | Database is structurally valid; each transaction is either fully committed or absent; no silent reset | NOT TESTED |
 | NATIVE-SQLITE-02 | What happens on disk-full, write/flush failure, and WAL recovery? | Disposable bounded test volume/directory where safely achievable, or controlled fault injection at SQLite/VFS boundary; exercise checkpoint and reopen | Failures surface; no false success; committed state is reconciled; journal remains recoverable or service blocks | NOT TESTED |
@@ -197,7 +202,6 @@ audited does Owner transfer a second Worker handle carrying
 table is restricted to the Worker hold-event handle, the exact child
 process handles needed for observation, and the already-signaled one-shot
 record-ready event; it is not scoped to one published child handle.
-
 The Controller-to-Owner bootstrap uses two temporary process-wide
 capabilities: `hOwnerBootstrap` over Owner as the target process handle and
 `hObserverDupSource` over Observer as the source handle value. Controller
@@ -393,12 +397,53 @@ PASS/FAIL/INCONCLUSIVE criteria.
 
 **Authorization boundary:** This is a test-plan definition only. It does not authorize implementation, portable tests, compilation, native execution, or cleanup. Each later stage requires its own explicit approval for the exact source, commands, expected effects, and evidence-retention procedure.
 
+
+#### NATIVE-JOB-04-HANDLE-AUDIT-01 — effective handle-table audit feasibility
+
+The detailed standalone audit-method feasibility test is specified in
+`p2-native-job-04-handle-audit-contract.md`. It validates the exact
+source-handle access-mask and object-identity method against controlled
+self-owned fixtures. It does not authorize implementation or execution.
+
+### 4.5 NATIVE-JOB-04-DUPHANDLE-01 — restricted-handle duplication feasibility
+
+The detailed bounded test design is specified in
+`p2-native-job-04-duplicatehandle-contract.md`. It tests the proposed
+protected DACL independently for unnamed Event and Section objects:
+
+- Creator constructs each object with the exact TokenOwner-based
+  `OW:RC` descriptor and verifies the owner/DACL before provisioning.
+- Recipient receives only `SYNCHRONIZE` for Event or
+  `SECTION_MAP_READ` for Section through an explicit restricted handle list.
+  Creator closes the broad original object handle and all temporary setup
+  handles before Recipient resumes.
+- Recipient duplicates its own restricted handle into its own process,
+  requesting the forbidden object rights. No cross-process
+  `PROCESS_DUP_HANDLE` capability is introduced.
+- The test independently inspects actual granted access, verifies object
+  identity, and attempts only the corresponding disposable operation
+  (`SetEvent` or `MapViewOfFile(FILE_MAP_WRITE)`).
+- Same-access duplicate cases provide controls. Event and Section results
+  are classified separately; one object type cannot stand in for the other.
+
+A successful `DuplicateHandle` return is not by itself a failure: the
+actual granted mask and forbidden operation determine the result. Any
+forbidden right actually granted, successful forbidden operation, descriptor
+mismatch, retained Creator broad handle, unexpected inherited handle, or
+unverified process exit is FAIL/INCONCLUSIVE and blocks acceptance. The test
+does not address a separate process that obtains `PROCESS_DUP_HANDLE` over
+Creator; that remains an explicit production-security limitation.
+
+**Authorization boundary:** this is documentation/design only. It does not
+authorize source implementation, portable tests, compile/link, native
+execution, ACL changes, or cleanup. Each later stage requires its own
+separate review and explicit approval.
+
 ## 5. SQLite durability and recovery tests
 
 ### 5.1 NATIVE-SQLITE-01 — Process termination and transaction boundaries
 
 Use a disposable local NTFS directory with a strict size bound. Record SQLite library version, compile options, database mode, and the effective values of `journal_mode`, `synchronous`, `foreign_keys`, and any relevant busy/locking configuration.
-
 Test at minimum:
 1. Create and commit a baseline database/schema.
 2. Begin a transaction that inserts a Run intent and request-dedup record atomically.
@@ -598,7 +643,7 @@ $obj = Join-Path $workDir 'windows_job_probe.obj'
 
 Push-Location $workDir
 try {
-    & $compiler.Source /nologo /W4 /WX /DUNICODE /D_UNICODE /TC "/Fo$obj" "/Fe$exe" $source
+& $compiler.Source /nologo /W4 /WX /DUNICODE /D_UNICODE /TC "/Fo$obj" "/Fe$exe" $source
     if ($LASTEXITCODE -ne 0) {
         throw "Native helper compilation failed with exit code $LASTEXITCODE. Preserve $workDir for review."
     }
@@ -798,7 +843,6 @@ Portable static source-contract tests were added to `tests/test_algorithm_api_sa
 **Completed:** user-side portable source-contract tests passed (27 passed); compile/link completed successfully as recorded in §7.5. **Not performed:** native execution or cleanup. Native execution remains a separate gate requiring explicit user approval after source review, exact preflight, one-shot execution procedure, expected outputs, and cleanup boundaries are reviewed.
 
 #### Required review gates before compile or native execution
-
 Before native execution, review the complete source, exact Windows APIs/rights/flags, event and PID-file format, command-line construction, process and handle ownership, failure cleanup, timeouts, static source guards, portable test coverage, exact preflight command, one-shot execution command, expected outputs, and cleanup procedure. Preserve NATIVE-JOB-01 unchanged. Compile-only approval and native execution approval are separate; approval of the design, implementation, or compilation authorizes neither native execution nor production use.
 
 ## 8. Evidence format
@@ -998,7 +1042,6 @@ ordering, breakaway flags, disabled handle inheritance, expected error
 classification, suspended-child termination, report handling, and bounded
 failure cleanup. They are source-text checks, not a C compiler or native
 execution test.
-
 **Historical portable verification (user-run, 2026-12-09):** commit `17825c7`; 44 passed in 0.31s; `git diff --check` passed. A subsequent source review identified an unused cleanup-state variable and a gap in unexpected-child cleanup after an unconfirmed first wait. The source was corrected to remove the unused variable and make a second bounded exact-handle termination attempt, retaining the process handle if exit remains unconfirmed. The later revised Owner-pulls-child implementation and its latest test result are recorded in §7.11.
 
 **Not performed:** MSVC compilation/link, native execution, or cleanup.
