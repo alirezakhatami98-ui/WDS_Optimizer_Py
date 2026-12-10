@@ -138,7 +138,7 @@ def test_handle_audit_uses_system_extended_snapshot_and_zero_access_identity_che
                        source.index("static BOOL quote(")]
     assert "CompareObjectHandles" in recipient
     operation_gate = recipient.index(
-        "if (test->control) {\\n        if (actual_access != source_access)"
+        "if (test->control) {\n        if (actual_access != source_access)"
     )
     assert recipient.index("CompareObjectHandles") < operation_gate
 
