@@ -297,7 +297,7 @@ static BOOL find_access_snapshot_for_pid(
     ULONG size = MIN_SNAPSHOT_BYTES, returned = 0;
     NTSTATUS status;
     BOOL found = FALSE;
-    if (!query_system || !granted || !attributes) return FALSE;
+    if (!query_system || !granted || !attributes || !handle) return FALSE;
     ULONG_PTR i, matches;
     for (;;) {
         BYTE *grown = buffer
@@ -831,6 +831,7 @@ static BOOL controller_run(void)
         PROCESS_INFORMATION creator, recipient;
         HANDLE creator_remote_target = NULL;
         DWORD creator_exit = 0, recipient_exit = 0;
+        BOOL creator_exit_confirmed = FALSE, recipient_exit_confirmed = FALSE;
         FILETIME recipient_creation;
         wchar_t control[FILE_CHARS];
         wchar_t report[REPORT_CHARS];
@@ -859,6 +860,7 @@ static BOOL controller_run(void)
             !write_new_text(paths[i][0], control)) goto case_cleanup;
         if (ResumeThread(creator.hThread) != 1) goto case_cleanup;
         if (!wait_exit(creator.hProcess, &creator_exit)) goto case_cleanup;
+        creator_exit_confirmed = TRUE;
         /* creator_remote_target is a numeric handle in Creator, not local. */
         creator_remote_target = NULL;
         close_checked(&creator.hThread, L"CloseHandle(Creator thread)");
@@ -866,6 +868,7 @@ static BOOL controller_run(void)
         creator_created = FALSE;
         if (ResumeThread(recipient.hThread) != 1) goto case_cleanup;
         if (!wait_exit(recipient.hProcess, &recipient_exit)) goto case_cleanup;
+        recipient_exit_confirmed = TRUE;
         if (!read_small_text(paths[i][2], report, ARRAYSIZE(report)))
             goto case_cleanup;
         fwprintf(stdout, L"%ls: %ls", g_cases[i].id, report);
@@ -879,7 +882,8 @@ case_cleanup:
                 if (!TerminateProcess(creator.hProcess, 91))
                     print_error(L"TerminateProcess(Creator)", GetLastError());
                 w = WaitForSingleObject(creator.hProcess, WAIT_MS);
-                if (w != WAIT_OBJECT_0)
+                creator_exit_confirmed = (w == WAIT_OBJECT_0);
+                if (!creator_exit_confirmed)
                     fwprintf(stderr, L"FATAL: Creator exit remains unconfirmed; preserve process handle and evidence\n");
             }
             if (recipient_created && recipient.hProcess) {
@@ -887,16 +891,19 @@ case_cleanup:
                 if (!TerminateProcess(recipient.hProcess, 92))
                     print_error(L"TerminateProcess(Recipient)", GetLastError());
                 w = WaitForSingleObject(recipient.hProcess, WAIT_MS);
-                if (w != WAIT_OBJECT_0)
+                recipient_exit_confirmed = (w == WAIT_OBJECT_0);
+                if (!recipient_exit_confirmed)
                     fwprintf(stderr, L"FATAL: Recipient exit remains unconfirmed; preserve process handle and evidence\n");
             }
         }
         /* Never CloseHandle a numeric value that belongs to Creator. */
         creator_remote_target = NULL;
         close_checked(&creator.hThread, L"CloseHandle(Creator thread)");
-        close_checked(&creator.hProcess, L"CloseHandle(Creator process)");
+        if (creator_exit_confirmed)
+            close_checked(&creator.hProcess, L"CloseHandle(Creator process)");
         close_checked(&recipient.hThread, L"CloseHandle(Recipient thread)");
-        close_checked(&recipient.hProcess, L"CloseHandle(Recipient process)");
+        if (recipient_exit_confirmed)
+            close_checked(&recipient.hProcess, L"CloseHandle(Recipient process)");
         if (!case_ok) break;
     }
     return all_pass;
