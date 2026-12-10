@@ -26,10 +26,9 @@ if ($os.BuildNumber -ne '19045' -or [Environment]::Is64BitOperatingSystem -ne $t
 }
 $tempPath = [IO.Path]::GetTempPath()
 $tempRoot = [IO.Path]::GetPathRoot($tempPath)
-$deviceId = $tempRoot.TrimEnd('\')
-$volume = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$deviceId'"
-if (-not $volume -or $volume.FileSystem -ne 'NTFS' -or
-    [long]$volume.FreeSpace -lt 16777216) {
+$volume = [IO.DriveInfo]::new($tempRoot)
+if ($volume.DriveType -ne [IO.DriveType]::Fixed -or
+    $volume.DriveFormat -ne 'NTFS' -or $volume.AvailableFreeSpace -lt 16777216) {
     throw 'The effective TEMP volume must be local NTFS with at least 16 MiB free.'
 }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
