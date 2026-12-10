@@ -786,7 +786,8 @@ static int run_case(void)
         else if (weq(g_case, L"HAT-04"))
             rejected = !baseline_ok && !inspect_ok && !final_ok && stable &&
                 count_crosscheck && count_a == 10 && count_b == 10 &&
-                !g_pair_identity_ok[0];
+                !g_pair_identity_ok[0] && !g_type_identity_ok[0] &&
+                g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
         else if (weq(g_case, L"HAT-05"))
             rejected = !baseline_ok && inspect_ok && !final_ok && stable &&
                 count_crosscheck && count_a == 10 && count_b == 10 &&
