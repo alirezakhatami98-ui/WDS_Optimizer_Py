@@ -71,7 +71,7 @@ static HMODULE g_kernelbase;
 static PFN_NT_QUERY_SYSTEM_INFORMATION g_query_system;
 static PFN_NT_QUERY_OBJECT g_query_object;
 static PFN_COMPARE_OBJECT_HANDLES g_compare;
-static HANDLE g_slots[10];
+static ULONG_PTR g_expected_handle_values[10];
 static FIXTURE_SLOT g_fixture[5];
 static DWORD g_pid;
 static FILETIME g_creation;
@@ -344,6 +344,11 @@ static BOOL make_fixture(void)
         if (!audit_section || !close_checked(&g_fixture[0].primary)) return FALSE;
         g_fixture[0].primary = audit_section;
     }
+    for (ULONG i = 0; i < 10; ++i) {
+        HANDLE h = (i % 2) ? g_fixture[i / 2].reference
+                           : g_fixture[i / 2].primary;
+        g_expected_handle_values[i] = (ULONG_PTR)h;
+    }
     if (weq(g_case, L"HAT-06")) {
         if (!close_checked(&g_fixture[3].primary)) return FALSE;
     }
@@ -359,6 +364,16 @@ static BOOL capture_identity(void)
     ok = get_creation_time(self, &g_creation);
     if (!CloseHandle(self)) return FALSE;
     return ok;
+}
+
+static BOOL verify_identity(void)
+{
+    FILETIME created, exit_time, kernel_time, user_time;
+    HANDLE process = g_fixture[2].primary;
+    if (!process || GetCurrentThreadId() != g_tid ||
+        !GetProcessTimes(process, &created, &exit_time, &kernel_time, &user_time))
+        return FALSE;
+    return CompareFileTime(&created, &g_creation) == 0;
 }
 
 static BOOL validate_snapshot_manifest(
@@ -383,8 +398,7 @@ static BOOL validate_snapshot_manifest(
         }
     }
     if (observed_count) *observed_count = seen;
-    if (seen != 10 + (weq(g_case, L"HAT-02") ? 1 : 0) -
-                      (weq(g_case, L"HAT-06") ? 1 : 0)) {
+    if (seen != 10 + (weq(g_case, L"HAT-02") ? 1 : 0)) {
         /* HAT-10's audit duplicate is added only after Snapshot A. */
         return FALSE;
     }
@@ -392,13 +406,11 @@ static BOOL validate_snapshot_manifest(
     for (ULONG i = 0; i < 10; ++i) {
         FIXTURE_SLOT *slot = &g_fixture[i / 2];
         HANDLE handle = (i % 2) ? slot->reference : slot->primary;
-        HANDLE_ENTRY_EX_LOCAL *entry = find_entry(info, returned, handle);
+        HANDLE_ENTRY_EX_LOCAL *entry = find_entry(
+            info, returned, (HANDLE)g_expected_handle_values[i]);
         DWORD flags = 0;
         ULONG expected_attrs = slot->expected_attributes;
-        if (!handle) {
-            if (weq(g_case, L"HAT-06") && i == 6) continue;
-            return FALSE;
-        }
+        if (!handle) return FALSE;
         if (!entry || entry->GrantedAccess != slot->expected_access ||
             !GetHandleInformation(handle, &flags)) return FALSE;
         if ((flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE)) != 0)
@@ -536,13 +548,13 @@ static int run_case(void)
         weq(g_case, L"HAT-06") || weq(g_case, L"HAT-10"))
         g_expected_reject = TRUE;
 
-    if (!snapshot(&snap_a, &len_a, &count_a)) goto done;
+    if (!verify_identity() || !snapshot(&snap_a, &len_a, &count_a)) goto done;
     baseline_ok = validate_snapshot_manifest(snap_a, len_a, FALSE, NULL);
     inspect_ok = inspect_fixture();
     if (g_audit_leak && g_leaked_audit_copy) {
         /* HAT-10 intentionally retains one audit duplicate through Snapshot B. */
     }
-    if (!snapshot(&snap_b, &len_b, &count_b)) goto done;
+    if (!verify_identity() || !snapshot(&snap_b, &len_b, &count_b)) goto done;
     final_ok = validate_snapshot_manifest(snap_b, len_b, TRUE, NULL);
     stable = snapshots_equal(snap_a, len_a, snap_b, len_b);
 
