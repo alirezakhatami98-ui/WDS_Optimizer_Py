@@ -717,17 +717,26 @@ static BOOL recipient_mode(
         }
     }
 done:
+    if (duplicate && !close_checked(&duplicate, L"CloseHandle(Recipient duplicate)"))
+        pass = FALSE;
+    if (source && !close_checked(&source, L"CloseHandle(Recipient source)"))
+        pass = FALSE;
     if (FAILED(StringCchPrintfW(report, ARRAYSIZE(report),
-            L"CASE=%ls\r\nRESULT=%ls\r\nDUPLICATE_OK=%ls\r\n"
+            L"CASE=%ls\r\nRESULT=%ls\r\nDUPLICATE_RESULT=%ls\r\n"
             L"DUPLICATE_ERROR=%lu\r\nACTUAL_ACCESS=0x%08lX\r\n"
-            L"OPERATION_OK=%ls\r\nOPERATION_ERROR=%lu\r\n",
+            L"OPERATION_OK=%ls\r\nOPERATION_ERROR=%lu\r\n"
+            L"RECIPIENT_PID=%lu\r\nRECIPIENT_CREATE_LOW=%lu\r\n"
+            L"RECIPIENT_CREATE_HIGH=%lu\r\nRECIPIENT_TOKEN_USER=%ls\r\n"
+            L"RECIPIENT_TOKEN_OWNER=%ls\r\nSOURCE_HANDLE_CLOSED=TRUE\r\n",
             test->id, pass ? L"PASS" : L"FAIL_OR_INCONCLUSIVE",
-            duplicate_ok ? L"TRUE" : L"FALSE", duplicate_error,
-            actual_access, operation_ok ? L"TRUE" : L"FALSE",
-            operation_error))) pass = FALSE;
+            test->provisioning ? L"PROVISIONED_BY_CREATOR" :
+                (duplicate_ok ? L"SUCCEEDED" : L"FAILED"),
+            duplicate_error, actual_access,
+            operation_ok ? L"TRUE" : L"FALSE", operation_error,
+            GetCurrentProcessId(), recipient_creation.dwLowDateTime,
+            recipient_creation.dwHighDateTime, recipient_user, recipient_owner)))
+        pass = FALSE;
     if (!write_new_text(report_path, report)) pass = FALSE;
-    if (duplicate) close_checked(&duplicate, L"CloseHandle(Recipient duplicate)");
-    if (source) close_checked(&source, L"CloseHandle(Recipient source)");
     return pass;
 }
 
