@@ -240,6 +240,7 @@ def test_native_object_type_string_is_validated_inside_returned_buffer():
     assert "uintptr_t limit = base + (uintptr_t)returned" in audit
     assert "name < base || name > limit" in audit
     assert "(uintptr_t)type->TypeName.Length > limit - name" in audit
+    assert "(uintptr_t)type->TypeName.MaximumLength > limit - name" in audit
     assert "type->TypeName.MaximumLength < type->TypeName.Length" in audit
 
 
