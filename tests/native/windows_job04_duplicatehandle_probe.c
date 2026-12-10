@@ -507,8 +507,8 @@ static BOOL write_failure_record(
 {
     wchar_t report[768];
     if (FAILED(StringCchPrintfW(report, ARRAYSIZE(report),
-            L"ROLE=%ls\\r\\nCASE=%ls\\r\\nRESULT=FAIL_OR_INCONCLUSIVE\\r\\n"
-            L"STAGE=%ls\\r\\nWIN32_ERROR_AT_FAILURE_EXIT_BEST_EFFORT=%lu\\r\\n",
+            L"ROLE=%ls\r\nCASE=%ls\r\nRESULT=FAIL_OR_INCONCLUSIVE\r\n"
+            L"STAGE=%ls\r\nWIN32_ERROR_AT_FAILURE_EXIT_BEST_EFFORT=%lu\r\n",
             role, case_id, stage, error)))
         return FALSE;
     return write_new_text(path, report);
@@ -649,17 +649,17 @@ static BOOL creator_mode(
         (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0) goto done;
     stage = L"BUILD_HANDOFF_RECORD";
     if (FAILED(StringCchPrintfW(handoff, ARRAYSIZE(handoff),
-            L"%llu\\r\\nCASE=%ls\\r\\nOBJECT_TYPE=%ls\\r\\nCREATION_API=%ls\\r\\n"
-            L"CREATOR_PID=%lu\\r\\nCREATOR_CREATE_LOW=%lu\\r\\nCREATOR_CREATE_HIGH=%lu\\r\\n"
-            L"RECIPIENT_PID=%lu\\r\\nRECIPIENT_CREATE_LOW=%lu\\r\\nRECIPIENT_CREATE_HIGH=%lu\\r\\n"
-            L"CREATOR_TOKEN_USER=%ls\\r\\nCREATOR_TOKEN_OWNER=%ls\\r\\n"
-            L"RECIPIENT_TOKEN_USER=%ls\\r\\nRECIPIENT_TOKEN_OWNER=%ls\\r\\n"
-            L"SDDL=%ls\\r\\nDESCRIPTOR_VERIFIED=TRUE\\r\\n"
-            L"CREATOR_RECIPIENT_PROCESS_HANDLE_ACCESS=0x%08lX\\r\\n"
-            L"CREATOR_BROAD_HANDLE_CLOSED=TRUE\\r\\n"
-            L"CREATOR_RECIPIENT_PROCESS_HANDLE_CLOSED=TRUE\\r\\n"
-            L"CREATOR_OBJECT_ACCESS=0x%08lX\\r\\nRECIPIENT_HANDLE_ACCESS=0x%08lX\\r\\n"
-            L"RECIPIENT_HANDLE_INHERIT=FALSE\\r\\n",
+            L"%llu\r\nCASE=%ls\r\nOBJECT_TYPE=%ls\r\nCREATION_API=%ls\r\n"
+            L"CREATOR_PID=%lu\r\nCREATOR_CREATE_LOW=%lu\r\nCREATOR_CREATE_HIGH=%lu\r\n"
+            L"RECIPIENT_PID=%lu\r\nRECIPIENT_CREATE_LOW=%lu\r\nRECIPIENT_CREATE_HIGH=%lu\r\n"
+            L"CREATOR_TOKEN_USER=%ls\r\nCREATOR_TOKEN_OWNER=%ls\r\n"
+            L"RECIPIENT_TOKEN_USER=%ls\r\nRECIPIENT_TOKEN_OWNER=%ls\r\n"
+            L"SDDL=%ls\r\nDESCRIPTOR_VERIFIED=TRUE\r\n"
+            L"CREATOR_RECIPIENT_PROCESS_HANDLE_ACCESS=0x%08lX\r\n"
+            L"CREATOR_BROAD_HANDLE_CLOSED=TRUE\r\n"
+            L"CREATOR_RECIPIENT_PROCESS_HANDLE_CLOSED=TRUE\r\n"
+            L"CREATOR_OBJECT_ACCESS=0x%08lX\r\nRECIPIENT_HANDLE_ACCESS=0x%08lX\r\n"
+            L"RECIPIENT_HANDLE_INHERIT=FALSE\r\n",
             (unsigned long long)remote_handle, test->id,
             test->section ? L"Section" : L"Event",
             test->section ? L"CreateFileMappingW" : L"CreateEventW",
@@ -688,7 +688,7 @@ done:
     if (sddl) free(sddl);
     if (!ok) {
         if (failure_error == ERROR_SUCCESS) failure_error = ERROR_GEN_FAILURE;
-        fwprintf(stderr, L"CREATOR_FAILURE: CASE=%ls STAGE=%ls ERROR=%lu\\n",
+        fwprintf(stderr, L"CREATOR_FAILURE: CASE=%ls STAGE=%ls ERROR=%lu\n",
                  test->id, stage, failure_error);
         write_failure_record(handoff_path, L"CREATOR", test->id,
                              stage, failure_error);
@@ -902,9 +902,9 @@ static BOOL make_evidence_paths(
         if (FAILED(StringCchPrintfW(paths[i][0], MAX_PATH,
                 L"%ls\\creator-control-%u.txt", directory, i)) ||
             FAILED(StringCchPrintfW(paths[i][1], MAX_PATH,
-                L"%ls\\recipient-handoff-%u.txt", directory, i)) ||
+                L"%ls\recipient-handoff-%u.txt", directory, i)) ||
             FAILED(StringCchPrintfW(paths[i][2], MAX_PATH,
-                L"%ls\\recipient-report-%u.txt", directory, i))) return FALSE;
+                L"%ls\recipient-report-%u.txt", directory, i))) return FALSE;
     }
     return TRUE;
 }
