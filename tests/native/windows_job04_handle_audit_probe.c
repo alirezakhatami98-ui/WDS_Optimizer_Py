@@ -123,6 +123,20 @@ static void append_hex(const WCHAR *label, ULONG value)
     append_text(line);
 }
 
+static void append_ptrhex(const WCHAR *label, ULONG_PTR value)
+{
+    WCHAR line[112];
+    const WCHAR digits[] = L"0123456789ABCDEF";
+    SIZE_T p = 0;
+    while (label[p] && p < 55) { line[p] = label[p]; ++p; }
+    line[p++] = L'=';
+    line[p++] = L'0'; line[p++] = L'x';
+    for (int shift = (int)(sizeof(ULONG_PTR) * 8) - 4; shift >= 0; shift -= 4)
+        line[p++] = digits[(value >> shift) & 0xF];
+    line[p++] = L'\\r'; line[p++] = L'\\n'; line[p] = 0;
+    append_text(line);
+}
+
 static void append_decimal(const WCHAR *label, ULONG value)
 {
     WCHAR line[96], reverse[16];
@@ -469,6 +483,43 @@ static BOOL inspect_fixture(void)
     return TRUE;
 }
 
+static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
+{
+    static const WCHAR *prefixes[5] = {
+        L"EVENT", L"SECTION", L"PROCESS", L"THREAD", L"JOB"
+    };
+    HANDLE_SNAPSHOT_LOCAL *info = (HANDLE_SNAPSHOT_LOCAL *)snapshot_buffer;
+    for (ULONG i = 0; i < 5; ++i) {
+        FIXTURE_SLOT *slot = &g_fixture[i];
+        HANDLE handles[2] = { slot->primary, slot->reference };
+        for (ULONG j = 0; j < 2; ++j) {
+            WCHAR label[64];
+            SIZE_T p = 0;
+            const WCHAR *suffix = j ? L"_REFERENCE_HANDLE" : L"_PRIMARY_HANDLE";
+            while (prefixes[i][p] && p < 20) { label[p] = prefixes[i][p]; ++p; }
+            for (SIZE_T k = 0; suffix[k] && p < 63; ++k) label[p++] = suffix[k];
+            label[p] = 0;
+            append_ptrhex(label, (ULONG_PTR)g_expected_handle_values[i * 2 + j]);
+            HANDLE_ENTRY_EX_LOCAL *entry = find_entry(
+                info, returned, (HANDLE)g_expected_handle_values[i * 2 + j]);
+            if (entry) {
+                WCHAR access_label[64], attr_label[64];
+                p = 0;
+                for (SIZE_T k = 0; prefixes[i][k] && p < 20; ++k) access_label[p++] = prefixes[i][k];
+                for (SIZE_T k = 0; L"_ACCESS"[k] && p < 63; ++k) access_label[p++] = L"_ACCESS"[k];
+                access_label[p] = 0;
+                append_hex(access_label, entry->GrantedAccess);
+                p = 0;
+                for (SIZE_T k = 0; prefixes[i][k] && p < 20; ++k) attr_label[p++] = prefixes[i][k];
+                for (SIZE_T k = 0; L"_ATTRIBUTES"[k] && p < 63; ++k) attr_label[p++] = L"_ATTRIBUTES"[k];
+                attr_label[p] = 0;
+                append_hex(attr_label, entry->HandleAttributes);
+            }
+            if (!handles[j]) append_text(L"FIXTURE_HANDLE_CLOSED=TRUE\\r\\n");
+        }
+    }
+}
+
 static BOOL snapshots_equal(HANDLE a, ULONG alen, HANDLE b, ULONG blen)
 {
     HANDLE_SNAPSHOT_LOCAL *x = (HANDLE_SNAPSHOT_LOCAL *)a;
@@ -539,6 +590,7 @@ static int run_case(void)
     HANDLE snap_a = NULL, snap_b = NULL;
     ULONG len_a = 0, len_b = 0;
     ULONG_PTR count_a = 0, count_b = 0;
+    DWORD handle_count_a = 0, handle_count_b = 0;
     BOOL baseline_ok, inspect_ok, final_ok, stable;
     int result = RESULT_INCONCLUSIVE;
     HANDLE self = GetCurrentProcess();
@@ -557,13 +609,16 @@ static int run_case(void)
         weq(g_case, L"HAT-06") || weq(g_case, L"HAT-10"))
         g_expected_reject = TRUE;
 
-    if (!verify_identity() || !snapshot(&snap_a, &len_a, &count_a)) goto done;
+    if (!verify_identity() ||
+        !GetProcessHandleCount(self, &handle_count_a) ||
+        !snapshot(&snap_a, &len_a, &count_a)) goto done;
     baseline_ok = validate_snapshot_manifest(snap_a, len_a, FALSE, NULL);
     inspect_ok = inspect_fixture();
     if (g_audit_leak && g_leaked_audit_copy) {
         /* HAT-10 intentionally retains one audit duplicate through Snapshot B. */
     }
-    if (!verify_identity() || !snapshot(&snap_b, &len_b, &count_b)) goto done;
+    if (!verify_identity() || !snapshot(&snap_b, &len_b, &count_b) ||
+        !GetProcessHandleCount(self, &handle_count_b)) goto done;
     final_ok = validate_snapshot_manifest(snap_b, len_b, TRUE, NULL);
     stable = snapshots_equal(snap_a, len_a, snap_b, len_b);
 
@@ -573,6 +628,9 @@ static int run_case(void)
     append_decimal(L"TID", g_tid);
     append_decimal(L"SNAPSHOT_A_TARGET_HANDLES", (ULONG)count_a);
     append_decimal(L"SNAPSHOT_B_TARGET_HANDLES", (ULONG)count_b);
+    append_decimal(L"PROCESS_HANDLE_COUNT_BEFORE", handle_count_a);
+    append_decimal(L"PROCESS_HANDLE_COUNT_AFTER", handle_count_b);
+    append_fixture_evidence(snap_a, len_a);
     append_text(baseline_ok ? L"BASELINE=ACCEPT\r\n" : L"BASELINE=REJECT\r\n");
     append_text(inspect_ok ? L"IDENTITY_AND_TYPE=PASS\r\n" : L"IDENTITY_AND_TYPE=REJECT\r\n");
     append_text(final_ok ? L"FINAL=ACCEPT\r\n" : L"FINAL=REJECT\r\n");
