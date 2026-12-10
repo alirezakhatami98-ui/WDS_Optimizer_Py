@@ -65,7 +65,9 @@ If the test cannot run under the existing non-elevated user token with disposabl
 2. **Creator:** receives from Controller one temporary handle to Recipient with only `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. Creator creates one tested object using the exact manifest SDDL and explicit `SECURITY_ATTRIBUTES` with `bInheritHandle=FALSE`; verifies the descriptor; duplicates exactly one restricted tested-object handle into Recipient with `bInheritHandle=FALSE`; then closes its original broad object handle and the temporary Recipient process handle and exits. This Creator-to-Recipient transfer is a trusted provisioning operation and is explicitly tested as such; it is not the hostile self-upgrade attempt.
 3. **Recipient:** receives exactly one restricted tested-object handle through that direct, non-inheritable transfer. It performs the same-access control and the fixed forbidden-right duplication probes against its own process. It never receives a Creator process handle, Job handle, or unrelated object handle.
 
-Controller waits for Creator's exact process handle to become signaled and verifies Creator's exit code is the fixed success value before resuming Recipient. If Creator fails, exits nonzero, or times out, Controller does not resume Recipient; it terminates only the exact suspended Recipient process and confirms exit through its exact process handle. The temporary process handle given to Creator is a trusted-harness capability over Recipient only; it is not given to Recipient and is closed before Recipient runs.
+Controller provisions Creator's temporary Recipient-process handle from its exact CreateProcess process handle using a requested mask of `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. Creator must independently audit that handle's actual granted mask and verify its process-object identity against the fixed Recipient identity before using it. Controller retains its own exact process/thread handles for Recipient; the temporary process handle given to Creator is a trusted-harness capability over Recipient only, is not given to Recipient, and is closed by Creator before Recipient runs.
+
+Controller waits for Creator's exact process handle to become signaled and verifies Creator's exit code is the fixed success value before resuming Recipient. If Creator fails, exits nonzero, or times out, Controller does not resume Recipient; it terminates only the exact suspended Recipient process and confirms exit through its exact process handle.
 
 The Recipient must not have a handle granting `PROCESS_DUP_HANDLE` over Creator. The Recipient uses `GetCurrentProcess()` as both source-process and target-process pseudo handles in its self-duplication calls. This deliberately isolates object-handle duplication behavior from cross-process process-handle capabilities.
 
@@ -171,6 +173,7 @@ An object-type case passes only if all of the following hold:
 - Creator provisions only the manifest-approved restricted handle.
 - Creator's broad object handle and all temporary setup handles are confirmed closed before Recipient resumes.
 - Recipient token/owner relationship and process topology match the test contract.
+- Creator's temporary Recipient-process handle is independently verified to carry exactly `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` and to refer to the expected Recipient process object.
 - The same-access control duplicate is independently verified to retain only the original restricted mask.
 - For each forbidden-right request, either:
   - `DuplicateHandle` fails with `ERROR_ACCESS_DENIED`; or
@@ -200,6 +203,7 @@ Use the already accepted handle-audit contract; do not invent a second access-ma
 - object type, unique logical test-case ID, creation API, and unnamed status;
 - exact instantiated SDDL, owner readback, DACL protection, ACE count/order/trustees/masks;
 - Creator original-handle granted access and its confirmed close point;
+- Creator's temporary Recipient-process handle actual granted mask, process-object identity, and confirmed close point;
 - Recipient source-handle granted access and inheritability;
 - each `DuplicateHandle` request, flags, Boolean result, immediate Win32 error if any;
 - actual duplicate granted access, object-identity result, and inheritability;
