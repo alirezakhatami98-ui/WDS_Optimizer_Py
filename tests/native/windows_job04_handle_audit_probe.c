@@ -540,7 +540,7 @@ static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
                 attr_label[p] = 0;
                 append_hex(attr_label, entry->HandleAttributes);
             }
-            if (!handles[j]) append_text(L"FIXTURE_HANDLE_CLOSED=TRUE\\r\\n");
+            if (!handles[j]) append_text(L"FIXTURE_HANDLE_CLOSED=TRUE\r\n");
         }
     }
 }
@@ -659,8 +659,8 @@ static int run_case(void)
     append_decimal(L"TID", g_tid);
     append_hex(L"CREATION_TIME_LOW", g_creation.dwLowDateTime);
     append_hex(L"CREATION_TIME_HIGH", g_creation.dwHighDateTime);
-    append_text(L"PROCESS_ARCHITECTURE=x64\\r\\n");
-    append_text(L"API_RESOLUTION=PASS\\r\\n");
+    append_text(L"PROCESS_ARCHITECTURE=x64\r\n");
+    append_text(L"API_RESOLUTION=PASS\r\n");
     append_hex(L"LAST_NTSTATUS", g_last_ntstatus);
     append_hex(L"LAST_WIN32_ERROR", g_last_win32_error);
     append_decimal(L"SNAPSHOT_A_CAPACITY_BYTES", cap_a);
@@ -674,16 +674,16 @@ static int run_case(void)
     append_decimal(L"PROCESS_HANDLE_COUNT_BEFORE", handle_count_a);
     append_decimal(L"PROCESS_HANDLE_COUNT_AFTER", handle_count_b);
     append_fixture_evidence(snap_a, len_a);
-    append_text(L"PAIR_IDENTITY_EVENT="); append_text(g_pair_identity_ok[0] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
-    append_text(L"PAIR_IDENTITY_SECTION="); append_text(g_pair_identity_ok[1] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
-    append_text(L"PAIR_IDENTITY_PROCESS="); append_text(g_pair_identity_ok[2] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
-    append_text(L"PAIR_IDENTITY_THREAD="); append_text(g_pair_identity_ok[3] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
-    append_text(L"PAIR_IDENTITY_JOB="); append_text(g_pair_identity_ok[4] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
-    append_text(L"TYPE_EVENT="); append_text(g_type_identity_ok[0] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
-    append_text(L"TYPE_SECTION="); append_text(g_type_identity_ok[1] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
-    append_text(L"TYPE_PROCESS="); append_text(g_type_identity_ok[2] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
-    append_text(L"TYPE_THREAD="); append_text(g_type_identity_ok[3] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
-    append_text(L"TYPE_JOB="); append_text(g_type_identity_ok[4] ? L"PASS\\r\\n" : L"FAIL\\r\\n");
+    append_text(L"PAIR_IDENTITY_EVENT="); append_text(g_pair_identity_ok[0] ? L"PASS\r\n" : L"FAIL\r\n");
+    append_text(L"PAIR_IDENTITY_SECTION="); append_text(g_pair_identity_ok[1] ? L"PASS\r\n" : L"FAIL\r\n");
+    append_text(L"PAIR_IDENTITY_PROCESS="); append_text(g_pair_identity_ok[2] ? L"PASS\r\n" : L"FAIL\r\n");
+    append_text(L"PAIR_IDENTITY_THREAD="); append_text(g_pair_identity_ok[3] ? L"PASS\r\n" : L"FAIL\r\n");
+    append_text(L"PAIR_IDENTITY_JOB="); append_text(g_pair_identity_ok[4] ? L"PASS\r\n" : L"FAIL\r\n");
+    append_text(L"TYPE_EVENT="); append_text(g_type_identity_ok[0] ? L"PASS\r\n" : L"FAIL\r\n");
+    append_text(L"TYPE_SECTION="); append_text(g_type_identity_ok[1] ? L"PASS\r\n" : L"FAIL\r\n");
+    append_text(L"TYPE_PROCESS="); append_text(g_type_identity_ok[2] ? L"PASS\r\n" : L"FAIL\r\n");
+    append_text(L"TYPE_THREAD="); append_text(g_type_identity_ok[3] ? L"PASS\r\n" : L"FAIL\r\n");
+    append_text(L"TYPE_JOB="); append_text(g_type_identity_ok[4] ? L"PASS\r\n" : L"FAIL\r\n");
     append_text(baseline_ok ? L"BASELINE=ACCEPT\r\n" : L"BASELINE=REJECT\r\n");
     append_text(inspect_ok ? L"IDENTITY_AND_TYPE=PASS\r\n" : L"IDENTITY_AND_TYPE=REJECT\r\n");
     append_text(final_ok ? L"FINAL=ACCEPT\r\n" : L"FINAL=REJECT\r\n");
