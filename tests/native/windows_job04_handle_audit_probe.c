@@ -8,6 +8,8 @@
 #include <winternl.h>
 #include <stdint.h>
 
+void __cdecl __security_init_cookie(void);
+
 #define SNAPSHOT_CLASS 0x40UL
 #define OBJECT_TYPE_INFORMATION_CLASS 2UL
 #define MAX_SNAPSHOT_BYTES (64UL * 1024UL * 1024UL)
@@ -757,6 +759,7 @@ done:
 void WINAPI AuditEntry(void)
 {
     int result;
+    __security_init_cookie();
     if (!parse_command_line()) ExitProcess(RESULT_INCONCLUSIVE);
     if (!(weq(g_case, L"HAT-01") || weq(g_case, L"HAT-02") ||
           weq(g_case, L"HAT-03") || weq(g_case, L"HAT-04") ||
