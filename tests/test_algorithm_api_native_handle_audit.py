@@ -320,7 +320,7 @@ def test_helper_checks_no_thread_impersonation_before_fixture_creation():
 def test_report_includes_exact_fixture_masks_flags_identity_and_snapshot_metadata():
     text = source()
     for marker in (
-        "BASELINE_TARGET_HANDLES", "BASELINE_STABILITY=PASS",
+        "BASELINE_TARGET_HANDLES", "BASELINE_STABILITY=PASS", "EXPECTED_FIXTURE_HANDLE_COUNT",
         "SNAPSHOT_A_UNEXPECTED_HANDLES", "SNAPSHOT_A_MISSING_HANDLES",
         "SNAPSHOT_B_UNEXPECTED_HANDLES", "SNAPSHOT_B_MISSING_HANDLES",
         "AUDIT_DUPLICATES_CREATED", "AUDIT_DUPLICATES_CLOSED",
