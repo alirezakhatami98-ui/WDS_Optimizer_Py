@@ -279,6 +279,7 @@ static BOOL query_type(HANDLE handle, const WCHAR *expected)
     ULONG returned = 0;
     NTSTATUS status = g_query_object(handle, OBJECT_TYPE_INFORMATION_CLASS,
                                      storage, sizeof(storage), &returned);
+    g_last_ntstatus = (ULONG)status;
     OBJECT_TYPE_INFORMATION_PREFIX *type =
         (OBJECT_TYPE_INFORMATION_PREFIX *)storage;
     uintptr_t base = (uintptr_t)storage, limit = base + returned;
