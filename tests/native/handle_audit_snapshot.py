@@ -10,7 +10,7 @@ import struct
 from collections.abc import Mapping
 
 _HEADER = struct.Struct("<QQ")
-_ENTRY = struct.Struct("<QQQQIHHII")
+_ENTRY = struct.Struct("<QQQIHHII")
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 
 
