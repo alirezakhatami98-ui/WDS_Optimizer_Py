@@ -89,6 +89,7 @@ static BOOL g_report_overflow;
 static BOOL g_expected_reject;
 static BOOL g_audit_leak;
 static HANDLE g_leaked_audit_copy;
+static HANDLE g_unlisted_handle;
 static ULONG g_last_snapshot_capacity;
 static ULONG g_last_snapshot_retries;
 static ULONG g_last_ntstatus;
@@ -400,18 +401,25 @@ static BOOL make_fixture(void)
                          0, FALSE, DUPLICATE_SAME_ACCESS)) return FALSE;
 
     if (weq(g_case, L"HAT-02")) {
-        HANDLE extra = CreateEventW(&sa, TRUE, FALSE, NULL);
-        if (!extra) return FALSE;
+        g_unlisted_handle = CreateEventW(&sa, TRUE, FALSE, NULL);
+        if (!g_unlisted_handle) return FALSE;
         /* Intentionally unlisted: never close or repair this negative fixture. */
     }
-    if (weq(g_case, L"HAT-03"))
-        g_fixture[0].expected_primary_access = SYNCHRONIZE;
+    if (weq(g_case, L"HAT-03")) {
+        HANDLE restricted_event = NULL;
+        if (!DuplicateHandle(GetCurrentProcess(), g_fixture[0].primary,
+                             GetCurrentProcess(), &restricted_event,
+                             SYNCHRONIZE, FALSE, 0)) return FALSE;
+        if (!close_checked(&g_fixture[0].primary)) return FALSE;
+        g_fixture[0].primary = restricted_event;
+        /* Keep the frozen EVENT_ALL_ACCESS expectation; the observed access is wrong. */
+    }
     if (weq(g_case, L"HAT-04")) {
         audit_section = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa,
             PAGE_READWRITE, 0, 4096, NULL);
         if (!audit_section || !close_checked(&g_fixture[0].primary)) return FALSE;
         g_fixture[0].primary = audit_section;
-        g_fixture[0].expected_primary_access = SECTION_ACCESS_EXPECTED;
+        /* Keep Event type/access expectations; the replacement must be rejected. */
     }
     for (ULONG i = 0; i < 10; ++i) {
         HANDLE h = (i % 2) ? g_fixture[i / 2].reference
@@ -445,33 +453,72 @@ static BOOL verify_identity(void)
     return CompareFileTime(&created, &g_creation) == 0;
 }
 
+static BOOL same_entry_fields(
+    const HANDLE_ENTRY_EX_LOCAL *a, const HANDLE_ENTRY_EX_LOCAL *b)
+{
+    return a && b &&
+        a->Object == b->Object &&
+        a->GrantedAccess == b->GrantedAccess &&
+        a->ObjectTypeIndex == b->ObjectTypeIndex &&
+        a->HandleAttributes == b->HandleAttributes;
+}
+
+static BOOL is_fixture_handle(ULONG_PTR value)
+{
+    for (ULONG i = 0; i < 10; ++i)
+        if (g_expected_handle_values[i] == value) return TRUE;
+    return FALSE;
+}
+
 static void count_manifest_differences(
-    HANDLE buffer, ULONG returned, ULONG_PTR target_count,
-    ULONG *unexpected_count, ULONG *missing_count)
+    HANDLE buffer, ULONG returned, HANDLE baseline_buffer,
+    ULONG baseline_returned, ULONG_PTR *unexpected_count,
+    ULONG_PTR *missing_count)
 {
     HANDLE_SNAPSHOT_LOCAL *info = (HANDLE_SNAPSHOT_LOCAL *)buffer;
-    ULONG matched = 0;
-    for (ULONG i = 0; i < 10; ++i) {
-        if (find_entry(info, returned,
-                       (HANDLE)g_expected_handle_values[i])) ++matched;
+    HANDLE_SNAPSHOT_LOCAL *baseline = (HANDLE_SNAPSHOT_LOCAL *)baseline_buffer;
+    ULONG_PTR count = info->NumberOfHandles;
+    ULONG_PTR baseline_count = baseline->NumberOfHandles;
+    ULONG_PTR unexpected = 0, missing = 0;
+    for (ULONG_PTR i = 0; i < count; ++i) {
+        HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
+        if (entry->UniqueProcessId != (ULONG_PTR)g_pid) continue;
+        if (!find_entry(baseline, baseline_returned,
+                        (HANDLE)entry->HandleValue) &&
+            !is_fixture_handle(entry->HandleValue) &&
+            !(g_case[4] == L'2' && g_unlisted_handle &&
+              entry->HandleValue == (ULONG_PTR)g_unlisted_handle) &&
+            !(g_audit_leak && g_leaked_audit_copy &&
+              entry->HandleValue == (ULONG_PTR)g_leaked_audit_copy))
+            ++unexpected;
     }
-    if (missing_count) *missing_count = 10 - matched;
-    if (unexpected_count)
-        *unexpected_count = target_count > matched
-            ? (ULONG)(target_count - matched) : 0;
+    for (ULONG i = 0; i < 10; ++i) {
+        HANDLE handle = (HANDLE)g_expected_handle_values[i];
+        if (!find_entry(info, returned, handle)) ++missing;
+    }
+    (void)baseline_count;
+    if (unexpected_count) *unexpected_count = unexpected;
+    if (missing_count) *missing_count = missing;
 }
 
 static BOOL validate_snapshot_manifest(
-    HANDLE buffer, ULONG returned, BOOL compare_fields,
-    ULONG_PTR *observed_count)
+    HANDLE buffer, ULONG returned, HANDLE baseline_buffer,
+    ULONG baseline_returned, ULONG_PTR *observed_count)
 {
     HANDLE_SNAPSHOT_LOCAL *info = (HANDLE_SNAPSHOT_LOCAL *)buffer;
-    ULONG_PTR capacity, count, seen = 0;
-    if (returned < sizeof(ULONG_PTR) * 2) return FALSE;
+    HANDLE_SNAPSHOT_LOCAL *baseline = (HANDLE_SNAPSHOT_LOCAL *)baseline_buffer;
+    ULONG_PTR capacity, count, seen = 0, baseline_count, fixture_seen = 0;
+    if (!info || !baseline || returned < sizeof(ULONG_PTR) * 2 ||
+        baseline_returned < sizeof(ULONG_PTR) * 2) return FALSE;
     count = info->NumberOfHandles;
+    baseline_count = baseline->NumberOfHandles;
     capacity = (returned - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
     if (count > capacity) return FALSE;
+    capacity = (baseline_returned - sizeof(ULONG_PTR) * 2) /
+               sizeof(HANDLE_ENTRY_EX_LOCAL);
+    if (baseline_count > capacity) return FALSE;
 
+    /* Reject duplicate target handle values in either captured inventory. */
     for (ULONG_PTR i = 0; i < count; ++i) {
         HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
         if (entry->UniqueProcessId != (ULONG_PTR)g_pid) continue;
@@ -482,20 +529,30 @@ static BOOL validate_snapshot_manifest(
                 prior->HandleValue == entry->HandleValue) return FALSE;
         }
     }
+    for (ULONG_PTR i = 0; i < baseline_count; ++i) {
+        HANDLE_ENTRY_EX_LOCAL *entry = &baseline->Handles[i];
+        if (entry->UniqueProcessId != (ULONG_PTR)g_pid) continue;
+        for (ULONG_PTR j = 0; j < i; ++j) {
+            HANDLE_ENTRY_EX_LOCAL *prior = &baseline->Handles[j];
+            if (prior->UniqueProcessId == (ULONG_PTR)g_pid &&
+                prior->HandleValue == entry->HandleValue) return FALSE;
+        }
+        HANDLE_ENTRY_EX_LOCAL *current = find_entry(
+            info, returned, (HANDLE)entry->HandleValue);
+        if (!same_entry_fields(entry, current)) return FALSE;
+    }
     if (observed_count) *observed_count = seen;
+
+    /* Every post-baseline handle must be a declared fixture handle. */
     for (ULONG_PTR i = 0; i < count; ++i) {
         HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
-        BOOL listed = FALSE;
         if (entry->UniqueProcessId != (ULONG_PTR)g_pid) continue;
-        for (ULONG slot = 0; slot < 10; ++slot) {
-            if (g_expected_handle_values[slot] == entry->HandleValue) {
-                listed = TRUE;
-                break;
-            }
-        }
-        if (!listed) return FALSE;
+        if (find_entry(baseline, baseline_returned,
+                       (HANDLE)entry->HandleValue)) continue;
+        if (!is_fixture_handle(entry->HandleValue)) return FALSE;
     }
 
+    /* Validate each fixture slot against its frozen access/type/attribute policy. */
     for (ULONG i = 0; i < 10; ++i) {
         FIXTURE_SLOT *slot = &g_fixture[i / 2];
         HANDLE handle = (i % 2) ? slot->reference : slot->primary;
@@ -505,7 +562,12 @@ static BOOL validate_snapshot_manifest(
         ULONG expected_attrs = slot->expected_attributes;
         ULONG expected_access = (i % 2)
             ? slot->expected_reference_access : slot->expected_primary_access;
-        if (!entry || !handle) return FALSE;
+        BOOL intentional_missing = weq(g_case, L"HAT-06") && i == 6;
+        if (!entry || !handle) {
+            if (intentional_missing) continue;
+            return FALSE;
+        }
+        ++fixture_seen;
         if (entry->GrantedAccess != expected_access ||
             !GetHandleInformation(handle, &flags)) return FALSE;
         if ((flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE)) != 0)
@@ -516,8 +578,8 @@ static BOOL validate_snapshot_manifest(
             if (slot->type_index == 0) return FALSE;
         } else if (slot->type_index != entry->ObjectTypeIndex) return FALSE;
     }
-    if (seen != 10) return FALSE;
-    (void)compare_fields;
+    if (fixture_seen != (weq(g_case, L"HAT-06") ? 9UL : 10UL))
+        return FALSE;
     return TRUE;
 }
 
@@ -727,21 +789,32 @@ static BOOL parse_command_line(void)
 
 static int run_case(void)
 {
-    HANDLE snap_a = NULL, snap_b = NULL;
-    ULONG len_a = 0, len_b = 0;
-    ULONG_PTR count_a = 0, count_b = 0;
+    HANDLE baseline_a = NULL, baseline_b = NULL, snap_a = NULL, snap_b = NULL;
+    ULONG base_len_a = 0, base_len_b = 0, len_a = 0, len_b = 0;
+    ULONG_PTR base_count_a = 0, base_count_b = 0, count_a = 0, count_b = 0;
+    ULONG base_cap = 0, base_retries = 0;
     ULONG cap_a = 0, cap_b = 0, retries_a = 0, retries_b = 0;
-    ULONG unexpected_a = 0, unexpected_b = 0, missing_a = 0, missing_b = 0;
+    ULONG_PTR unexpected_a = 0, unexpected_b = 0, missing_a = 0, missing_b = 0;
     DWORD handle_count_a = 0, handle_count_b = 0;
-    BOOL baseline_ok, inspect_ok, final_ok, stable, count_crosscheck;
+    BOOL baseline_ok = FALSE, fixture_a_ok = FALSE, inspect_ok = FALSE;
+    BOOL final_ok = FALSE, stable = FALSE, count_crosscheck = FALSE;
     int result = RESULT_INCONCLUSIVE;
     HANDLE self = GetCurrentProcess();
     g_pid = GetCurrentProcessId();
     g_tid = GetCurrentThreadId();
+
     if (!resolve_apis() || !no_thread_impersonation() ||
         !capture_identity()) goto done;
-    if (!make_fixture()) goto done;
 
+    /* Capture a stable pre-fixture inventory; it is a delta baseline, not a safety allowlist. */
+    if (!snapshot(&baseline_a, &base_len_a, &base_count_a)) goto done;
+    if (!snapshot(&baseline_b, &base_len_b, &base_count_b)) goto done;
+    base_cap = g_last_snapshot_capacity;
+    base_retries = g_last_snapshot_retries;
+    baseline_ok = snapshots_equal(baseline_a, base_len_a, baseline_b, base_len_b);
+    if (!baseline_ok || base_count_a != base_count_b) goto report_baseline_failure;
+
+    if (!make_fixture()) goto done;
     if (weq(g_case, L"HAT-02") || weq(g_case, L"HAT-03") ||
         weq(g_case, L"HAT-04") || weq(g_case, L"HAT-05") ||
         weq(g_case, L"HAT-06") || weq(g_case, L"HAT-10"))
@@ -752,18 +825,20 @@ static int run_case(void)
         !snapshot(&snap_a, &len_a, &count_a)) goto done;
     cap_a = g_last_snapshot_capacity;
     retries_a = g_last_snapshot_retries;
-    baseline_ok = validate_snapshot_manifest(snap_a, len_a, FALSE, NULL);
+    fixture_a_ok = validate_snapshot_manifest(
+        snap_a, len_a, baseline_a, base_len_a, NULL);
     inspect_ok = inspect_fixture();
-    if (g_audit_leak && g_leaked_audit_copy) {
-        /* HAT-10 intentionally retains one audit duplicate through Snapshot B. */
-    }
+
     if (!verify_identity() || !snapshot(&snap_b, &len_b, &count_b) ||
         !GetProcessHandleCount(self, &handle_count_b)) goto done;
     cap_b = g_last_snapshot_capacity;
     retries_b = g_last_snapshot_retries;
-    final_ok = validate_snapshot_manifest(snap_b, len_b, TRUE, NULL);
-    count_manifest_differences(snap_a, len_a, count_a, &unexpected_a, &missing_a);
-    count_manifest_differences(snap_b, len_b, count_b, &unexpected_b, &missing_b);
+    final_ok = validate_snapshot_manifest(
+        snap_b, len_b, baseline_a, base_len_a, NULL);
+    count_manifest_differences(snap_a, len_a, baseline_a, base_len_a,
+                               &unexpected_a, &missing_a);
+    count_manifest_differences(snap_b, len_b, baseline_a, base_len_a,
+                               &unexpected_b, &missing_b);
     stable = snapshots_equal(snap_a, len_a, snap_b, len_b);
     count_crosscheck = handle_count_a == (DWORD)count_a &&
                        handle_count_b == (DWORD)count_b;
@@ -774,10 +849,17 @@ static int run_case(void)
     append_decimal(L"TID", g_tid);
     append_hex(L"CREATION_TIME_LOW", g_creation.dwLowDateTime);
     append_hex(L"CREATION_TIME_HIGH", g_creation.dwHighDateTime);
-    append_text(L"HELPER_VERSION=1\r\n");
+    append_text(L"HELPER_VERSION=2\r\n");
     append_text(L"PHASE=POST_SNAPSHOT_B\r\n");
     append_text(L"PROCESS_ARCHITECTURE=x64\r\n");
     append_text(L"API_RESOLUTION=PASS\r\n");
+    append_decimal(L"BASELINE_TARGET_HANDLES", (ULONG)base_count_a);
+    append_decimal(L"BASELINE_A_RETURNED_BYTES", base_len_a);
+    append_decimal(L"BASELINE_B_RETURNED_BYTES", base_len_b);
+    append_decimal(L"BASELINE_CAPACITY_BYTES", base_cap);
+    append_decimal(L"BASELINE_RETRIES", base_retries);
+    append_text(baseline_ok ? L"BASELINE_STABILITY=PASS\r\n" :
+                               L"BASELINE_STABILITY=FAIL\r\n");
     append_decimal(L"AUDIT_DUPLICATES_CREATED", g_audit_duplicates_created);
     append_decimal(L"AUDIT_DUPLICATES_CLOSED", g_audit_duplicates_closed);
     append_hex(L"LAST_NTSTATUS", g_last_ntstatus);
@@ -790,11 +872,11 @@ static int run_case(void)
     append_decimal(L"SNAPSHOT_B_RETRIES", retries_b);
     append_decimal(L"SNAPSHOT_A_TARGET_HANDLES", (ULONG)count_a);
     append_decimal(L"SNAPSHOT_B_TARGET_HANDLES", (ULONG)count_b);
-    append_decimal(L"EXPECTED_HANDLE_COUNT", 10);
-    append_decimal(L"SNAPSHOT_A_UNEXPECTED_HANDLES", unexpected_a);
-    append_decimal(L"SNAPSHOT_A_MISSING_HANDLES", missing_a);
-    append_decimal(L"SNAPSHOT_B_UNEXPECTED_HANDLES", unexpected_b);
-    append_decimal(L"SNAPSHOT_B_MISSING_HANDLES", missing_b);
+    append_decimal(L"EXPECTED_FIXTURE_HANDLE_COUNT", 10);
+    append_decimal(L"SNAPSHOT_A_UNEXPECTED_HANDLES", (ULONG)unexpected_a);
+    append_decimal(L"SNAPSHOT_A_MISSING_HANDLES", (ULONG)missing_a);
+    append_decimal(L"SNAPSHOT_B_UNEXPECTED_HANDLES", (ULONG)unexpected_b);
+    append_decimal(L"SNAPSHOT_B_MISSING_HANDLES", (ULONG)missing_b);
     append_decimal(L"PROCESS_HANDLE_COUNT_BEFORE", handle_count_a);
     append_decimal(L"PROCESS_HANDLE_COUNT_AFTER", handle_count_b);
     append_fixture_evidence(snap_a, len_a);
@@ -808,9 +890,11 @@ static int run_case(void)
     append_text(L"TYPE_PROCESS="); append_text(g_type_identity_ok[2] ? L"PASS\r\n" : L"FAIL\r\n");
     append_text(L"TYPE_THREAD="); append_text(g_type_identity_ok[3] ? L"PASS\r\n" : L"FAIL\r\n");
     append_text(L"TYPE_JOB="); append_text(g_type_identity_ok[4] ? L"PASS\r\n" : L"FAIL\r\n");
-    append_text(baseline_ok ? L"BASELINE=ACCEPT\r\n" : L"BASELINE=REJECT\r\n");
+    append_text(fixture_a_ok ? L"SNAPSHOT_A_FIXTURE=ACCEPT\r\n" :
+                               L"SNAPSHOT_A_FIXTURE=REJECT\r\n");
     append_text(inspect_ok ? L"IDENTITY_AND_TYPE=PASS\r\n" : L"IDENTITY_AND_TYPE=REJECT\r\n");
-    append_text(final_ok ? L"FINAL=ACCEPT\r\n" : L"FINAL=REJECT\r\n");
+    append_text(final_ok ? L"SNAPSHOT_B_FIXTURE=ACCEPT\r\n" :
+                           L"SNAPSHOT_B_FIXTURE=REJECT\r\n");
     append_text(stable ? L"SNAPSHOTS=STABLE\r\n" : L"SNAPSHOTS=INCONSISTENT\r\n");
     append_text(count_crosscheck ? L"HANDLE_COUNT_CROSSCHECK=PASS\r\n" :
                                    L"HANDLE_COUNT_CROSSCHECK=FAIL\r\n");
@@ -818,42 +902,64 @@ static int run_case(void)
     if (g_expected_reject) {
         BOOL rejected = FALSE;
         if (weq(g_case, L"HAT-02"))
-            rejected = !baseline_ok && inspect_ok && !final_ok && stable &&
-                count_crosscheck && count_a == 11 && count_b == 11 &&
-                g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
+            rejected = baseline_ok && !fixture_a_ok && !final_ok && stable &&
+                count_crosscheck && count_a == base_count_a + 11 &&
+                count_b == base_count_a + 11 && unexpected_a == 1 &&
+                unexpected_b == 1 && g_audit_duplicates_created == 10 &&
+                g_audit_duplicates_closed == 10;
         else if (weq(g_case, L"HAT-03"))
-            rejected = !baseline_ok && inspect_ok && !final_ok && stable &&
-                count_crosscheck && count_a == 10 && count_b == 10 &&
-                g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
+            rejected = baseline_ok && !fixture_a_ok && !final_ok && inspect_ok &&
+                stable && count_crosscheck && count_a == base_count_a + 10 &&
+                count_b == base_count_a + 10 && g_audit_duplicates_created == 10 &&
+                g_audit_duplicates_closed == 10;
         else if (weq(g_case, L"HAT-04"))
-            rejected = !baseline_ok && !inspect_ok && !final_ok && stable &&
-                count_crosscheck && count_a == 10 && count_b == 10 &&
-                !g_pair_identity_ok[0] && !g_type_identity_ok[0] &&
-                g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
+            rejected = baseline_ok && !fixture_a_ok && !final_ok && !inspect_ok &&
+                stable && count_crosscheck && count_a == base_count_a + 10 &&
+                count_b == base_count_a + 10 && !g_pair_identity_ok[0] &&
+                !g_type_identity_ok[0] && g_audit_duplicates_created == 10 &&
+                g_audit_duplicates_closed == 10;
         else if (weq(g_case, L"HAT-05"))
-            rejected = !baseline_ok && inspect_ok && !final_ok && stable &&
-                count_crosscheck && count_a == 10 && count_b == 10 &&
-                g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
+            rejected = baseline_ok && !fixture_a_ok && !final_ok && inspect_ok &&
+                stable && count_crosscheck && count_a == base_count_a + 10 &&
+                count_b == base_count_a + 10 && g_audit_duplicates_created == 10 &&
+                g_audit_duplicates_closed == 10;
         else if (weq(g_case, L"HAT-06"))
-            rejected = !baseline_ok && !inspect_ok && !final_ok && stable &&
-                count_crosscheck && count_a == 9 && count_b == 9;
+            rejected = baseline_ok && !fixture_a_ok && !final_ok && !inspect_ok &&
+                stable && count_crosscheck && count_a == base_count_a + 9 &&
+                count_b == base_count_a + 9 && missing_a == 1 && missing_b == 1;
         else if (weq(g_case, L"HAT-10"))
-            rejected = baseline_ok && inspect_ok && !final_ok && !stable &&
-                count_crosscheck && count_a == 10 && count_b == 11 &&
+            rejected = baseline_ok && fixture_a_ok && !final_ok && !stable &&
+                count_crosscheck && count_a == base_count_a + 10 &&
+                count_b == base_count_a + 11 && unexpected_b == 1 &&
                 g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 9;
         result = rejected ? RESULT_PASS : RESULT_REJECT;
         append_text(rejected ? L"RESULT=EXPECTED_REJECTION_OBSERVED\r\n" :
                                 L"RESULT=INVALID_FIXTURE_ACCEPTED_OR_AMBIGUOUS\r\n");
     } else {
-        BOOL accepted = baseline_ok && inspect_ok && final_ok && stable &&
-            count_crosscheck && count_a == 10 && count_b == 10 &&
+        BOOL accepted = baseline_ok && fixture_a_ok && inspect_ok && final_ok &&
+            stable && count_crosscheck && count_a == base_count_a + 10 &&
+            count_b == base_count_a + 10 &&
             g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
         result = accepted ? RESULT_PASS : RESULT_REJECT;
         append_text(accepted ? L"RESULT=PASS\r\n" : L"RESULT=FAIL_OR_INCONCLUSIVE\r\n");
     }
     append_decimal(L"PLANNED_EXIT_CODE", (ULONG)result);
     if (!append_report_file()) result = RESULT_INCONCLUSIVE;
+    goto done;
+
+report_baseline_failure:
+    append_text(L"TEST=NATIVE-JOB-04-HANDLE-AUDIT-01\r\n");
+    append_text(L"CASE="); append_text(g_case); append_text(L"\r\n");
+    append_decimal(L"PID", g_pid);
+    append_decimal(L"BASELINE_A_TARGET_HANDLES", (ULONG)base_count_a);
+    append_decimal(L"BASELINE_B_TARGET_HANDLES", (ULONG)base_count_b);
+    append_text(L"BASELINE_STABILITY=FAIL\r\n");
+    append_text(L"RESULT=INCONCLUSIVE_BASELINE_UNSTABLE\r\n");
+    append_decimal(L"PLANNED_EXIT_CODE", RESULT_INCONCLUSIVE);
+    if (!append_report_file()) result = RESULT_INCONCLUSIVE;
 done:
+    if (baseline_a) HeapFree(GetProcessHeap(), 0, baseline_a);
+    if (baseline_b) HeapFree(GetProcessHeap(), 0, baseline_b);
     if (snap_a) HeapFree(GetProcessHeap(), 0, snap_a);
     if (snap_b) HeapFree(GetProcessHeap(), 0, snap_b);
     (void)self;
