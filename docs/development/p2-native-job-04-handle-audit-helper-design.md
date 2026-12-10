@@ -53,9 +53,9 @@ Controller launches the fixed helper suspended with handle inheritance disabled,
 
 Controller does not inspect, mutate, or repair the helper's handle table. It observes only the exact helper process handle and the bounded report. A timeout or uncertain process state is inconclusive; Controller must not guess a PID-based replacement handle or silently start another attempt.
 
-### 3.3 No third role
+### 3.3 No third role or child process
 
-There is no Recipient, Worker, Service, or separate process with a handle-table mutation capability over the target during the audit. The fixture may create one fixed benign child solely to provide known Process/Thread handle types, but the child receives no inherited handles and no process-wide duplication capability over the parent. If that extra process is not required to validate the audit API on the reference host, omit it; the implementation must justify every process and handle in advance.
+There is no Recipient, Worker, Service, or child process. The fixture obtains Process and Thread object handles by opening the helper's own PID and current TID twice with fixed limited rights. This avoids a child process, a second executable, inherited handles, and any process-wide duplication capability over the target. The helper itself is the only audited process.
 
 ## 4. Fixture manifest
 
@@ -73,7 +73,17 @@ Each manifest row must include:
 - creation point, intended lifetime, and exact close point;
 - whether the handle is used as an independent reference for identity comparison.
 
-Candidate fixture types are Event, Section/File Mapping, Process, Thread, and Job, subject to safe construction without elevation or persistent changes. The final fixture set must remain as small as possible while covering every required type and access/attribute case. Do not create a type merely to increase coverage if its construction adds an unjustified capability or process.
+**Proposed frozen fixture: five object types, two handles per object (10 persistent handles total).** The exact slot names and symbolic access masks must be constants in source and repeated in the case manifest:
+
+| Object type | Primary handle | Independent reference handle | Construction and expected access |
+|---|---|---|---|
+| Event | `event.primary` | `event.reference` | Create one unnamed Event with default non-inheritable attributes; create the reference with `DuplicateHandle(..., DUPLICATE_SAME_ACCESS)`. Both are expected to report the actual `EVENT_ALL_ACCESS` mask returned by the creation path. |
+| Section | `section.primary` | `section.reference` | Create one unnamed 4 KiB page-file-backed Section with `PAGE_READWRITE`; duplicate the reference with `DUPLICATE_SAME_ACCESS`. Both are expected to report the actual `SECTION_ALL_ACCESS` mask returned by creation. No view is mapped. |
+| Process | `process.primary` | `process.reference` | Call `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId())` twice. Both masks must match that exact requested mask. |
+| Thread | `thread.primary` | `thread.reference` | Call `OpenThread(THREAD_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentThreadId())` twice. Both masks must match that exact requested mask. |
+| Job | `job.primary` | `job.reference` | Create one unnamed, unconfigured Job Object with default non-inheritable attributes; duplicate the reference with `DUPLICATE_SAME_ACCESS`. Both are expected to report the actual `JOB_OBJECT_ALL_ACCESS` mask returned by creation. No process is assigned and no limit is changed. |
+
+The Event, Section, and Job reference duplicates are **fixture construction**, not audit duplicates. `DUPLICATE_SAME_ACCESS` is permitted only for these paired reference handles. The per-entry audit duplicate remains zero-requested-access with options zero, never `DUPLICATE_SAME_ACCESS`. The two Process and two Thread handles are opened independently. Each pair must pass `CompareObjectHandles`; each handle must independently pass type/access/attribute inspection. All ten handles must be non-inheritable and have `HANDLE_FLAG_PROTECT_FROM_CLOSE` clear. No security descriptor or ACL is modified. If the exact access mask returned by any creation/open API differs from the frozen symbolic expectation, the case is INCONCLUSIVE/FAIL; do not silently learn or update the manifest from observed values.
 
 The manifest must explicitly distinguish:
 1. **Expected persistent fixture handles** present in both snapshots.
@@ -124,7 +134,7 @@ Two matching snapshots are a consistency check, not a mathematical proof that no
 
 ## 6. Deterministic test cases
 
-Each case starts from a fresh fixture and a fresh exact manifest. No case reuses a potentially contaminated process or table.
+Each case runs in a **fresh helper process** with a fresh fixture and case-specific exact manifest. Controller runs cases serially; at most one helper is live at a time. An expected negative-control rejection is a successful test outcome and may be followed by the next case only after the exact helper process is confirmed signaled and its report is validated. Any unexpected result, timeout, uninspectable process, or evidence ambiguity stops the entire sequence; no retry or next case is allowed.
 
 | Case | Deliberate condition | Required audit result |
 |---|---|---|
@@ -145,7 +155,7 @@ The helper must not continue to later cases after a process, handle, or evidence
 
 ## 7. Evidence and reporting
 
-The bounded report must include:
+The bounded helper report must include:
 
 - test ID, case ID, result, phase, and fixed helper version;
 - OS version/build/architecture and process architecture;
@@ -158,9 +168,9 @@ The bounded report must include:
 - pre/post set and field-consistency result;
 - temporary audit-handle create/close results;
 - each positive/negative case result;
-- final process exit code and evidence-file SHA-256.
+- the helper's **planned** exit code and result classification. The helper cannot truthfully report its actual final exit code or the SHA-256 of the complete report file containing that hash. Controller records the observed exit code from the exact signaled process handle and computes the report SHA-256 after helper exit in a separate Controller-owned sidecar/transcript. Source and executable hashes are likewise captured by external read-only preflight.
 
-Never log raw kernel object pointers, unrelated process handles, unrelated process command lines, credentials, or secret data. Source and executable SHA-256 values must be captured by the external read-only preflight against the exact repository revision and binary; the helper must not self-assert these values as trusted provenance. Evidence files are exclusive-created, bounded, flushed, and retained. If evidence writing fails, the case cannot pass.
+Never log raw kernel object pointers, unrelated process handles, unrelated process command lines, credentials, or secret data. Source and executable SHA-256 values must be captured by the external read-only preflight against the exact repository revision and binary; the helper must not self-assert these values as trusted provenance. Controller creates a unique evidence directory before launch. The helper opens its report file only **after Snapshot B**, using exclusive creation, writes a bounded report, calls `FlushFileBuffers`, and closes it. This report-file handle is deliberately outside the audited interval; it must not be represented as part of the Snapshot A/B allowlist. Controller waits on the exact restricted process handle, confirms it signaled, obtains the actual exit code, hashes the closed report, and writes the external sidecar. If report writing, flush, close, Controller hashing, or sidecar writing fails, the case cannot pass. All evidence is retained.
 
 ## 8. Result classification
 
@@ -211,3 +221,63 @@ Before implementation approval, the source-level design review must settle:
 - exact Controller launch and restricted-handle narrowing sequence.
 
 If any of these cannot be resolved without broadening privileges, introducing a process-wide duplication capability, or changing machine state, stop and revise the design before implementation.
+
+
+## 12. Design review resolution — proposed frozen details (2026-12-10)
+
+This section resolves the open design questions in §11 for the next review. It is a design clarification only; the user must confirm the reviewed contract before implementation is requested.
+
+### 12.1 Minimal fixture and process topology
+
+Adopt the five-type, ten-handle fixture in §4: paired Event, Section, Process, Thread, and Job handles in one helper process. No child process is required. The Process and Thread pairs refer to the helper's own PID and current TID; the Event, Section, and Job pairs each refer to one unnamed object. The Job remains unconfigured and empty. The Section is 4 KiB and page-file-backed; no view is mapped. No ACL, DACL, token, volume, or machine setting is changed.
+
+The exact masks are the symbolic masks in §4. Event/Section/Job creation APIs return broad creation handles; this is acceptable only inside this isolated helper and no such handle is transferred to another process. Process/Thread masks are the exact limited masks specified in §4. The runtime audit must compare the measured original-handle GrantedAccess with these frozen expectations, not with the requested value alone.
+
+### 12.2 Reference identity and audit duplicates
+
+Every object has exactly two persistent handles. The pair is an independently retained identity reference. `CompareObjectHandles(primary, reference)` must return true for each pair. The type name from `NtQueryObject(ObjectTypeInformation)` must match the expected type string. The snapshot's `ObjectTypeIndex` is treated as an opaque, build/runtime-local cross-check only; it is not a stable identifier across boots or Windows versions.
+
+For each of the ten persistent handles, create a temporary audit duplicate with `DuplicateHandle`, `dwDesiredAccess=0`, `bInheritHandle=FALSE`, and `dwOptions=0`. Do not use `DUPLICATE_SAME_ACCESS` for these audit duplicates. Compare the temporary duplicate with the pair's other persistent handle using `CompareObjectHandles`, query its object type, then close it and verify closure before Snapshot B. The duplicate's access is not used to infer the original handle's GrantedAccess.
+
+### 12.3 Runtime and startup handle control
+
+Use a Win32-only helper with no console subsystem, no standard I/O, no CRT startup, no logging/telemetry/crash-reporting library, no worker threads, and no lazy DLL loading after the audit barrier. Prefer a custom process entry point and direct Kernel32/NTDLL calls. Memory allocation uses the process heap; no file is opened until after Snapshot B. The implementation must source-review every import and every API that can create a kernel handle. If the exact build still presents any startup handle, it must be explained and included in the fixed manifest; otherwise the helper must fail closed. No blanket “runtime handles” allowance is permitted.
+
+The helper remains single-threaded from fixture construction through Snapshot B. It records PID and process creation time using a real self-process handle included in the ten-handle fixture (the Process pair); it validates those values before Snapshot A and after Snapshot B. It records the current TID and verifies it has not changed.
+
+### 12.4 Negative-control realization
+
+- HAT-01: exact ten-handle baseline; accept only the exact manifest.
+- HAT-02: add one extra unnamed Event handle after the manifest is frozen; reject the unlisted numeric handle.
+- HAT-03: create the designated Event slot with actual `EVENT_ALL_ACCESS` while the case manifest deliberately expects only `SYNCHRONIZE`; reject the exact GrantedAccess mismatch. This is a negative fixture, not a production access policy.
+- HAT-04: populate the designated Event slot with a Section handle while the manifest expects type Event; reject the type mismatch.
+- HAT-05: create the designated Event handle with `SECURITY_ATTRIBUTES.bInheritHandle=TRUE`; reject the inherit-flag mismatch. This is confined to the helper and no child inherits it.
+- HAT-06: create the expected handle and close it before Snapshot A; reject the missing slot.
+- HAT-07 and HAT-08: feed synthetic, bounded snapshot buffers to the pure parser/comparator; reject duplicate entries, malformed lengths, overflowed counts, and truncated entries. Do not attempt to corrupt a live kernel snapshot.
+- HAT-09: feed two individually valid synthetic snapshots with one changed field or handle set; reject pre/post inconsistency. This tests comparator behavior, not a kernel race.
+- HAT-10: deliberately retain one audit duplicate through Snapshot B; reject the extra handle. This case must be isolated in its own helper process and must not proceed to later cases.
+
+A negative fixture changes only the one named property under test. Every other field remains exactly as declared for that case. The expected case result is REJECT; if the audit accepts it, the test suite fails.
+
+### 12.5 Controller launch and evidence boundary
+
+Controller launches the fixed helper suspended with `bInheritHandles=FALSE`. It duplicates the broad `CreateProcessW` process handle into a second local handle with only `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`, closes the original broad process handle, and uses only the restricted handle for waiting, process identity, and exit-code retrieval. It duplicates the primary-thread handle into a local `THREAD_SUSPEND_RESUME` handle, closes the original broad thread handle, calls `ResumeThread` exactly once (accepting only the expected prior suspend count), and closes the thread handle. Controller never holds `PROCESS_DUP_HANDLE` or `PROCESS_TERMINATE` access to the helper after launch.
+
+The helper writes its report only after Snapshot B. Controller observes exact process termination through the restricted process handle, then computes the report SHA-256 and records the actual exit code and hash in a separate sidecar/transcript. The helper report contains only the planned exit code. The sidecar is outside the helper's audited handle table.
+
+### 12.6 Snapshot identity and limits
+
+The global snapshot is filtered to the helper PID while the helper is known alive through its own real process handle. Process creation time is checked before Snapshot A and after Snapshot B to guard PID ambiguity. The target's handle-value set, GrantedAccess, HandleAttributes, and ObjectTypeIndex must match exactly between A and B. If the Object pointer field is nonzero and stable for every target entry, it is compared in memory as additional evidence; it is never persisted. Object pointer availability is not assumed to be a portable contract. Object identity is established primarily by the paired reference handles and `CompareObjectHandles`.
+
+The snapshot's ObjectTypeIndex is not interpreted using a hard-coded global table and is never compared across Windows builds. The actual type name is obtained from `NtQueryObject(ObjectTypeInformation)` and compared with the fixed expected type string. Any unknown layout, zero/ambiguous identity result, incomplete enumeration, or unexpected startup handle is INCONCLUSIVE/FAIL.
+
+### 12.7 Exact limits and stop conditions
+
+- Maximum concurrent test processes: Controller + one fixed helper.
+- Maximum persistent fixture handles: 10 in normal cases; one additional handle only in HAT-02; one deliberate audit duplicate retained only in HAT-10.
+- Maximum Section size: 4 KiB.
+- Maximum snapshot buffer: fixed documented implementation cap to be selected before implementation; exceeding it is INCONCLUSIVE, never unbounded allocation.
+- Per-case helper wait: 10 seconds; snapshot query retry count and buffer growth are bounded in source.
+- Controller runs each case once in a fresh helper process. An unexpected result or uncertainty stops the sequence; no automatic retry.
+- Evidence directory and all compile artifacts remain retained; no cleanup is authorized.
+
