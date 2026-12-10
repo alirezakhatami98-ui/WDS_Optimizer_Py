@@ -314,3 +314,14 @@ def test_creator_and_recipient_failures_publish_bounded_phase_records():
     assert "write_failure_record(report_path, L\"RECIPIENT\"" in recipient
     assert "STAGE=%ls" in recipient
     assert "LAST_ERROR_AT_FAILURE_EXIT_BEST_EFFORT=%lu" in recipient
+
+
+
+def test_controller_surfaces_retained_creator_and_recipient_failure_records():
+    source = _source()
+    controller = source[source.index("static BOOL controller_run(void)") :]
+
+    assert "read_small_text(paths[i][1], report, ARRAYSIZE(report))" in controller
+    assert "CREATOR_EVIDENCE: %ls" in controller
+    assert "read_small_text(paths[i][2], report, ARRAYSIZE(report))" in controller
+    assert "RECIPIENT_EVIDENCE: %ls" in controller
