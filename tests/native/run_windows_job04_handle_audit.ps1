@@ -41,6 +41,11 @@ if ($os.BuildNumber -ne '19045' -or
     throw 'Controller supports only the reviewed Windows 10 build 19045 x64 reference host.'
 }
 
+$existingHelpers = @(Get-CimInstance Win32_Process -Filter "Name='windows_job04_handle_audit_probe.exe'")
+if ($existingHelpers.Count -ne 0) {
+    throw 'A same-basename native handle-audit helper already exists; no new helper will be launched.'
+}
+
 $tempPath = [IO.Path]::GetTempPath()
 $tempRoot = [IO.Path]::GetPathRoot($tempPath)
 $volume = [IO.DriveInfo]::new($tempRoot)
@@ -209,6 +214,10 @@ foreach ($case in $cases) {
         if ($resumeCount -ne 1) {
             throw "ResumeThread did not return exactly one for $($case.Id): $resumeCount"
         }
+        if (-not [HandleAuditControllerNative]::CloseHandle($restrictedThread)) {
+            throw "Could not close the narrowed primary-thread handle after resume for $($case.Id)."
+        }
+        $restrictedThread = [IntPtr]::Zero
 
         $waitResult = [HandleAuditControllerNative]::WaitForSingleObject($restrictedProcess, 10000)
         while ($waitResult -ne 0) {
