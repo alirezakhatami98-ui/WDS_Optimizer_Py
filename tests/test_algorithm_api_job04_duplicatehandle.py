@@ -357,3 +357,15 @@ def test_control_records_reject_integer_overflow_and_accept_exact_terminators():
     assert "raw_pid > MAXDWORD" in creator
     assert "creation_low > MAXDWORD" in creator
     assert "creation_high > MAXDWORD" in creator
+
+
+
+def test_creator_process_capability_is_audited_as_exact_process_object():
+    source = _source()
+    remote_audit = source[
+        source.index("static BOOL audit_remote_process_handle(") :
+        source.index("static BOOL write_new_text(")
+    ]
+
+    assert "attrs != 0" in remote_audit
+    assert 'audit_handle(recipient_process, expected_access, L"Process")' in remote_audit
