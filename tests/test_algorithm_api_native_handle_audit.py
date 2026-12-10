@@ -209,6 +209,19 @@ def test_controller_uses_suspended_noninheriting_creation_and_narrows_handles():
     assert "$resume -ne 1" in text
 
 
+def test_controller_waits_fail_stop_and_retains_handles_until_signal():
+    text = CONTROLLER.read_text(encoding="utf-8")
+    wait = text[text.index("$wait = [HandleAuditControllerNative]::WaitForSingleObject"):text.index("$signaled = $true", text.index("$wait = [HandleAuditControllerNative]::WaitForSingleObject"))]
+    assert "while ($wait -ne 0)" in wait
+    assert "Start-Sleep -Seconds 1" in wait
+    assert "no retry or next case" in wait
+    cleanup = text[text.index("} finally {"):text.index("$controllerResults | Format-Table")]
+    assert "if (-not $signaled)" in cleanup
+    assert "while ($true)" in cleanup
+    assert "WaitForSingleObject($holdProcess, 10000)" in cleanup
+    assert cleanup.index("if (-not $signaled)") < cleanup.index("CloseHandle($pi.hProcess)")
+
+
 def test_controller_never_retains_process_duplication_capability_or_retries():
     text = CONTROLLER.read_text(encoding="utf-8").casefold()
     assert "process_dup_handle" not in text
