@@ -129,11 +129,13 @@ foreach ($case in $cases) {
             0x00000002, $false, 0)) {
             throw "Could not narrow primary-thread handle for $($case.Id)."
         }
-        if (-not [HandleAuditControllerNative]::CloseHandle($pi.hProcess) -or
-            -not [HandleAuditControllerNative]::CloseHandle($pi.hThread)) {
-            throw "Could not close original broad process/thread handles for $($case.Id)."
+        if (-not [HandleAuditControllerNative]::CloseHandle($pi.hProcess)) {
+            throw "Could not close original broad process handle for $($case.Id)."
         }
         $pi.hProcess = [IntPtr]::Zero
+        if (-not [HandleAuditControllerNative]::CloseHandle($pi.hThread)) {
+            throw "Could not close original broad thread handle for $($case.Id)."
+        }
         $pi.hThread = [IntPtr]::Zero
 
         $resume = [HandleAuditControllerNative]::ResumeThread($restrictedThread)
