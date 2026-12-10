@@ -963,9 +963,9 @@ static BOOL make_evidence_paths(
         if (FAILED(StringCchPrintfW(paths[i][0], MAX_PATH,
                 L"%ls\\creator-control-%u.txt", directory, i)) ||
             FAILED(StringCchPrintfW(paths[i][1], MAX_PATH,
-                L"%ls\recipient-handoff-%u.txt", directory, i)) ||
+                L"%ls\\recipient-handoff-%u.txt", directory, i)) ||
             FAILED(StringCchPrintfW(paths[i][2], MAX_PATH,
-                L"%ls\recipient-report-%u.txt", directory, i))) return FALSE;
+                L"%ls\\recipient-report-%u.txt", directory, i))) return FALSE;
     }
     return TRUE;
 }
