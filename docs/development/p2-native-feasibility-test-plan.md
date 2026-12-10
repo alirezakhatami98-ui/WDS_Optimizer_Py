@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 56 portable source-contract tests PASS, corrected source compile/link PASS, and corrected-source runtime breakaway-denial probe PASS on Windows 10 Pro build 19045 (2026-12-09); cleanup not authorized; NATIVE-JOB-04-DUPHANDLE-01 fixed helper/static tests implemented; user-reported 11 tests passed at ec734e2; 22 static source-contract tests are now present after further source-review corrections, including a fix for malformed Recipient evidence-path string escapes; the user-reported current retest at c857684 passed 22 static tests; compile/link and native execution not authorized; standalone complete handle-table audit helper design approved; fixed source implementation and portable tests authorized 2026-12-10 and committed; user-side tests/source review pending; compile/link, native execution, ACL/security-descriptor changes, and cleanup not authorized
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 56 portable source-contract tests PASS, corrected source compile/link PASS, and corrected-source runtime breakaway-denial probe PASS on Windows 10 Pro build 19045 (2026-12-09); cleanup not authorized; NATIVE-JOB-04-DUPHANDLE-01 fixed helper/static tests implemented; user-reported 11 tests passed at ec734e2; 22 static source-contract tests are now present after further source-review corrections, including a fix for malformed Recipient evidence-path string escapes; the user-reported current retest at c857684 passed 22 static tests; compile/link and native execution not authorized; standalone complete handle-table audit helper design approved; fixed source implementation and portable tests authorized 2026-12-10 and committed (9 parser tests + 23 source-contract tests); user-side tests/source review pending; compile/link, native execution, ACL/security-descriptor changes, and cleanup not authorized
 **Date:** 2026-12-08
 **Branch:** `work/p2-windows-sandbox`
 **Related documents:**
@@ -1325,7 +1325,7 @@ activity is authorized by this result.
 
 ### NATIVE-JOB-04-HANDLE-AUDIT-01 implementation record (2026-12-10)
 
-The user approved the fixed helper and portable tests only. Initial implementation is committed on `work/p2-windows-sandbox`:
+The user approved the fixed helper and portable tests only. Initial implementation is committed on `work/p2-windows-sandbox`; 9 parser/comparator tests and 23 source-contract tests are present:
 
 - bounded x64 synthetic snapshot parser/comparator;
 - fixed Win32-only self-auditing C helper with a ten-handle Event/Section/Process/Thread/Job fixture and HAT-01..HAT-06/HAT-10 native cases;
