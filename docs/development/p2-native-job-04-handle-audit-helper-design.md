@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-04-HANDLE-AUDIT-01: Standalone Handle-Table Audit Helper Design
 
-**Status:** DESIGN APPROVED; documentation only. Implementation, portable-test changes, compile/link, native execution, ACL/security-descriptor changes, and cleanup are not authorized by this document.
+**Status:** DESIGN APPROVED; source implementation and portable tests authorized 2026-12-10 and in progress. Compile/link, native execution, ACL/security-descriptor changes, and cleanup remain unauthorized.
 **Target branch:** `work/p2-windows-sandbox`
 **Reference host:** Windows 10 Pro 22H2, build 19045, x64
 **Related contracts:**
@@ -189,9 +189,9 @@ Never log raw kernel object pointers, unrelated process handles, unrelated proce
 
 For JOB-04 integration, FAIL and INCONCLUSIVE both mean the minimal-table property remains unproven. Neither permits weakening the manifest or substituting source review/count-only checks.
 
-## 9. Implementation sequence after separate approval
+## 9. Implementation sequence and separate gates
 
-If implementation is later approved, proceed in this order:
+Source implementation and portable-test work are authorized. Proceed in this order; compile/link, native execution, and cleanup remain separate approval gates:
 
 1. Add the design contract and test matrix to repository documentation.
 2. Implement a pure, bounded parser/comparator for captured snapshot buffers, with synthetic malformed-buffer tests.
@@ -202,7 +202,7 @@ If implementation is later approved, proceed in this order:
 7. If compile/link passes, review exact binary hash and read-only preflight; request separate one-time native execution approval.
 8. Review retained evidence. Cleanup remains a separate approval.
 
-No step above is implicitly authorized by approval of this design.
+No step above is implicitly authorized by approval of this design or by source-implementation approval.
 
 ## 10. Relationship to existing JOB-04 helper
 
@@ -210,7 +210,7 @@ The existing `tests/native/windows_job04_duplicatehandle_probe.c` remains a sele
 
 ## 11. Open design constraints
 
-Before implementation approval, the source-level design review must settle:
+The source-level design review questions below are resolved by the accepted decisions in §12. Any newly discovered conflict must be documented and reviewed before it is treated as settled:
 
 - exact minimal fixture handle inventory and exact access masks for the reference build;
 - whether a fixed child process is necessary to cover Process/Thread object types or whether those types should be covered in a separately scoped fixture;
@@ -223,9 +223,9 @@ Before implementation approval, the source-level design review must settle:
 If any of these cannot be resolved without broadening privileges, introducing a process-wide duplication capability, or changing machine state, stop and revise the design before implementation.
 
 
-## 12. Design review resolution — proposed frozen details (2026-12-10)
+## 12. Design review resolution — frozen details (2026-12-10)
 
-This section resolves the open design questions in §11 for the next review. It is a design clarification only; the user must confirm the reviewed contract before implementation is requested.
+This section resolves the open design questions in §11. The user reviewed and accepted this revision on 2026-12-10. That acceptance is design approval; implementation authorization is recorded separately.
 
 ### 12.1 Minimal fixture and process topology
 
@@ -291,3 +291,20 @@ The snapshot's ObjectTypeIndex is not interpreted using a hard-coded global tabl
 - Microsoft explicitly warns that `NtQuerySystemInformation` may be altered or unavailable in future Windows versions. The specific `SystemExtendedHandleInformation` information class and its entry layout are not a supported stable Win32 contract. This helper is therefore a **build-specific feasibility probe**, not a production portability or security guarantee. See [NtQuerySystemInformation](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation) and the documented status note for the extended handle-entry layout in the [technical structure reference](https://geoffchappell.com/studies/windows/km/ntoskrnl/api/ex/sysinfo/handle_table_entry_ex.htm).
 - A PASS establishes only that the chosen audit method produced the required evidence on the tested Windows 10 Pro 22H2 build 19045 x64 host. It does not convert an undocumented system-information class into a supported API contract, and it does not authorize relying on it in the production Worker without a separate platform-support and fallback decision.
 
+
+
+## 13. Source implementation record (2026-12-10)
+
+The user separately approved implementation of the fixed helper and portable tests only. The following repository artifacts have been added on `work/p2-windows-sandbox`:
+
+- `tests/native/handle_audit_snapshot.py`: pure bounded x64 snapshot parser and exact inventory/pre-post comparator for synthetic captured buffers. The parser rejects truncated headers/entries, invalid returned lengths, count overflow, duplicate target handle values, unexpected/missing handles, and changed per-entry fields.
+- `tests/native/windows_job04_handle_audit_probe.c`: fixed Win32-only helper with a custom non-CRT entry point; ten persistent fixture handles across Event, Section, Process, Thread, and Job object types; exact target-PID inventory; zero-requested-access temporary audit duplicates; identity/type checks; two snapshots; and isolated HAT-01..HAT-06/HAT-10 cases.
+- `tests/native/run_windows_job04_handle_audit.ps1`: external Controller. It creates a unique evidence root, launches each fixed case suspended with inheritance disabled, narrows the returned process/thread handles, closes the original broad handles before resume, requires `ResumeThread == 1`, waits on the exact restricted process handle, validates the report PID/result, hashes source/executable/report, and writes a bounded sidecar. A timeout or ambiguity stops the sequence; no retry or cleanup is performed.
+- `tests/test_algorithm_api_handle_audit.py`: synthetic parser/comparator tests, including malformed, duplicate, missing, unexpected, mismatched, and inconsistent snapshots.
+- `tests/test_algorithm_api_native_handle_audit.py`: portable source-contract tests for the C helper and PowerShell Controller.
+
+HAT-07..HAT-09 are exercised at the pure parser/comparator boundary with synthetic buffers; they do not simulate a kernel race. HAT-01..HAT-06 and HAT-10 are native helper cases, not yet executed.
+
+**Current implementation status:** initial source and tests are committed; user-side portable test execution and source review are pending. The implementation is not yet accepted as complete. In particular, static source checks do not prove that the undocumented x64 system-handle layout, zero-access duplication, object-type query, exact creation access masks, or Controller interop behave as expected on Windows.
+
+**Not performed:** no Python tests have been run by the assistant or user for this implementation revision; no C compile/link, PowerShell Controller execution, native helper execution, ACL/security-descriptor change, elevation, machine configuration, or cleanup has been performed or authorized. The next step is local portable tests and a source/diff review only. Any source corrections must be retested before requesting a separate compile/link approval for an exact commit and command.
