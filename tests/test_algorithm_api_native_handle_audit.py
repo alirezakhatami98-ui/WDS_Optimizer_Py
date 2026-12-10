@@ -205,6 +205,10 @@ def test_controller_binds_report_and_sidecar_to_exact_process_and_hashes():
     text = CONTROLLER.read_text(encoding="utf-8")
     assert "GetFileHash -LiteralPath $resolvedSource -Algorithm SHA256" in text
     assert "GetFileHash -LiteralPath $resolvedExe -Algorithm SHA256" in text
+    assert "$ExpectedExecutableSha256" in text
+    assert "$ExpectedSourceSha256" in text
+    assert "windows_job04_handle_audit_probe.exe" in text
+    assert "windows_job04_handle_audit_probe.c" in text
     assert "GetFileHash -LiteralPath $reportPath -Algorithm SHA256" in text
     assert "process_signaled = $true" in text
     assert "observed_exit_code = $exitCode" in text
