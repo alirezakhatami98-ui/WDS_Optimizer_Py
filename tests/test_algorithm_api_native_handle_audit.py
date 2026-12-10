@@ -235,6 +235,11 @@ def test_controller_uses_suspended_noninheriting_creation_and_narrows_handles():
     assert "CloseHandle($processInfo.hThread)" in text
     assert "ResumeThread($restrictedThread)" in text
     assert "$resumeCount -ne 1" in text
+    resume_at = text.index("ResumeThread($restrictedThread)")
+    close_thread_at = text.index("CloseHandle($restrictedThread)", resume_at)
+    clear_thread_at = text.index("$restrictedThread = [IntPtr]::Zero", close_thread_at)
+    wait_at = text.index("WaitForSingleObject($restrictedProcess", clear_thread_at)
+    assert resume_at < close_thread_at < clear_thread_at < wait_at
 
 
 def test_controller_waits_fail_stop_and_retains_handles_until_signal():
@@ -293,6 +298,8 @@ def test_controller_is_limited_to_reference_host_nonadmin_and_retains_evidence()
     assert "Administrator" in text
     assert "DriveType]::Fixed" in text
     assert "DriveFormat -ne 'NTFS'" in text
+    assert "Get-CimInstance Win32_Process -Filter \"Name='windows_job04_handle_audit_probe.exe'\"" in text
+    assert "$existingHelpers.Count -ne 0" in text
     assert "Evidence retained:" in text
 
 
