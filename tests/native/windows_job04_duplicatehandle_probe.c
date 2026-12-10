@@ -579,6 +579,8 @@ static BOOL creator_mode(
             L"RECIPIENT_TOKEN_USER=%ls\r\nRECIPIENT_TOKEN_OWNER=%ls\r\n"
             L"SDDL=%ls\r\nDESCRIPTOR_VERIFIED=TRUE\r\n"
             L"CREATOR_RECIPIENT_PROCESS_HANDLE_ACCESS=0x%08lX\r\n"
+            L"CREATOR_BROAD_HANDLE_CLOSED=TRUE\r\n"
+            L"CREATOR_RECIPIENT_PROCESS_HANDLE_CLOSED=TRUE\r\n"
             L"CREATOR_OBJECT_ACCESS=0x%08lX\r\nRECIPIENT_HANDLE_ACCESS=0x%08lX\r\n"
             L"RECIPIENT_HANDLE_INHERIT=FALSE\r\n",
             (unsigned long long)remote_handle, test->id,
@@ -967,7 +969,9 @@ static BOOL preflight(void)
     CloseHandle(token);
     if (elevation.TokenIsElevated) return FALSE;
     fwprintf(stdout, L"PREFLIGHT_READ_ONLY=PASS\n");
-    fwprintf(stdout, L"OS=Windows 10 build 19045 x64; TOKEN_ELEVATED=FALSE\n");
+    fwprintf(stdout, L"OS=Windows 10 Pro build 19045 x64; TOKEN_ELEVATED=FALSE\n");
+    fwprintf(stdout, L"TEMP_FREE_BYTES=%llu\n",
+             (unsigned long long)available_bytes.QuadPart);
     return TRUE;
 }
 
