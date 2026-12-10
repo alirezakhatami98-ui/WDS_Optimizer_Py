@@ -149,14 +149,14 @@ For rows E-1, E-2, S-1, and S-2:
 1. Call `DuplicateHandle(GetCurrentProcess(), hRestricted, GetCurrentProcess(), &hDuplicate, requestedAccess, FALSE, 0)`.
 2. Capture the Boolean result and `GetLastError()` immediately on failure.
 
-For E-CTRL and S-CTRL, call the same API with `dwDesiredAccess=0` and `dwOptions=DUPLICATE_SAME_ACCESS`; independently inspect the duplicate's granted mask.
-3. If a duplicate is returned, do not infer its granted mask from the requested mask or API success. Inspect its actual granted access with the exact handle-table audit method in `p2-native-job-04-handle-audit-contract.md`.
-4. Verify that the duplicate refers to the same kernel object as the restricted source using the accepted object-identity cross-check.
-5. Attempt only the operation corresponding to the requested forbidden right (`SetEvent` or `MapViewOfFile(FILE_MAP_WRITE)`).
-6. Record the operation return, immediate Win32 error on failure, and whether any marker/state change occurred.
-7. Close the duplicate only after its access and operation evidence have been recorded.
+3. For E-CTRL and S-CTRL, call the same API with `dwDesiredAccess=0` and `dwOptions=DUPLICATE_SAME_ACCESS`; independently inspect the duplicate's granted mask.
+4. If a duplicate is returned, do not infer its granted mask from the requested mask or API success. Inspect its actual granted access with the exact handle-table audit method in `p2-native-job-04-handle-audit-contract.md`.
+5. Verify that the duplicate refers to the same kernel object as the restricted source using the accepted object-identity cross-check.
+6. Attempt only the operation corresponding to the requested forbidden right (`SetEvent` or `MapViewOfFile(FILE_MAP_WRITE)`).
+7. Record the operation return, immediate Win32 error on failure, and whether any marker/state change occurred.
+8. Close the duplicate only after its access and operation evidence have been recorded.
 
-Do not use `GetHandleInformation` as a granted-access query; it reports handle flags, not the granted access mask. Do not compare the duplicate's `ObjectBasicInformation.GrantedAccess` to the source handle's mask as though they must match. Follow the exact source-mask and duplicate-identity rules in the accepted handle-audit contract.
+Do not use `GetHandleInformation` as a granted-access query; it reports handle flags, not the granted access mask. The provisioning rows are separately audited in the target Recipient process before it resumes; do not treat a successful cross-process `DuplicateHandle` return as proof that the requested access mask was granted. Do not compare the duplicate's `ObjectBasicInformation.GrantedAccess` to the source handle's mask as though they must match. Follow the exact source-mask and duplicate-identity rules in the accepted handle-audit contract.
 
 The `DUPLICATE_SAME_ACCESS` rows are controls, not security acceptance by themselves. Their actual masks must be independently inspected and must match the expected restricted mask.
 
