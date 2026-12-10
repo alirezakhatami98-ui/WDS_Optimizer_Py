@@ -542,7 +542,9 @@ static BOOL parse_decimal_field(
 {
     wchar_t *end = NULL;
     unsigned long long parsed;
-    if (!cursor || !*cursor || !value || !**cursor) return FALSE;
+    if (!cursor || !*cursor || !value || !**cursor ||
+        **cursor < L'0' || **cursor > L'9')
+        return FALSE;
     errno = 0;
     parsed = _wcstoui64(*cursor, &end, 10);
     if (end == *cursor || errno == ERANGE) return FALSE;
