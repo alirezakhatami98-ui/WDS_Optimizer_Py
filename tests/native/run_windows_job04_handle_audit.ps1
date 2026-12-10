@@ -58,6 +58,11 @@ public static class HandleAuditControllerNative {
         public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
     }
     [StructLayout(LayoutKind.Sequential)]
+    public struct FILETIME {
+        public uint dwLowDateTime;
+        public uint dwHighDateTime;
+    }
+    [StructLayout(LayoutKind.Sequential)]
     public struct PROCESS_INFORMATION {
         public IntPtr hProcess, hThread;
         public int dwProcessId, dwThreadId;
@@ -83,6 +88,10 @@ public static class HandleAuditControllerNative {
     public static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetProcessTimes(
+        IntPtr process, out FILETIME creation, out FILETIME exit,
+        out FILETIME kernel, out FILETIME user);
 }
 '@
 Add-Type -TypeDefinition $native -Language CSharp
@@ -158,6 +167,14 @@ foreach ($case in $cases) {
         if (-not [HandleAuditControllerNative]::GetExitCodeProcess($restrictedProcess, [ref]$exitCode)) {
             throw "GetExitCodeProcess failed for $($case.Id)."
         }
+        $created = [HandleAuditControllerNative+FILETIME]::new()
+        $exited = [HandleAuditControllerNative+FILETIME]::new()
+        $kernel = [HandleAuditControllerNative+FILETIME]::new()
+        $user = [HandleAuditControllerNative+FILETIME]::new()
+        if (-not [HandleAuditControllerNative]::GetProcessTimes(
+            $restrictedProcess, [ref]$created, [ref]$exited, [ref]$kernel, [ref]$user)) {
+            throw "GetProcessTimes failed for $($case.Id)."
+        }
         if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
             throw "Helper report is missing for $($case.Id)."
         }
@@ -169,6 +186,111 @@ foreach ($case in $cases) {
         $pidMatch = [regex]::Match($report, '(?m)^PID=(\d+)$')
         if (-not $pidMatch.Success -or [int]$pidMatch.Groups[1].Value -ne $pi.dwProcessId) {
             throw "Helper report PID does not match the exact launched process for $($case.Id)."
+        }
+        $lowMatch = [regex]::Match($report, '(?m)^CREATION_TIME_LOW=0x([0-9A-F]{8}) [regex]::Escape($case.Expected) -or $exitCode -ne 0) {
+            throw "Unexpected helper result for $($case.Id); stopping without another case."
+        }
+        $reportHash = (Get-FileHash -LiteralPath $reportPath -Algorithm SHA256).Hash
+        $sidecar = [ordered]@{
+            test_id = 'NATIVE-JOB-04-HANDLE-AUDIT-01'
+            case_id = $case.Id
+            executable = $resolvedExe
+            executable_sha256 = $exeHash
+            source = $resolvedSource
+            source_sha256 = $sourceHash
+            process_id = $pi.dwProcessId
+            process_creation_time_low = $created.dwLowDateTime
+            process_creation_time_high = $created.dwHighDateTime
+            process_signaled = $true
+            observed_exit_code = $exitCode
+            expected_report_marker = $case.Expected
+            report_sha256 = $reportHash
+            os_build = $os.BuildNumber
+            architecture = 'x64'
+        } | ConvertTo-Json -Depth 4
+        $stream = [IO.File]::Open($sidecarPath, [IO.FileMode]::CreateNew,
+            [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($sidecar)
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        $controllerResults.Add([pscustomobject]@{
+            Case = $case.Id; ExitCode = $exitCode; ReportSha256 = $reportHash
+            Result = $case.Expected
+        })
+    } finally {
+        if ($pi.hProcess -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($pi.hProcess)
+        }
+        if ($pi.hThread -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($pi.hThread)
+        }
+        if ($signaled -and $restrictedProcess -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($restrictedProcess)
+        }
+        if ($signaled -and $restrictedThread -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($restrictedThread)
+        }
+    }
+}
+
+$controllerResults | Format-Table -AutoSize
+"Evidence retained: $root"
+)
+        $highMatch = [regex]::Match($report, '(?m)^CREATION_TIME_HIGH=0x([0-9A-F]{8}) [regex]::Escape($case.Expected) -or $exitCode -ne 0) {
+            throw "Unexpected helper result for $($case.Id); stopping without another case."
+        }
+        $reportHash = (Get-FileHash -LiteralPath $reportPath -Algorithm SHA256).Hash
+        $sidecar = [ordered]@{
+            test_id = 'NATIVE-JOB-04-HANDLE-AUDIT-01'
+            case_id = $case.Id
+            executable = $resolvedExe
+            executable_sha256 = $exeHash
+            source = $resolvedSource
+            source_sha256 = $sourceHash
+            process_id = $pi.dwProcessId
+            process_signaled = $true
+            observed_exit_code = $exitCode
+            expected_report_marker = $case.Expected
+            report_sha256 = $reportHash
+            os_build = $os.BuildNumber
+            architecture = 'x64'
+        } | ConvertTo-Json -Depth 4
+        $stream = [IO.File]::Open($sidecarPath, [IO.FileMode]::CreateNew,
+            [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($sidecar)
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        $controllerResults.Add([pscustomobject]@{
+            Case = $case.Id; ExitCode = $exitCode; ReportSha256 = $reportHash
+            Result = $case.Expected
+        })
+    } finally {
+        if ($pi.hProcess -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($pi.hProcess)
+        }
+        if ($pi.hThread -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($pi.hThread)
+        }
+        if ($signaled -and $restrictedProcess -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($restrictedProcess)
+        }
+        if ($signaled -and $restrictedThread -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($restrictedThread)
+        }
+    }
+}
+
+$controllerResults | Format-Table -AutoSize
+"Evidence retained: $root"
+)
+        if (-not $lowMatch.Success -or -not $highMatch.Success -or
+            [Convert]::ToUInt32($lowMatch.Groups[1].Value, 16) -ne $created.dwLowDateTime -or
+            [Convert]::ToUInt32($highMatch.Groups[1].Value, 16) -ne $created.dwHighDateTime) {
+            throw "Helper report creation time does not match the exact process handle for $($case.Id)."
         }
         if ($report -notmatch [regex]::Escape($case.Expected) -or $exitCode -ne 0) {
             throw "Unexpected helper result for $($case.Id); stopping without another case."
