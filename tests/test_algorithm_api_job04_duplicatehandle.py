@@ -277,3 +277,20 @@ def test_controller_fail_stops_until_uncertain_process_is_signaled():
     assert "retaining exact process handle" in controller
     assert "no next case" in controller
     assert "for (;;)" in controller
+
+
+
+def test_native_query_failures_retain_ntstatus_diagnostics():
+    source = _source()
+    snapshot = source[
+        source.index("static BOOL find_access_snapshot_for_pid(") :
+        source.index("static BOOL find_access_snapshot(")
+    ]
+    audit = source[source.index("static BOOL audit_handle(") :
+                   source.index("static BOOL audit_remote_process_handle(")]
+
+    assert "NtQuerySystemInformation failed: NTSTATUS=" in snapshot
+    assert "NtQuerySystemInformation returned invalid length:" in snapshot
+    assert "NtQueryObject(ObjectTypeInformation) invalid result:" in audit
+    assert "(ULONG)status" in snapshot
+    assert "(ULONG)status" in audit
