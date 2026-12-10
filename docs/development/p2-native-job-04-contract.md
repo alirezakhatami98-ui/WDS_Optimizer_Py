@@ -4,7 +4,7 @@
 **Date:** 2026-12-09
 **Branch:** `work/p2-windows-sandbox`
 **Parent plan:** `p2-native-feasibility-test-plan.md`, §4.4
-**Related tests:** NATIVE-JOB-01, NATIVE-JOB-02, NATIVE-JOB-03, NATIVE-RECOVERY-01
+**Related tests:** NATIVE-JOB-01, NATIVE-JOB-02, NATIVE-JOB-03, NATIVE-JOB-04-DUPHANDLE-01, NATIVE-RECOVERY-01
 
 ## 1. Purpose and security question
 
