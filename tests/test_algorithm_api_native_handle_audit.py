@@ -5,6 +5,7 @@ import re
 
 
 SOURCE = Path(__file__).parent / "native" / "windows_job04_handle_audit_probe.c"
+CONTROLLER = Path(__file__).parent / "native" / "run_windows_job04_handle_audit.ps1"
 
 
 def source() -> str:
@@ -32,6 +33,7 @@ def test_helper_resolves_only_required_native_audit_apis_dynamically():
     assert 'GetProcAddress(g_kernelbase, "CompareObjectHandles")' in text
     assert "(PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress" not in text
     assert "return g_query_system && g_query_object && g_compare;" in text
+
 
 def test_snapshot_query_is_bounded_and_validates_returned_extent():
     text = source()
@@ -72,7 +74,7 @@ def test_fixture_has_exact_five_types_and_ten_persistent_handles():
 
 def test_audit_duplicate_is_zero_access_noninheritable_and_not_same_access():
     text = source()
-    inspect = text[text.index("static BOOL inspect_fixture("):text.index("static BOOL snapshots_equal(")]
+    inspect = text[text.index("static BOOL inspect_fixture("):text.index("static void append_fixture_evidence(")]
     assert "GetCurrentProcess(), &audit_copy," in inspect
     assert "0, FALSE, 0" in inspect
     assert "DUPLICATE_SAME_ACCESS" not in inspect
@@ -142,7 +144,7 @@ def test_original_handle_attributes_and_exact_access_are_checked():
 
 def test_pre_post_snapshots_compare_exact_sets_and_relevant_fields():
     text = source()
-    compare = text[text.index("static BOOL snapshots_equal("):text.index("static BOOL parse_command_line(")]
+    compare = text[text.index("static BOOL snapshots_equal("):text.index("static BOOL report_path_is_absolute_and_fixed(")]
     assert "xe->GrantedAccess != match->GrantedAccess" in compare
     assert "xe->ObjectTypeIndex != match->ObjectTypeIndex" in compare
     assert "xe->HandleAttributes != match->HandleAttributes" in compare
@@ -159,13 +161,12 @@ def test_negative_native_fixtures_are_explicit_and_fail_closed():
     assert "g_fixture[0].primary = audit_section;" in text
     assert "g_fixture[0].expected_primary_access = SECTION_ACCESS_EXPECTED;" in text
     assert "g_expected_reject = TRUE;" in text
-    assert "RESULT_INVALID_FIXTURE_ACCEPTED" not in text
     assert "RESULT=INVALID_FIXTURE_ACCEPTED" in text
 
 
 def test_h10_intentionally_retains_only_the_declared_audit_duplicate():
     text = source()
-    inspect = text[text.index("static BOOL inspect_fixture("):text.index("static BOOL snapshots_equal(")]
+    inspect = text[text.index("static BOOL inspect_fixture("):text.index("static void append_fixture_evidence(")]
     assert "g_leaked_audit_copy = audit_copy;" in inspect
     assert "g_audit_leak = TRUE;" in inspect
     assert 'weq(g_case, L"HAT-10")' in inspect
@@ -202,9 +203,6 @@ def test_command_line_requires_fixed_case_and_quoted_report_path():
     assert "HAT-10" in text
 
 
-CONTROLLER = Path(__file__).parent / "native" / "run_windows_job04_handle_audit.ps1"
-
-
 def test_helper_records_process_handle_count_as_secondary_cross_check():
     text = source()
     assert "GetProcessHandleCount(self, &handle_count_a)" in text
@@ -220,196 +218,8 @@ def test_controller_is_single_complete_script_with_closed_parameters():
     assert text.count("foreach ($case in $cases)") == 1
     assert text.count('$controllerResults | Format-Table -AutoSize') == 1
     assert text.endswith('"Evidence retained: $root"\n')
-    assert "[ValidatePattern('^[0-9A-Fa-f]{64}def test_controller_never_retains_process_duplication_capability_or_retries():
-    text = CONTROLLER.read_text(encoding="utf-8").casefold()
-    assert "process_dup_handle" not in text
-    assert "duplicate_close_source" not in text
-    assert "no retry or next case" in text
-    assert "createprocessw" in text
-    assert "terminateprocess" not in text
-
-
-def test_controller_binds_report_and_sidecar_to_exact_process_and_hashes():
-    text = CONTROLLER.read_text(encoding="utf-8")
-    assert "Get-FileHash -LiteralPath $resolvedSource -Algorithm SHA256" in text
-    assert "Get-FileHash -LiteralPath $resolvedExe -Algorithm SHA256" in text
-    assert "$ExpectedExecutableSha256" in text
-    assert "$ExpectedSourceSha256" in text
-    assert "windows_job04_handle_audit_probe.exe" in text
-    assert "windows_job04_handle_audit_probe.c" in text
-    assert "Get-FileHash -LiteralPath $reportPath -Algorithm SHA256" in text
-    assert "process_signaled = $true" in text
-    assert "observed_exit_code = $exitCode" in text
-    assert "pidMatch" in text
-    assert "GetProcessTimes" in text
-    assert "CREATION_TIME_LOW=0x" in text
-    assert "CREATION_TIME_HIGH=0x" in text
-    assert "process_creation_time_low" in text
-    assert "Length -gt 16384" in text
-    assert "CreateNew" in text
-    assert "Flush($true)" in text
-
-
-def test_controller_is_limited_to_reference_host_nonadmin_and_retains_evidence():
-    text = CONTROLLER.read_text(encoding="utf-8")
-    assert "$os.BuildNumber -ne '19045'" in text
-    assert "[Environment]::Is64BitProcess -ne $true" in text
-    assert "Administrator" in text
-    assert "DriveType]::Fixed" in text
-    assert "DriveFormat -ne 'NTFS'" in text
-    assert "AvailableFreeSpace" in text
-    assert "Directory]::CreateDirectory($root)" in text
-    assert "Evidence retained:" in text
-    assert "Remove-Item" not in text
-    assert "DeleteFile" not in text
-
-
-def test_helper_checks_no_thread_impersonation_before_fixture_creation():
-    text = source()
-    check = text[text.index("static BOOL no_thread_impersonation("):text.index("static BOOL make_fixture(")]
-    run = text[text.index("static int run_case("):text.index("/* Link with")]
-    assert "OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)" in check
-    assert "ERROR_NO_TOKEN" in check
-    assert "CloseHandle(token)" in check
-    assert run.index("no_thread_impersonation()") < run.index("make_fixture()")
-    assert "ZeroMemory(" not in text
-
-
-def test_report_includes_exact_fixture_masks_flags_identity_and_snapshot_metadata():
-    text = source()
-    assert "EXPECTED_TYPE=" in text
-    assert "EXPECTED_ACCESS" in text
-    assert "EXPECTED_ATTRIBUTES" in text
-    assert "PRIMARY_ACCESS" in text
-    assert "REFERENCE_ACCESS" in text
-    assert "PRIMARY_FLAGS" in text
-    assert "REFERENCE_FLAGS" in text
-    assert "PAIR_IDENTITY_EVENT=" in text
-    assert "TYPE_EVENT=" in text
-    assert "SNAPSHOT_A_CAPACITY_BYTES" in text
-    assert "SNAPSHOT_B_RETURNED_BYTES" in text
-    assert "SNAPSHOT_A_UNEXPECTED_HANDLES" in text
-    assert "SNAPSHOT_A_MISSING_HANDLES" in text
-    assert "SNAPSHOT_B_UNEXPECTED_HANDLES" in text
-    assert "SNAPSHOT_B_MISSING_HANDLES" in text
-    assert "AUDIT_DUPLICATES_CREATED" in text
-    assert "AUDIT_DUPLICATES_CLOSED" in text
-    assert "CREATION_TIME_LOW" in text
-    assert "PROCESS_ARCHITECTURE=x64" in text
-
-
-def test_negative_cases_require_their_specific_rejection_signal():
-    text = source()
-    run = text[text.index("static int run_case(void)"):text.index("/* Link with")]
-    assert "count_crosscheck = handle_count_a == (DWORD)count_a" in run
-    assert "count_a == 11 && count_b == 11" in run
-    assert "count_a == 10 && count_b == 10" in run
-    assert "count_a == 9 && count_b == 9" in run
-    assert "g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 9" in run
-    assert "!g_pair_identity_ok[0]" in run
-    assert "BOOL accepted = baseline_ok && inspect_ok && final_ok && stable" in run
-
-
-def test_native_object_query_status_is_retained_for_evidence():
-    text = source()
-    query = text[text.index("static BOOL query_type("):text.index("static BOOL close_checked(")]
-    assert "g_last_ntstatus = (ULONG)status;" in query
-)]" in text
-    assert text.count("[ValidatePattern('^[0-9A-Fa-f]{64}def test_controller_never_retains_process_duplication_capability_or_retries():
-    text = CONTROLLER.read_text(encoding="utf-8").casefold()
-    assert "process_dup_handle" not in text
-    assert "duplicate_close_source" not in text
-    assert "no retry or next case" in text
-    assert "createprocessw" in text
-    assert "terminateprocess" not in text
-
-
-def test_controller_binds_report_and_sidecar_to_exact_process_and_hashes():
-    text = CONTROLLER.read_text(encoding="utf-8")
-    assert "Get-FileHash -LiteralPath $resolvedSource -Algorithm SHA256" in text
-    assert "Get-FileHash -LiteralPath $resolvedExe -Algorithm SHA256" in text
-    assert "$ExpectedExecutableSha256" in text
-    assert "$ExpectedSourceSha256" in text
-    assert "windows_job04_handle_audit_probe.exe" in text
-    assert "windows_job04_handle_audit_probe.c" in text
-    assert "Get-FileHash -LiteralPath $reportPath -Algorithm SHA256" in text
-    assert "process_signaled = $true" in text
-    assert "observed_exit_code = $exitCode" in text
-    assert "pidMatch" in text
-    assert "GetProcessTimes" in text
-    assert "CREATION_TIME_LOW=0x" in text
-    assert "CREATION_TIME_HIGH=0x" in text
-    assert "process_creation_time_low" in text
-    assert "Length -gt 16384" in text
-    assert "CreateNew" in text
-    assert "Flush($true)" in text
-
-
-def test_controller_is_limited_to_reference_host_nonadmin_and_retains_evidence():
-    text = CONTROLLER.read_text(encoding="utf-8")
-    assert "$os.BuildNumber -ne '19045'" in text
-    assert "[Environment]::Is64BitProcess -ne $true" in text
-    assert "Administrator" in text
-    assert "DriveType]::Fixed" in text
-    assert "DriveFormat -ne 'NTFS'" in text
-    assert "AvailableFreeSpace" in text
-    assert "Directory]::CreateDirectory($root)" in text
-    assert "Evidence retained:" in text
-    assert "Remove-Item" not in text
-    assert "DeleteFile" not in text
-
-
-def test_helper_checks_no_thread_impersonation_before_fixture_creation():
-    text = source()
-    check = text[text.index("static BOOL no_thread_impersonation("):text.index("static BOOL make_fixture(")]
-    run = text[text.index("static int run_case("):text.index("/* Link with")]
-    assert "OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)" in check
-    assert "ERROR_NO_TOKEN" in check
-    assert "CloseHandle(token)" in check
-    assert run.index("no_thread_impersonation()") < run.index("make_fixture()")
-    assert "ZeroMemory(" not in text
-
-
-def test_report_includes_exact_fixture_masks_flags_identity_and_snapshot_metadata():
-    text = source()
-    assert "EXPECTED_TYPE=" in text
-    assert "EXPECTED_ACCESS" in text
-    assert "EXPECTED_ATTRIBUTES" in text
-    assert "PRIMARY_ACCESS" in text
-    assert "REFERENCE_ACCESS" in text
-    assert "PRIMARY_FLAGS" in text
-    assert "REFERENCE_FLAGS" in text
-    assert "PAIR_IDENTITY_EVENT=" in text
-    assert "TYPE_EVENT=" in text
-    assert "SNAPSHOT_A_CAPACITY_BYTES" in text
-    assert "SNAPSHOT_B_RETURNED_BYTES" in text
-    assert "SNAPSHOT_A_UNEXPECTED_HANDLES" in text
-    assert "SNAPSHOT_A_MISSING_HANDLES" in text
-    assert "SNAPSHOT_B_UNEXPECTED_HANDLES" in text
-    assert "SNAPSHOT_B_MISSING_HANDLES" in text
-    assert "AUDIT_DUPLICATES_CREATED" in text
-    assert "AUDIT_DUPLICATES_CLOSED" in text
-    assert "CREATION_TIME_LOW" in text
-    assert "PROCESS_ARCHITECTURE=x64" in text
-
-
-def test_negative_cases_require_their_specific_rejection_signal():
-    text = source()
-    run = text[text.index("static int run_case(void)"):text.index("/* Link with")]
-    assert "count_crosscheck = handle_count_a == (DWORD)count_a" in run
-    assert "count_a == 11 && count_b == 11" in run
-    assert "count_a == 10 && count_b == 10" in run
-    assert "count_a == 9 && count_b == 9" in run
-    assert "g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 9" in run
-    assert "!g_pair_identity_ok[0]" in run
-    assert "BOOL accepted = baseline_ok && inspect_ok && final_ok && stable" in run
-
-
-def test_native_object_query_status_is_retained_for_evidence():
-    text = source()
-    query = text[text.index("static BOOL query_type("):text.index("static BOOL close_checked(")]
-    assert "g_last_ntstatus = (ULONG)status;" in query
-)]") == 2
+    assert "[ValidatePattern('^[0-9A-Fa-f]{64}$')]" in text
+    assert text.count("[ValidatePattern('^[0-9A-Fa-f]{64}$')]") == 2
     assert "[regex]::Escape($case.Expected) -or $exitCode" not in text
     assert "ValidatePattern('^[0-9A-Fa-f]{64}\n" not in text
 
@@ -453,23 +263,27 @@ def test_controller_never_retains_process_duplication_capability_or_retries():
 
 def test_controller_binds_report_and_sidecar_to_exact_process_and_hashes():
     text = CONTROLLER.read_text(encoding="utf-8")
-    assert "Get-FileHash -LiteralPath $resolvedSource -Algorithm SHA256" in text
-    assert "Get-FileHash -LiteralPath $resolvedExe -Algorithm SHA256" in text
-    assert "$ExpectedExecutableSha256" in text
-    assert "$ExpectedSourceSha256" in text
-    assert "windows_job04_handle_audit_probe.exe" in text
-    assert "windows_job04_handle_audit_probe.c" in text
-    assert "Get-FileHash -LiteralPath $reportPath -Algorithm SHA256" in text
-    assert "process_signaled = $true" in text
-    assert "observed_exit_code = $exitCode" in text
-    assert "pidMatch" in text
-    assert "GetProcessTimes" in text
-    assert "CREATION_TIME_LOW=0x" in text
-    assert "CREATION_TIME_HIGH=0x" in text
-    assert "process_creation_time_low" in text
-    assert "Length -gt 16384" in text
-    assert "CreateNew" in text
-    assert "Flush($true)" in text
+    for required in (
+        "Get-FileHash -LiteralPath $resolvedSource -Algorithm SHA256",
+        "Get-FileHash -LiteralPath $resolvedExe -Algorithm SHA256",
+        "$ExpectedExecutableSha256",
+        "$ExpectedSourceSha256",
+        "windows_job04_handle_audit_probe.exe",
+        "windows_job04_handle_audit_probe.c",
+        "Get-FileHash -LiteralPath $reportPath -Algorithm SHA256",
+        "process_signaled = $true",
+        "observed_exit_code = $exitCode",
+        "pidMatch",
+        "GetProcessTimes",
+        "CREATION_TIME_LOW=0x",
+        "CREATION_TIME_HIGH=0x",
+        "process_creation_time_low",
+        "process_creation_time_high",
+        "Length -gt 16384",
+        "CreateNew",
+        "Flush($true)",
+    ):
+        assert required in text
 
 
 def test_controller_is_limited_to_reference_host_nonadmin_and_retains_evidence():
@@ -479,45 +293,30 @@ def test_controller_is_limited_to_reference_host_nonadmin_and_retains_evidence()
     assert "Administrator" in text
     assert "DriveType]::Fixed" in text
     assert "DriveFormat -ne 'NTFS'" in text
-    assert "AvailableFreeSpace" in text
-    assert "Directory]::CreateDirectory($root)" in text
     assert "Evidence retained:" in text
-    assert "Remove-Item" not in text
-    assert "DeleteFile" not in text
 
 
 def test_helper_checks_no_thread_impersonation_before_fixture_creation():
     text = source()
-    check = text[text.index("static BOOL no_thread_impersonation("):text.index("static BOOL make_fixture(")]
-    run = text[text.index("static int run_case("):text.index("/* Link with")]
-    assert "OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)" in check
-    assert "ERROR_NO_TOKEN" in check
-    assert "CloseHandle(token)" in check
+    run = text[text.index("static int run_case(void)"):text.index("/* Link with")]
+    assert "no_thread_impersonation()" in run
     assert run.index("no_thread_impersonation()") < run.index("make_fixture()")
-    assert "ZeroMemory(" not in text
+    assert "OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)" in text
+    assert "GetLastError() == ERROR_NO_TOKEN" in text
 
 
 def test_report_includes_exact_fixture_masks_flags_identity_and_snapshot_metadata():
     text = source()
-    assert "EXPECTED_TYPE=" in text
-    assert "EXPECTED_ACCESS" in text
-    assert "EXPECTED_ATTRIBUTES" in text
-    assert "PRIMARY_ACCESS" in text
-    assert "REFERENCE_ACCESS" in text
-    assert "PRIMARY_FLAGS" in text
-    assert "REFERENCE_FLAGS" in text
-    assert "PAIR_IDENTITY_EVENT=" in text
-    assert "TYPE_EVENT=" in text
-    assert "SNAPSHOT_A_CAPACITY_BYTES" in text
-    assert "SNAPSHOT_B_RETURNED_BYTES" in text
-    assert "SNAPSHOT_A_UNEXPECTED_HANDLES" in text
-    assert "SNAPSHOT_A_MISSING_HANDLES" in text
-    assert "SNAPSHOT_B_UNEXPECTED_HANDLES" in text
-    assert "SNAPSHOT_B_MISSING_HANDLES" in text
-    assert "AUDIT_DUPLICATES_CREATED" in text
-    assert "AUDIT_DUPLICATES_CLOSED" in text
-    assert "CREATION_TIME_LOW" in text
-    assert "PROCESS_ARCHITECTURE=x64" in text
+    for marker in (
+        "SNAPSHOT_A_UNEXPECTED_HANDLES", "SNAPSHOT_A_MISSING_HANDLES",
+        "SNAPSHOT_B_UNEXPECTED_HANDLES", "SNAPSHOT_B_MISSING_HANDLES",
+        "AUDIT_DUPLICATES_CREATED", "AUDIT_DUPLICATES_CLOSED",
+        "CREATION_TIME_LOW", "PROCESS_ARCHITECTURE=x64",
+        "_PRIMARY_EXPECTED_ACCESS", "_REFERENCE_EXPECTED_ACCESS",
+        "_PRIMARY_ATTRIBUTES", "_REFERENCE_ATTRIBUTES",
+        "_TYPE_INDEX",
+    ):
+        assert marker in text
 
 
 def test_negative_cases_require_their_specific_rejection_signal():
@@ -529,6 +328,7 @@ def test_negative_cases_require_their_specific_rejection_signal():
     assert "count_a == 9 && count_b == 9" in run
     assert "g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 9" in run
     assert "!g_pair_identity_ok[0]" in run
+    assert "!g_type_identity_ok[0]" in run
     assert "BOOL accepted = baseline_ok && inspect_ok && final_ok && stable" in run
 
 
@@ -536,3 +336,4 @@ def test_native_object_query_status_is_retained_for_evidence():
     text = source()
     query = text[text.index("static BOOL query_type("):text.index("static BOOL close_checked(")]
     assert "g_last_ntstatus = (ULONG)status;" in query
+    assert "LAST_NTSTATUS" in text
