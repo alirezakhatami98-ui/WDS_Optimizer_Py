@@ -218,8 +218,9 @@ def test_controller_is_limited_to_reference_host_nonadmin_and_retains_evidence()
     assert "$os.BuildNumber -ne '19045'" in text
     assert "[Environment]::Is64BitProcess -ne $true" in text
     assert "Administrator" in text
-    assert "FileSystem -ne 'NTFS'" in text
-    assert "FreeSpace" in text
+    assert "DriveType]::Fixed" in text
+    assert "DriveFormat -ne 'NTFS'" in text
+    assert "AvailableFreeSpace" in text
     assert "Directory]::CreateDirectory($root)" in text
     assert "Evidence retained:" in text
     assert "Remove-Item" not in text
