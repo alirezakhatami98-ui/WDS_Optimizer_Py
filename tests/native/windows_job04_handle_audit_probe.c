@@ -806,6 +806,8 @@ static int run_case(void)
     base_cap = g_last_snapshot_capacity;
     base_retries = g_last_snapshot_retries;
     baseline_ok = snapshots_equal(baseline_a, base_len_a, baseline_b, base_len_b);
+    HeapFree(GetProcessHeap(), 0, baseline_b);
+    baseline_b = NULL;
     if (!baseline_ok || base_count_a != base_count_b) goto report_baseline_failure;
 
     if (!make_fixture()) goto done;
