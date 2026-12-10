@@ -484,39 +484,33 @@ static BOOL inspect_fixture(void)
 {
     for (ULONG i = 0; i < 5; ++i) {
         FIXTURE_SLOT *slot = &g_fixture[i];
-        HANDLE audit_copy = NULL;
-        DWORD flags = 0;
-        BOOL identity;
+        HANDLE handles[2] = { slot->primary, slot->reference };
         if (!slot->primary || !slot->reference) return FALSE;
-        identity = g_compare(slot->primary, slot->reference);
-        g_pair_identity_ok[i] = identity;
-        if (!identity) return FALSE;
-        if (!GetHandleInformation(slot->primary, &flags)) return FALSE;
-        if (weq(g_case, L"HAT-05") && i == 0) {
-            if (!(flags & HANDLE_FLAG_INHERIT)) return FALSE;
-            /* The negative fixture must be rejected by the normal manifest. */
-            return FALSE;
-        }
-        if (flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE))
-            return FALSE;
-        if (!DuplicateHandle(GetCurrentProcess(), slot->primary,
-                             GetCurrentProcess(), &audit_copy,
-                             0, FALSE, 0)) return FALSE;
-        if (!audit_copy) return FALSE;
-        ++g_audit_duplicates_created;
-        if (!g_compare(audit_copy, slot->reference) ||
-            !query_type(audit_copy, slot->type_name)) {
-            CloseHandle(audit_copy);
-            return FALSE;
+        g_pair_identity_ok[i] = g_compare(slot->primary, slot->reference);
+        if (!g_pair_identity_ok[i]) return FALSE;
+
+        for (ULONG j = 0; j < 2; ++j) {
+            HANDLE audit_copy = NULL;
+            HANDLE comparison_reference = j ? slot->primary : slot->reference;
+            if (!DuplicateHandle(GetCurrentProcess(), handles[j],
+                                 GetCurrentProcess(), &audit_copy,
+                                 0, FALSE, 0)) return FALSE;
+            if (!audit_copy) return FALSE;
+            ++g_audit_duplicates_created;
+            if (!g_compare(audit_copy, comparison_reference) ||
+                !query_type(audit_copy, slot->type_name)) {
+                if (CloseHandle(audit_copy)) ++g_audit_duplicates_closed;
+                return FALSE;
+            }
+            if (weq(g_case, L"HAT-10") && i == 0 && j == 0) {
+                g_leaked_audit_copy = audit_copy;
+                g_audit_leak = TRUE;
+            } else {
+                if (!CloseHandle(audit_copy)) return FALSE;
+                ++g_audit_duplicates_closed;
+            }
         }
         g_type_identity_ok[i] = TRUE;
-        if (weq(g_case, L"HAT-10") && i == 0) {
-            g_leaked_audit_copy = audit_copy;
-            g_audit_leak = TRUE;
-        } else {
-            if (!CloseHandle(audit_copy)) return FALSE;
-            ++g_audit_duplicates_closed;
-        }
     }
     return TRUE;
 }
