@@ -334,3 +334,25 @@ def test_native_diagnostic_strings_use_real_line_terminators():
 
     assert r"\\n" not in source
     assert r"\\r" not in source
+
+
+
+def test_control_records_reject_integer_overflow_and_accept_exact_terminators():
+    source = _source()
+    parser = source[
+        source.index("static BOOL parse_decimal_field(") :
+        source.index("static BOOL get_process_creation(")
+    ]
+    creator = source[
+        source.index("static BOOL creator_mode(") :
+        source.index("static BOOL recipient_operation(")
+    ]
+
+    assert "#include <errno.h>" in source
+    assert "errno = 0;" in parser
+    assert "errno == ERANGE" in parser
+    assert "end[1] == L'\\\\n'" in parser
+    assert "end[2] == L'\\\\0'" in parser
+    assert "raw_pid > MAXDWORD" in creator
+    assert "creation_low > MAXDWORD" in creator
+    assert "creation_high > MAXDWORD" in creator
