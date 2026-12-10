@@ -104,6 +104,15 @@ def test_pointer_report_uses_real_line_terminators():
     assert r"line[p++] = L'\\n';" not in pointer_writer
 
 
+def test_wrong_type_fixture_still_queries_each_audit_duplicate():
+    text = source()
+    inspect = text[text.index("static BOOL inspect_fixture("):text.index("static void append_fixture_evidence(")]
+    assert "g_pair_identity_ok[i] = g_compare(slot->primary, slot->reference);" in inspect
+    assert "identity_ok = g_compare(audit_copy, comparison_reference);" in inspect
+    assert "type_ok = query_type(audit_copy, slot->type_name);" in inspect
+    assert "if (!type_ok) { slot_type_ok = FALSE; all_ok = FALSE; }" in inspect
+
+
 def test_original_handle_attributes_and_exact_access_are_checked():
     text = source()
     assert "entry->GrantedAccess != expected_access" in text
