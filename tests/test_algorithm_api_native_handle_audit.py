@@ -20,7 +20,7 @@ def test_helper_is_fixed_win32_only_custom_entrypoint():
     assert "CreateProcessW(" not in text
     assert "CreateProcessAsUser" not in text
     assert "WinExec(" not in text
-    assert not re.search(r"\\bsystem\\s*\\(", text)
+    assert not re.search(r"\bsystem\s*\(", text)
     assert "cmd.exe" not in text.casefold()
     assert "python.exe" not in text.casefold()
 
