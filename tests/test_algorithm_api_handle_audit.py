@@ -9,7 +9,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent / "native"))
 from handle_audit_snapshot import (  # noqa: E402
     SnapshotError,
+    compare_baseline,
     compare_inventory,
+    compare_pre_post,
     parse_snapshot,
     target_inventory,
 )
@@ -65,41 +67,91 @@ def test_parser_rejects_duplicate_target_handle_values():
         target_inventory(parsed, PID)
 
 
-def test_exact_comparator_accepts_matching_pre_and_post_snapshots():
-    raw = snapshot(record(4), record(8))
-    parsed = parse_snapshot(raw)
+def test_two_pre_fixture_snapshots_accept_only_stable_baseline():
+    first = parse_snapshot(snapshot(record(1), record(2)))
+    same = parse_snapshot(snapshot(record(2), record(1)))
+    compare_baseline(first, same, process_id=PID)
+
+    changed = parse_snapshot(snapshot(record(1), record(2, access=0x2000)))
+    with pytest.raises(SnapshotError, match="baseline fields"):
+        compare_baseline(first, changed, process_id=PID)
+
+    added = parse_snapshot(snapshot(record(1), record(2), record(3)))
+    with pytest.raises(SnapshotError, match="baseline handle set"):
+        compare_baseline(first, added, process_id=PID)
+
+
+def test_fixture_delta_accepts_baseline_plus_exact_declared_handles():
+    baseline = parse_snapshot(snapshot(record(1), record(2, pid=99)))
+    current = parse_snapshot(snapshot(record(1), record(2, pid=99), record(4), record(8)))
     compare_inventory(
-        parsed, parsed, process_id=PID,
-        expected={4: (0x1000, 7, 0), 8: (0x1000, 7, 0)},
+        baseline,
+        current,
+        process_id=PID,
+        expected_fixture={4: (0x1000, 7, 0), 8: (0x1000, 7, 0)},
     )
 
 
-def test_exact_comparator_rejects_unlisted_and_missing_handles():
-    before = parse_snapshot(snapshot(record(4), record(8)))
-    after_extra = parse_snapshot(snapshot(record(4), record(8), record(12)))
-    with pytest.raises(SnapshotError, match="allowlist"):
-        compare_inventory(before, after_extra, process_id=PID,
-                          expected={4: (0x1000, 7, 0), 8: (0x1000, 7, 0)})
-    with pytest.raises(SnapshotError, match="allowlist"):
-        compare_inventory(before, before, process_id=PID,
-                          expected={4: (0x1000, 7, 0)})
+def test_fixture_delta_rejects_unlisted_extra_and_missing_fixture_handles():
+    baseline = parse_snapshot(snapshot(record(1)))
+    extra = parse_snapshot(snapshot(record(1), record(4), record(8), record(12)))
+    with pytest.raises(SnapshotError, match="fixture delta"):
+        compare_inventory(
+            baseline, extra, process_id=PID,
+            expected_fixture={4: (0x1000, 7, 0), 8: (0x1000, 7, 0)},
+        )
+
+    missing = parse_snapshot(snapshot(record(1), record(4)))
+    with pytest.raises(SnapshotError, match="fixture delta"):
+        compare_inventory(
+            baseline, missing, process_id=PID,
+            expected_fixture={4: (0x1000, 7, 0), 8: (0x1000, 7, 0)},
+        )
 
 
-def test_exact_comparator_rejects_access_type_and_attribute_mismatch():
-    baseline = parse_snapshot(snapshot(record(4)))
+def test_fixture_delta_rejects_changed_or_missing_baseline_handle():
+    baseline = parse_snapshot(snapshot(record(1), record(2)))
+    changed = parse_snapshot(snapshot(record(1), record(2, obj=0x999999), record(4)))
+    with pytest.raises(SnapshotError, match="baseline fields"):
+        compare_inventory(
+            baseline, changed, process_id=PID,
+            expected_fixture={4: (0x1000, 7, 0)},
+        )
+
+    missing = parse_snapshot(snapshot(record(1), record(4)))
+    with pytest.raises(SnapshotError, match="baseline handle"):
+        compare_inventory(
+            baseline, missing, process_id=PID,
+            expected_fixture={4: (0x1000, 7, 0)},
+        )
+
+
+def test_fixture_delta_rejects_access_type_and_attribute_mismatch():
+    baseline = parse_snapshot(snapshot(record(1)))
     for altered, expected in (
         (record(4, access=0x2000), {4: (0x1000, 7, 0)}),
         (record(4, type_index=8), {4: (0x1000, 7, 0)}),
         (record(4, attrs=2), {4: (0x1000, 7, 0)}),
     ):
-        with pytest.raises(SnapshotError):
-            compare_inventory(parse_snapshot(snapshot(altered)), baseline,
-                              process_id=PID, expected=expected)
+        with pytest.raises(SnapshotError, match="fixture fields"):
+            compare_inventory(
+                baseline, parse_snapshot(snapshot(record(1), altered)),
+                process_id=PID, expected_fixture=expected,
+            )
 
 
 def test_pre_post_comparison_rejects_changed_object_or_fields():
     before = parse_snapshot(snapshot(record(4)))
     after = parse_snapshot(snapshot(record(4, obj=0x999999)))
-    with pytest.raises(SnapshotError, match="pre/post"):
-        compare_inventory(before, after, process_id=PID,
-                          expected={4: (0x1000, 7, 0)})
+    with pytest.raises(SnapshotError, match="pre/post fields"):
+        compare_pre_post(before, after, process_id=PID)
+
+
+def test_pre_post_comparison_rejects_added_or_removed_handle():
+    before = parse_snapshot(snapshot(record(4)))
+    added = parse_snapshot(snapshot(record(4), record(8)))
+    removed = parse_snapshot(snapshot())
+    with pytest.raises(SnapshotError, match="pre/post handle set"):
+        compare_pre_post(before, added, process_id=PID)
+    with pytest.raises(SnapshotError, match="pre/post handle set"):
+        compare_pre_post(before, removed, process_id=PID)
