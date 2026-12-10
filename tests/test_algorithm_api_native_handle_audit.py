@@ -215,3 +215,14 @@ def test_controller_is_limited_to_reference_host_nonadmin_and_retains_evidence()
     assert "Evidence retained:" in text
     assert "Remove-Item" not in text
     assert "DeleteFile" not in text
+
+
+def test_helper_checks_no_thread_impersonation_before_fixture_creation():
+    text = source()
+    check = text[text.index("static BOOL no_thread_impersonation("):text.index("static BOOL make_fixture(")]
+    run = text[text.index("static int run_case("):text.index("/* Link with")]
+    assert "OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)" in check
+    assert "ERROR_NO_TOKEN" in check
+    assert "CloseHandle(token)" in check
+    assert run.index("no_thread_impersonation()") < run.index("make_fixture()")
+    assert "ZeroMemory(" not in text
