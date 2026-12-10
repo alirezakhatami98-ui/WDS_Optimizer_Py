@@ -48,14 +48,17 @@ def test_snapshot_query_is_bounded_and_validates_returned_extent():
     assert "count > capacity" in snap
 
 
-def test_exact_allowlist_rejects_unknown_missing_and_duplicate_handles():
+def test_stable_baseline_and_fixture_delta_reject_unaccounted_handles():
     text = source()
     assert "g_expected_handle_values[10]" in text
     assert "entry->HandleValue == (ULONG_PTR)handle" in text
     assert "return found == 1 ? match : NULL;" in text
-    assert "if (seen != 10) return FALSE;" in text
-    assert "if (!listed) return FALSE;" in text
-    assert "if (!entry || !handle) return FALSE;" in text
+    assert "static BOOL same_entry_fields(" in text
+    assert "baseline_a" in text and "baseline_b" in text
+    assert "baseline_ok = snapshots_equal(" in text
+    assert "if (!same_entry_fields(entry, current)) return FALSE;" in text
+    assert "if (!is_fixture_handle(entry->HandleValue)) return FALSE;" in text
+    assert "if (fixture_seen != (weq(g_case, L\"HAT-06\") ? 9UL : 10UL))" in text
     assert "prior->HandleValue == entry->HandleValue" in text
 
 
@@ -157,9 +160,11 @@ def test_negative_native_fixtures_are_explicit_and_fail_closed():
     text = source()
     for case in ("HAT-01", "HAT-02", "HAT-03", "HAT-04", "HAT-05", "HAT-06", "HAT-10"):
         assert f'L"{case}"' in text
-    assert "g_fixture[0].expected_primary_access = SYNCHRONIZE;" in text
+    assert "g_unlisted_handle = CreateEventW(&sa, TRUE, FALSE, NULL);" in text
+    assert "SYNCHRONIZE, FALSE, 0" in text
+    assert "g_fixture[0].expected_primary_access = SYNCHRONIZE;" not in text
     assert "g_fixture[0].primary = audit_section;" in text
-    assert "g_fixture[0].expected_primary_access = SECTION_ACCESS_EXPECTED;" in text
+    assert "g_fixture[0].expected_primary_access = SECTION_ACCESS_EXPECTED;" not in text
     assert "g_expected_reject = TRUE;" in text
     assert "RESULT=INVALID_FIXTURE_ACCEPTED" in text
 
@@ -315,6 +320,7 @@ def test_helper_checks_no_thread_impersonation_before_fixture_creation():
 def test_report_includes_exact_fixture_masks_flags_identity_and_snapshot_metadata():
     text = source()
     for marker in (
+        "BASELINE_TARGET_HANDLES", "BASELINE_STABILITY=PASS",
         "SNAPSHOT_A_UNEXPECTED_HANDLES", "SNAPSHOT_A_MISSING_HANDLES",
         "SNAPSHOT_B_UNEXPECTED_HANDLES", "SNAPSHOT_B_MISSING_HANDLES",
         "AUDIT_DUPLICATES_CREATED", "AUDIT_DUPLICATES_CLOSED",
@@ -330,13 +336,13 @@ def test_negative_cases_require_their_specific_rejection_signal():
     text = source()
     run = text[text.index("static int run_case(void)"):text.index("/* Link with")]
     assert "count_crosscheck = handle_count_a == (DWORD)count_a" in run
-    assert "count_a == 11 && count_b == 11" in run
-    assert "count_a == 10 && count_b == 10" in run
-    assert "count_a == 9 && count_b == 9" in run
+    assert "count_a == base_count_a + 11" in run
+    assert "count_a == base_count_a + 10" in run
+    assert "count_a == base_count_a + 9" in run
     assert "g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 9" in run
     assert "!g_pair_identity_ok[0]" in run
     assert "!g_type_identity_ok[0]" in run
-    assert "BOOL accepted = baseline_ok && inspect_ok && final_ok && stable" in run
+    assert "BOOL accepted = baseline_ok && fixture_a_ok && inspect_ok && final_ok" in run
 
 
 def test_native_object_query_status_is_retained_for_evidence():
