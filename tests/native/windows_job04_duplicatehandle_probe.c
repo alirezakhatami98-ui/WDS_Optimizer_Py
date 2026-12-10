@@ -39,9 +39,15 @@
 #define RESULT_INCONCLUSIVE 3
 
 /* NTSTATUS values used to classify bounded native-query retries. */
+#ifndef STATUS_INFO_LENGTH_MISMATCH
 #define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xC0000004L)
+#endif
+#ifndef STATUS_BUFFER_TOO_SMALL
 #define STATUS_BUFFER_TOO_SMALL     ((NTSTATUS)0xC0000023L)
+#endif
+#ifndef STATUS_BUFFER_OVERFLOW
 #define STATUS_BUFFER_OVERFLOW      ((NTSTATUS)0x80000005L)
+#endif
 
 typedef NTSTATUS (NTAPI *PFN_NT_QUERY_SYSTEM_INFORMATION)(
     ULONG, PVOID, ULONG, PULONG);
@@ -867,6 +873,46 @@ static BOOL wait_exit(HANDLE process, DWORD *exit_code)
     return GetExitCodeProcess(process, exit_code) && *exit_code == 0;
 }
 
+static BOOL no_other_exact_helper_instance(void)
+{
+    HANDLE snapshot = INVALID_HANDLE_VALUE;
+    PROCESSENTRY32W entry;
+    wchar_t self_path[MAX_PATH], candidate_path[MAX_PATH];
+    wchar_t *self_name;
+    DWORD self_length = GetModuleFileNameW(NULL, self_path, ARRAYSIZE(self_path));
+    BOOL ok = FALSE;
+    if (!self_length || self_length >= ARRAYSIZE(self_path)) return FALSE;
+    self_name = wcsrchr(self_path, L'\\');
+    self_name = self_name ? self_name + 1 : self_path;
+    snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return FALSE;
+    ZeroMemory(&entry, sizeof(entry));
+    entry.dwSize = sizeof(entry);
+    if (!Process32FirstW(snapshot, &entry)) goto done;
+    do {
+        HANDLE process;
+        DWORD path_chars = ARRAYSIZE(candidate_path);
+        if (entry.th32ProcessID == GetCurrentProcessId() ||
+            _wcsicmp(entry.szExeFile, self_name) != 0)
+            continue;
+        process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                              entry.th32ProcessID);
+        if (!process) goto done;
+        if (!QueryFullProcessImageNameW(process, 0, candidate_path,
+                                        &path_chars)) {
+            CloseHandle(process);
+            goto done;
+        }
+        if (!CloseHandle(process)) goto done;
+        if (_wcsicmp(candidate_path, self_path) == 0) goto done;
+    } while (Process32NextW(snapshot, &entry));
+    if (GetLastError() != ERROR_NO_MORE_FILES) goto done;
+    ok = TRUE;
+done:
+    if (!CloseHandle(snapshot)) ok = FALSE;
+    return ok;
+}
+
 static BOOL preflight(void);
 
 static BOOL controller_run(void)
@@ -1004,7 +1050,12 @@ static BOOL preflight(void)
     }
     CloseHandle(token);
     if (elevation.TokenIsElevated) return FALSE;
+    if (!no_other_exact_helper_instance()) {
+        fwprintf(stderr, L"PREFLIGHT_READ_ONLY=INCONCLUSIVE: another exact helper instance may exist or could not be inspected\n");
+        return FALSE;
+    }
     fwprintf(stdout, L"PREFLIGHT_READ_ONLY=PASS\n");
+    fwprintf(stdout, L"EXACT_HELPER_DUPLICATE=NONE\n");
     fwprintf(stdout, L"OS=Windows 10 Pro build 19045 x64; TOKEN_ELEVATED=FALSE\n");
     fwprintf(stdout, L"TEMP_FREE_BYTES=%llu\n",
              (unsigned long long)available_bytes.QuadPart);
