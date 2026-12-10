@@ -71,8 +71,6 @@ If Creator fails, exits nonzero, or times out, Controller does not resume Recipi
 
 The Recipient must not have a handle granting `PROCESS_DUP_HANDLE` over Creator. The Recipient uses `GetCurrentProcess()` as both source-process and target-process pseudo handles in its self-duplication calls. This deliberately isolates object-handle duplication behavior from cross-process process-handle capabilities.
 
-Create Recipient with `CREATE_SUSPENDED` and `bInheritHandles=FALSE`. Controller gives Creator only the exact temporary Recipient process handle described above. Creator uses `DuplicateHandle` with `bInheritHandle=FALSE` to place the restricted object handle directly in Recipient. No object handle is inherited, no `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` is needed for this probe, and no inheritable handle is created. Recipient must not run until Creator has exited and Controller has observed that exit through the exact Creator process handle.
-
 ## 4. Object construction
 
 ### 4.1 Common descriptor requirements
