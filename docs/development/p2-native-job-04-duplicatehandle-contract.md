@@ -87,7 +87,7 @@ For each fresh object instance:
 - Do not mutate the descriptor after creation.
 - Do not use a named-object fallback.
 
-The Recipient runs under the same ordinary interactive account context as the Creator for this feasibility test, so the owner-rights ACE is applicable to the tested same-owner scenario. Record both processes' TokenUser and TokenOwner SIDs; if the expected owner relationship is not established, classify the run INCONCLUSIVE and do not reinterpret the result.
+The Recipient runs under the same ordinary interactive account context as the Creator for this feasibility test, so the owner-rights ACE is applicable to the tested same-owner scenario. Record both processes' primary-token TokenUser and TokenOwner SIDs. Immediately before every tested `DuplicateHandle` call, verify that the calling thread is not impersonating: `OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, ...)` must fail specifically with `ERROR_NO_TOKEN`. If a thread token exists, or the result is any other error, classify the run INCONCLUSIVE; do not silently test under a different effective identity. The helper source must not call an impersonation API. If the expected owner relationship is not established, classify the run INCONCLUSIVE and do not reinterpret the result.
 
 ### 4.2 Event case
 
@@ -199,7 +199,7 @@ Use the already accepted handle-audit contract; do not invent a second access-ma
 
 - repository commit and exact source hash;
 - Windows edition, version, build, architecture, and effective token elevation state;
-- Creator and Recipient PIDs, creation times, TokenUser SIDs, and TokenOwner SIDs;
+- Creator and Recipient PIDs, creation times, primary-token TokenUser SIDs, TokenOwner SIDs, and the no-thread-impersonation check immediately before each tested API call;
 - object type, unique logical test-case ID, creation API, and unnamed status;
 - exact instantiated SDDL, owner readback, DACL protection, ACE count/order/trustees/masks;
 - Creator original-handle granted access and its confirmed close point;
@@ -246,6 +246,7 @@ The known same-SID process-wide `PROCESS_DUP_HANDLE` limitation remains a separa
 - Microsoft, [Synchronization Object Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/sync/synchronization-object-security-and-access-rights): documents Event access masks, the `SYNCHRONIZE` wait right, and the `EVENT_MODIFY_STATE` requirement for `SetEvent`.
 - Microsoft, [File-Mapping Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/memory/file-mapping-security-and-access-rights): documents `SECTION_MAP_READ` / `SECTION_MAP_WRITE`-equivalent mapping rights, and that file-mapping objects do not support `SYNCHRONIZE`.
 - Microsoft, [CreateFileMappingW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createfilemappingw): documents that a newly created mapping handle has full access.
+- Microsoft, [Impersonation](https://learn.microsoft.com/en-us/windows/desktop/com/impersonation): documents that an impersonating thread uses its impersonation token for access checks; the test therefore verifies that no thread impersonation is active.
 
 **Gate sequence:**
 
