@@ -61,7 +61,8 @@ typedef struct _FIXTURE_SLOT {
     const WCHAR *type_name;
     HANDLE primary;
     HANDLE reference;
-    ULONG expected_access;
+    ULONG expected_primary_access;
+    ULONG expected_reference_access;
     ULONG expected_attributes;
     USHORT type_index;
 } FIXTURE_SLOT;
@@ -313,23 +314,28 @@ static BOOL make_fixture(void)
 
     g_fixture[0].name = L"event";
     g_fixture[0].type_name = L"Event";
-    g_fixture[0].expected_access = EVENT_ACCESS_EXPECTED;
+    g_fixture[0].expected_primary_access = EVENT_ACCESS_EXPECTED;
+    g_fixture[0].expected_reference_access = EVENT_ACCESS_EXPECTED;
     g_fixture[0].expected_attributes = 0;
     g_fixture[1].name = L"section";
     g_fixture[1].type_name = L"Section";
-    g_fixture[1].expected_access = SECTION_ACCESS_EXPECTED;
+    g_fixture[1].expected_primary_access = SECTION_ACCESS_EXPECTED;
+    g_fixture[1].expected_reference_access = SECTION_ACCESS_EXPECTED;
     g_fixture[1].expected_attributes = 0;
     g_fixture[2].name = L"process";
     g_fixture[2].type_name = L"Process";
-    g_fixture[2].expected_access = PROCESS_ACCESS_EXPECTED;
+    g_fixture[2].expected_primary_access = PROCESS_ACCESS_EXPECTED;
+    g_fixture[2].expected_reference_access = PROCESS_ACCESS_EXPECTED;
     g_fixture[2].expected_attributes = 0;
     g_fixture[3].name = L"thread";
     g_fixture[3].type_name = L"Thread";
-    g_fixture[3].expected_access = THREAD_ACCESS_EXPECTED;
+    g_fixture[3].expected_primary_access = THREAD_ACCESS_EXPECTED;
+    g_fixture[3].expected_reference_access = THREAD_ACCESS_EXPECTED;
     g_fixture[3].expected_attributes = 0;
     g_fixture[4].name = L"job";
     g_fixture[4].type_name = L"Job";
-    g_fixture[4].expected_access = JOB_ACCESS_EXPECTED;
+    g_fixture[4].expected_primary_access = JOB_ACCESS_EXPECTED;
+    g_fixture[4].expected_reference_access = JOB_ACCESS_EXPECTED;
     g_fixture[4].expected_attributes = 0;
 
     g_fixture[0].primary = CreateEventW(&sa, TRUE, FALSE, NULL);
@@ -374,12 +380,13 @@ static BOOL make_fixture(void)
         /* Intentionally unlisted: never close or repair this negative fixture. */
     }
     if (weq(g_case, L"HAT-03"))
-        g_fixture[0].expected_access = SYNCHRONIZE;
+        g_fixture[0].expected_primary_access = SYNCHRONIZE;
     if (weq(g_case, L"HAT-04")) {
         audit_section = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa,
             PAGE_READWRITE, 0, 4096, NULL);
         if (!audit_section || !close_checked(&g_fixture[0].primary)) return FALSE;
         g_fixture[0].primary = audit_section;
+        g_fixture[0].expected_primary_access = SECTION_ACCESS_EXPECTED;
     }
     for (ULONG i = 0; i < 10; ++i) {
         HANDLE h = (i % 2) ? g_fixture[i / 2].reference
@@ -456,8 +463,10 @@ static BOOL validate_snapshot_manifest(
             info, returned, (HANDLE)g_expected_handle_values[i]);
         DWORD flags = 0;
         ULONG expected_attrs = slot->expected_attributes;
+        ULONG expected_access = (i % 2)
+            ? slot->expected_reference_access : slot->expected_primary_access;
         if (!handle) return FALSE;
-        if (!entry || entry->GrantedAccess != slot->expected_access ||
+        if (!entry || entry->GrantedAccess != expected_access ||
             !GetHandleInformation(handle, &flags)) return FALSE;
         if ((flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE)) != 0)
             return FALSE;
@@ -529,28 +538,29 @@ static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
 
         p = 0;
         for (SIZE_T k = 0; prefixes[i][k] && p < 20; ++k) label[p++] = prefixes[i][k];
-        for (SIZE_T k = 0; L"_EXPECTED_ACCESS"[k] && p < 63; ++k) label[p++] = L"_EXPECTED_ACCESS"[k];
-        label[p] = 0;
-        append_hex(label, slot->expected_access);
-
-        p = 0;
-        for (SIZE_T k = 0; prefixes[i][k] && p < 20; ++k) label[p++] = prefixes[i][k];
         for (SIZE_T k = 0; L"_EXPECTED_ATTRIBUTES"[k] && p < 63; ++k) label[p++] = L"_EXPECTED_ATTRIBUTES"[k];
         label[p] = 0;
         append_hex(label, slot->expected_attributes);
 
         HANDLE handles[2] = { slot->primary, slot->reference };
         for (ULONG j = 0; j < 2; ++j) {
-            WCHAR handle_label[64], access_label[64], attr_label[64], flags_label[64];
+            WCHAR handle_label[64], access_label[64], expected_access_label[64], attr_label[64], flags_label[64];
             SIZE_T q = 0;
             const WCHAR *handle_suffix = j ? L"_REFERENCE_HANDLE" : L"_PRIMARY_HANDLE";
             const WCHAR *access_suffix = j ? L"_REFERENCE_ACCESS" : L"_PRIMARY_ACCESS";
+            const WCHAR *access_suffix = j ? L"_REFERENCE_EXPECTED_ACCESS" : L"_PRIMARY_EXPECTED_ACCESS";
             const WCHAR *attr_suffix = j ? L"_REFERENCE_ATTRIBUTES" : L"_PRIMARY_ATTRIBUTES";
             const WCHAR *flags_suffix = j ? L"_REFERENCE_FLAGS" : L"_PRIMARY_FLAGS";
             for (SIZE_T k = 0; prefixes[i][k] && q < 20; ++k) handle_label[q++] = prefixes[i][k];
             for (SIZE_T k = 0; handle_suffix[k] && q < 63; ++k) handle_label[q++] = handle_suffix[k];
             handle_label[q] = 0;
             append_ptrhex(handle_label, g_expected_handle_values[i * 2 + j]);
+
+            q = 0;
+            for (SIZE_T k = 0; prefixes[i][k] && q < 20; ++k) expected_access_label[q++] = prefixes[i][k];
+            for (SIZE_T k = 0; access_suffix[k] && q < 63; ++k) expected_access_label[q++] = access_suffix[k];
+            expected_access_label[q] = 0;
+            append_hex(expected_access_label, j ? slot->expected_reference_access : slot->expected_primary_access);
 
             q = 0;
             for (SIZE_T k = 0; prefixes[i][k] && q < 20; ++k) access_label[q++] = prefixes[i][k];
@@ -571,7 +581,7 @@ static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
                 info, returned, (HANDLE)g_expected_handle_values[i * 2 + j]);
             if (entry) {
                 DWORD flags = 0;
-                append_hex(access_label, entry->GrantedAccess);
+                        append_hex(access_label, entry->GrantedAccess);
                 append_hex(attr_label, entry->HandleAttributes);
                 if (handles[j] && GetHandleInformation(handles[j], &flags))
                     append_hex(flags_label, flags);
