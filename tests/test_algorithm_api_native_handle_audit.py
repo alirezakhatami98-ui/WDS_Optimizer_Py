@@ -280,3 +280,9 @@ def test_negative_cases_require_their_specific_rejection_signal():
     assert "g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 9" in run
     assert "!g_pair_identity_ok[0]" in run
     assert "BOOL accepted = baseline_ok && inspect_ok && final_ok && stable" in run
+
+
+def test_native_object_query_status_is_retained_for_evidence():
+    text = source()
+    query = text[text.index("static BOOL query_type("):text.index("static BOOL close_checked(")]
+    assert "g_last_ntstatus = (ULONG)status;" in query
