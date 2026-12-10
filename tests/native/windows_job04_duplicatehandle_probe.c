@@ -587,7 +587,9 @@ static BOOL creator_mode(
             creator_creation.dwHighDateTime, pid,
             expected_creation.dwLowDateTime, expected_creation.dwHighDateTime,
             creator_user, creator_owner, recipient_user, recipient_owner,
-            sddl, creator_object_access, desired))) goto done;
+            sddl,
+            PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+            creator_object_access, desired))) goto done;
     if (!close_checked(&object, L"CloseHandle(Creator broad object)") ||
         !close_checked(&recipient, L"CloseHandle(Creator recipient process)"))
         goto done;
@@ -657,7 +659,8 @@ static BOOL recipient_mode(
     DWORD actual_access = 0, operation_error = ERROR_SUCCESS;
     ULONG attrs = 0;
     BOOL duplicate_ok = FALSE, operation_ok = FALSE, pass = FALSE;
-    DWORD duplicate_error = ERROR_SUCCESS;
+    BOOL source_closed = FALSE, duplicate_closed = FALSE;
+    DWORD duplicate_error = ERROR_SUCCESS, duplicate_options = 0;
     wchar_t report[REPORT_CHARS];
     if (!read_small_text(handoff_path, text, ARRAYSIZE(text)) ||
         !parse_u64(text, &raw_handle) ||
@@ -677,8 +680,9 @@ static BOOL recipient_mode(
     }
     if (!no_thread_impersonation()) goto done;
     if (test->control) {
+        duplicate_options = DUPLICATE_SAME_ACCESS;
         duplicate_ok = DuplicateHandle(GetCurrentProcess(), source,
-            GetCurrentProcess(), &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS);
+            GetCurrentProcess(), &duplicate, 0, FALSE, duplicate_options);
     } else {
         duplicate_ok = DuplicateHandle(GetCurrentProcess(), source,
             GetCurrentProcess(), &duplicate, test->requested, FALSE, 0);
@@ -719,10 +723,14 @@ static BOOL recipient_mode(
         }
     }
 done:
-    if (duplicate && !close_checked(&duplicate, L"CloseHandle(Recipient duplicate)"))
-        pass = FALSE;
-    if (source && !close_checked(&source, L"CloseHandle(Recipient source)"))
-        pass = FALSE;
+    if (duplicate) {
+        duplicate_closed = close_checked(&duplicate, L"CloseHandle(Recipient duplicate)");
+        if (!duplicate_closed) pass = FALSE;
+    }
+    if (source) {
+        source_closed = close_checked(&source, L"CloseHandle(Recipient source)");
+        if (!source_closed) pass = FALSE;
+    }
     if (FAILED(StringCchPrintfW(report, ARRAYSIZE(report),
             L"CASE=%ls\r\nRESULT=%ls\r\nDUPLICATE_RESULT=%ls\r\n"
             L"DUPLICATE_ERROR=%lu\r\nACTUAL_ACCESS=0x%08lX\r\n"
@@ -736,7 +744,12 @@ done:
             duplicate_error, actual_access,
             operation_ok ? L"TRUE" : L"FALSE", operation_error,
             GetCurrentProcessId(), recipient_creation.dwLowDateTime,
-            recipient_creation.dwHighDateTime, recipient_user, recipient_owner)))
+            recipient_creation.dwHighDateTime, recipient_user, recipient_owner,
+            source_closed ? L"TRUE" : L"FALSE",
+            test->provisioning ? L"NOT_CREATED" :
+                (duplicate_closed ? L"TRUE" : L"FALSE"),
+            test->provisioning ? source_access : test->requested,
+            duplicate_options, source_access)))
         pass = FALSE;
     if (!write_new_text(report_path, report)) pass = FALSE;
     return pass;
