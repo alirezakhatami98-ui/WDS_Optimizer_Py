@@ -25,9 +25,9 @@ def test_helper_is_fixed_win32_only_custom_entrypoint():
 
 def test_helper_resolves_only_required_native_audit_apis_dynamically():
     text = source()
-    assert 'GetProcAddress(\\n        g_ntdll, "NtQuerySystemInformation")' in text
-    assert 'GetProcAddress(\\n        g_ntdll, "NtQueryObject")' in text
-    assert 'GetProcAddress(\\n        g_kernelbase, "CompareObjectHandles")' in text
+    assert 'GetProcAddress(\n        g_ntdll, "NtQuerySystemInformation")' in text;
+    assert 'GetProcAddress(\n        g_ntdll, "NtQueryObject")' in text;
+    assert 'GetProcAddress(\n        g_kernelbase, "CompareObjectHandles")' in text;
     assert "return g_query_system && g_query_object && g_compare;" in text
 
 
@@ -49,7 +49,7 @@ def test_exact_allowlist_rejects_unknown_missing_and_duplicate_handles():
     assert "g_expected_handle_values[10]" in text
     assert "entry->HandleValue == (ULONG_PTR)handle" in text
     assert "return found == 1 ? match : NULL;" in text
-    assert "seen != 10 + (weq(g_case, L\\"HAT-02\\") ? 1 : 0)" in text
+    assert 'seen != 10 + (weq(g_case, L"HAT-02") ? 1 : 0)' in text;
     assert "if (!handle) return FALSE;" in text
     assert "prior->HandleValue == entry->HandleValue" in text
 
@@ -124,7 +124,7 @@ def test_h10_intentionally_retains_only_the_declared_audit_duplicate():
     inspect = text[text.index("static BOOL inspect_fixture("):text.index("static BOOL snapshots_equal(")]
     assert "g_leaked_audit_copy = audit_copy;" in inspect
     assert "g_audit_leak = TRUE;" in inspect
-    assert "weq(g_case, L\\"HAT-10\\")" in inspect
+    assert 'weq(g_case, L"HAT-10")' in inspect
 
 
 def test_report_is_exclusive_bounded_flushed_and_created_after_snapshot_b():
@@ -153,6 +153,6 @@ def test_no_cleanup_or_machine_configuration_apis():
 def test_command_line_requires_fixed_case_and_quoted_report_path():
     text = source()
     assert "GetCommandLineW()" in text
-    assert "if (*p != L'\\"') return FALSE;" in text
+    assert """if (*p != L'"') return FALSE;""" in text
     assert "MAX_PATH - 1" in text
     assert "HAT-10" in text
