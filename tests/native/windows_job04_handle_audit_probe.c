@@ -721,7 +721,7 @@ static BOOL parse_command_line(void)
     g_report_path[n] = 0;
     p += n + 1;
     while (*p == L' ') ++p;
-    if (*p != L'\\0') return FALSE;
+    if (*p != L'\0') return FALSE;
     return report_path_is_absolute_and_fixed(g_report_path);
 }
 
