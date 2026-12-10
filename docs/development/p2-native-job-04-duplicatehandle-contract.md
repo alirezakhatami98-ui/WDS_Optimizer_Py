@@ -144,15 +144,14 @@ Run each row with a newly created object and a newly started Recipient. Do not r
 
 For provisioning rows E-PROVISION and S-PROVISION, Creator performs the cross-process duplicate into the suspended Recipient using its exact temporary process handle. Recipient is not resumed until Creator exits and Controller confirms the fixed success exit code. Record the duplicate result, immediate error, actual target-handle access mask, object identity, and positive capability operation.
 
-For rows E-1, E-2, S-1, and S-2:
+For Recipient self-duplication cases E-CTRL, E-1, E-2, S-CTRL, S-1, and S-2, use the following procedure:
 
-1. Call `DuplicateHandle(GetCurrentProcess(), hRestricted, GetCurrentProcess(), &hDuplicate, requestedAccess, FALSE, 0)`.
-2. Capture the Boolean result and `GetLastError()` immediately on failure.
-
-3. For E-CTRL and S-CTRL, call the same API with `dwDesiredAccess=0` and `dwOptions=DUPLICATE_SAME_ACCESS`; independently inspect the duplicate's granted mask.
+1. For E-CTRL and S-CTRL, call `DuplicateHandle` with `dwDesiredAccess=0` and `dwOptions=DUPLICATE_SAME_ACCESS`.
+2. For E-1, E-2, S-1, and S-2, call `DuplicateHandle(GetCurrentProcess(), hRestricted, GetCurrentProcess(), &hDuplicate, requestedAccess, FALSE, 0)`.
+3. Capture the Boolean result and `GetLastError()` immediately on failure.
 4. If a duplicate is returned, do not infer its granted mask from the requested mask or API success. Inspect its actual granted access with the exact handle-table audit method in `p2-native-job-04-handle-audit-contract.md`.
 5. Verify that the duplicate refers to the same kernel object as the restricted source using the accepted object-identity cross-check.
-6. Attempt only the operation corresponding to the requested forbidden right (`SetEvent` or `MapViewOfFile(FILE_MAP_WRITE)`).
+6. For E-CTRL and S-CTRL, repeat the positive capability operation on the duplicate (zero-time Event wait or Section read-only view). For the forbidden-right cases, attempt only the corresponding operation (`SetEvent` or `MapViewOfFile(FILE_MAP_WRITE)`).
 7. Record the operation return, immediate Win32 error on failure, and whether any marker/state change occurred.
 8. Close the duplicate only after its access and operation evidence have been recorded.
 
