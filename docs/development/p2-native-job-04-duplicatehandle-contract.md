@@ -257,9 +257,11 @@ The source implements a fixed Controller/Creator/Recipient topology and the eigh
 
 - `NtQuerySystemInformation(SystemExtendedHandleInformation)` now retries only the explicit buffer-size statuses `STATUS_INFO_LENGTH_MISMATCH`, `STATUS_BUFFER_TOO_SMALL`, and `STATUS_BUFFER_OVERFLOW`. Other NTSTATUS failures stop immediately.
 - A successful system query must return a nonzero, bounded byte length large enough for the header; the handle count must fit completely inside the returned byte range. The previous fallback that treated the allocation size as the returned length was removed.
-- The `NtQueryObject(ObjectTypeInformation)` result now validates the returned length, the `UNICODE_STRING` length/alignment/maximum length, and that its Buffer and complete string range lie inside the returned output buffer before dereferencing it.
+- The `NtQueryObject(ObjectTypeInformation)` result now validates the returned length, the `UNICODE_STRING` length/alignment/maximum length, and that both the declared maximum extent and actual string range lie inside the returned output buffer before dereferencing it.
 - Native query failures and malformed returned lengths emit NTSTATUS/length diagnostics to stderr. These are diagnostics, not a substitute for complete structured evidence.
 - The read-only preflight now enumerates same-basename processes, opens them with query-limited rights, resolves their full image paths, and rejects another instance of this exact executable. If a candidate cannot be inspected, preflight fails closed.
+- Creator and Recipient now attempt bounded, exclusive-create failure records containing role, case, and phase; Recipient's final report also records the phase and a best-effort last-error value. Controller prints retained Creator/Recipient records after it has dealt with the exact process handles. This is improved diagnostic coverage, not proof that every failure can always be persisted: a failed disk write or failure before a report path is usable can still leave stderr-only evidence.
+- Control-record integer parsing now rejects signs, non-digits, overflow, out-of-range DWORD fields, and malformed terminators.
 - If a bounded process wait cannot establish exit, Controller now enters a fail-stop loop retaining the exact process handle and evidence. It does not start another case. The loop uses repeated bounded waits and throttles repeated `WAIT_FAILED` observations. The retention guarantee applies only while Controller remains alive.
 
 ### 10.2 Remaining blockers — compile gate remains closed
