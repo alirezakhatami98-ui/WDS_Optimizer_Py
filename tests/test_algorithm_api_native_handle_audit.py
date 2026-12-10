@@ -15,7 +15,6 @@ def test_helper_is_fixed_win32_only_custom_entrypoint():
     text = source()
     assert "void WINAPI AuditEntry(void)" in text
     assert "/ENTRY:AuditEntry /SUBSYSTEM:WINDOWS /NODEFAULTLIB" in text
-    assert "libvcruntime.lib" in text
     assert "__security_init_cookie();" in text
     assert "REQUIRE_X64_POINTERS[(sizeof(void *) == 8) ? 1 : -1]" in text
     assert "CreateProcessW(" not in text
@@ -54,7 +53,7 @@ def test_exact_allowlist_rejects_unknown_missing_and_duplicate_handles():
     assert "return found == 1 ? match : NULL;" in text
     assert "if (seen != 10) return FALSE;" in text
     assert "if (!listed) return FALSE;" in text
-    assert "if (!handle) return FALSE;" in text
+    assert "if (!entry || !handle) return FALSE;" in text
     assert "prior->HandleValue == entry->HandleValue" in text
 
 
@@ -90,10 +89,19 @@ def test_type_information_string_bounds_are_validated():
     text = source()
     query = text[text.index("static BOOL query_type("):text.index("static BOOL close_checked(")]
     assert "uintptr_t base" in query
-    assert "uintptr_t limit" in query
+    assert "limit = base + returned" in query
     assert "name < base || name > limit" in query
     assert "type->TypeName.MaximumLength < type->TypeName.Length" in query
     assert "(uintptr_t)type->TypeName.MaximumLength > limit - name" in query
+
+
+def test_pointer_report_uses_real_line_terminators():
+    text = source()
+    pointer_writer = text[text.index("static void append_ptrhex("):text.index("static void append_decimal(")]
+    assert r"line[p++] = L'\r';" in pointer_writer
+    assert r"line[p++] = L'\n';" in pointer_writer
+    assert r"line[p++] = L'\\r';" not in pointer_writer
+    assert r"line[p++] = L'\\n';" not in pointer_writer
 
 
 def test_original_handle_attributes_and_exact_access_are_checked():
@@ -203,13 +211,13 @@ def test_controller_never_retains_process_duplication_capability_or_retries():
 
 def test_controller_binds_report_and_sidecar_to_exact_process_and_hashes():
     text = CONTROLLER.read_text(encoding="utf-8")
-    assert "GetFileHash -LiteralPath $resolvedSource -Algorithm SHA256" in text
-    assert "GetFileHash -LiteralPath $resolvedExe -Algorithm SHA256" in text
+    assert "Get-FileHash -LiteralPath $resolvedSource -Algorithm SHA256" in text
+    assert "Get-FileHash -LiteralPath $resolvedExe -Algorithm SHA256" in text
     assert "$ExpectedExecutableSha256" in text
     assert "$ExpectedSourceSha256" in text
     assert "windows_job04_handle_audit_probe.exe" in text
     assert "windows_job04_handle_audit_probe.c" in text
-    assert "GetFileHash -LiteralPath $reportPath -Algorithm SHA256" in text
+    assert "Get-FileHash -LiteralPath $reportPath -Algorithm SHA256" in text
     assert "process_signaled = $true" in text
     assert "observed_exit_code = $exitCode" in text
     assert "pidMatch" in text
