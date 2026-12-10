@@ -278,13 +278,23 @@ static BOOL close_checked(HANDLE *handle)
     return TRUE;
 }
 
+static BOOL no_thread_impersonation(void)
+{
+    HANDLE token = NULL;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)) {
+        if (!CloseHandle(token)) return FALSE;
+        return FALSE;
+    }
+    return GetLastError() == ERROR_NO_TOKEN;
+}
+
 static BOOL make_fixture(void)
 {
     SECURITY_ATTRIBUTES sa;
     HANDLE self_process = NULL, self_thread = NULL;
     HANDLE audit_section = NULL;
     BOOL inherit_event = weq(g_case, L"HAT-05");
-    ZeroMemory(&sa, sizeof(sa));
+    for (SIZE_T z = 0; z < sizeof(sa); ++z) ((BYTE *)&sa)[z] = 0;
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = inherit_event;
 
@@ -439,8 +449,10 @@ static BOOL validate_snapshot_manifest(
         if ((flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE)) != 0)
             return FALSE;
         if (entry->HandleAttributes != expected_attrs) return FALSE;
-        if (i % 2 == 0) slot->type_index = entry->ObjectTypeIndex;
-        else if (slot->type_index != entry->ObjectTypeIndex) return FALSE;
+        if (i % 2 == 0) {
+            slot->type_index = entry->ObjectTypeIndex;
+            if (slot->type_index == 0) return FALSE;
+        } else if (slot->type_index != entry->ObjectTypeIndex) return FALSE;
     }
     (void)compare_fields;
     return TRUE;
@@ -596,7 +608,8 @@ static int run_case(void)
     HANDLE self = GetCurrentProcess();
     g_pid = GetCurrentProcessId();
     g_tid = GetCurrentThreadId();
-    if (!resolve_apis() || !capture_identity()) goto done;
+    if (!resolve_apis() || !no_thread_impersonation() ||
+        !capture_identity()) goto done;
     if (!make_fixture()) goto done;
 
     if (weq(g_case, L"HAT-06")) {
