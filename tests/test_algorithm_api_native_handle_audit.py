@@ -28,11 +28,11 @@ def test_helper_is_fixed_win32_only_custom_entrypoint():
 
 def test_helper_resolves_only_required_native_audit_apis_dynamically():
     text = source()
-    assert 'GetProcAddress(\n        g_ntdll, "NtQuerySystemInformation")' in text;
-    assert 'GetProcAddress(\n        g_ntdll, "NtQueryObject")' in text;
-    assert 'GetProcAddress(\n        g_kernelbase, "CompareObjectHandles")' in text;
+    assert 'GetProcAddress(g_ntdll, "NtQuerySystemInformation")' in text
+    assert 'GetProcAddress(g_ntdll, "NtQueryObject")' in text
+    assert 'GetProcAddress(g_kernelbase, "CompareObjectHandles")' in text
+    assert "(PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress" not in text
     assert "return g_query_system && g_query_object && g_compare;" in text
-
 
 def test_snapshot_query_is_bounded_and_validates_returned_extent():
     text = source()
