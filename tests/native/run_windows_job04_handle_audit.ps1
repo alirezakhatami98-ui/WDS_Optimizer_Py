@@ -314,7 +314,7 @@ foreach ($case in $cases) {
     }
     finally {
         if (-not $signaled) {
-            # An uncertain process state never authorizes handle release or a next case.
+            # no retry or next case: uncertainty never authorizes handle release.
             $waitHandle = $restrictedProcess
             if ($waitHandle -eq [IntPtr]::Zero) {
                 $waitHandle = $processInfo.hProcess
