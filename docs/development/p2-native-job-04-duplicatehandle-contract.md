@@ -251,7 +251,7 @@ The separately approved implementation/static-test increment added:
 
 The source implements a fixed Controller/Creator/Recipient topology and the eight Event/Section cases in §5. It uses unnamed objects, the exact `OW:RC` descriptor, non-inheritable process/object handles, suspended Recipient startup, Creator-to-Recipient provisioning, same-process Recipient duplication, operation-specific probes, and bounded evidence files. It does not launch arbitrary commands or modify machine-wide configuration.
 
-**User-reported portable result at commit `ec734e2`:** 11 passed. That result predates the subsequent source and test changes recorded below and must not be attributed to the current HEAD. The current revision has not yet been retested by the user. No compile/link or native execution has occurred.
+**User-reported portable result at commit `ec734e2`:** 11 passed. That result predates the subsequent source and test changes recorded below and must not be attributed to the current HEAD. At commit `9f470b5`, the user reported 21 passed; the subsequent Recipient-path correction adds a 22nd static test, and that current retest is pending. No compile/link or native execution has occurred.
 
 ### 10.1 Source corrections made after the initial review
 
@@ -265,7 +265,25 @@ The source implements a fixed Controller/Creator/Recipient topology and the eigh
 - Control-record integer parsing now rejects signs, non-digits, overflow, out-of-range DWORD fields, and malformed terminators.
 - If a bounded process wait cannot establish exit, Controller now enters a fail-stop loop retaining the exact process handle and evidence. It does not start another case. The loop uses repeated bounded waits and throttles repeated `WAIT_FAILED` observations. The retention guarantee applies only while Controller remains alive.
 
-### 10.2 Remaining blockers — compile gate remains closed
+### 10.2 Recipient evidence-path correction — 2026-12-10
+
+A further source review found that the two Recipient evidence-path format strings in
+`make_evidence_paths` used a single C backslash before `recipient`. In a C
+wide-string literal this begins the valid escape sequence `\\r` (carriage
+return), not a Windows path separator. The handoff and report paths could
+therefore be malformed and cause the native harness to stop before the
+DuplicateHandle cases.
+
+Both literals now use an escaped C backslash (`\\\\`) to produce the intended
+single Windows path separator at runtime. A dedicated portable source-contract
+test rejects the malformed one-backslash spelling and requires both corrected
+literals. The current test file contains 22 tests; user-side retest is pending.
+
+This is a source correction only. It does not resolve the full handle-table
+audit blocker or authorize compilation, native execution, ACL changes, or
+cleanup.
+
+### 10.3 Remaining blockers — compile gate remains closed
 
 1. **Complete handle-table inventory is not integrated.** The current helper still audits selected process/object handles. It does not compare the complete Creator/Recipient handle tables with exact allowlists, reject every unlisted handle, or enforce the full pre/post snapshot consistency contract in `p2-native-job-04-handle-audit-contract.md`. This remains a separate blocking prerequisite; selected-handle checks must not be described as a complete-table audit.
 2. **Repository/source identity remains external.** The helper cannot independently verify the Git branch/commit or its source-file hash. The read-only PowerShell preflight must check the expected branch, exact commit, clean working tree, and source SHA-256. It must also compare the compiled executable SHA-256 with the approved binary hash before any invocation.
