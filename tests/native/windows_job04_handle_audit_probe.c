@@ -85,6 +85,7 @@ static WCHAR g_case[16];
 static WCHAR g_report_path[MAX_PATH];
 static WCHAR g_report[MAX_REPORT_BYTES];
 static DWORD g_report_used;
+static BOOL g_report_overflow;
 static BOOL g_expected_reject;
 static BOOL g_audit_leak;
 static HANDLE g_leaked_audit_copy;
@@ -114,10 +115,18 @@ static BOOL weq(const WCHAR *a, const WCHAR *b)
 
 static void append_text(const WCHAR *s)
 {
-    SIZE_T n = wlen(s), room;
-    if (!s || g_report_used >= MAX_REPORT_BYTES / sizeof(WCHAR)) return;
+    SIZE_T n, room;
+    if (!s) return;
+    if (g_report_used >= MAX_REPORT_BYTES / sizeof(WCHAR)) {
+        g_report_overflow = TRUE;
+        return;
+    }
+    n = wlen(s);
     room = MAX_REPORT_BYTES / sizeof(WCHAR) - g_report_used - 1;
-    if (n > room) n = room;
+    if (n > room) {
+        n = room;
+        g_report_overflow = TRUE;
+    }
     for (SIZE_T i = 0; i < n; ++i) g_report[g_report_used++] = s[i];
     g_report[g_report_used] = L'\0';
 }
@@ -166,6 +175,7 @@ static BOOL append_report_file(void)
 {
     HANDLE file;
     DWORD bytes, written = 0;
+    if (g_report_overflow) return FALSE;
     file = CreateFileW(g_report_path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, NULL);
     if (file == INVALID_HANDLE_VALUE) return FALSE;
@@ -608,8 +618,16 @@ static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
                 info, returned, (HANDLE)g_expected_handle_values[i * 2 + j]);
             if (entry) {
                 DWORD flags = 0;
+                WCHAR type_index_label[64];
+                SIZE_T type_label_length = 0;
                 append_hex(access_label, entry->GrantedAccess);
                 append_hex(attr_label, entry->HandleAttributes);
+                for (SIZE_T k = 0; prefixes[i][k] && type_label_length < 20; ++k)
+                    type_index_label[type_label_length++] = prefixes[i][k];
+                for (SIZE_T k = 0; L"_TYPE_INDEX"[k] && type_label_length < 63; ++k)
+                    type_index_label[type_label_length++] = L"_TYPE_INDEX"[k];
+                type_index_label[type_label_length] = 0;
+                append_hex(type_index_label, entry->ObjectTypeIndex);
                 if (handles[j] && GetHandleInformation(handles[j], &flags))
                     append_hex(flags_label, flags);
             }
@@ -622,9 +640,13 @@ static BOOL snapshots_equal(HANDLE a, ULONG alen, HANDLE b, ULONG blen)
 {
     HANDLE_SNAPSHOT_LOCAL *x = (HANDLE_SNAPSHOT_LOCAL *)a;
     HANDLE_SNAPSHOT_LOCAL *y = (HANDLE_SNAPSHOT_LOCAL *)b;
-    ULONG_PTR xc = x->NumberOfHandles, yc = y->NumberOfHandles;
-    ULONG_PTR xcap = (alen - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
-    ULONG_PTR ycap = (blen - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
+    ULONG_PTR xc, yc, xcap, ycap;
+    if (alen < sizeof(ULONG_PTR) * 2 || blen < sizeof(ULONG_PTR) * 2)
+        return FALSE;
+    xc = x->NumberOfHandles;
+    yc = y->NumberOfHandles;
+    xcap = (alen - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
+    ycap = (blen - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
     if (xc > xcap || yc > ycap) return FALSE;
     for (ULONG_PTR i = 0; i < xc; ++i) {
         HANDLE_ENTRY_EX_LOCAL *xe = &x->Handles[i];
@@ -650,10 +672,25 @@ static BOOL snapshots_equal(HANDLE a, ULONG alen, HANDLE b, ULONG blen)
     return TRUE;
 }
 
+static BOOL report_path_is_absolute_and_fixed(const WCHAR *path)
+{
+    const WCHAR *leaf = path;
+    SIZE_T length = wlen(path);
+    if (!path || length < 4) return FALSE;
+    if (!(((path[0] >= L'A' && path[0] <= L'Z') ||
+           (path[0] >= L'a' && path[0] <= L'z')) &&
+          path[1] == L':' && path[2] == L'\\') &&
+        !(path[0] == L'\\' && path[1] == L'\\'))
+        return FALSE;
+    for (SIZE_T i = 0; i < length; ++i)
+        if (path[i] == L'\\') leaf = path + i + 1;
+    return weq(leaf, L"helper-report.txt");
+}
+
 static BOOL parse_command_line(void)
 {
     const WCHAR *p = GetCommandLineW();
-    SIZE_T i = 0, n;
+    SIZE_T n;
     if (!p) return FALSE;
     if (*p == L'"') {
         ++p;
@@ -665,7 +702,10 @@ static BOOL parse_command_line(void)
     }
     while (*p == L' ') ++p;
     n = 0;
-    while (p[n] && p[n] != L' ' && n < 15) { g_case[n] = p[n]; ++n; }
+    while (p[n] && p[n] != L' ' && n < 15) {
+        g_case[n] = p[n];
+        ++n;
+    }
     g_case[n] = 0;
     if (n == 0 || (p[n] && p[n] != L' ')) return FALSE;
     p += n;
@@ -674,13 +714,15 @@ static BOOL parse_command_line(void)
     ++p;
     n = 0;
     while (p[n] && p[n] != L'"' && n < MAX_PATH - 1) {
-        g_report_path[n] = p[n]; ++n;
+        g_report_path[n] = p[n];
+        ++n;
     }
     if (!n || p[n] != L'"') return FALSE;
     g_report_path[n] = 0;
-    i = n;
-    (void)i;
-    return TRUE;
+    p += n + 1;
+    while (*p == L' ') ++p;
+    if (*p != L'\\0') return FALSE;
+    return report_path_is_absolute_and_fixed(g_report_path);
 }
 
 static int run_case(void)
