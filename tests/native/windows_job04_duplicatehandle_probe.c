@@ -501,6 +501,19 @@ static BOOL write_new_text(const wchar_t *path, const wchar_t *text)
     return CloseHandle(file);
 }
 
+static BOOL write_failure_record(
+    const wchar_t *path, const wchar_t *role, const wchar_t *case_id,
+    const wchar_t *stage, DWORD error)
+{
+    wchar_t report[768];
+    if (FAILED(StringCchPrintfW(report, ARRAYSIZE(report),
+            L"ROLE=%ls\\r\\nCASE=%ls\\r\\nRESULT=FAIL_OR_INCONCLUSIVE\\r\\n"
+            L"STAGE=%ls\\r\\nWIN32_ERROR_AT_FAILURE_EXIT_BEST_EFFORT=%lu\\r\\n",
+            role, case_id, stage, error)))
+        return FALSE;
+    return write_new_text(path, report);
+}
+
 static BOOL read_small_text(const wchar_t *path, wchar_t *buffer, size_t count)
 {
     HANDLE file;
@@ -574,22 +587,25 @@ static BOOL creator_mode(
     wchar_t *sddl = NULL;
     ULONG_PTR remote_handle = 0;
     DWORD desired = test->section ? SECTION_MAP_READ : SYNCHRONIZE;
-    DWORD granted = 0, pid = 0;
+    DWORD granted = 0, pid = 0, failure_error = ERROR_SUCCESS;
     ULONG attrs = 0;
     FILETIME expected_creation, actual_creation;
     FILETIME exit_time, kernel_time, user_time;
+    const wchar_t *stage = L"READ_CONTROL_RECORD";
     BOOL ok = FALSE;
-    if (!read_small_text(control_path, control, ARRAYSIZE(control))) return FALSE;
+    if (!read_small_text(control_path, control, ARRAYSIZE(control))) goto done;
+    stage = L"PARSE_CONTROL_RECORD";
     raw_process_handle = _wcstoui64(control, &end, 10);
-    if (!end || *end != L' ' || raw_process_handle == 0) return FALSE;
+    if (!end || *end != L' ' || raw_process_handle == 0) goto done;
     raw_pid = _wcstoui64(end + 1, &end, 10);
-    if (!end || *end != L' ' || raw_pid == 0) return FALSE;
+    if (!end || *end != L' ' || raw_pid == 0 || raw_pid > MAXDWORD) goto done;
     expected_creation.dwLowDateTime = (DWORD)_wcstoui64(end + 1, &end, 10);
-    if (!end || *end != L' ') return FALSE;
+    if (!end || *end != L' ') goto done;
     expected_creation.dwHighDateTime = (DWORD)_wcstoui64(end + 1, &end, 10);
-    if (!end || *end) return FALSE;
+    if (!end || *end) goto done;
     recipient = (HANDLE)(ULONG_PTR)raw_process_handle;
     pid = (DWORD)raw_pid;
+    stage = L"PROCESS_AND_TOKEN_VALIDATION";
     if (GetProcessId(recipient) != pid ||
         !GetProcessTimes(recipient, &actual_creation, &exit_time,
                          &kernel_time, &user_time) ||
@@ -607,37 +623,43 @@ static BOOL creator_mode(
         wcscmp(creator_owner, recipient_owner) != 0 ||
         !get_process_creation(GetCurrentProcess(), &creator_creation))
         goto done;
+    stage = L"RECIPIENT_PROCESS_HANDLE_AUDIT";
     if (!audit_remote_process_handle(recipient, recipient,
             PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
             pid, &expected_creation)) goto done;
+    stage = L"OBJECT_CREATION_AND_DACL_VERIFICATION";
     if (!build_case_object(test, &object, &sd, &sddl)) goto done;
+    stage = L"CREATOR_OBJECT_HANDLE_AUDIT";
     if (!find_access_snapshot(
             (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
                 GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"),
             object, &creator_object_access, &creator_object_attrs) ||
         creator_object_access != (test->section ? SECTION_ALL_ACCESS : EVENT_ALL_ACCESS) ||
         creator_object_attrs != 0) goto done;
+    stage = L"CREATOR_TO_RECIPIENT_DUPLICATION";
     if (!no_thread_impersonation()) goto done;
     if (!DuplicateHandle(GetCurrentProcess(), object, recipient,
             &target_handle, desired, FALSE, 0)) goto done;
     remote_handle = (ULONG_PTR)target_handle;
+    stage = L"RECIPIENT_TARGET_HANDLE_AUDIT";
     if (!find_access_snapshot_for_pid(
             (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
                 GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"),
             pid, (HANDLE)remote_handle, &granted, &attrs) || granted != desired ||
         (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0) goto done;
+    stage = L"BUILD_HANDOFF_RECORD";
     if (FAILED(StringCchPrintfW(handoff, ARRAYSIZE(handoff),
-            L"%llu\r\nCASE=%ls\r\nOBJECT_TYPE=%ls\r\nCREATION_API=%ls\r\n"
-            L"CREATOR_PID=%lu\r\nCREATOR_CREATE_LOW=%lu\r\nCREATOR_CREATE_HIGH=%lu\r\n"
-            L"RECIPIENT_PID=%lu\r\nRECIPIENT_CREATE_LOW=%lu\r\nRECIPIENT_CREATE_HIGH=%lu\r\n"
-            L"CREATOR_TOKEN_USER=%ls\r\nCREATOR_TOKEN_OWNER=%ls\r\n"
-            L"RECIPIENT_TOKEN_USER=%ls\r\nRECIPIENT_TOKEN_OWNER=%ls\r\n"
-            L"SDDL=%ls\r\nDESCRIPTOR_VERIFIED=TRUE\r\n"
-            L"CREATOR_RECIPIENT_PROCESS_HANDLE_ACCESS=0x%08lX\r\n"
-            L"CREATOR_BROAD_HANDLE_CLOSED=TRUE\r\n"
-            L"CREATOR_RECIPIENT_PROCESS_HANDLE_CLOSED=TRUE\r\n"
-            L"CREATOR_OBJECT_ACCESS=0x%08lX\r\nRECIPIENT_HANDLE_ACCESS=0x%08lX\r\n"
-            L"RECIPIENT_HANDLE_INHERIT=FALSE\r\n",
+            L"%llu\\r\\nCASE=%ls\\r\\nOBJECT_TYPE=%ls\\r\\nCREATION_API=%ls\\r\\n"
+            L"CREATOR_PID=%lu\\r\\nCREATOR_CREATE_LOW=%lu\\r\\nCREATOR_CREATE_HIGH=%lu\\r\\n"
+            L"RECIPIENT_PID=%lu\\r\\nRECIPIENT_CREATE_LOW=%lu\\r\\nRECIPIENT_CREATE_HIGH=%lu\\r\\n"
+            L"CREATOR_TOKEN_USER=%ls\\r\\nCREATOR_TOKEN_OWNER=%ls\\r\\n"
+            L"RECIPIENT_TOKEN_USER=%ls\\r\\nRECIPIENT_TOKEN_OWNER=%ls\\r\\n"
+            L"SDDL=%ls\\r\\nDESCRIPTOR_VERIFIED=TRUE\\r\\n"
+            L"CREATOR_RECIPIENT_PROCESS_HANDLE_ACCESS=0x%08lX\\r\\n"
+            L"CREATOR_BROAD_HANDLE_CLOSED=TRUE\\r\\n"
+            L"CREATOR_RECIPIENT_PROCESS_HANDLE_CLOSED=TRUE\\r\\n"
+            L"CREATOR_OBJECT_ACCESS=0x%08lX\\r\\nRECIPIENT_HANDLE_ACCESS=0x%08lX\\r\\n"
+            L"RECIPIENT_HANDLE_INHERIT=FALSE\\r\\n",
             (unsigned long long)remote_handle, test->id,
             test->section ? L"Section" : L"Event",
             test->section ? L"CreateFileMappingW" : L"CreateEventW",
@@ -648,17 +670,29 @@ static BOOL creator_mode(
             sddl,
             PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
             creator_object_access, desired))) goto done;
+    stage = L"CLOSE_CREATOR_BROAD_HANDLES";
     if (!close_checked(&object, L"CloseHandle(Creator broad object)") ||
         !close_checked(&recipient, L"CloseHandle(Creator recipient process)"))
         goto done;
     if (sd) { LocalFree(sd); sd = NULL; }
+    stage = L"PUBLISH_HANDOFF_RECORD";
     if (!write_new_text(handoff_path, handoff)) goto done;
     ok = TRUE;
 done:
-    if (object) close_checked(&object, L"CloseHandle(Creator object failure)");
-    if (recipient) close_checked(&recipient, L"CloseHandle(Creator recipient failure)");
+    if (!ok) failure_error = GetLastError();
+    if (object && !close_checked(&object, L"CloseHandle(Creator object failure)"))
+        ok = FALSE;
+    if (recipient && !close_checked(&recipient, L"CloseHandle(Creator recipient failure)"))
+        ok = FALSE;
     if (sd) LocalFree(sd);
     if (sddl) free(sddl);
+    if (!ok) {
+        if (failure_error == ERROR_SUCCESS) failure_error = ERROR_GEN_FAILURE;
+        fwprintf(stderr, L"CREATOR_FAILURE: CASE=%ls STAGE=%ls ERROR=%lu\\n",
+                 test->id, stage, failure_error);
+        write_failure_record(handoff_path, L"CREATOR", test->id,
+                             stage, failure_error);
+    }
     return ok;
 }
 
