@@ -261,3 +261,19 @@ def test_preflight_rejects_another_instance_of_the_exact_helper():
     assert "if (!process) goto done;" in duplicate_check
     assert "!no_other_exact_helper_instance()" in preflight
     assert "EXACT_HELPER_DUPLICATE=NONE" in preflight
+
+
+
+def test_controller_fail_stops_until_uncertain_process_is_signaled():
+    source = _source()
+    controller = source[
+        source.index("static void hold_until_process_exit(") :
+        source.index("static BOOL controller_run(void)")
+    ]
+
+    assert "WaitForSingleObject(process, WAIT_MS)" in controller
+    assert "if (wait == WAIT_OBJECT_0)" in controller
+    assert "if (wait == WAIT_TIMEOUT)" in controller
+    assert "retaining exact process handle" in controller
+    assert "no next case" in controller
+    assert "for (;;)" in controller
