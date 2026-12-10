@@ -453,7 +453,6 @@ static BOOL validate_snapshot_manifest(
         }
     }
     if (observed_count) *observed_count = seen;
-    if (seen != 10) return FALSE;
     for (ULONG_PTR i = 0; i < count; ++i) {
         HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
         BOOL listed = FALSE;
@@ -476,8 +475,8 @@ static BOOL validate_snapshot_manifest(
         ULONG expected_attrs = slot->expected_attributes;
         ULONG expected_access = (i % 2)
             ? slot->expected_reference_access : slot->expected_primary_access;
-        if (!handle) return FALSE;
-        if (!entry || entry->GrantedAccess != expected_access ||
+        if (!entry || !handle) return FALSE;
+        if (entry->GrantedAccess != expected_access ||
             !GetHandleInformation(handle, &flags)) return FALSE;
         if ((flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE)) != 0)
             return FALSE;
@@ -487,6 +486,7 @@ static BOOL validate_snapshot_manifest(
             if (slot->type_index == 0) return FALSE;
         } else if (slot->type_index != entry->ObjectTypeIndex) return FALSE;
     }
+    if (seen != 10) return FALSE;
     (void)compare_fields;
     return TRUE;
 }
