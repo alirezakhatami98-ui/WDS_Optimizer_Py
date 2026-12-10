@@ -275,9 +275,9 @@ These gaps are FAIL/INCONCLUSIVE blockers, not permissions to weaken the DACL, r
 3. Portable source-contract tests, run by the user locally — pending.
 4. Source review and reconciliation of the known gaps in §10.
 5. Separate approval for compile/link only.
-5. Review exact source/binary hashes and read-only preflight.
-6. Separate explicit one-time approval for native execution, after the exact command, effects, and expected outcomes are presented.
-7. Evidence review.
-8. Cleanup only after a separate explicit cleanup proposal and approval.
+6. Review exact source/binary hashes and read-only preflight.
+7. Separate explicit one-time approval for native execution, after the exact command, effects, and expected outcomes are presented.
+8. Evidence review.
+9. Cleanup only after a separate explicit cleanup proposal and approval.
 
 The 2026-12-10 approval authorizes only the fixed helper source and portable static-test authoring. It does not authorize running the tests on the user's machine, compile/link, native execution, ACL changes, or cleanup.
