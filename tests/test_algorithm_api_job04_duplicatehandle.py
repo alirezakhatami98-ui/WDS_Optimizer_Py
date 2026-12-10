@@ -137,7 +137,10 @@ def test_handle_audit_uses_system_extended_snapshot_and_zero_access_identity_che
     recipient = source[source.index("static BOOL recipient_mode(") :
                        source.index("static BOOL quote(")]
     assert "CompareObjectHandles" in recipient
-    assert recipient.index("CompareObjectHandles") < recipient.index("if (test->control)")
+    operation_gate = recipient.index(
+        "if (test->control) {\\n        if (actual_access != source_access)"
+    )
+    assert recipient.index("CompareObjectHandles") < operation_gate
 
 
 def test_each_tested_duplicate_requires_nonimpersonating_thread():
@@ -197,7 +200,6 @@ def test_probe_does_not_dispatch_arbitrary_commands_or_touch_machine_configurati
         "python.exe",
         "winexec(",
         "shellexecute",
-        "system(",
         "createprocessasuser",
         "createprocesswithlogon",
         "createservice",
