@@ -2,7 +2,10 @@
 param(
     [Parameter(Mandatory = $true)]
     [ValidateNotNullOrEmpty()]
-    [string]$Executable
+    [string]$Executable,
+    [Parameter(Mandatory = $true)]
+    [ValidateNotNullOrEmpty()]
+    [string]$Source
 )
 
 $ErrorActionPreference = 'Stop'
@@ -83,10 +86,11 @@ $cases = @(
     @{ Id = 'HAT-10'; Expected = 'RESULT=EXPECTED_REJECTION_OBSERVED' }
 )
 
-$sourcePath = Join-Path (Split-Path -Parent $resolvedExe) 'windows_job04_handle_audit_probe.c'
-$sourceHash = if (Test-Path -LiteralPath $sourcePath -PathType Leaf) {
-    (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
-} else { 'SOURCE_NOT_ADJACENT_TO_EXECUTABLE' }
+if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) {
+    throw 'The exact native helper source file does not exist.'
+}
+$resolvedSource = (Resolve-Path -LiteralPath $Source).Path
+$sourceHash = (Get-FileHash -LiteralPath $resolvedSource -Algorithm SHA256).Hash
 $exeHash = (Get-FileHash -LiteralPath $resolvedExe -Algorithm SHA256).Hash
 $controllerResults = [Collections.Generic.List[object]]::new()
 
@@ -148,7 +152,62 @@ foreach ($case in $cases) {
         if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
             throw "Helper report is missing for $($case.Id)."
         }
+        $reportInfo = Get-Item -LiteralPath $reportPath
+        if ($reportInfo.Length -gt 16384 -or ($reportInfo.Length % 2) -ne 0) {
+            throw "Helper report exceeds the UTF-16 byte limit for $($case.Id)."
+        }
         $report = [IO.File]::ReadAllText($reportPath, [Text.Encoding]::Unicode)
+        $pidMatch = [regex]::Match($report, '(?m)^PID=(\d+)
+            throw "Unexpected helper result for $($case.Id); stopping without another case."
+        }
+        $reportHash = (Get-FileHash -LiteralPath $reportPath -Algorithm SHA256).Hash
+        $sidecar = [ordered]@{
+            test_id = 'NATIVE-JOB-04-HANDLE-AUDIT-01'
+            case_id = $case.Id
+            executable = $resolvedExe
+            executable_sha256 = $exeHash
+            source_sha256 = $sourceHash
+            process_id = $pi.dwProcessId
+            process_signaled = $true
+            observed_exit_code = $exitCode
+            expected_report_marker = $case.Expected
+            report_sha256 = $reportHash
+            os_build = $os.BuildNumber
+            architecture = 'x64'
+        } | ConvertTo-Json -Depth 4
+        $stream = [IO.File]::Open($sidecarPath, [IO.FileMode]::CreateNew,
+            [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($sidecar)
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        $controllerResults.Add([pscustomobject]@{
+            Case = $case.Id; ExitCode = $exitCode; ReportSha256 = $reportHash
+            Result = $case.Expected
+        })
+    } finally {
+        if ($pi.hProcess -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($pi.hProcess)
+        }
+        if ($pi.hThread -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($pi.hThread)
+        }
+        if ($signaled -and $restrictedProcess -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($restrictedProcess)
+        }
+        if ($signaled -and $restrictedThread -ne [IntPtr]::Zero) {
+            [void][HandleAuditControllerNative]::CloseHandle($restrictedThread)
+        }
+    }
+}
+
+$controllerResults | Format-Table -AutoSize
+"Evidence retained: $root"
+)
+        if (-not $pidMatch.Success -or [int]$pidMatch.Groups[1].Value -ne $pi.dwProcessId) {
+            throw "Helper report PID does not match the exact launched process for $($case.Id)."
+        }
         if ($report -notmatch [regex]::Escape($case.Expected) -or $exitCode -ne 0) {
             throw "Unexpected helper result for $($case.Id); stopping without another case."
         }
