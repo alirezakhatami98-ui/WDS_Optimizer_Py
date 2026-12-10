@@ -189,8 +189,8 @@ def test_controller_never_retains_process_duplication_capability_or_retries():
     assert "process_dup_handle" not in text
     assert "duplicate_close_source" not in text
     assert "no retry or next case" in text
-    assert "CreateProcessW" in text
-    assert "TerminateProcess" not in text
+    assert "createprocessw" in text
+    assert "terminateprocess" not in text
 
 
 def test_controller_binds_report_and_sidecar_to_exact_process_and_hashes():
@@ -226,3 +226,22 @@ def test_helper_checks_no_thread_impersonation_before_fixture_creation():
     assert "CloseHandle(token)" in check
     assert run.index("no_thread_impersonation()") < run.index("make_fixture()")
     assert "ZeroMemory(" not in text
+
+
+def test_report_includes_exact_fixture_masks_flags_identity_and_snapshot_metadata():
+    text = source()
+    assert "EXPECTED_TYPE=" in text
+    assert "EXPECTED_ACCESS" in text
+    assert "EXPECTED_ATTRIBUTES" in text
+    assert "PRIMARY_ACCESS" in text
+    assert "REFERENCE_ACCESS" in text
+    assert "PRIMARY_FLAGS" in text
+    assert "REFERENCE_FLAGS" in text
+    assert "PAIR_IDENTITY_EVENT=" in text
+    assert "TYPE_EVENT=" in text
+    assert "SNAPSHOT_A_CAPACITY_BYTES" in text
+    assert "SNAPSHOT_B_RETURNED_BYTES" in text
+    assert "AUDIT_DUPLICATES_CREATED" in text
+    assert "AUDIT_DUPLICATES_CLOSED" in text
+    assert "CREATION_TIME_LOW" in text
+    assert "PROCESS_ARCHITECTURE=x64" in text
