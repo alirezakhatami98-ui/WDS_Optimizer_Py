@@ -516,29 +516,61 @@ static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
     HANDLE_SNAPSHOT_LOCAL *info = (HANDLE_SNAPSHOT_LOCAL *)snapshot_buffer;
     for (ULONG i = 0; i < 5; ++i) {
         FIXTURE_SLOT *slot = &g_fixture[i];
+        WCHAR label[64];
+        SIZE_T p = 0;
+        for (SIZE_T k = 0; prefixes[i][k] && p < 20; ++k) label[p++] = prefixes[i][k];
+        for (SIZE_T k = 0; L"_EXPECTED_TYPE="[k] && p < 63; ++k) label[p++] = L"_EXPECTED_TYPE="[k];
+        label[p] = 0;
+        append_text(label); append_text(slot->type_name); append_text(L"\r\n");
+
+        p = 0;
+        for (SIZE_T k = 0; prefixes[i][k] && p < 20; ++k) label[p++] = prefixes[i][k];
+        for (SIZE_T k = 0; L"_EXPECTED_ACCESS"[k] && p < 63; ++k) label[p++] = L"_EXPECTED_ACCESS"[k];
+        label[p] = 0;
+        append_hex(label, slot->expected_access);
+
+        p = 0;
+        for (SIZE_T k = 0; prefixes[i][k] && p < 20; ++k) label[p++] = prefixes[i][k];
+        for (SIZE_T k = 0; L"_EXPECTED_ATTRIBUTES"[k] && p < 63; ++k) label[p++] = L"_EXPECTED_ATTRIBUTES"[k];
+        label[p] = 0;
+        append_hex(label, slot->expected_attributes);
+
         HANDLE handles[2] = { slot->primary, slot->reference };
         for (ULONG j = 0; j < 2; ++j) {
-            WCHAR label[64];
-            SIZE_T p = 0;
-            const WCHAR *suffix = j ? L"_REFERENCE_HANDLE" : L"_PRIMARY_HANDLE";
-            while (prefixes[i][p] && p < 20) { label[p] = prefixes[i][p]; ++p; }
-            for (SIZE_T k = 0; suffix[k] && p < 63; ++k) label[p++] = suffix[k];
-            label[p] = 0;
-            append_ptrhex(label, (ULONG_PTR)g_expected_handle_values[i * 2 + j]);
+            WCHAR handle_label[64], access_label[64], attr_label[64], flags_label[64];
+            SIZE_T q = 0;
+            const WCHAR *handle_suffix = j ? L"_REFERENCE_HANDLE" : L"_PRIMARY_HANDLE";
+            const WCHAR *access_suffix = j ? L"_REFERENCE_ACCESS" : L"_PRIMARY_ACCESS";
+            const WCHAR *attr_suffix = j ? L"_REFERENCE_ATTRIBUTES" : L"_PRIMARY_ATTRIBUTES";
+            const WCHAR *flags_suffix = j ? L"_REFERENCE_FLAGS" : L"_PRIMARY_FLAGS";
+            for (SIZE_T k = 0; prefixes[i][k] && q < 20; ++k) handle_label[q++] = prefixes[i][k];
+            for (SIZE_T k = 0; handle_suffix[k] && q < 63; ++k) handle_label[q++] = handle_suffix[k];
+            handle_label[q] = 0;
+            append_ptrhex(handle_label, g_expected_handle_values[i * 2 + j]);
+
+            q = 0;
+            for (SIZE_T k = 0; prefixes[i][k] && q < 20; ++k) access_label[q++] = prefixes[i][k];
+            for (SIZE_T k = 0; access_suffix[k] && q < 63; ++k) access_label[q++] = access_suffix[k];
+            access_label[q] = 0;
+
+            q = 0;
+            for (SIZE_T k = 0; prefixes[i][k] && q < 20; ++k) attr_label[q++] = prefixes[i][k];
+            for (SIZE_T k = 0; attr_suffix[k] && q < 63; ++k) attr_label[q++] = attr_suffix[k];
+            attr_label[q] = 0;
+
+            q = 0;
+            for (SIZE_T k = 0; prefixes[i][k] && q < 20; ++k) flags_label[q++] = prefixes[i][k];
+            for (SIZE_T k = 0; flags_suffix[k] && q < 63; ++k) flags_label[q++] = flags_suffix[k];
+            flags_label[q] = 0;
+
             HANDLE_ENTRY_EX_LOCAL *entry = find_entry(
                 info, returned, (HANDLE)g_expected_handle_values[i * 2 + j]);
             if (entry) {
-                WCHAR access_label[64], attr_label[64];
-                p = 0;
-                for (SIZE_T k = 0; prefixes[i][k] && p < 20; ++k) access_label[p++] = prefixes[i][k];
-                for (SIZE_T k = 0; L"_ACCESS"[k] && p < 63; ++k) access_label[p++] = L"_ACCESS"[k];
-                access_label[p] = 0;
+                DWORD flags = 0;
                 append_hex(access_label, entry->GrantedAccess);
-                p = 0;
-                for (SIZE_T k = 0; prefixes[i][k] && p < 20; ++k) attr_label[p++] = prefixes[i][k];
-                for (SIZE_T k = 0; L"_ATTRIBUTES"[k] && p < 63; ++k) attr_label[p++] = L"_ATTRIBUTES"[k];
-                attr_label[p] = 0;
                 append_hex(attr_label, entry->HandleAttributes);
+                if (handles[j] && GetHandleInformation(handles[j], &flags))
+                    append_hex(flags_label, flags);
             }
             if (!handles[j]) append_text(L"FIXTURE_HANDLE_CLOSED=TRUE\r\n");
         }
