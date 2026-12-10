@@ -659,7 +659,7 @@ static int run_case(void)
     ULONG_PTR count_a = 0, count_b = 0;
     ULONG cap_a = 0, cap_b = 0, retries_a = 0, retries_b = 0;
     DWORD handle_count_a = 0, handle_count_b = 0;
-    BOOL baseline_ok, inspect_ok, final_ok, stable;
+    BOOL baseline_ok, inspect_ok, final_ok, stable, count_crosscheck;
     int result = RESULT_INCONCLUSIVE;
     HANDLE self = GetCurrentProcess();
     g_pid = GetCurrentProcessId();
@@ -668,11 +668,6 @@ static int run_case(void)
         !capture_identity()) goto done;
     if (!make_fixture()) goto done;
 
-    if (weq(g_case, L"HAT-06")) {
-        /* The missing slot is deliberate and its numeric value is retained in
-           the manifest via the closed primary handle value only in later work. */
-        g_expected_reject = TRUE;
-    }
     if (weq(g_case, L"HAT-02") || weq(g_case, L"HAT-03") ||
         weq(g_case, L"HAT-04") || weq(g_case, L"HAT-05") ||
         weq(g_case, L"HAT-06") || weq(g_case, L"HAT-10"))
@@ -694,6 +689,8 @@ static int run_case(void)
     retries_b = g_last_snapshot_retries;
     final_ok = validate_snapshot_manifest(snap_b, len_b, TRUE, NULL);
     stable = snapshots_equal(snap_a, len_a, snap_b, len_b);
+    count_crosscheck = handle_count_a == (DWORD)count_a &&
+                       handle_count_b == (DWORD)count_b;
 
     append_text(L"TEST=NATIVE-JOB-04-HANDLE-AUDIT-01\r\n");
     append_text(L"CASE="); append_text(g_case); append_text(L"\r\n");
@@ -734,16 +731,43 @@ static int run_case(void)
     append_text(inspect_ok ? L"IDENTITY_AND_TYPE=PASS\r\n" : L"IDENTITY_AND_TYPE=REJECT\r\n");
     append_text(final_ok ? L"FINAL=ACCEPT\r\n" : L"FINAL=REJECT\r\n");
     append_text(stable ? L"SNAPSHOTS=STABLE\r\n" : L"SNAPSHOTS=INCONSISTENT\r\n");
+    append_text(count_crosscheck ? L"HANDLE_COUNT_CROSSCHECK=PASS\r\n" :
+                                   L"HANDLE_COUNT_CROSSCHECK=FAIL\r\n");
 
     if (g_expected_reject) {
-        BOOL rejected = !baseline_ok || !inspect_ok || !final_ok || !stable;
+        BOOL rejected = FALSE;
+        if (weq(g_case, L"HAT-02"))
+            rejected = !baseline_ok && inspect_ok && !final_ok && stable &&
+                count_crosscheck && count_a == 11 && count_b == 11 &&
+                g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
+        else if (weq(g_case, L"HAT-03"))
+            rejected = !baseline_ok && inspect_ok && !final_ok && stable &&
+                count_crosscheck && count_a == 10 && count_b == 10 &&
+                g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
+        else if (weq(g_case, L"HAT-04"))
+            rejected = !baseline_ok && !inspect_ok && !final_ok && stable &&
+                count_crosscheck && count_a == 10 && count_b == 10 &&
+                !g_pair_identity_ok[0];
+        else if (weq(g_case, L"HAT-05"))
+            rejected = !baseline_ok && inspect_ok && !final_ok && stable &&
+                count_crosscheck && count_a == 10 && count_b == 10 &&
+                g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
+        else if (weq(g_case, L"HAT-06"))
+            rejected = !baseline_ok && !inspect_ok && !final_ok && stable &&
+                count_crosscheck && count_a == 9 && count_b == 9;
+        else if (weq(g_case, L"HAT-10"))
+            rejected = baseline_ok && inspect_ok && !final_ok && !stable &&
+                count_crosscheck && count_a == 10 && count_b == 11 &&
+                g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 9;
         result = rejected ? RESULT_PASS : RESULT_REJECT;
         append_text(rejected ? L"RESULT=EXPECTED_REJECTION_OBSERVED\r\n" :
-                                L"RESULT=INVALID_FIXTURE_ACCEPTED\r\n");
+                                L"RESULT=INVALID_FIXTURE_ACCEPTED_OR_AMBIGUOUS\r\n");
     } else {
-        BOOL accepted = baseline_ok && inspect_ok && final_ok && stable;
+        BOOL accepted = baseline_ok && inspect_ok && final_ok && stable &&
+            count_crosscheck && count_a == 10 && count_b == 10 &&
+            g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 10;
         result = accepted ? RESULT_PASS : RESULT_REJECT;
-        append_text(accepted ? L"RESULT=PASS\r\n" : L"RESULT=FAIL\r\n");
+        append_text(accepted ? L"RESULT=PASS\r\n" : L"RESULT=FAIL_OR_INCONCLUSIVE\r\n");
     }
     append_decimal(L"PLANNED_EXIT_CODE", (ULONG)result);
     if (!append_report_file()) result = RESULT_INCONCLUSIVE;
