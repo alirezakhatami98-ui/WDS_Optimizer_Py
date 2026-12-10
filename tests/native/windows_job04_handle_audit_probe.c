@@ -146,7 +146,7 @@ static void append_ptrhex(const WCHAR *label, ULONG_PTR value)
     line[p++] = L'0'; line[p++] = L'x';
     for (int shift = (int)(sizeof(ULONG_PTR) * 8) - 4; shift >= 0; shift -= 4)
         line[p++] = digits[(value >> shift) & 0xF];
-    line[p++] = L'\\r'; line[p++] = L'\\n'; line[p] = 0;
+    line[p++] = L'\r'; line[p++] = L'\n'; line[p] = 0;
     append_text(line);
 }
 
@@ -280,13 +280,16 @@ static BOOL query_type(HANDLE handle, const WCHAR *expected)
     NTSTATUS status = g_query_object(handle, OBJECT_TYPE_INFORMATION_CLASS,
                                      storage, sizeof(storage), &returned);
     g_last_ntstatus = (ULONG)status;
-    OBJECT_TYPE_INFORMATION_PREFIX *type =
-        (OBJECT_TYPE_INFORMATION_PREFIX *)storage;
-    uintptr_t base = (uintptr_t)storage, limit = base + returned;
-    uintptr_t name = (uintptr_t)type->TypeName.Buffer;
+    OBJECT_TYPE_INFORMATION_PREFIX *type;
+    uintptr_t base, limit, name;
     SIZE_T expected_len = wlen(expected) * sizeof(WCHAR);
-    if (status < 0 || returned < sizeof(*type) || returned > sizeof(storage) ||
-        name < base || name > limit ||
+    if (status < 0 || returned < sizeof(*type) || returned > sizeof(storage))
+        return FALSE;
+    type = (OBJECT_TYPE_INFORMATION_PREFIX *)storage;
+    base = (uintptr_t)storage;
+    limit = base + returned;
+    name = (uintptr_t)type->TypeName.Buffer;
+    if (name < base || name > limit ||
         type->TypeName.Length != expected_len ||
         type->TypeName.MaximumLength < type->TypeName.Length ||
         (uintptr_t)type->TypeName.MaximumLength > limit - name)
@@ -510,26 +513,28 @@ static BOOL validate_snapshot_manifest(
 
 static BOOL inspect_fixture(void)
 {
+    BOOL all_ok = TRUE;
     for (ULONG i = 0; i < 5; ++i) {
         FIXTURE_SLOT *slot = &g_fixture[i];
         HANDLE handles[2] = { slot->primary, slot->reference };
+        BOOL slot_type_ok = TRUE;
         if (!slot->primary || !slot->reference) return FALSE;
         g_pair_identity_ok[i] = g_compare(slot->primary, slot->reference);
-        if (!g_pair_identity_ok[i]) return FALSE;
+        if (!g_pair_identity_ok[i]) all_ok = FALSE;
 
         for (ULONG j = 0; j < 2; ++j) {
             HANDLE audit_copy = NULL;
             HANDLE comparison_reference = j ? slot->primary : slot->reference;
+            BOOL identity_ok, type_ok;
             if (!DuplicateHandle(GetCurrentProcess(), handles[j],
                                  GetCurrentProcess(), &audit_copy,
                                  0, FALSE, 0)) return FALSE;
             if (!audit_copy) return FALSE;
             ++g_audit_duplicates_created;
-            if (!g_compare(audit_copy, comparison_reference) ||
-                !query_type(audit_copy, slot->type_name)) {
-                if (CloseHandle(audit_copy)) ++g_audit_duplicates_closed;
-                return FALSE;
-            }
+            identity_ok = g_compare(audit_copy, comparison_reference);
+            type_ok = query_type(audit_copy, slot->type_name);
+            if (!identity_ok) all_ok = FALSE;
+            if (!type_ok) { slot_type_ok = FALSE; all_ok = FALSE; }
             if (weq(g_case, L"HAT-10") && i == 0 && j == 0) {
                 g_leaked_audit_copy = audit_copy;
                 g_audit_leak = TRUE;
@@ -538,9 +543,9 @@ static BOOL inspect_fixture(void)
                 ++g_audit_duplicates_closed;
             }
         }
-        g_type_identity_ok[i] = TRUE;
+        g_type_identity_ok[i] = slot_type_ok;
     }
-    return TRUE;
+    return all_ok;
 }
 
 static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
