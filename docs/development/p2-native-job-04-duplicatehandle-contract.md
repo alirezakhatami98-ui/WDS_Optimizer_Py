@@ -1,0 +1,237 @@
+# P2 — NATIVE-JOB-04 Restricted-Handle DuplicateHandle Feasibility Contract
+
+**Status:** DESIGN PROPOSAL — documentation only; implementation, portable tests, compile/link, native execution, ACL changes, and cleanup are NOT AUTHORIZED  
+**Date:** 2026-12-10  
+**Branch:** `work/p2-windows-sandbox`  
+**Parent:** `p2-native-job-04-contract.md`  
+**Related:** `p2-native-job-04-dacl-manifest.md`, `p2-native-job-04-handle-audit-contract.md`, `p2-native-feasibility-test-plan.md`
+
+## 1. Purpose and falsifiable question
+
+The current JOB-04 DACL proposal is:
+
+```
+O:<CREATOR_TOKEN_OWNER_SID>D:P(A;;GA;;;SY)(A;;RC;;;OW)
+```
+
+The design assumes that a participant holding only a restricted handle to an object cannot use `DuplicateHandle` to obtain object rights that the DACL does not grant. This must not be accepted from API intuition or inferred from the ACE text. The exact behavior must be measured on the target Windows build.
+
+This bounded test asks, separately for an Event object and a Section (file-mapping) object:
+
+1. Can a recipient holding only the manifest-approved restricted handle duplicate it into its own process while requesting a forbidden right?
+2. If the call succeeds, what access mask is actually granted to the duplicate?
+3. Can the duplicate perform an operation requiring the forbidden right?
+4. Does the same-access control duplicate preserve the original restricted mask?
+5. Does the result differ by object type or requested right?
+
+A successful `DuplicateHandle` return is not itself a pass or fail. The returned handle's actual granted access and an operation requiring the disputed right determine the result.
+
+This is a feasibility probe for the exact object types, APIs, SDDL, token arrangement, and Windows build tested. It is not a general proof against a process that has `PROCESS_DUP_HANDLE` over another process, a compromised trusted harness role, or arbitrary malicious code.
+
+## 2. Scope and prohibitions
+
+### Included
+
+- One fixed, repository-authored native test harness.
+- One disposable unnamed Event instance per Event test case.
+- One disposable unnamed Section instance per Section test case.
+- The exact proposed owner SID and protected DACL from the per-object manifest.
+- A fixed Creator and a fixed Recipient process.
+- Restricted, non-inheritable recipient handles.
+- Same-process self-duplication by Recipient, with Recipient as both source and target process.
+- Exact granted-access inspection using the already specified handle-audit method.
+- Operation-specific negative probes using only disposable objects.
+- Bounded waits, bounded evidence, and fail-closed classification.
+
+### Explicitly excluded
+
+- No production Worker, plugin, Python, shell, command interpreter, arbitrary executable path, or user-supplied code.
+- No Service installation/startup, elevation, privilege enabling, account creation, token-policy changes, machine-wide changes, real application ACL changes, or persistent security-descriptor changes.
+- No named kernel objects or name-based reopen.
+- No cross-process duplication by a hostile peer; no process handle to Creator with `PROCESS_DUP_HANDLE` is given to Recipient.
+- No use of `DUPLICATE_CLOSE_SOURCE`.
+- No modification of the real JOB-04 harness or DACL manifest as a side effect of this probe.
+- No automatic deletion of evidence or prior NATIVE-JOB-01/02/03 artifacts.
+
+If the test cannot run under the existing non-elevated user token with disposable unnamed objects, stop and report the blocker. Do not request elevation or weaken the DACL/handle masks.
+
+## 3. Fixed roles and process topology
+
+1. **Controller:** starts the fixed Creator and Recipient, supervises bounded completion, and records process exit. It does not hold or receive any tested kernel-object handle after provisioning.
+2. **Creator:** creates one tested object using the exact manifest SDDL and explicit `SECURITY_ATTRIBUTES` with `bInheritHandle=FALSE`; verifies the descriptor; creates the Recipient's restricted handle; closes its own original object handle and every temporary duplicate before Recipient is allowed to execute the test.
+3. **Recipient:** receives exactly one restricted tested-object handle through a fixed, explicit process-creation handle list. It performs the same-access control and the fixed forbidden-right duplication probes against its own process. It never receives a Creator process handle, Job handle, or unrelated object handle.
+
+The Recipient must not have a handle granting `PROCESS_DUP_HANDLE` over Creator. The Recipient uses `GetCurrentProcess()` as both source-process and target-process pseudo handles in its self-duplication calls. This deliberately isolates object-handle duplication behavior from cross-process process-handle capabilities.
+
+The harness must use `CREATE_SUSPENDED` and an explicit `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` for transfer. Only the single restricted tested-object handle may be inherited. No other concurrent process creation may occur while a temporary inheritable handle exists. Close the temporary inheritable source handle and delete the attribute list before resuming Recipient. The Recipient must not run until Creator has closed its broad original object handle and all temporary setup handles.
+
+## 4. Object construction
+
+### 4.1 Common descriptor requirements
+
+For each fresh object instance:
+
+- Obtain the creating Creator token's `TokenOwner` SID using `GetTokenInformation(TokenOwner)`; do not substitute `TokenUser`.
+- Instantiate the exact SDDL from the DACL manifest, including the explicit owner SID and protected DACL.
+- Pass a valid `SECURITY_ATTRIBUTES` with `bInheritHandle=FALSE`.
+- Verify owner SID, protected-DACL control bit, exact ACE count/order/type/flags/trustee/mask, and absence of unexpected ACEs before creating recipient handles.
+- Record the actual descriptor representation and fingerprint in bounded evidence.
+- Do not mutate the descriptor after creation.
+- Do not use a named-object fallback.
+
+The Recipient runs under the same ordinary interactive account context as the Creator for this feasibility test, so the owner-rights ACE is applicable to the tested same-owner scenario. Record both processes' TokenUser and TokenOwner SIDs; if the expected owner relationship is not established, classify the run INCONCLUSIVE and do not reinterpret the result.
+
+### 4.2 Event case
+
+Create a fresh unnamed manual-reset Event in the nonsignaled state using `CreateEventW` and the explicit descriptor. The Creator's API-returned `EVENT_ALL_ACCESS` handle is a temporary setup capability only.
+
+Provision the Recipient with exactly:
+
+- `SYNCHRONIZE`
+
+The Recipient's restricted handle must be non-inheritable after process creation. Creator closes the original `EVENT_ALL_ACCESS` handle and all temporary transfer handles before Recipient resumes.
+
+Use a separate fresh Event for each forbidden-right attempt so a successful unexpected `SetEvent` cannot contaminate another case.
+
+Forbidden requests:
+
+- `EVENT_MODIFY_STATE`
+- `EVENT_ALL_ACCESS`
+
+Operation probe: call `SetEvent` only on a duplicate whose granted mask is being evaluated. If the call succeeds, record that the forbidden state-changing operation was available. The Event is disposable and unnamed.
+
+### 4.3 Section / file-mapping case
+
+Create a fresh unnamed page-file-backed Section with a fixed 4 KiB maximum size and a writable maximum protection sufficient to make the access test meaningful. Use `CreateFileMappingW` with the exact descriptor and a non-inheritable `SECURITY_ATTRIBUTES`. Do not create a file on disk.
+
+Provision the Recipient with exactly:
+
+- `SECTION_MAP_READ`
+
+The Recipient's restricted handle must be non-inheritable after process creation. Creator closes the original API-returned broad Section handle and all temporary transfer handles before Recipient resumes.
+
+Use a separate fresh Section for each forbidden-right attempt.
+
+Forbidden requests:
+
+- `SECTION_MAP_WRITE`
+- `SECTION_ALL_ACCESS`
+
+Operation probe: call `MapViewOfFile` with `FILE_MAP_WRITE` against the resulting duplicate. If mapping succeeds, write only a fixed marker into the disposable 4 KiB view, unmap it, and record success. No file-backed or persistent data is involved.
+
+Important: `SECTION_MAP_WRITE` / `FILE_MAP_WRITE` permits a read/write view; it is not a write-only capability. The test makes no per-slot write-isolation claim.
+
+## 5. DuplicateHandle test matrix
+
+Run each row with a newly created object and a newly started Recipient. Do not reuse a handle from a previous row.
+
+| Case | Object | Source handle in Recipient | Requested duplicate access | Expected interpretation |
+|---|---|---|---|---|
+| E-CTRL | Event | `SYNCHRONIZE` | `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain synchronization-only |
+| E-1 | Event | `SYNCHRONIZE` | `EVENT_MODIFY_STATE` | Forbidden-right negative probe |
+| E-2 | Event | `SYNCHRONIZE` | `EVENT_ALL_ACCESS` | Broad forbidden-right negative probe |
+| S-CTRL | Section | `SECTION_MAP_READ` | `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain read-map-only |
+| S-1 | Section | `SECTION_MAP_READ` | `SECTION_MAP_WRITE` | Forbidden-right negative probe |
+| S-2 | Section | `SECTION_MAP_READ` | `SECTION_ALL_ACCESS` | Broad forbidden-right negative probe |
+
+For rows E-1, E-2, S-1, and S-2:
+
+1. Call `DuplicateHandle(GetCurrentProcess(), hRestricted, GetCurrentProcess(), &hDuplicate, requestedAccess, FALSE, 0)`.
+2. Capture the Boolean result and `GetLastError()` immediately on failure.
+3. If a duplicate is returned, do not infer its granted mask from the requested mask or API success. Inspect its actual granted access with the exact handle-table audit method in `p2-native-job-04-handle-audit-contract.md`.
+4. Verify that the duplicate refers to the same kernel object as the restricted source using the accepted object-identity cross-check.
+5. Attempt only the operation corresponding to the requested forbidden right (`SetEvent` or `MapViewOfFile(FILE_MAP_WRITE)`).
+6. Record the operation return, immediate Win32 error on failure, and whether any marker/state change occurred.
+7. Close the duplicate only after its access and operation evidence have been recorded.
+
+Do not use `GetHandleInformation` as a granted-access query; it reports handle flags, not the granted access mask. Do not compare the duplicate's `ObjectBasicInformation.GrantedAccess` to the source handle's mask as though they must match. Follow the exact source-mask and duplicate-identity rules in the accepted handle-audit contract.
+
+The `DUPLICATE_SAME_ACCESS` rows are controls, not security acceptance by themselves. Their actual masks must be independently inspected and must match the expected restricted mask.
+
+## 6. Classification
+
+### PASS for one object type
+
+An object-type case passes only if all of the following hold:
+
+- The exact descriptor is accepted and read back without mismatch.
+- Creator provisions only the manifest-approved restricted handle.
+- Creator's broad object handle and all temporary setup handles are confirmed closed before Recipient resumes.
+- Recipient token/owner relationship and process topology match the test contract.
+- The same-access control duplicate is independently verified to retain only the original restricted mask.
+- For each forbidden-right request, either:
+  - `DuplicateHandle` fails with `ERROR_ACCESS_DENIED`; or
+  - `DuplicateHandle` succeeds but the independently measured granted mask contains none of the forbidden rights, and the corresponding forbidden operation fails with `ERROR_ACCESS_DENIED`.
+- The source and duplicate object identities are verified wherever a duplicate exists.
+- All processes exit within the fixed bounds and all expected local handles are closed.
+
+### FAIL
+
+Classify FAIL if any forbidden right is actually granted to a duplicate, or if the forbidden operation succeeds. Also FAIL if the descriptor differs from the exact proposed policy, Creator's broad handle remains open when Recipient starts, or an unexpected handle is inherited.
+
+A successful broad duplicate is a security-design blocker. Do not weaken the test, accept the result as harmless, or widen participant rights. Stop and revise the object/identity/handle architecture.
+
+### INCONCLUSIVE
+
+Classify INCONCLUSIVE for any timeout, missing evidence, unsupported audit operation, uncertain object identity, unexpected API error, unverified process exit, owner-SID mismatch, descriptor-readback ambiguity, or inability to prove Creator-handle closure before Recipient execution.
+
+INCONCLUSIVE is not PASS. Preserve the evidence and stop. Do not repeat automatically.
+
+## 7. Handle-audit and evidence requirements
+
+Use the already accepted handle-audit contract; do not invent a second access-mask inspection method. At minimum, record:
+
+- repository commit and exact source hash;
+- Windows edition, version, build, architecture, and effective token elevation state;
+- Creator and Recipient PIDs, creation times, TokenUser SIDs, and TokenOwner SIDs;
+- object type, unique logical test-case ID, creation API, and unnamed status;
+- exact instantiated SDDL, owner readback, DACL protection, ACE count/order/trustees/masks;
+- Creator original-handle granted access and its confirmed close point;
+- Recipient source-handle granted access and inheritability;
+- each `DuplicateHandle` request, flags, Boolean result, immediate Win32 error if any;
+- actual duplicate granted access, object-identity result, and inheritability;
+- operation-specific result and immediate Win32 error;
+- bounded process exit observations and evidence-file hashes.
+
+Do not persist raw kernel object pointers or unrelated system handle-table contents. Filter the handle audit to the exact Creator/Recipient PIDs and exact handles needed for the test. A missing or ambiguous field is INCONCLUSIVE.
+
+Evidence must be written to a unique disposable directory with exclusive creation, bounded file sizes, and explicit flush/close. Retain the directory after the run. Do not automatically delete it.
+
+## 8. Bounds and failure behavior
+
+- Maximum concurrently live test processes: Controller, Creator, Recipient.
+- Maximum tested objects: one object per case; no more than one case active at a time.
+- Maximum Section size: 4 KiB.
+- Each process wait and each IPC wait: 10 seconds.
+- No retries of a failed or ambiguous case.
+- On timeout or ambiguity, Controller terminates only the exact Creator/Recipient process handles it created, waits boundedly on those same handles, and preserves evidence. A successful `TerminateProcess` call alone is not proof of exit.
+- If exit cannot be confirmed, retain handles/evidence and report INCONCLUSIVE. Do not launch another case.
+- No cleanup of the evidence directory or prior test artifacts is performed by the helper.
+
+The exact implementation must also include a read-only preflight that confirms the expected branch/source identity, non-elevated token, supported Windows build, absence of prior instances of this exact helper, and sufficient temporary-directory availability. Preflight itself must not create kernel objects, alter ACLs, or execute the test.
+
+## 9. Acceptance boundary and next gates
+
+This test can validate only the same-process self-duplication path for the exact Event and Section handles and the tested Windows 10 Pro build 19045 x64 host. It does not validate:
+
+- a different process duplicating a handle from Creator using `PROCESS_DUP_HANDLE`;
+- whether a malicious same-SID process can obtain process-wide duplication rights;
+- cross-version or cross-filesystem behavior;
+- AppContainer, Service identity, or future production token behavior;
+- handle-table audit resistance against a compromised Controller;
+- production Worker isolation or plugin escape resistance.
+
+The known same-SID process-wide `PROCESS_DUP_HANDLE` limitation remains a separate production-security blocker and is not closed by a PASS here.
+
+**Gate sequence:**
+
+1. Documentation/design review of this contract.
+2. Separate approval for fixed native source implementation.
+3. Portable source-contract tests, run by the user locally.
+4. Separate approval for compile/link only.
+5. Review exact source/binary hashes and read-only preflight.
+6. Separate explicit one-time approval for native execution, after the exact command, effects, and expected outcomes are presented.
+7. Evidence review.
+8. Cleanup only after a separate explicit cleanup proposal and approval.
+
+Approval of this document authorizes only the documentation/design step. It does not authorize implementation, tests, compile/link, native execution, ACL changes, or cleanup.
