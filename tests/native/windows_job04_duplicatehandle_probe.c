@@ -570,14 +570,14 @@ static BOOL creator_mode(
             pid, (HANDLE)remote_handle, &granted, &attrs) || granted != desired ||
         (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0) goto done;
     if (FAILED(StringCchPrintfW(handoff, ARRAYSIZE(handoff),
-            L"%llu\\r\\nCASE=%ls\\r\\nOBJECT_TYPE=%ls\\r\\nCREATION_API=%ls\\r\\n"
-            L"CREATOR_PID=%lu\\r\\nCREATOR_CREATE_LOW=%lu\\r\\nCREATOR_CREATE_HIGH=%lu\\r\\n"
-            L"RECIPIENT_PID=%lu\\r\\nRECIPIENT_CREATE_LOW=%lu\\r\\nRECIPIENT_CREATE_HIGH=%lu\\r\\n"
-            L"CREATOR_TOKEN_USER=%ls\\r\\nCREATOR_TOKEN_OWNER=%ls\\r\\n"
-            L"RECIPIENT_TOKEN_USER=%ls\\r\\nRECIPIENT_TOKEN_OWNER=%ls\\r\\n"
-            L"SDDL=%ls\\r\\nDESCRIPTOR_VERIFIED=TRUE\\r\\n"
-            L"CREATOR_OBJECT_ACCESS=0x%08lX\\r\\nRECIPIENT_HANDLE_ACCESS=0x%08lX\\r\\n"
-            L"RECIPIENT_HANDLE_INHERIT=FALSE\\r\\n",
+            L"%llu\r\nCASE=%ls\r\nOBJECT_TYPE=%ls\r\nCREATION_API=%ls\r\n"
+            L"CREATOR_PID=%lu\r\nCREATOR_CREATE_LOW=%lu\r\nCREATOR_CREATE_HIGH=%lu\r\n"
+            L"RECIPIENT_PID=%lu\r\nRECIPIENT_CREATE_LOW=%lu\r\nRECIPIENT_CREATE_HIGH=%lu\r\n"
+            L"CREATOR_TOKEN_USER=%ls\r\nCREATOR_TOKEN_OWNER=%ls\r\n"
+            L"RECIPIENT_TOKEN_USER=%ls\r\nRECIPIENT_TOKEN_OWNER=%ls\r\n"
+            L"SDDL=%ls\r\nDESCRIPTOR_VERIFIED=TRUE\r\n"
+            L"CREATOR_OBJECT_ACCESS=0x%08lX\r\nRECIPIENT_HANDLE_ACCESS=0x%08lX\r\n"
+            L"RECIPIENT_HANDLE_INHERIT=FALSE\r\n",
             (unsigned long long)remote_handle, test->id,
             test->section ? L"Section" : L"Event",
             test->section ? L"CreateFileMappingW" : L"CreateEventW",
