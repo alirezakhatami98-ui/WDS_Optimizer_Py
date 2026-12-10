@@ -168,8 +168,11 @@ foreach ($case in $cases) {
             throw "ResumeThread did not return exactly one for $($case.Id): $resume"
         }
         $wait = [HandleAuditControllerNative]::WaitForSingleObject($restrictedProcess, 10000)
-        if ($wait -ne 0) {
-            throw "Helper did not signal within the bounded wait for $($case.Id); no retry or next case."
+        while ($wait -ne 0) {
+            # Fail-stop: keep the exact process/thread handles and wait again.
+            # A timeout or WAIT_FAILED never authorizes release, retry, or a next case.
+            if ($wait -eq 0xFFFFFFFF) { Start-Sleep -Seconds 1 }
+            $wait = [HandleAuditControllerNative]::WaitForSingleObject($restrictedProcess, 10000)
         }
         $signaled = $true
         [uint32]$exitCode = 0
@@ -229,16 +232,30 @@ foreach ($case in $cases) {
             Result = $case.Expected
         })
     } finally {
+        if (-not $signaled) {
+            # If any post-creation step becomes ambiguous, retain every remaining
+            # exact process/thread handle and wait fail-stop for this same process.
+            $holdProcess = $restrictedProcess
+            if ($holdProcess -eq [IntPtr]::Zero) { $holdProcess = $pi.hProcess }
+            if ($holdProcess -eq [IntPtr]::Zero) {
+                throw 'No exact process handle remains; controller cannot safely release or continue.'
+            }
+            while ($true) {
+                $holdWait = [HandleAuditControllerNative]::WaitForSingleObject($holdProcess, 10000)
+                if ($holdWait -eq 0) { $signaled = $true; break }
+                if ($holdWait -eq 0xFFFFFFFF) { Start-Sleep -Seconds 1 }
+            }
+        }
         if ($pi.hProcess -ne [IntPtr]::Zero) {
             [void][HandleAuditControllerNative]::CloseHandle($pi.hProcess)
         }
         if ($pi.hThread -ne [IntPtr]::Zero) {
             [void][HandleAuditControllerNative]::CloseHandle($pi.hThread)
         }
-        if ($signaled -and $restrictedProcess -ne [IntPtr]::Zero) {
+        if ($restrictedProcess -ne [IntPtr]::Zero) {
             [void][HandleAuditControllerNative]::CloseHandle($restrictedProcess)
         }
-        if ($signaled -and $restrictedThread -ne [IntPtr]::Zero) {
+        if ($restrictedThread -ne [IntPtr]::Zero) {
             [void][HandleAuditControllerNative]::CloseHandle($restrictedThread)
         }
     }
