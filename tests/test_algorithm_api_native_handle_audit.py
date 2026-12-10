@@ -209,6 +209,10 @@ def test_controller_binds_report_and_sidecar_to_exact_process_and_hashes():
     assert "process_signaled = $true" in text
     assert "observed_exit_code = $exitCode" in text
     assert "pidMatch" in text
+    assert "GetProcessTimes" in text
+    assert "CREATION_TIME_LOW=0x" in text
+    assert "CREATION_TIME_HIGH=0x" in text
+    assert "process_creation_time_low" in text
     assert "Length -gt 16384" in text
     assert "CreateNew" in text
     assert "Flush($true)" in text
