@@ -157,3 +157,61 @@ def test_command_line_requires_fixed_case_and_quoted_report_path():
     assert """if (*p != L'"') return FALSE;""" in text
     assert "MAX_PATH - 1" in text
     assert "HAT-10" in text
+
+
+CONTROLLER = Path(__file__).parent / "native" / "run_windows_job04_handle_audit.ps1"
+
+
+def test_helper_records_process_handle_count_as_secondary_cross_check():
+    text = source()
+    assert "GetProcessHandleCount(self, &handle_count_a)" in text
+    assert "GetProcessHandleCount(self, &handle_count_b)" in text
+    assert "PROCESS_HANDLE_COUNT_BEFORE" in text
+    assert "PROCESS_HANDLE_COUNT_AFTER" in text
+
+
+def test_controller_uses_suspended_noninheriting_creation_and_narrows_handles():
+    text = CONTROLLER.read_text(encoding="utf-8")
+    assert "CreateProcessW(" in text
+    assert "0x00000004" in text
+    assert "$false, 0x00000004" in text
+    assert "DuplicateHandle(" in text
+    assert "0x00101000" in text
+    assert "0x00000002" in text
+    assert "CloseHandle($pi.hProcess)" in text
+    assert "CloseHandle($pi.hThread)" in text
+    assert "ResumeThread($restrictedThread)" in text
+    assert "$resume -ne 1" in text
+
+
+def test_controller_never_retains_process_duplication_capability_or_retries():
+    text = CONTROLLER.read_text(encoding="utf-8").casefold()
+    assert "process_dup_handle" not in text
+    assert "duplicate_close_source" not in text
+    assert "no retry or next case" in text
+    assert "CreateProcessW" in text
+    assert "TerminateProcess" not in text
+
+
+def test_controller_binds_report_and_sidecar_to_exact_process_and_hashes():
+    text = CONTROLLER.read_text(encoding="utf-8")
+    assert "GetFileHash -LiteralPath $resolvedSource -Algorithm SHA256" in text
+    assert "GetFileHash -LiteralPath $resolvedExe -Algorithm SHA256" in text
+    assert "GetFileHash -LiteralPath $reportPath -Algorithm SHA256" in text
+    assert "process_signaled = $true" in text
+    assert "observed_exit_code = $exitCode" in text
+    assert "pidMatch" in text
+    assert "Length -gt 16384" in text
+    assert "CreateNew" in text
+    assert "Flush($true)" in text
+
+
+def test_controller_is_limited_to_reference_host_nonadmin_and_retains_evidence():
+    text = CONTROLLER.read_text(encoding="utf-8")
+    assert "$os.BuildNumber -ne '19045'" in text
+    assert "[Environment]::Is64BitProcess -ne $true" in text
+    assert "Administrator" in text
+    assert "Directory]::CreateDirectory($root)" in text
+    assert "Evidence retained:" in text
+    assert "Remove-Item" not in text
+    assert "DeleteFile" not in text
