@@ -1095,6 +1095,10 @@ case_cleanup:
                     hold_until_process_exit(recipient.hProcess, L"Recipient");
                 if (!recipient_exit_confirmed) recipient_exit_confirmed = TRUE;
             }
+            if (read_small_text(paths[i][1], report, ARRAYSIZE(report)))
+                fwprintf(stderr, L"CREATOR_EVIDENCE: %ls", report);
+            if (read_small_text(paths[i][2], report, ARRAYSIZE(report)))
+                fwprintf(stderr, L"RECIPIENT_EVIDENCE: %ls", report);
         }
         /* Never CloseHandle a numeric value that belongs to Creator. */
         creator_remote_target = NULL;
