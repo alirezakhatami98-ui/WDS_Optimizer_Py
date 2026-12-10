@@ -185,6 +185,7 @@ static BOOL make_security_attributes(
     HeapFree(GetProcessHeap(), 0, owner);
     return TRUE;
 fail:
+    if (*descriptor) { LocalFree(*descriptor); *descriptor = NULL; }
     if (owner_text) LocalFree(owner_text);
     if (owner) HeapFree(GetProcessHeap(), 0, owner);
     return FALSE;
@@ -204,10 +205,8 @@ static BOOL verify_descriptor(HANDLE object)
             &owner, NULL, &dacl, NULL, &sd) != ERROR_SUCCESS) goto done;
     if (!GetSecurityDescriptorControl(sd, &control, &revision) ||
         !(control & SE_DACL_PROTECTED)) goto done;
-    if (!owner || !dacl || !EqualSid(owner, (token_owner = NULL))) {
-        /* Owner comparison is performed below after obtaining TokenOwner. */
-    }
-    if (!get_token_owner(GetCurrentProcess(), &token_owner) ||
+    if (!owner || !dacl ||
+        !get_token_owner(GetCurrentProcess(), &token_owner) ||
         !EqualSid(owner, token_owner)) goto done;
     if (!GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) ||
         !present || !dacl || defaulted) goto done;
@@ -253,19 +252,19 @@ static BOOL resolve_audit_apis(
     return *query_system && *query_object && *compare;
 }
 
-static BOOL find_access_snapshot(
-    PFN_NT_QUERY_SYSTEM_INFORMATION query_system,
+static BOOL find_access_snapshot_for_pid(
+    PFN_NT_QUERY_SYSTEM_INFORMATION query_system, DWORD pid,
     HANDLE handle, DWORD *granted, ULONG *attributes)
 {
     BYTE *buffer = NULL;
     ULONG size = MIN_SNAPSHOT_BYTES, returned = 0;
     NTSTATUS status;
-    DWORD pid = GetCurrentProcessId();
     BOOL found = FALSE;
     ULONG_PTR i, matches;
     for (;;) {
-        BYTE *grown = (BYTE *)HeapReAlloc(
-            GetProcessHeap(), HEAP_ZERO_MEMORY, buffer, size);
+        BYTE *grown = buffer
+            ? (BYTE *)HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, buffer, size)
+            : (BYTE *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
         if (!grown) {
             if (buffer) HeapFree(GetProcessHeap(), 0, buffer);
             SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -312,6 +311,14 @@ static BOOL find_access_snapshot(
     return found;
 }
 
+static BOOL find_access_snapshot(
+    PFN_NT_QUERY_SYSTEM_INFORMATION query_system,
+    HANDLE handle, DWORD *granted, ULONG *attributes)
+{
+    return find_access_snapshot_for_pid(
+        query_system, GetCurrentProcessId(), handle, granted, attributes);
+}
+
 static BOOL audit_handle(
     HANDLE handle, DWORD expected_access, const wchar_t *expected_type)
 {
@@ -337,7 +344,8 @@ static BOOL audit_handle(
     if (!GetHandleInformation(handle, &flags) ||
         (flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE)) != 0)
         return FALSE;
-    if (!DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(),
+    if (!no_thread_impersonation() ||
+        !DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(),
                          &audit_copy, 0, FALSE, 0)) return FALSE;
     same = compare(handle, audit_copy);
     if (!same) goto done;
@@ -495,17 +503,18 @@ static BOOL creator_mode(
     if (!DuplicateHandle(GetCurrentProcess(), object, recipient,
             &target_handle, desired, FALSE, 0)) goto done;
     remote_handle = (ULONG_PTR)target_handle;
-    if (!find_access_snapshot(
+    if (!find_access_snapshot_for_pid(
             (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
                 GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"),
-            (HANDLE)remote_handle, &granted, &attrs) || granted != desired ||
+            pid, (HANDLE)remote_handle, &granted, &attrs) || granted != desired ||
         (attrs & HANDLE_FLAG_INHERIT) != 0) goto done;
     if (FAILED(StringCchPrintfW(handoff, ARRAYSIZE(handoff),
             L"%llu", (unsigned long long)remote_handle))) goto done;
     if (!write_new_text(handoff_path, handoff)) goto done;
     if (!close_checked(&object, L"CloseHandle(Creator broad object)") ||
-        !close_checked(&recipient, L"CloseHandle(Creator recipient process)") ||
-        !close_checked(&sd, L"LocalFree(security descriptor)")) goto done;
+        !close_checked(&recipient, L"CloseHandle(Creator recipient process)"))
+        goto done;
+    if (sd) { LocalFree(sd); sd = NULL; }
     ok = TRUE;
 done:
     if (object) close_checked(&object, L"CloseHandle(Creator object failure)");
@@ -575,12 +584,12 @@ static BOOL recipient_mode(
     source = (HANDLE)raw_handle;
     if (!audit_handle(source, source_access, test->section ? L"Section" : L"Event"))
         goto done;
-    if (!test->provisioning && !no_thread_impersonation()) goto done;
     if (test->provisioning) {
         operation_ok = recipient_operation(source, test, &operation_error);
         pass = operation_ok;
         goto done;
     }
+    if (!no_thread_impersonation()) goto done;
     if (test->control) {
         duplicate_ok = DuplicateHandle(GetCurrentProcess(), source,
             GetCurrentProcess(), &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS);
@@ -600,7 +609,10 @@ static BOOL recipient_mode(
     if (!find_access_snapshot(
             (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
                 GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"),
-            duplicate, &actual_access, &attrs)) goto done;
+            duplicate, &actual_access, &attrs) ||
+        (attrs & HANDLE_FLAG_INHERIT) != 0 ||
+        !audit_handle(duplicate, actual_access,
+                      test->section ? L"Section" : L"Event")) goto done;
     if (test->control) {
         if (actual_access != source_access) goto done;
         {
@@ -712,6 +724,7 @@ static BOOL controller_run(void)
     wchar_t paths[CASE_COUNT][3][MAX_PATH];
     unsigned int i;
     BOOL all_pass = TRUE;
+    if (!preflight()) return FALSE;
     if (!make_evidence_paths(directory, ARRAYSIZE(directory), paths)) {
         print_error(L"CreateDirectory(evidence)", GetLastError());
         return FALSE;
@@ -749,9 +762,8 @@ static BOOL controller_run(void)
             !write_new_text(paths[i][0], control)) goto case_cleanup;
         if (ResumeThread(creator.hThread) != 1) goto case_cleanup;
         if (!wait_exit(creator.hProcess, &creator_exit)) goto case_cleanup;
-        if (!close_checked(&creator_remote_target,
-                           L"CloseHandle(Controller temporary target handle)"))
-            goto case_cleanup;
+        /* creator_remote_target is a numeric handle in Creator, not local. */
+        creator_remote_target = NULL;
         close_checked(&creator.hThread, L"CloseHandle(Creator thread)");
         close_checked(&creator.hProcess, L"CloseHandle(Creator process)");
         creator_created = FALSE;
@@ -766,15 +778,24 @@ case_cleanup:
             all_pass = FALSE;
             fwprintf(stderr, L"INCONCLUSIVE/FAIL: %ls\n", g_cases[i].id);
             if (creator_created && creator.hProcess) {
-                TerminateProcess(creator.hProcess, 91);
-                WaitForSingleObject(creator.hProcess, WAIT_MS);
+                DWORD w;
+                if (!TerminateProcess(creator.hProcess, 91))
+                    print_error(L"TerminateProcess(Creator)", GetLastError());
+                w = WaitForSingleObject(creator.hProcess, WAIT_MS);
+                if (w != WAIT_OBJECT_0)
+                    fwprintf(stderr, L"FATAL: Creator exit remains unconfirmed; preserve process handle and evidence\n");
             }
             if (recipient_created && recipient.hProcess) {
-                TerminateProcess(recipient.hProcess, 92);
-                WaitForSingleObject(recipient.hProcess, WAIT_MS);
+                DWORD w;
+                if (!TerminateProcess(recipient.hProcess, 92))
+                    print_error(L"TerminateProcess(Recipient)", GetLastError());
+                w = WaitForSingleObject(recipient.hProcess, WAIT_MS);
+                if (w != WAIT_OBJECT_0)
+                    fwprintf(stderr, L"FATAL: Recipient exit remains unconfirmed; preserve process handle and evidence\n");
             }
         }
-        close_checked(&creator_remote_target, L"CloseHandle(temporary target)");
+        /* Never CloseHandle a numeric value that belongs to Creator. */
+        creator_remote_target = NULL;
         close_checked(&creator.hThread, L"CloseHandle(Creator thread)");
         close_checked(&creator.hProcess, L"CloseHandle(Creator process)");
         close_checked(&recipient.hThread, L"CloseHandle(Recipient thread)");
