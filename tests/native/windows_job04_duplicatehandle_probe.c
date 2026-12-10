@@ -1157,7 +1157,7 @@ static BOOL preflight(void)
     TOKEN_ELEVATION elevation;
     DWORD needed = 0, product = 0;
     SYSTEM_INFO system;
-    wchar_t temp_path[MAX_PATH];
+    wchar_t temp_path[MAX_PATH], volume_root[MAX_PATH], file_system[MAX_PATH];
     DWORD temp_length = 0;
     ULARGE_INTEGER available_bytes;
     ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -1180,7 +1180,12 @@ static BOOL preflight(void)
     temp_length = GetTempPathW(ARRAYSIZE(temp_path), temp_path);
     if (!temp_length || temp_length >= ARRAYSIZE(temp_path) ||
         !GetDiskFreeSpaceExW(temp_path, &available_bytes, NULL, NULL) ||
-        available_bytes.QuadPart < 16ULL * 1024ULL * 1024ULL) return FALSE;
+        available_bytes.QuadPart < 16ULL * 1024ULL * 1024ULL ||
+        !GetVolumePathNameW(temp_path, volume_root, ARRAYSIZE(volume_root)) ||
+        !GetVolumeInformationW(volume_root, NULL, 0, NULL, NULL, NULL,
+                               file_system, ARRAYSIZE(file_system)) ||
+        _wcsicmp(file_system, L"NTFS") != 0)
+        return FALSE;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return FALSE;
     if (!GetTokenInformation(token, TokenElevation, &elevation,
                              sizeof(elevation), &needed)) {
