@@ -245,7 +245,7 @@ static BOOL query_type(HANDLE handle, const WCHAR *expected)
     uintptr_t base = (uintptr_t)storage, limit = base + returned;
     uintptr_t name = (uintptr_t)type->TypeName.Buffer;
     SIZE_T expected_len = wlen(expected) * sizeof(WCHAR);
-    if (status < 0 || returned < sizeof(*type) ||
+    if (status < 0 || returned < sizeof(*type) || returned > sizeof(storage) ||
         name < base || name > limit ||
         type->TypeName.Length != expected_len ||
         type->TypeName.MaximumLength < type->TypeName.Length ||
@@ -398,9 +398,18 @@ static BOOL validate_snapshot_manifest(
         }
     }
     if (observed_count) *observed_count = seen;
-    if (seen != 10 + (weq(g_case, L"HAT-02") ? 1 : 0)) {
-        /* HAT-10's audit duplicate is added only after Snapshot A. */
-        return FALSE;
+    if (seen != 10) return FALSE;
+    for (ULONG_PTR i = 0; i < count; ++i) {
+        HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
+        BOOL listed = FALSE;
+        if (entry->UniqueProcessId != (ULONG_PTR)g_pid) continue;
+        for (ULONG slot = 0; slot < 10; ++slot) {
+            if (g_expected_handle_values[slot] == entry->HandleValue) {
+                listed = TRUE;
+                break;
+            }
+        }
+        if (!listed) return FALSE;
     }
 
     for (ULONG i = 0; i < 10; ++i) {
