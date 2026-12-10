@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-04 Restricted-Handle DuplicateHandle Feasibility Contract
 
-**Status:** DESIGN PROPOSAL — documentation only; implementation, portable tests, compile/link, native execution, ACL changes, and cleanup are NOT AUTHORIZED
+**Status:** IMPLEMENTATION DRAFT — fixed C helper and Python static source-contract tests added; local static-test execution pending. Compile/link, native execution, ACL changes, and cleanup remain NOT AUTHORIZED
 **Date:** 2026-12-10
 **Branch:** `work/p2-windows-sandbox`
 **Parent:** `p2-native-job-04-contract.md`
@@ -238,7 +238,28 @@ This test validates two distinct paths for the exact Event and Section handles o
 
 The known same-SID process-wide `PROCESS_DUP_HANDLE` limitation remains a separate production-security blocker and is not closed by a PASS here.
 
-## 10. Authoritative API references
+## 10. Implementation checkpoint — 2026-12-10
+
+The separately approved implementation/static-test increment has added:
+
+- `tests/native/windows_job04_duplicatehandle_probe.c`
+- `tests/test_algorithm_api_job04_duplicatehandle.py`
+
+The source implements a fixed Controller/Creator/Recipient topology and the eight Event/Section cases in §5. It uses unnamed objects, the exact `OW:RC` descriptor, non-inheritable process/object handles, suspended Recipient startup, Creator-to-Recipient provisioning, same-process Recipient duplication, operation-specific probes, and bounded evidence files. It does not launch arbitrary commands or modify machine-wide configuration.
+
+**This is an implementation draft, not a compile-ready or accepted result.** The portable tests have been authored but have not been run in the user's environment. No compile/link or native execution has occurred.
+
+Known gaps that must be resolved during source review before compile/link approval:
+
+1. The current audit code validates the selected process/object handles, their granted masks, type, identity, and inheritance attributes. It does not yet integrate the complete exact-table inventory, unexpected-handle rejection, and full pre/post inventory consistency controls from `p2-native-job-04-handle-audit-contract.md`.
+2. The helper's read-only preflight checks Windows 10 Pro build 19045 x64, non-elevation, and temporary free space. It does not independently verify the repository branch/source hash or absence of another running instance of the same helper; those remain external preflight checks or implementation work.
+3. Runtime evidence includes the instantiated SDDL, token SIDs, process creation times, access masks, operation results, and close points, but source/binary SHA-256 and evidence-file SHA-256 must be captured externally. Creator-side failure paths also need review to ensure enough diagnostic evidence is retained for every failure.
+4. If termination of a helper process cannot be confirmed within the bounded wait, the Controller avoids explicitly closing that process handle and stops the test. The behavior and evidence-retention boundary for a still-live process must be reviewed; it is not a successful cleanup result.
+5. The native `SystemExtendedHandleInformation` and `NtQueryObject` layouts remain undocumented implementation dependencies and require exact-build compile/source review and native validation. No portability claim is made.
+
+These gaps are FAIL/INCONCLUSIVE blockers, not permissions to weaken the DACL, requested access masks, audit requirements, or process topology.
+
+## 11. Authoritative API references
 
 - Microsoft, [DuplicateHandle](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-duplicatehandle): documents that a duplicate may have more access than its source in some object-specific cases, while other object types constrain that behavior. The exact Event and Section behavior is therefore tested independently.
 - Microsoft, [Synchronization Object Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/sync/synchronization-object-security-and-access-rights): documents Event access masks, the `SYNCHRONIZE` wait right, and the `EVENT_MODIFY_STATE` requirement for `SetEvent`.
@@ -249,13 +270,14 @@ The known same-SID process-wide `PROCESS_DUP_HANDLE` limitation remains a separa
 
 **Gate sequence:**
 
-1. Documentation/design review of this contract.
-2. Separate approval for fixed native source implementation.
-3. Portable source-contract tests, run by the user locally.
-4. Separate approval for compile/link only.
+1. Documentation/design review of this contract — complete.
+2. Separate approval for fixed native source implementation and static-test authoring — granted 2026-12-10; implementation draft added.
+3. Portable source-contract tests, run by the user locally — pending.
+4. Source review and reconciliation of the known gaps in §10.
+5. Separate approval for compile/link only.
 5. Review exact source/binary hashes and read-only preflight.
 6. Separate explicit one-time approval for native execution, after the exact command, effects, and expected outcomes are presented.
 7. Evidence review.
 8. Cleanup only after a separate explicit cleanup proposal and approval.
 
-Approval of this document authorizes only the documentation/design step. It does not authorize implementation, tests, compile/link, native execution, ACL changes, or cleanup.
+The 2026-12-10 approval authorizes only the fixed helper source and portable static-test authoring. It does not authorize running the tests on the user's machine, compile/link, native execution, ACL changes, or cleanup.
