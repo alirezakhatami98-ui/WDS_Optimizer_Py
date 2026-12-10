@@ -37,7 +37,6 @@
 #define RESULT_FAIL 2
 #define RESULT_INCONCLUSIVE 3
 
-typedef LONG NTSTATUS;
 typedef NTSTATUS (NTAPI *PFN_NT_QUERY_SYSTEM_INFORMATION)(
     ULONG, PVOID, ULONG, PULONG);
 typedef NTSTATUS (NTAPI *PFN_NT_QUERY_OBJECT)(
@@ -264,6 +263,7 @@ static BOOL find_access_snapshot_for_pid(
     ULONG size = MIN_SNAPSHOT_BYTES, returned = 0;
     NTSTATUS status;
     BOOL found = FALSE;
+    if (!query_system || !granted || !attributes) return FALSE;
     ULONG_PTR i, matches;
     for (;;) {
         BYTE *grown = buffer
@@ -380,10 +380,12 @@ static BOOL audit_remote_process_handle(
     DWORD granted = 0, pid;
     ULONG attrs = 0;
     FILETIME creation, exit_time, kernel_time, user_time;
-    if (!find_access_snapshot(
-            (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
-                GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"),
-            remote_handle, &granted, &attrs)) return FALSE;
+    PFN_NT_QUERY_SYSTEM_INFORMATION query_system =
+        (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
+            GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");
+    if (!query_system ||
+        !find_access_snapshot(query_system, remote_handle, &granted, &attrs))
+        return FALSE;
     pid = GetProcessId(recipient_process);
     if (pid != expected_pid || granted != expected_access ||
         (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0) return FALSE;
@@ -813,7 +815,6 @@ case_cleanup:
 
 static BOOL preflight(void)
 {
-    OSVERSIONINFOEXW version;
     HMODULE ntdll;
     typedef NTSTATUS (NTAPI *PFN_RTL_GET_VERSION)(PRTL_OSVERSIONINFOW);
     PFN_RTL_GET_VERSION rtl_get_version;
@@ -821,8 +822,6 @@ static BOOL preflight(void)
     TOKEN_ELEVATION elevation;
     DWORD needed = 0;
     SYSTEM_INFO system;
-    ZeroMemory(&version, sizeof(version));
-    version.dwOSVersionInfoSize = sizeof(version);
     ntdll = GetModuleHandleW(L"ntdll.dll");
     rtl_get_version = ntdll ? (PFN_RTL_GET_VERSION)GetProcAddress(
         ntdll, "RtlGetVersion") : NULL;
