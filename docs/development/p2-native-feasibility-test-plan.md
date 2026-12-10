@@ -1,6 +1,6 @@
 # P2 — Native Feasibility Test Plan
 
-**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 56 portable source-contract tests PASS, corrected source compile/link PASS, and corrected-source runtime breakaway-denial probe PASS on Windows 10 Pro build 19045 (2026-12-09); cleanup not authorized; NATIVE-JOB-04-DUPHANDLE-01 fixed helper/static tests implemented; user-reported 11 tests passed at ec734e2; 21 static source-contract tests are now present after further source-review changes, and the current retest is pending; compile/link and native execution not authorized; broader NATIVE-JOB-04 implementation remains not authorized
+**Status:** T8.3-B implementation in progress; NATIVE-JOB-01 PASS and NATIVE-JOB-02 PASS on Windows 10 Pro 22H2 build 19045 for the recorded bounded feasibility probes; NATIVE-JOB-03 Owner-pulls-child-handle source implemented, 56 portable source-contract tests PASS, corrected source compile/link PASS, and corrected-source runtime breakaway-denial probe PASS on Windows 10 Pro build 19045 (2026-12-09); cleanup not authorized; NATIVE-JOB-04-DUPHANDLE-01 fixed helper/static tests implemented; user-reported 11 tests passed at ec734e2; 22 static source-contract tests are now present after further source-review corrections, including a fix for malformed Recipient evidence-path string escapes; the current retest is pending; compile/link and native execution not authorized; broader NATIVE-JOB-04 implementation remains not authorized
 **Date:** 2026-12-08
 **Branch:** `work/p2-windows-sandbox`
 **Related documents:**
@@ -454,8 +454,11 @@ production-security limitation.
 **Implementation checkpoint (2026-12-10):** the fixed helper source
 `tests/native/windows_job04_duplicatehandle_probe.c` and static source-contract
 tests `tests/test_algorithm_api_job04_duplicatehandle.py` have been added after
-separate approval. The tests have not yet been run locally; the source has not
-been compiled or executed. The known gaps listed in §10 of
+separate approval. The user reported 21 passing tests at commit `9f470b5`. A
+subsequent source review found and corrected malformed C escapes in the two
+Recipient evidence-path strings and added a dedicated 22nd test; the corrected
+22-test suite has not yet been run locally. The source has not been compiled or
+executed. The known gaps listed in §10 of
 `p2-native-job-04-duplicatehandle-contract.md` remain blockers for compile
 approval, including the incomplete full-table audit integration and external
 preflight/hash requirements.
