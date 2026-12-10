@@ -94,6 +94,9 @@ def test_creator_provisions_exact_restricted_handle_before_recipient_resume():
     assert "CREATOR_TOKEN_USER=%ls" in creator
     assert "RECIPIENT_TOKEN_OWNER=%ls" in creator
     assert "SDDL=%ls" in creator
+    assert "CREATOR_RECIPIENT_PROCESS_HANDLE_ACCESS=0x%08lX" in creator
+    assert "CREATOR_BROAD_HANDLE_CLOSED=TRUE" in creator
+    assert "CREATOR_RECIPIENT_PROCESS_HANDLE_CLOSED=TRUE" in creator
     assert "CREATOR_OBJECT_ACCESS=0x%08lX" in creator
     assert "RECIPIENT_HANDLE_ACCESS=0x%08lX" in creator
     assert creator.index("CloseHandle(Creator broad object)") < creator.index(
@@ -157,6 +160,8 @@ def test_probe_bounds_process_waits_and_preserves_evidence():
     assert "WaitForSingleObject(process, WAIT_MS)" in source
     assert "WaitForSingleObject(creator.hProcess, WAIT_MS)" in source
     assert "WaitForSingleObject(recipient.hProcess, WAIT_MS)" in source
+    assert "creator_exit_confirmed" in source
+    assert "recipient_exit_confirmed" in source
     assert "CreateDirectoryW(candidate, NULL)" in source
     assert "CREATE_NEW" in source
     assert "FlushFileBuffers(file)" in source
