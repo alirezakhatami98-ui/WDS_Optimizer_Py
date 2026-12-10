@@ -431,6 +431,22 @@ static BOOL verify_identity(void)
     return CompareFileTime(&created, &g_creation) == 0;
 }
 
+static void count_manifest_differences(
+    HANDLE buffer, ULONG returned, ULONG_PTR target_count,
+    ULONG *unexpected_count, ULONG *missing_count)
+{
+    HANDLE_SNAPSHOT_LOCAL *info = (HANDLE_SNAPSHOT_LOCAL *)buffer;
+    ULONG matched = 0;
+    for (ULONG i = 0; i < 10; ++i) {
+        if (find_entry(info, returned,
+                       (HANDLE)g_expected_handle_values[i])) ++matched;
+    }
+    if (missing_count) *missing_count = 10 - matched;
+    if (unexpected_count)
+        *unexpected_count = target_count > matched
+            ? (ULONG)(target_count - matched) : 0;
+}
+
 static BOOL validate_snapshot_manifest(
     HANDLE buffer, ULONG returned, BOOL compare_fields,
     ULONG_PTR *observed_count)
@@ -667,6 +683,7 @@ static int run_case(void)
     ULONG len_a = 0, len_b = 0;
     ULONG_PTR count_a = 0, count_b = 0;
     ULONG cap_a = 0, cap_b = 0, retries_a = 0, retries_b = 0;
+    ULONG unexpected_a = 0, unexpected_b = 0, missing_a = 0, missing_b = 0;
     DWORD handle_count_a = 0, handle_count_b = 0;
     BOOL baseline_ok, inspect_ok, final_ok, stable, count_crosscheck;
     int result = RESULT_INCONCLUSIVE;
@@ -697,6 +714,8 @@ static int run_case(void)
     cap_b = g_last_snapshot_capacity;
     retries_b = g_last_snapshot_retries;
     final_ok = validate_snapshot_manifest(snap_b, len_b, TRUE, NULL);
+    count_manifest_differences(snap_a, len_a, count_a, &unexpected_a, &missing_a);
+    count_manifest_differences(snap_b, len_b, count_b, &unexpected_b, &missing_b);
     stable = snapshots_equal(snap_a, len_a, snap_b, len_b);
     count_crosscheck = handle_count_a == (DWORD)count_a &&
                        handle_count_b == (DWORD)count_b;
@@ -723,6 +742,11 @@ static int run_case(void)
     append_decimal(L"SNAPSHOT_B_RETRIES", retries_b);
     append_decimal(L"SNAPSHOT_A_TARGET_HANDLES", (ULONG)count_a);
     append_decimal(L"SNAPSHOT_B_TARGET_HANDLES", (ULONG)count_b);
+    append_decimal(L"EXPECTED_HANDLE_COUNT", 10);
+    append_decimal(L"SNAPSHOT_A_UNEXPECTED_HANDLES", unexpected_a);
+    append_decimal(L"SNAPSHOT_A_MISSING_HANDLES", missing_a);
+    append_decimal(L"SNAPSHOT_B_UNEXPECTED_HANDLES", unexpected_b);
+    append_decimal(L"SNAPSHOT_B_MISSING_HANDLES", missing_b);
     append_decimal(L"PROCESS_HANDLE_COUNT_BEFORE", handle_count_a);
     append_decimal(L"PROCESS_HANDLE_COUNT_AFTER", handle_count_b);
     append_fixture_evidence(snap_a, len_a);
