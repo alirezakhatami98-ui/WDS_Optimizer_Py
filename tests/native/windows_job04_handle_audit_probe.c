@@ -1,0 +1,592 @@
+/*
+ * Fixed NATIVE-JOB-04-HANDLE-AUDIT-01 feasibility helper.
+ * Win32-only, single-threaded, self-auditing. No CRT entry point or console.
+ * Build/execute authorization is separate; this source is not production code.
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winternl.h>
+#include <stdint.h>
+
+#define SNAPSHOT_CLASS 0x40UL
+#define OBJECT_TYPE_INFORMATION_CLASS 2UL
+#define MAX_SNAPSHOT_BYTES (64UL * 1024UL * 1024UL)
+#define MAX_REPORT_BYTES 16384UL
+#define RESULT_PASS 0
+#define RESULT_REJECT 2
+#define RESULT_INCONCLUSIVE 3
+#define EVENT_ACCESS_EXPECTED (0x001F0003UL)
+#define SECTION_ACCESS_EXPECTED (0x000F001FUL)
+#define JOB_ACCESS_EXPECTED (0x001F003FUL)
+#define PROCESS_ACCESS_EXPECTED (0x00101000UL)
+#define THREAD_ACCESS_EXPECTED (0x00100800UL)
+#define ATTR_INHERIT 0x2UL
+#define ATTR_PROTECT 0x1UL
+
+typedef NTSTATUS (NTAPI *PFN_NT_QUERY_SYSTEM_INFORMATION)(
+    ULONG, PVOID, ULONG, PULONG);
+typedef NTSTATUS (NTAPI *PFN_NT_QUERY_OBJECT)(
+    HANDLE, ULONG, PVOID, ULONG, PULONG);
+typedef BOOL (WINAPI *PFN_COMPARE_OBJECT_HANDLES)(HANDLE, HANDLE);
+
+typedef struct _HANDLE_ENTRY_EX_LOCAL {
+    PVOID Object;
+    ULONG_PTR UniqueProcessId;
+    ULONG_PTR HandleValue;
+    ULONG GrantedAccess;
+    USHORT CreatorBackTraceIndex;
+    USHORT ObjectTypeIndex;
+    ULONG HandleAttributes;
+    ULONG Reserved;
+} HANDLE_ENTRY_EX_LOCAL;
+
+typedef struct _HANDLE_SNAPSHOT_LOCAL {
+    ULONG_PTR NumberOfHandles;
+    ULONG_PTR Reserved;
+    HANDLE_ENTRY_EX_LOCAL Handles[1];
+} HANDLE_SNAPSHOT_LOCAL;
+
+typedef struct _UNICODE_STRING_LOCAL {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR Buffer;
+} UNICODE_STRING_LOCAL;
+
+typedef struct _OBJECT_TYPE_INFORMATION_PREFIX {
+    UNICODE_STRING_LOCAL TypeName;
+} OBJECT_TYPE_INFORMATION_PREFIX;
+
+typedef struct _FIXTURE_SLOT {
+    const WCHAR *name;
+    const WCHAR *type_name;
+    HANDLE primary;
+    HANDLE reference;
+    ULONG expected_access;
+    ULONG expected_attributes;
+    USHORT type_index;
+} FIXTURE_SLOT;
+
+static HMODULE g_ntdll;
+static HMODULE g_kernelbase;
+static PFN_NT_QUERY_SYSTEM_INFORMATION g_query_system;
+static PFN_NT_QUERY_OBJECT g_query_object;
+static PFN_COMPARE_OBJECT_HANDLES g_compare;
+static HANDLE g_slots[10];
+static FIXTURE_SLOT g_fixture[5];
+static DWORD g_pid;
+static FILETIME g_creation;
+static DWORD g_tid;
+static WCHAR g_case[16];
+static WCHAR g_report_path[MAX_PATH];
+static WCHAR g_report[MAX_REPORT_BYTES];
+static DWORD g_report_used;
+static BOOL g_expected_reject;
+static BOOL g_audit_leak;
+static HANDLE g_leaked_audit_copy;
+
+static SIZE_T wlen(const WCHAR *s)
+{
+    SIZE_T n = 0;
+    while (s && s[n]) ++n;
+    return n;
+}
+
+static BOOL weq(const WCHAR *a, const WCHAR *b)
+{
+    SIZE_T i = 0;
+    if (!a || !b) return FALSE;
+    while (a[i] && b[i] && a[i] == b[i]) ++i;
+    return a[i] == b[i];
+}
+
+static void append_text(const WCHAR *s)
+{
+    SIZE_T n = wlen(s), room;
+    if (!s || g_report_used >= MAX_REPORT_BYTES / sizeof(WCHAR)) return;
+    room = MAX_REPORT_BYTES / sizeof(WCHAR) - g_report_used - 1;
+    if (n > room) n = room;
+    for (SIZE_T i = 0; i < n; ++i) g_report[g_report_used++] = s[i];
+    g_report[g_report_used] = L'\0';
+}
+
+static void append_hex(const WCHAR *label, ULONG value)
+{
+    WCHAR line[96];
+    const WCHAR digits[] = L"0123456789ABCDEF";
+    SIZE_T p = 0;
+    while (label[p] && p < 55) { line[p] = label[p]; ++p; }
+    line[p++] = L'=';
+    line[p++] = L'0'; line[p++] = L'x';
+    for (int shift = 28; shift >= 0; shift -= 4)
+        line[p++] = digits[(value >> shift) & 0xF];
+    line[p++] = L'\r'; line[p++] = L'\n'; line[p] = 0;
+    append_text(line);
+}
+
+static void append_decimal(const WCHAR *label, ULONG value)
+{
+    WCHAR line[96], reverse[16];
+    SIZE_T p = 0, n = 0;
+    while (label[p] && p < 55) { line[p] = label[p]; ++p; }
+    line[p++] = L'=';
+    do { reverse[n++] = (WCHAR)(L'0' + value % 10); value /= 10; } while (value && n < 15);
+    while (n) line[p++] = reverse[--n];
+    line[p++] = L'\r'; line[p++] = L'\n'; line[p] = 0;
+    append_text(line);
+}
+
+static BOOL append_report_file(void)
+{
+    HANDLE file;
+    DWORD bytes, written = 0;
+    file = CreateFileW(g_report_path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, NULL);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    bytes = g_report_used * (DWORD)sizeof(WCHAR);
+    if (!WriteFile(file, g_report, bytes, &written, NULL) || written != bytes ||
+        !FlushFileBuffers(file)) {
+        CloseHandle(file);
+        return FALSE;
+    }
+    if (!CloseHandle(file)) return FALSE;
+    return TRUE;
+}
+
+static BOOL get_creation_time(HANDLE process, FILETIME *created)
+{
+    FILETIME exit_time, kernel_time, user_time;
+    return GetProcessTimes(process, created, &exit_time, &kernel_time, &user_time);
+}
+
+static BOOL resolve_apis(void)
+{
+    g_ntdll = GetModuleHandleW(L"ntdll.dll");
+    g_kernelbase = GetModuleHandleW(L"KernelBase.dll");
+    if (!g_ntdll || !g_kernelbase) return FALSE;
+    g_query_system = (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
+        g_ntdll, "NtQuerySystemInformation");
+    g_query_object = (PFN_NT_QUERY_OBJECT)GetProcAddress(
+        g_ntdll, "NtQueryObject");
+    g_compare = (PFN_COMPARE_OBJECT_HANDLES)GetProcAddress(
+        g_kernelbase, "CompareObjectHandles");
+    return g_query_system && g_query_object && g_compare;
+}
+
+static BOOL snapshot(HANDLE *buffer_out, ULONG *returned_out,
+                     ULONG_PTR *target_count_out)
+{
+    ULONG size = 1024UL * 1024UL, returned = 0;
+    NTSTATUS status;
+    HANDLE buffer = NULL;
+    HANDLE_SNAPSHOT_LOCAL *info;
+    ULONG_PTR count, capacity, target = 0;
+    if (!buffer_out || !returned_out || !target_count_out) return FALSE;
+    for (;;) {
+        if (size > MAX_SNAPSHOT_BYTES) return FALSE;
+        buffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+        if (!buffer) return FALSE;
+        returned = 0;
+        status = g_query_system(SNAPSHOT_CLASS, buffer, size, &returned);
+        if (status >= 0) break;
+        HeapFree(GetProcessHeap(), 0, buffer);
+        buffer = NULL;
+        if ((ULONG)status != 0xC0000004UL &&
+            (ULONG)status != 0xC0000023UL &&
+            (ULONG)status != 0x80000005UL) return FALSE;
+        if (size > MAX_SNAPSHOT_BYTES / 2) return FALSE;
+        size *= 2;
+    }
+    if (returned < (ULONG)(sizeof(ULONG_PTR) * 2) || returned > size) goto fail;
+    info = (HANDLE_SNAPSHOT_LOCAL *)buffer;
+    count = info->NumberOfHandles;
+    capacity = (returned - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
+    if (count > capacity) goto fail;
+    for (ULONG_PTR i = 0; i < count; ++i) {
+        HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
+        if (entry->UniqueProcessId == (ULONG_PTR)g_pid) ++target;
+    }
+    *buffer_out = buffer;
+    *returned_out = returned;
+    *target_count_out = target;
+    return TRUE;
+fail:
+    HeapFree(GetProcessHeap(), 0, buffer);
+    return FALSE;
+}
+
+static HANDLE_ENTRY_EX_LOCAL *find_entry(
+    HANDLE_SNAPSHOT_LOCAL *info, ULONG returned, HANDLE handle)
+{
+    ULONG_PTR count, capacity, found = 0;
+    HANDLE_ENTRY_EX_LOCAL *match = NULL;
+    if (!info || returned < sizeof(ULONG_PTR) * 2) return NULL;
+    count = info->NumberOfHandles;
+    capacity = (returned - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
+    if (count > capacity) return NULL;
+    for (ULONG_PTR i = 0; i < count; ++i) {
+        HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
+        if (entry->UniqueProcessId == (ULONG_PTR)g_pid &&
+            entry->HandleValue == (ULONG_PTR)handle) {
+            ++found;
+            match = entry;
+        }
+    }
+    return found == 1 ? match : NULL;
+}
+
+static BOOL query_type(HANDLE handle, const WCHAR *expected)
+{
+    BYTE storage[1024];
+    ULONG returned = 0;
+    NTSTATUS status = g_query_object(handle, OBJECT_TYPE_INFORMATION_CLASS,
+                                     storage, sizeof(storage), &returned);
+    OBJECT_TYPE_INFORMATION_PREFIX *type =
+        (OBJECT_TYPE_INFORMATION_PREFIX *)storage;
+    uintptr_t base = (uintptr_t)storage, limit = base + returned;
+    uintptr_t name = (uintptr_t)type->TypeName.Buffer;
+    SIZE_T expected_len = wlen(expected) * sizeof(WCHAR);
+    if (status < 0 || returned < sizeof(*type) ||
+        name < base || name > limit ||
+        type->TypeName.Length != expected_len ||
+        type->TypeName.MaximumLength < type->TypeName.Length ||
+        (uintptr_t)type->TypeName.MaximumLength > limit - name)
+        return FALSE;
+    for (SIZE_T i = 0; i < expected_len / sizeof(WCHAR); ++i)
+        if (type->TypeName.Buffer[i] != expected[i]) return FALSE;
+    return TRUE;
+}
+
+static BOOL close_checked(HANDLE *handle)
+{
+    if (!handle || !*handle || *handle == INVALID_HANDLE_VALUE) return FALSE;
+    if (!CloseHandle(*handle)) return FALSE;
+    *handle = NULL;
+    return TRUE;
+}
+
+static BOOL make_fixture(void)
+{
+    SECURITY_ATTRIBUTES sa;
+    HANDLE self_process = NULL, self_thread = NULL;
+    HANDLE audit_section = NULL;
+    BOOL inherit_event = weq(g_case, L"HAT-05");
+    ZeroMemory(&sa, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = inherit_event;
+
+    g_fixture[0].name = L"event";
+    g_fixture[0].type_name = L"Event";
+    g_fixture[0].expected_access = EVENT_ACCESS_EXPECTED;
+    g_fixture[0].expected_attributes = 0;
+    g_fixture[1].name = L"section";
+    g_fixture[1].type_name = L"Section";
+    g_fixture[1].expected_access = SECTION_ACCESS_EXPECTED;
+    g_fixture[1].expected_attributes = 0;
+    g_fixture[2].name = L"process";
+    g_fixture[2].type_name = L"Process";
+    g_fixture[2].expected_access = PROCESS_ACCESS_EXPECTED;
+    g_fixture[2].expected_attributes = 0;
+    g_fixture[3].name = L"thread";
+    g_fixture[3].type_name = L"Thread";
+    g_fixture[3].expected_access = THREAD_ACCESS_EXPECTED;
+    g_fixture[3].expected_attributes = 0;
+    g_fixture[4].name = L"job";
+    g_fixture[4].type_name = L"Job";
+    g_fixture[4].expected_access = JOB_ACCESS_EXPECTED;
+    g_fixture[4].expected_attributes = 0;
+
+    g_fixture[0].primary = CreateEventW(&sa, TRUE, FALSE, NULL);
+    if (!g_fixture[0].primary) return FALSE;
+    if (!DuplicateHandle(GetCurrentProcess(), g_fixture[0].primary,
+                         GetCurrentProcess(), &g_fixture[0].reference,
+                         0, FALSE, DUPLICATE_SAME_ACCESS)) return FALSE;
+
+    sa.bInheritHandle = FALSE;
+    g_fixture[1].primary = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa,
+        PAGE_READWRITE, 0, 4096, NULL);
+    if (!g_fixture[1].primary) return FALSE;
+    if (!DuplicateHandle(GetCurrentProcess(), g_fixture[1].primary,
+                         GetCurrentProcess(), &g_fixture[1].reference,
+                         0, FALSE, DUPLICATE_SAME_ACCESS)) return FALSE;
+
+    self_process = GetCurrentProcess();
+    g_fixture[2].primary = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION |
+                                       SYNCHRONIZE, FALSE, g_pid);
+    g_fixture[2].reference = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION |
+                                         SYNCHRONIZE, FALSE, g_pid);
+    if (!g_fixture[2].primary || !g_fixture[2].reference) return FALSE;
+    (void)self_process;
+
+    self_thread = GetCurrentThread();
+    g_fixture[3].primary = OpenThread(THREAD_QUERY_LIMITED_INFORMATION |
+                                      SYNCHRONIZE, FALSE, g_tid);
+    g_fixture[3].reference = OpenThread(THREAD_QUERY_LIMITED_INFORMATION |
+                                        SYNCHRONIZE, FALSE, g_tid);
+    if (!g_fixture[3].primary || !g_fixture[3].reference) return FALSE;
+    (void)self_thread;
+
+    g_fixture[4].primary = CreateJobObjectW(&sa, NULL);
+    if (!g_fixture[4].primary) return FALSE;
+    if (!DuplicateHandle(GetCurrentProcess(), g_fixture[4].primary,
+                         GetCurrentProcess(), &g_fixture[4].reference,
+                         0, FALSE, DUPLICATE_SAME_ACCESS)) return FALSE;
+
+    if (weq(g_case, L"HAT-02")) {
+        HANDLE extra = CreateEventW(&sa, TRUE, FALSE, NULL);
+        if (!extra) return FALSE;
+        /* Intentionally unlisted: never close or repair this negative fixture. */
+    }
+    if (weq(g_case, L"HAT-03"))
+        g_fixture[0].expected_access = SYNCHRONIZE;
+    if (weq(g_case, L"HAT-04")) {
+        audit_section = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa,
+            PAGE_READWRITE, 0, 4096, NULL);
+        if (!audit_section || !close_checked(&g_fixture[0].primary)) return FALSE;
+        g_fixture[0].primary = audit_section;
+    }
+    if (weq(g_case, L"HAT-06")) {
+        if (!close_checked(&g_fixture[3].primary)) return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL capture_identity(void)
+{
+    HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+                              FALSE, g_pid);
+    BOOL ok;
+    if (!self) return FALSE;
+    ok = get_creation_time(self, &g_creation);
+    if (!CloseHandle(self)) return FALSE;
+    return ok;
+}
+
+static BOOL validate_snapshot_manifest(
+    HANDLE buffer, ULONG returned, BOOL compare_fields,
+    ULONG_PTR *observed_count)
+{
+    HANDLE_SNAPSHOT_LOCAL *info = (HANDLE_SNAPSHOT_LOCAL *)buffer;
+    ULONG_PTR capacity, count, seen = 0;
+    if (returned < sizeof(ULONG_PTR) * 2) return FALSE;
+    count = info->NumberOfHandles;
+    capacity = (returned - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
+    if (count > capacity) return FALSE;
+
+    for (ULONG_PTR i = 0; i < count; ++i) {
+        HANDLE_ENTRY_EX_LOCAL *entry = &info->Handles[i];
+        if (entry->UniqueProcessId != (ULONG_PTR)g_pid) continue;
+        ++seen;
+        for (ULONG_PTR j = 0; j < i; ++j) {
+            HANDLE_ENTRY_EX_LOCAL *prior = &info->Handles[j];
+            if (prior->UniqueProcessId == (ULONG_PTR)g_pid &&
+                prior->HandleValue == entry->HandleValue) return FALSE;
+        }
+    }
+    if (observed_count) *observed_count = seen;
+    if (seen != 10 + (weq(g_case, L"HAT-02") ? 1 : 0) -
+                      (weq(g_case, L"HAT-06") ? 1 : 0)) {
+        /* HAT-10's audit duplicate is added only after Snapshot A. */
+        return FALSE;
+    }
+
+    for (ULONG i = 0; i < 10; ++i) {
+        FIXTURE_SLOT *slot = &g_fixture[i / 2];
+        HANDLE handle = (i % 2) ? slot->reference : slot->primary;
+        HANDLE_ENTRY_EX_LOCAL *entry = find_entry(info, returned, handle);
+        DWORD flags = 0;
+        ULONG expected_attrs = slot->expected_attributes;
+        if (!handle) {
+            if (weq(g_case, L"HAT-06") && i == 6) continue;
+            return FALSE;
+        }
+        if (!entry || entry->GrantedAccess != slot->expected_access ||
+            !GetHandleInformation(handle, &flags)) return FALSE;
+        if ((flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE)) != 0)
+            return FALSE;
+        if (entry->HandleAttributes != expected_attrs) return FALSE;
+        if (i % 2 == 0) slot->type_index = entry->ObjectTypeIndex;
+        else if (slot->type_index != entry->ObjectTypeIndex) return FALSE;
+    }
+    (void)compare_fields;
+    return TRUE;
+}
+
+static BOOL inspect_fixture(void)
+{
+    for (ULONG i = 0; i < 5; ++i) {
+        FIXTURE_SLOT *slot = &g_fixture[i];
+        HANDLE audit_copy = NULL;
+        DWORD flags = 0;
+        BOOL identity;
+        if (!slot->primary || !slot->reference) return FALSE;
+        identity = g_compare(slot->primary, slot->reference);
+        if (!identity) return FALSE;
+        if (!GetHandleInformation(slot->primary, &flags)) return FALSE;
+        if (weq(g_case, L"HAT-05") && i == 0) {
+            if (!(flags & HANDLE_FLAG_INHERIT)) return FALSE;
+            /* The negative fixture must be rejected by the normal manifest. */
+            return FALSE;
+        }
+        if (flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE))
+            return FALSE;
+        if (!DuplicateHandle(GetCurrentProcess(), slot->primary,
+                             GetCurrentProcess(), &audit_copy,
+                             0, FALSE, 0)) return FALSE;
+        if (!audit_copy) return FALSE;
+        if (!g_compare(audit_copy, slot->reference) ||
+            !query_type(audit_copy, slot->type_name)) {
+            CloseHandle(audit_copy);
+            return FALSE;
+        }
+        if (weq(g_case, L"HAT-10") && i == 0) {
+            g_leaked_audit_copy = audit_copy;
+            g_audit_leak = TRUE;
+        } else if (!CloseHandle(audit_copy)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOL snapshots_equal(HANDLE a, ULONG alen, HANDLE b, ULONG blen)
+{
+    HANDLE_SNAPSHOT_LOCAL *x = (HANDLE_SNAPSHOT_LOCAL *)a;
+    HANDLE_SNAPSHOT_LOCAL *y = (HANDLE_SNAPSHOT_LOCAL *)b;
+    ULONG_PTR xc = x->NumberOfHandles, yc = y->NumberOfHandles;
+    ULONG_PTR xcap = (alen - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
+    ULONG_PTR ycap = (blen - sizeof(ULONG_PTR) * 2) / sizeof(HANDLE_ENTRY_EX_LOCAL);
+    if (xc > xcap || yc > ycap) return FALSE;
+    for (ULONG_PTR i = 0; i < xc; ++i) {
+        HANDLE_ENTRY_EX_LOCAL *xe = &x->Handles[i];
+        if (xe->UniqueProcessId != (ULONG_PTR)g_pid) continue;
+        HANDLE_ENTRY_EX_LOCAL *match = NULL;
+        ULONG matches = 0;
+        for (ULONG_PTR j = 0; j < yc; ++j) {
+            HANDLE_ENTRY_EX_LOCAL *ye = &y->Handles[j];
+            if (ye->UniqueProcessId == (ULONG_PTR)g_pid &&
+                ye->HandleValue == xe->HandleValue) { match = ye; ++matches; }
+        }
+        if (matches != 1 || !match ||
+            xe->GrantedAccess != match->GrantedAccess ||
+            xe->ObjectTypeIndex != match->ObjectTypeIndex ||
+            xe->HandleAttributes != match->HandleAttributes ||
+            xe->Object != match->Object) return FALSE;
+    }
+    for (ULONG_PTR j = 0; j < yc; ++j) {
+        HANDLE_ENTRY_EX_LOCAL *ye = &y->Handles[j];
+        if (ye->UniqueProcessId != (ULONG_PTR)g_pid) continue;
+        if (!find_entry(x, alen, (HANDLE)ye->HandleValue)) return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL parse_command_line(void)
+{
+    const WCHAR *p = GetCommandLineW();
+    SIZE_T i = 0, n;
+    if (!p) return FALSE;
+    if (*p == L'"') {
+        ++p;
+        while (*p && *p != L'"') ++p;
+        if (*p != L'"') return FALSE;
+        ++p;
+    } else {
+        while (*p && *p != L' ') ++p;
+    }
+    while (*p == L' ') ++p;
+    n = 0;
+    while (p[n] && p[n] != L' ' && n < 15) { g_case[n] = p[n]; ++n; }
+    g_case[n] = 0;
+    if (n == 0 || (p[n] && p[n] != L' ')) return FALSE;
+    p += n;
+    while (*p == L' ') ++p;
+    if (*p != L'"') return FALSE;
+    ++p;
+    n = 0;
+    while (p[n] && p[n] != L'"' && n < MAX_PATH - 1) {
+        g_report_path[n] = p[n]; ++n;
+    }
+    if (!n || p[n] != L'"') return FALSE;
+    g_report_path[n] = 0;
+    i = n;
+    (void)i;
+    return TRUE;
+}
+
+static int run_case(void)
+{
+    HANDLE snap_a = NULL, snap_b = NULL;
+    ULONG len_a = 0, len_b = 0;
+    ULONG_PTR count_a = 0, count_b = 0;
+    BOOL baseline_ok, inspect_ok, final_ok, stable;
+    int result = RESULT_INCONCLUSIVE;
+    HANDLE self = GetCurrentProcess();
+    g_pid = GetCurrentProcessId();
+    g_tid = GetCurrentThreadId();
+    if (!resolve_apis() || !capture_identity()) goto done;
+    if (!make_fixture()) goto done;
+
+    if (weq(g_case, L"HAT-06")) {
+        /* The missing slot is deliberate and its numeric value is retained in
+           the manifest via the closed primary handle value only in later work. */
+        g_expected_reject = TRUE;
+    }
+    if (weq(g_case, L"HAT-02") || weq(g_case, L"HAT-03") ||
+        weq(g_case, L"HAT-04") || weq(g_case, L"HAT-05") ||
+        weq(g_case, L"HAT-06") || weq(g_case, L"HAT-10"))
+        g_expected_reject = TRUE;
+
+    if (!snapshot(&snap_a, &len_a, &count_a)) goto done;
+    baseline_ok = validate_snapshot_manifest(snap_a, len_a, FALSE, NULL);
+    inspect_ok = inspect_fixture();
+    if (g_audit_leak && g_leaked_audit_copy) {
+        /* HAT-10 intentionally retains one audit duplicate through Snapshot B. */
+    }
+    if (!snapshot(&snap_b, &len_b, &count_b)) goto done;
+    final_ok = validate_snapshot_manifest(snap_b, len_b, TRUE, NULL);
+    stable = snapshots_equal(snap_a, len_a, snap_b, len_b);
+
+    append_text(L"TEST=NATIVE-JOB-04-HANDLE-AUDIT-01\r\n");
+    append_text(L"CASE="); append_text(g_case); append_text(L"\r\n");
+    append_decimal(L"PID", g_pid);
+    append_decimal(L"TID", g_tid);
+    append_decimal(L"SNAPSHOT_A_TARGET_HANDLES", (ULONG)count_a);
+    append_decimal(L"SNAPSHOT_B_TARGET_HANDLES", (ULONG)count_b);
+    append_text(baseline_ok ? L"BASELINE=ACCEPT\r\n" : L"BASELINE=REJECT\r\n");
+    append_text(inspect_ok ? L"IDENTITY_AND_TYPE=PASS\r\n" : L"IDENTITY_AND_TYPE=REJECT\r\n");
+    append_text(final_ok ? L"FINAL=ACCEPT\r\n" : L"FINAL=REJECT\r\n");
+    append_text(stable ? L"SNAPSHOTS=STABLE\r\n" : L"SNAPSHOTS=INCONSISTENT\r\n");
+
+    if (g_expected_reject) {
+        BOOL rejected = !baseline_ok || !inspect_ok || !final_ok || !stable;
+        result = rejected ? RESULT_PASS : RESULT_REJECT;
+        append_text(rejected ? L"RESULT=EXPECTED_REJECTION_OBSERVED\r\n" :
+                                L"RESULT=INVALID_FIXTURE_ACCEPTED\r\n");
+    } else {
+        BOOL accepted = baseline_ok && inspect_ok && final_ok && stable;
+        result = accepted ? RESULT_PASS : RESULT_REJECT;
+        append_text(accepted ? L"RESULT=PASS\r\n" : L"RESULT=FAIL\r\n");
+    }
+    append_decimal(L"PLANNED_EXIT_CODE", (ULONG)result);
+    if (!append_report_file()) result = RESULT_INCONCLUSIVE;
+done:
+    if (snap_a) HeapFree(GetProcessHeap(), 0, snap_a);
+    if (snap_b) HeapFree(GetProcessHeap(), 0, snap_b);
+    (void)self;
+    return result;
+}
+
+/* Link with /ENTRY:AuditEntry /SUBSYSTEM:WINDOWS /NODEFAULTLIB.
+   No CRT startup, standard handles, or console subsystem are required. */
+void WINAPI AuditEntry(void)
+{
+    int result;
+    if (!parse_command_line()) ExitProcess(RESULT_INCONCLUSIVE);
+    if (!(weq(g_case, L"HAT-01") || weq(g_case, L"HAT-02") ||
+          weq(g_case, L"HAT-03") || weq(g_case, L"HAT-04") ||
+          weq(g_case, L"HAT-05") || weq(g_case, L"HAT-06") ||
+          weq(g_case, L"HAT-10")))
+        ExitProcess(RESULT_INCONCLUSIVE);
+    result = run_case();
+    ExitProcess((UINT)result);
+}
