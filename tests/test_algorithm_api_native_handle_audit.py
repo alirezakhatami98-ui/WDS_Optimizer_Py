@@ -252,3 +252,15 @@ def test_report_includes_exact_fixture_masks_flags_identity_and_snapshot_metadat
     assert "AUDIT_DUPLICATES_CLOSED" in text
     assert "CREATION_TIME_LOW" in text
     assert "PROCESS_ARCHITECTURE=x64" in text
+
+
+def test_negative_cases_require_their_specific_rejection_signal():
+    text = source()
+    run = text[text.index("static int run_case(void)"):text.index("/* Link with")]
+    assert "count_crosscheck = handle_count_a == (DWORD)count_a" in run
+    assert "count_a == 11 && count_b == 11" in run
+    assert "count_a == 10 && count_b == 10" in run
+    assert "count_a == 9 && count_b == 9" in run
+    assert "g_audit_duplicates_created == 10 && g_audit_duplicates_closed == 9" in run
+    assert "!g_pair_identity_ok[0]" in run
+    assert "BOOL accepted = baseline_ok && inspect_ok && final_ok && stable" in run
