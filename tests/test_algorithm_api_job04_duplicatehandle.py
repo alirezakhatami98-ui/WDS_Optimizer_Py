@@ -326,3 +326,11 @@ def test_controller_surfaces_retained_creator_and_recipient_failure_records():
     assert "CREATOR_EVIDENCE: %ls" in controller
     assert "read_small_text(paths[i][2], report, ARRAYSIZE(report))" in controller
     assert "RECIPIENT_EVIDENCE: %ls" in controller
+
+
+
+def test_native_diagnostic_strings_use_real_line_terminators():
+    source = _source()
+
+    assert r"\\n" not in source
+    assert r"\\r" not in source
