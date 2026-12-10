@@ -15,6 +15,8 @@ def test_helper_is_fixed_win32_only_custom_entrypoint():
     text = source()
     assert "void WINAPI AuditEntry(void)" in text
     assert "/ENTRY:AuditEntry /SUBSYSTEM:WINDOWS /NODEFAULTLIB" in text
+    assert "libvcruntime.lib" in text
+    assert "__security_init_cookie();" in text
     assert "CreateProcessW(" not in text
     assert "CreateProcessAsUser" not in text
     assert "WinExec(" not in text
