@@ -948,6 +948,7 @@ static void hold_until_process_exit(HANDLE process, const wchar_t *role)
             fwprintf(stderr,
                 L"FAIL-STOP: %ls state remains unknown; retaining exact process handle and retrying bounded wait\n",
                 role);
+            Sleep(1000);
         }
     }
 }
