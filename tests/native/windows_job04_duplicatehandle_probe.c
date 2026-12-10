@@ -30,6 +30,8 @@
 #define FILE_CHARS 256
 #define MAX_SNAPSHOT_BYTES (64UL * 1024UL * 1024UL)
 #define MIN_SNAPSHOT_BYTES (1024UL * 1024UL)
+#define OBJ_PROTECT_CLOSE 0x00000001UL
+#define OBJ_INHERIT 0x00000002UL
 #define CASE_COUNT 8
 #define RESULT_PASS 0
 #define RESULT_FAIL 2
@@ -82,11 +84,13 @@ static const ProbeCase g_cases[CASE_COUNT] = {
     {L"E-PROVISION", FALSE, TRUE, FALSE, SYNCHRONIZE, 0},
     {L"E-CTRL", FALSE, FALSE, TRUE, 0, 0},
     {L"E-1", FALSE, FALSE, FALSE, EVENT_MODIFY_STATE, EVENT_MODIFY_STATE},
-    {L"E-2", FALSE, FALSE, FALSE, EVENT_ALL_ACCESS, EVENT_ALL_ACCESS},
+    {L"E-2", FALSE, FALSE, FALSE, EVENT_ALL_ACCESS,
+        EVENT_ALL_ACCESS & ~SYNCHRONIZE},
     {L"S-PROVISION", TRUE, TRUE, FALSE, SECTION_MAP_READ, 0},
     {L"S-CTRL", TRUE, FALSE, TRUE, 0, 0},
     {L"S-1", TRUE, FALSE, FALSE, SECTION_MAP_WRITE, SECTION_MAP_WRITE},
-    {L"S-2", TRUE, FALSE, FALSE, SECTION_ALL_ACCESS, SECTION_ALL_ACCESS}
+    {L"S-2", TRUE, FALSE, FALSE, SECTION_ALL_ACCESS,
+        SECTION_ALL_ACCESS & ~SECTION_MAP_READ}
 };
 
 static void print_error(const wchar_t *where, DWORD error)
@@ -339,7 +343,7 @@ static BOOL audit_handle(
         !find_access_snapshot(query_system, handle, &access2, &attrs2))
         return FALSE;
     if (access1 != expected_access || access2 != expected_access ||
-        attrs1 != attrs2 || (attrs1 & HANDLE_FLAG_INHERIT) != 0)
+        attrs1 != attrs2 || attrs1 != 0)
         return FALSE;
     if (!GetHandleInformation(handle, &flags) ||
         (flags & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE)) != 0)
@@ -382,7 +386,7 @@ static BOOL audit_remote_process_handle(
             remote_handle, &granted, &attrs)) return FALSE;
     pid = GetProcessId(recipient_process);
     if (pid != expected_pid || granted != expected_access ||
-        (attrs & HANDLE_FLAG_INHERIT) != 0) return FALSE;
+        (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0) return FALSE;
     if (!GetProcessTimes(recipient_process, &creation, &exit_time,
                          &kernel_time, &user_time)) return FALSE;
     return CompareFileTime(&creation, expected_creation) == 0;
@@ -507,7 +511,7 @@ static BOOL creator_mode(
             (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
                 GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"),
             pid, (HANDLE)remote_handle, &granted, &attrs) || granted != desired ||
-        (attrs & HANDLE_FLAG_INHERIT) != 0) goto done;
+        (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0) goto done;
     if (FAILED(StringCchPrintfW(handoff, ARRAYSIZE(handoff),
             L"%llu", (unsigned long long)remote_handle))) goto done;
     if (!write_new_text(handoff_path, handoff)) goto done;
@@ -610,7 +614,7 @@ static BOOL recipient_mode(
             (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
                 GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"),
             duplicate, &actual_access, &attrs) ||
-        (attrs & HANDLE_FLAG_INHERIT) != 0 ||
+        (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0 ||
         !audit_handle(duplicate, actual_access,
                       test->section ? L"Section" : L"Event")) goto done;
     if (test->control) {
@@ -717,6 +721,8 @@ static BOOL wait_exit(HANDLE process, DWORD *exit_code)
     }
     return GetExitCodeProcess(process, exit_code) && *exit_code == 0;
 }
+
+static BOOL preflight(void);
 
 static BOOL controller_run(void)
 {
