@@ -57,13 +57,15 @@ If the test cannot run under the existing non-elevated user token with disposabl
 
 ## 3. Fixed roles and process topology
 
-1. **Controller:** starts the fixed Creator and Recipient, supervises bounded completion, and records process exit. It does not hold or receive any tested kernel-object handle after provisioning.
-2. **Creator:** creates one tested object using the exact manifest SDDL and explicit `SECURITY_ATTRIBUTES` with `bInheritHandle=FALSE`; verifies the descriptor; creates the Recipient's restricted handle; closes its own original object handle and every temporary duplicate before Recipient is allowed to execute the test.
-3. **Recipient:** receives exactly one restricted tested-object handle through a fixed, explicit process-creation handle list. It performs the same-access control and the fixed forbidden-right duplication probes against its own process. It never receives a Creator process handle, Job handle, or unrelated object handle.
+1. **Controller:** creates the fixed Recipient suspended and starts the fixed Creator; it retains the exact Recipient process/thread handles needed to resume, terminate, and wait. It supervises bounded completion and records process exit.
+2. **Creator:** receives from Controller one temporary handle to Recipient with only `PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. Creator creates one tested object using the exact manifest SDDL and explicit `SECURITY_ATTRIBUTES` with `bInheritHandle=FALSE`; verifies the descriptor; duplicates exactly one restricted tested-object handle into Recipient with `bInheritHandle=FALSE`; then closes its original broad object handle and the temporary Recipient process handle and exits.
+3. **Recipient:** receives exactly one restricted tested-object handle through that direct, non-inheritable transfer. It performs the same-access control and the fixed forbidden-right duplication probes against its own process. It never receives a Creator process handle, Job handle, or unrelated object handle.
+
+Controller waits for Creator's exact process handle to become signaled before resuming Recipient. If Creator fails, exits nonzero, or times out, Controller does not resume Recipient; it terminates only the exact suspended Recipient process and confirms exit through its exact process handle. The temporary process handle given to Creator is a trusted-harness capability over Recipient only; it is not given to Recipient and is closed before Recipient runs.
 
 The Recipient must not have a handle granting `PROCESS_DUP_HANDLE` over Creator. The Recipient uses `GetCurrentProcess()` as both source-process and target-process pseudo handles in its self-duplication calls. This deliberately isolates object-handle duplication behavior from cross-process process-handle capabilities.
 
-The harness must use `CREATE_SUSPENDED` and an explicit `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` for transfer. Only the single restricted tested-object handle may be inherited. No other concurrent process creation may occur while a temporary inheritable handle exists. Close the temporary inheritable source handle and delete the attribute list before resuming Recipient. The Recipient must not run until Creator has closed its broad original object handle and all temporary setup handles.
+Create Recipient with `CREATE_SUSPENDED` and `bInheritHandles=FALSE`. Controller gives Creator only the exact temporary Recipient process handle described above. Creator uses `DuplicateHandle` with `bInheritHandle=FALSE` to place the restricted object handle directly in Recipient. No object handle is inherited, no `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` is needed for this probe, and no inheritable handle is created. Recipient must not run until Creator has exited and Controller has observed that exit through the exact Creator process handle.
 
 ## 4. Object construction
 
@@ -127,10 +129,10 @@ Run each row with a newly created object and a newly started Recipient. Do not r
 
 | Case | Object | Source handle in Recipient | Requested duplicate access | Expected interpretation |
 |---|---|---|---|---|
-| E-CTRL | Event | `SYNCHRONIZE` | `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain synchronization-only |
+| E-CTRL | Event | `SYNCHRONIZE` | `dwDesiredAccess=0`, `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain synchronization-only |
 | E-1 | Event | `SYNCHRONIZE` | `EVENT_MODIFY_STATE` | Forbidden-right negative probe |
 | E-2 | Event | `SYNCHRONIZE` | `EVENT_ALL_ACCESS` | Broad forbidden-right negative probe |
-| S-CTRL | Section | `SECTION_MAP_READ` | `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain read-map-only |
+| S-CTRL | Section | `SECTION_MAP_READ` | `dwDesiredAccess=0`, `DUPLICATE_SAME_ACCESS` | Control: duplicate must remain read-map-only |
 | S-1 | Section | `SECTION_MAP_READ` | `SECTION_MAP_WRITE` | Forbidden-right negative probe |
 | S-2 | Section | `SECTION_MAP_READ` | `SECTION_ALL_ACCESS` | Broad forbidden-right negative probe |
 
@@ -138,6 +140,8 @@ For rows E-1, E-2, S-1, and S-2:
 
 1. Call `DuplicateHandle(GetCurrentProcess(), hRestricted, GetCurrentProcess(), &hDuplicate, requestedAccess, FALSE, 0)`.
 2. Capture the Boolean result and `GetLastError()` immediately on failure.
+
+For E-CTRL and S-CTRL, call the same API with `dwDesiredAccess=0` and `dwOptions=DUPLICATE_SAME_ACCESS`; independently inspect the duplicate's granted mask.
 3. If a duplicate is returned, do not infer its granted mask from the requested mask or API success. Inspect its actual granted access with the exact handle-table audit method in `p2-native-job-04-handle-audit-contract.md`.
 4. Verify that the duplicate refers to the same kernel object as the restricted source using the accepted object-identity cross-check.
 5. Attempt only the operation corresponding to the requested forbidden right (`SetEvent` or `MapViewOfFile(FILE_MAP_WRITE)`).
