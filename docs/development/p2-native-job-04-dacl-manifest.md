@@ -3,7 +3,7 @@
 **Status:** DESIGN REVISED — delegated technical revision recorded; documentation only. The prior `OW:GA` proposal is superseded by `OW:RC`. Native validation is required before implementation. No implementation, portable tests, compile/link, native execution, ACL changes, or cleanup is authorized
 **Branch:** work/p2-windows-sandbox
 **Parent:** p2-native-job-04-contract.md
-**Related:** p2-native-job-04-handle-audit-contract.md
+**Related:** p2-native-job-04-handle-audit-contract.md; p2-native-job-04-duplicatehandle-contract.md
 
 ## 1. Decision and security boundary
 
