@@ -619,14 +619,14 @@ static BOOL recipient_mode(
         (attrs & (OBJ_INHERIT | OBJ_PROTECT_CLOSE)) != 0 ||
         !audit_handle(duplicate, actual_access,
                       test->section ? L"Section" : L"Event")) goto done;
+    {
+        PFN_COMPARE_OBJECT_HANDLES compare =
+            (PFN_COMPARE_OBJECT_HANDLES)GetProcAddress(
+                GetModuleHandleW(L"kernel32.dll"), "CompareObjectHandles");
+        if (!compare || !compare(source, duplicate)) goto done;
+    }
     if (test->control) {
         if (actual_access != source_access) goto done;
-        {
-            PFN_COMPARE_OBJECT_HANDLES compare =
-                (PFN_COMPARE_OBJECT_HANDLES)GetProcAddress(
-                    GetModuleHandleW(L"kernel32.dll"), "CompareObjectHandles");
-            if (!compare || !compare(source, duplicate)) goto done;
-        }
         operation_ok = recipient_operation(duplicate, test, &operation_error);
         pass = operation_ok;
     } else {
