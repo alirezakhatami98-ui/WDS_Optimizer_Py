@@ -8,6 +8,8 @@
 #include <winternl.h>
 #include <stdint.h>
 
+typedef char REQUIRE_X64_POINTERS[(sizeof(void *) == 8) ? 1 : -1];
+
 void __cdecl __security_init_cookie(void);
 
 #define SNAPSHOT_CLASS 0x40UL
