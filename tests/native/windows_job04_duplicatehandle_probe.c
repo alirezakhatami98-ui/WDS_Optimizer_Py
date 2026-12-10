@@ -578,6 +578,7 @@ static BOOL creator_mode(
             L"CREATOR_TOKEN_USER=%ls\r\nCREATOR_TOKEN_OWNER=%ls\r\n"
             L"RECIPIENT_TOKEN_USER=%ls\r\nRECIPIENT_TOKEN_OWNER=%ls\r\n"
             L"SDDL=%ls\r\nDESCRIPTOR_VERIFIED=TRUE\r\n"
+            L"CREATOR_RECIPIENT_PROCESS_HANDLE_ACCESS=0x%08lX\r\n"
             L"CREATOR_OBJECT_ACCESS=0x%08lX\r\nRECIPIENT_HANDLE_ACCESS=0x%08lX\r\n"
             L"RECIPIENT_HANDLE_INHERIT=FALSE\r\n",
             (unsigned long long)remote_handle, test->id,
@@ -737,7 +738,9 @@ done:
             L"OPERATION_OK=%ls\r\nOPERATION_ERROR=%lu\r\n"
             L"RECIPIENT_PID=%lu\r\nRECIPIENT_CREATE_LOW=%lu\r\n"
             L"RECIPIENT_CREATE_HIGH=%lu\r\nRECIPIENT_TOKEN_USER=%ls\r\n"
-            L"RECIPIENT_TOKEN_OWNER=%ls\r\nSOURCE_HANDLE_CLOSED=TRUE\r\n",
+            L"RECIPIENT_TOKEN_OWNER=%ls\r\nSOURCE_HANDLE_CLOSED=%ls\r\n"
+            L"DUPLICATE_HANDLE_CLOSED=%ls\r\nREQUESTED_ACCESS=0x%08lX\r\n"
+            L"DUPLICATE_OPTIONS=0x%08lX\r\nSOURCE_ACCESS=0x%08lX\r\n",
             test->id, pass ? L"PASS" : L"FAIL_OR_INCONCLUSIVE",
             test->provisioning ? L"PROVISIONED_BY_CREATOR" :
                 (duplicate_ok ? L"SUCCEEDED" : L"FAILED"),
