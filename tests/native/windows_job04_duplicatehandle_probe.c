@@ -334,7 +334,7 @@ static BOOL find_access_snapshot_for_pid(
             status != STATUS_BUFFER_TOO_SMALL &&
             status != STATUS_BUFFER_OVERFLOW) {
             fwprintf(stderr,
-                L"NtQuerySystemInformation failed: NTSTATUS=0x%08lX\\n",
+                L"NtQuerySystemInformation failed: NTSTATUS=0x%08lX\n",
                 (ULONG)status);
             HeapFree(GetProcessHeap(), 0, buffer);
             SetLastError(ERROR_INVALID_DATA);
@@ -342,7 +342,7 @@ static BOOL find_access_snapshot_for_pid(
         }
         if (size >= MAX_SNAPSHOT_BYTES) {
             fwprintf(stderr,
-                L"NtQuerySystemInformation buffer cap reached: NTSTATUS=0x%08lX; SIZE=%lu\\n",
+                L"NtQuerySystemInformation buffer cap reached: NTSTATUS=0x%08lX; SIZE=%lu\n",
                 (ULONG)status, size);
             HeapFree(GetProcessHeap(), 0, buffer);
             SetLastError(ERROR_MORE_DATA);
@@ -355,7 +355,7 @@ static BOOL find_access_snapshot_for_pid(
     /* A successful query must report a real, bounded byte count. */
     if (returned < header || returned > size) {
         fwprintf(stderr,
-            L"NtQuerySystemInformation returned invalid length: NTSTATUS=0x%08lX; RETURNED=%lu; CAPACITY=%lu\\n",
+            L"NtQuerySystemInformation returned invalid length: NTSTATUS=0x%08lX; RETURNED=%lu; CAPACITY=%lu\n",
             (ULONG)status, returned, size);
         HeapFree(GetProcessHeap(), 0, buffer);
         SetLastError(ERROR_INVALID_DATA);
@@ -436,7 +436,7 @@ static BOOL audit_handle(
     if (status < 0 || returned < sizeof(OBJECT_TYPE_INFORMATION_LOCAL) ||
         returned > sizeof(type_buffer)) {
         fwprintf(stderr,
-            L"NtQueryObject(ObjectTypeInformation) invalid result: NTSTATUS=0x%08lX; RETURNED=%lu; CAPACITY=%zu\\n",
+            L"NtQueryObject(ObjectTypeInformation) invalid result: NTSTATUS=0x%08lX; RETURNED=%lu; CAPACITY=%zu\n",
             (ULONG)status, returned, sizeof(type_buffer));
         goto done;
     }
