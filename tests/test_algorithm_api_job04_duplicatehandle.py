@@ -294,3 +294,23 @@ def test_native_query_failures_retain_ntstatus_diagnostics():
     assert "NtQueryObject(ObjectTypeInformation) invalid result:" in audit
     assert "(ULONG)status" in snapshot
     assert "(ULONG)status" in audit
+
+
+
+def test_creator_and_recipient_failures_publish_bounded_phase_records():
+    source = _source()
+    creator = source[
+        source.index("static BOOL creator_mode(") :
+        source.index("static BOOL recipient_operation(")
+    ]
+    recipient = source[
+        source.index("static BOOL recipient_mode(") :
+        source.index("static BOOL quote(")
+    ]
+
+    assert "write_failure_record(handoff_path, L\"CREATOR\"" in creator
+    assert "stage = L\"RECIPIENT_TARGET_HANDLE_AUDIT\"" in creator
+    assert "WIN32_ERROR_AT_FAILURE_EXIT_BEST_EFFORT" in source
+    assert "write_failure_record(report_path, L\"RECIPIENT\"" in recipient
+    assert "STAGE=%ls" in recipient
+    assert "LAST_ERROR_AT_FAILURE_EXIT_BEST_EFFORT=%lu" in recipient
