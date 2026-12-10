@@ -225,7 +225,7 @@ The exact implementation must also include a read-only preflight that confirms t
 
 ## 9. Acceptance boundary and next gates
 
-This test validates two distinct paths for the exact Event and Section handles on the tested Windows 10 Pro build 19045 x64 host: trusted Creator-to-Recipient provisioning, and Recipient's same-process self-duplication attempt. It does not validate:
+This test validates two distinct paths for the exact Event and Section handles on the tested Windows 10 Pro build 19045 x64 host: trusted Creator-to-Recipient provisioning, and Recipient's same-process self-duplication attempt. It does **not** test Job Object handle duplication, even though the broader DACL manifest applies a related descriptor template to the controlling Job. No Event or Section result may be generalized to Job Objects; the controlling Job handle remains Owner-only and Job-object duplication behavior is outside this contract. It also does not validate:
 
 - a different process duplicating a handle from Creator using `PROCESS_DUP_HANDLE`;
 - whether a malicious same-SID process can obtain process-wide duplication rights;
