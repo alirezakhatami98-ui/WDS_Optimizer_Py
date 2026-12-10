@@ -170,7 +170,7 @@ foreach ($case in $cases) {
         $wait = [HandleAuditControllerNative]::WaitForSingleObject($restrictedProcess, 10000)
         while ($wait -ne 0) {
             # Fail-stop: keep the exact process/thread handles and wait again.
-            # A timeout or WAIT_FAILED never authorizes release, retry, or a next case.
+            # No retry or next case: timeout/WAIT_FAILED never authorizes handle release.
             if ($wait -eq 0xFFFFFFFF) { Start-Sleep -Seconds 1 }
             $wait = [HandleAuditControllerNative]::WaitForSingleObject($restrictedProcess, 10000)
         }
