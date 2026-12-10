@@ -187,15 +187,22 @@ static BOOL get_creation_time(HANDLE process, FILETIME *created)
 
 static BOOL resolve_apis(void)
 {
+    FARPROC query_system_address, query_object_address, compare_address;
     g_ntdll = GetModuleHandleW(L"ntdll.dll");
     g_kernelbase = GetModuleHandleW(L"KernelBase.dll");
     if (!g_ntdll || !g_kernelbase) return FALSE;
-    g_query_system = (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
-        g_ntdll, "NtQuerySystemInformation");
-    g_query_object = (PFN_NT_QUERY_OBJECT)GetProcAddress(
-        g_ntdll, "NtQueryObject");
-    g_compare = (PFN_COMPARE_OBJECT_HANDLES)GetProcAddress(
-        g_kernelbase, "CompareObjectHandles");
+    query_system_address = GetProcAddress(g_ntdll, "NtQuerySystemInformation");
+    query_object_address = GetProcAddress(g_ntdll, "NtQueryObject");
+    compare_address = GetProcAddress(g_kernelbase, "CompareObjectHandles");
+    if (!query_system_address || !query_object_address || !compare_address ||
+        sizeof(query_system_address) != sizeof(g_query_system) ||
+        sizeof(query_object_address) != sizeof(g_query_object) ||
+        sizeof(compare_address) != sizeof(g_compare)) return FALSE;
+    for (SIZE_T i = 0; i < sizeof(query_system_address); ++i) {
+        ((BYTE *)&g_query_system)[i] = ((BYTE *)&query_system_address)[i];
+        ((BYTE *)&g_query_object)[i] = ((BYTE *)&query_object_address)[i];
+        ((BYTE *)&g_compare)[i] = ((BYTE *)&compare_address)[i];
+    }
     return g_query_system && g_query_object && g_compare;
 }
 
