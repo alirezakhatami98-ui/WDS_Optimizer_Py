@@ -89,6 +89,8 @@ static ULONG g_last_ntstatus;
 static ULONG g_last_win32_error;
 static BOOL g_pair_identity_ok[5];
 static BOOL g_type_identity_ok[5];
+static ULONG g_audit_duplicates_created;
+static ULONG g_audit_duplicates_closed;
 
 static SIZE_T wlen(const WCHAR *s)
 {
@@ -492,6 +494,7 @@ static BOOL inspect_fixture(void)
                              GetCurrentProcess(), &audit_copy,
                              0, FALSE, 0)) return FALSE;
         if (!audit_copy) return FALSE;
+        ++g_audit_duplicates_created;
         if (!g_compare(audit_copy, slot->reference) ||
             !query_type(audit_copy, slot->type_name)) {
             CloseHandle(audit_copy);
@@ -501,8 +504,9 @@ static BOOL inspect_fixture(void)
         if (weq(g_case, L"HAT-10") && i == 0) {
             g_leaked_audit_copy = audit_copy;
             g_audit_leak = TRUE;
-        } else if (!CloseHandle(audit_copy)) {
-            return FALSE;
+        } else {
+            if (!CloseHandle(audit_copy)) return FALSE;
+            ++g_audit_duplicates_closed;
         }
     }
     return TRUE;
@@ -691,8 +695,12 @@ static int run_case(void)
     append_decimal(L"TID", g_tid);
     append_hex(L"CREATION_TIME_LOW", g_creation.dwLowDateTime);
     append_hex(L"CREATION_TIME_HIGH", g_creation.dwHighDateTime);
+    append_text(L"HELPER_VERSION=1\r\n");
+    append_text(L"PHASE=POST_SNAPSHOT_B\r\n");
     append_text(L"PROCESS_ARCHITECTURE=x64\r\n");
     append_text(L"API_RESOLUTION=PASS\r\n");
+    append_decimal(L"AUDIT_DUPLICATES_CREATED", g_audit_duplicates_created);
+    append_decimal(L"AUDIT_DUPLICATES_CLOSED", g_audit_duplicates_closed);
     append_hex(L"LAST_NTSTATUS", g_last_ntstatus);
     append_hex(L"LAST_WIN32_ERROR", g_last_win32_error);
     append_decimal(L"SNAPSHOT_A_CAPACITY_BYTES", cap_a);
