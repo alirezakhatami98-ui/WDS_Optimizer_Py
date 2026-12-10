@@ -43,9 +43,9 @@ The test remains tied to the reference host. Undocumented NT information-class l
 
 ### 3.1 Audit Helper (the target)
 
-The helper creates and owns the entire fixture, reaches a single-threaded audit barrier, audits its own table, writes its bounded report, and exits. The audited process is the only process whose complete table is compared with an allowlist.
+The helper captures a stable pre-fixture inventory, creates and owns the fixed fixture, reaches a single-threaded audit barrier, audits its own table, writes its bounded report, and exits. It compares the pre-fixture inventory for stability and preservation, then compares only the post-baseline delta with the exact fixture manifest.
 
-No helper thread, runtime subsystem, logger, telemetry component, crash reporter, or background facility may create or close handles during the audit interval. The implementation must avoid lazy initialization after the barrier. If a required runtime or library creates an unmanifested handle, the fixture is not ready for audit and must fail closed.
+No helper thread, runtime subsystem, logger, telemetry component, crash reporter, or background facility may create or close handles during the audit interval. The implementation must avoid lazy initialization after the barrier. If a runtime or library changes the target handle inventory after the baseline, the fixture must fail closed. A stable pre-existing handle is recorded as ambient baseline state only; this audit does not certify that handle as safe.
 
 ### 3.2 Controller (external launcher)
 
@@ -142,9 +142,9 @@ Each case runs in a **fresh helper process** with a fresh fixture and case-speci
 
 | Case | Deliberate condition | Required audit result |
 |---|---|---|
-| HAT-01 | Normal exact fixture | PASS; exact observed set equals allowlist |
+| HAT-01 | Normal exact fixture | PASS; stable baseline preserved and exact ten-handle fixture delta accepted |
 | HAT-02 | One extra unlisted handle | REJECT |
-| HAT-03 | One expected handle has excessive granted access | REJECT |
+| HAT-03 | One expected handle has less granted access than the frozen policy expectation | REJECT |
 | HAT-04 | Wrong object type in an expected slot | REJECT |
 | HAT-05 | Inherit flag set where manifest requires non-inheritable | REJECT |
 | HAT-06 | One expected handle absent | REJECT |
@@ -166,7 +166,7 @@ The bounded helper report must include:
 - PID and process creation time;
 - API-resolution results and NTSTATUS/Win32 errors;
 - snapshot buffer capacities, returned lengths, entry counts, retry count, and target-process entry counts;
-- expected and observed handle counts;
+- baseline handle count, expected fixture-delta count, and observed total counts;
 - for each manifest slot: numeric handle value, expected/observed type, exact access mask, inherit/protect flags, identity comparison result, and outcome;
 - explicit counts and bounded identifiers for unexpected, missing, duplicate, and mismatched entries;
 - pre/post set and field-consistency result;
@@ -247,7 +247,7 @@ For each of the ten persistent handles, create a temporary audit duplicate with 
 
 Use a Win32-only helper with no console subsystem, no standard I/O, no CRT startup, no logging/telemetry/crash-reporting library, no worker threads, and no lazy DLL loading after the audit barrier. Prefer a custom process entry point and direct Kernel32/NTDLL calls. Resolve `NtQuerySystemInformation` and `NtQueryObject` from the already-loaded `ntdll.dll`, and resolve `CompareObjectHandles` from the already-loaded `KernelBase.dll` before fixture creation; do not load a DLL after the audit barrier. Memory allocation uses the process heap; no file is opened until after Snapshot B. Before creating the fixture, verify that the sole helper thread is not impersonating and that the required privilege state is unchanged; close any temporary token handle before fixture creation. The implementation must source-review every import and every API that can create a kernel handle. If the exact build still presents any startup handle, it must be explained and included in the fixed manifest; otherwise the helper must fail closed. No blanket “runtime handles” allowance is permitted.
 
-The helper remains single-threaded from fixture construction through Snapshot B. It records PID and process creation time using a real self-process handle included in the ten-handle fixture (the Process pair); it validates those values before Snapshot A and after Snapshot B. It records the current TID and verifies it has not changed.
+The helper remains single-threaded from baseline capture through Snapshot B. It records PID and process creation time before the baseline and validates identity after Snapshot B. The Process pair remains part of the ten-handle fixture. It records the current TID and verifies it has not changed. Stable baseline handles are tolerated only as pre-existing state for delta comparison; their security properties are outside this probe's claim.
 
 ### 12.4 Negative-control realization
 
@@ -299,16 +299,25 @@ The snapshot's ObjectTypeIndex is not interpreted using a hard-coded global tabl
 
 ## 13. Source implementation record (2026-12-10)
 
-The user separately approved implementation of the fixed helper and portable tests only. The following repository artifacts have been added on `work/p2-windows-sandbox`:
+The fixed helper, portable parser, and source-contract tests were implemented on the original work branch. The first authorized native run stopped at HAT-01 because the original absolute ten-handle allowlist incorrectly rejected ambient handles already present in the helper process. That run did not establish a handle-audit PASS; only HAT-01 ran, and HAT-02 through HAT-10 did not execute.
 
-- `tests/native/handle_audit_snapshot.py`: pure bounded x64 snapshot parser and exact inventory/pre-post comparator for synthetic captured buffers. The parser rejects truncated headers/entries, invalid returned lengths, count overflow, duplicate target handle values, unexpected/missing handles, and changed per-entry fields.
-- `tests/native/windows_job04_handle_audit_probe.c`: fixed Win32-only helper with a custom non-CRT entry point; ten persistent fixture handles across Event, Section, Process, Thread, and Job object types; exact target-PID inventory; zero-requested-access temporary audit duplicates; identity/type checks; two snapshots; and isolated HAT-01..HAT-06/HAT-10 cases.
-- `tests/native/run_windows_job04_handle_audit.ps1`: external Controller. It creates a unique evidence root, launches each fixed case suspended with inheritance disabled, narrows the returned process/thread handles, closes the original broad handles before resume, requires `ResumeThread == 1`, waits on the exact restricted process handle, validates the report PID/result, hashes source/executable/report, requires the source and executable hashes to match separately reviewed preflight values, and writes a bounded sidecar. A timeout or ambiguity stops the sequence; no retry or cleanup is performed.
-- `tests/test_algorithm_api_handle_audit.py`: synthetic parser/comparator tests, including malformed, duplicate, missing, unexpected, mismatched, and inconsistent snapshots.
-- `tests/test_algorithm_api_native_handle_audit.py`: portable source-contract tests for the C helper and PowerShell Controller.
+## 14. Baseline/delta correction (2026-12-10)
 
-HAT-07..HAT-09 are exercised at the pure parser/comparator boundary with synthetic buffers; they do not simulate a kernel race. HAT-01..HAT-06 and HAT-10 are native helper cases, not yet executed.
+The correction is implemented on the isolated branch fix/p2-handle-audit-baseline, created from the exact pre-correction commit 54f2d5092f01d6fb3ab9e775539b58a269dd4e82. The original work/p2-windows-sandbox branch is not modified by these commits.
 
-**Current implementation status:** the user reported 35/35 portable tests passing at commit `6b5cd80` (2026-12-10). Subsequent final source review found that the PowerShell Controller file itself had become truncated and concatenated with repeated script fragments; the prior source-contract suite did not detect this. The Controller has now been rebuilt as one complete script with a single parameter block and single case loop. The same review added a preflight rejection for any existing same-basename helper process, closes the narrowed primary-thread handle immediately after successful resume, hardens helper command-line parsing to require an absolute path with the fixed report filename and no trailing arguments, rejects report-buffer overflow instead of silently truncating evidence, aligns the `NtQueryObject` buffer, and records measured type indices in the report. The native-helper/Controller source-contract suite has been rebuilt to remove duplicated test fragments and now contains 29 tests; together with 9 parser/comparator tests, the current expected total is 38. This corrected revision has not yet been run by the user. The implementation is not accepted as complete. Static tests do not prove that the undocumented x64 system-handle layout, zero-access duplication, object-type query, exact creation access masks, or Controller interop behave as expected on Windows.
+The corrected model is:
 
-**Not performed:** the latest corrected revision has not yet been tested by the user; no C compile/link, PowerShell Controller execution, native helper execution, ACL/security-descriptor change, elevation, machine configuration, or cleanup has been performed or authorized. The next step is local portable tests plus a read-only PowerShell parser check only. Any further source corrections must be retested before requesting a separate compile/link approval for an exact commit and command.
+1. After API resolution, impersonation check, and process-identity capture, take two consecutive snapshots before fixture construction.
+2. Require the two baseline snapshots to have identical target-PID handle sets and identical compared fields. An unstable baseline stops as INCONCLUSIVE before fixture creation.
+3. Preserve the first baseline snapshot in memory.
+4. Create the fixture and capture Snapshot A. Require every baseline handle to remain unchanged and require the post-baseline delta to equal the exact ten-handle fixture manifest.
+5. Inspect the fixture, close temporary audit duplicates except for the deliberate HAT-10 negative control, then capture Snapshot B.
+6. Require Snapshot B to preserve the baseline and exact fixture delta. Any unaccounted extra, missing fixture handle, changed baseline handle, access mismatch, type mismatch, or attribute mismatch is rejected.
+7. HAT-02's extra handle and HAT-10's retained audit duplicate are counted as unexpected post-baseline handles; neither is silently allowlisted.
+8. HAT-03 keeps the frozen EVENT_ALL_ACCESS expectation and substitutes a same-object duplicate restricted to SYNCHRONIZE. HAT-04 keeps the Event policy expectation while substituting a Section object. Negative fixtures do not rewrite their expected policy to match the observed mismatch.
+
+The pure Python comparator now separates stable-baseline comparison, baseline-preservation/fixture-delta comparison, and pre/post comparison. Portable tests cover baseline instability, baseline changes/removals, fixture extras/missing handles, and access/type/attribute mismatches. Native source-contract tests assert the corrected source structure and negative-fixture semantics.
+
+**Important limitation:** a stable baseline is not proof that ambient handles are benign, safe, or authorized. It only establishes a stable starting inventory and permits exact measurement of changes caused by this fixed fixture. This probe does not classify the security meaning of ambient handles.
+
+**Validation status:** GitHub source edits and commit creation have completed. The portable tests have not been executed in this environment; the user must run them locally and report the results. No C compile/link, PowerShell Controller execution, native helper execution, ACL/security-descriptor change, elevation, machine configuration, or cleanup has been performed as part of this correction. Compile/link, native execution, and cleanup remain separate approval gates.
