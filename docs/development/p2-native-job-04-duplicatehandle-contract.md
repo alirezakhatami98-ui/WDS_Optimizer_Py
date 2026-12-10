@@ -1,9 +1,9 @@
 # P2 — NATIVE-JOB-04 Restricted-Handle DuplicateHandle Feasibility Contract
 
-**Status:** DESIGN PROPOSAL — documentation only; implementation, portable tests, compile/link, native execution, ACL changes, and cleanup are NOT AUTHORIZED  
-**Date:** 2026-12-10  
-**Branch:** `work/p2-windows-sandbox`  
-**Parent:** `p2-native-job-04-contract.md`  
+**Status:** DESIGN PROPOSAL — documentation only; implementation, portable tests, compile/link, native execution, ACL changes, and cleanup are NOT AUTHORIZED
+**Date:** 2026-12-10
+**Branch:** `work/p2-windows-sandbox`
+**Parent:** `p2-native-job-04-contract.md`
 **Related:** `p2-native-job-04-dacl-manifest.md`, `p2-native-job-04-handle-audit-contract.md`, `p2-native-feasibility-test-plan.md`
 
 ## 1. Purpose and falsifiable question
