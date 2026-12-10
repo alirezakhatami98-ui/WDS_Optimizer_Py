@@ -212,3 +212,52 @@ def test_probe_does_not_dispatch_arbitrary_commands_or_touch_machine_configurati
     for token in forbidden:
         assert token not in folded
     assert re.search(r"\bsystem\s*\(", folded) is None
+
+
+
+def test_native_snapshot_retries_only_explicit_buffer_size_statuses():
+    source = _source()
+    snapshot = source[
+        source.index("static BOOL find_access_snapshot_for_pid(") :
+        source.index("static BOOL find_access_snapshot(")
+    ]
+
+    assert "status != STATUS_INFO_LENGTH_MISMATCH" in snapshot
+    assert "status != STATUS_BUFFER_TOO_SMALL" in snapshot
+    assert "status != STATUS_BUFFER_OVERFLOW" in snapshot
+    assert "if (returned < header || returned > size)" in snapshot
+    assert "SIZE_T capacity = (available - header)" in snapshot
+    assert "if (info->NumberOfHandles > (ULONG_PTR)capacity)" in snapshot
+    assert "returned ? returned : size" not in snapshot
+
+
+def test_native_object_type_string_is_validated_inside_returned_buffer():
+    source = _source()
+    audit = source[source.index("static BOOL audit_handle(") :
+                   source.index("static BOOL audit_remote_process_handle(")]
+
+    assert "uintptr_t base = (uintptr_t)type_buffer" in audit
+    assert "uintptr_t limit = base + (uintptr_t)returned" in audit
+    assert "name < base || name > limit" in audit
+    assert "(uintptr_t)type->TypeName.Length > limit - name" in audit
+    assert "type->TypeName.MaximumLength < type->TypeName.Length" in audit
+
+
+def test_preflight_rejects_another_instance_of_the_exact_helper():
+    source = _source()
+    duplicate_check = source[
+        source.index("static BOOL no_other_exact_helper_instance(void)") :
+        source.index("static BOOL preflight(void);")
+    ]
+    preflight = source[
+        source.index("static BOOL preflight(void)\n{") :
+        source.index("int wmain(")
+    ]
+
+    assert "CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)" in duplicate_check
+    assert "QueryFullProcessImageNameW" in duplicate_check
+    assert "_wcsicmp(candidate_path, self_path) == 0" in duplicate_check
+    assert "OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION" in duplicate_check
+    assert "if (!process) goto done;" in duplicate_check
+    assert "!no_other_exact_helper_instance()" in preflight
+    assert "EXACT_HELPER_DUPLICATE=NONE" in preflight
