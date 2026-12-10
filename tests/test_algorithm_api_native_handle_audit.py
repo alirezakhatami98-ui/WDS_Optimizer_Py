@@ -256,6 +256,10 @@ def test_report_includes_exact_fixture_masks_flags_identity_and_snapshot_metadat
     assert "TYPE_EVENT=" in text
     assert "SNAPSHOT_A_CAPACITY_BYTES" in text
     assert "SNAPSHOT_B_RETURNED_BYTES" in text
+    assert "SNAPSHOT_A_UNEXPECTED_HANDLES" in text
+    assert "SNAPSHOT_A_MISSING_HANDLES" in text
+    assert "SNAPSHOT_B_UNEXPECTED_HANDLES" in text
+    assert "SNAPSHOT_B_MISSING_HANDLES" in text
     assert "AUDIT_DUPLICATES_CREATED" in text
     assert "AUDIT_DUPLICATES_CLOSED" in text
     assert "CREATION_TIME_LOW" in text
