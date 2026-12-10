@@ -49,7 +49,8 @@ def test_exact_allowlist_rejects_unknown_missing_and_duplicate_handles():
     assert "g_expected_handle_values[10]" in text
     assert "entry->HandleValue == (ULONG_PTR)handle" in text
     assert "return found == 1 ? match : NULL;" in text
-    assert 'seen != 10 + (weq(g_case, L"HAT-02") ? 1 : 0)' in text;
+    assert "if (seen != 10) return FALSE;" in text
+    assert "if (!listed) return FALSE;" in text
     assert "if (!handle) return FALSE;" in text
     assert "prior->HandleValue == entry->HandleValue" in text
 
