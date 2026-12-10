@@ -24,6 +24,14 @@ if ($os.BuildNumber -ne '19045' -or [Environment]::Is64BitOperatingSystem -ne $t
     [Environment]::Is64BitProcess -ne $true) {
     throw 'Controller supports only the reviewed Windows 10 build 19045 x64 reference host.'
 }
+$tempPath = [IO.Path]::GetTempPath()
+$tempRoot = [IO.Path]::GetPathRoot($tempPath)
+$deviceId = $tempRoot.TrimEnd('\')
+$volume = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$deviceId'"
+if (-not $volume -or $volume.FileSystem -ne 'NTFS' -or
+    [long]$volume.FreeSpace -lt 16777216) {
+    throw 'The effective TEMP volume must be local NTFS with at least 16 MiB free.'
+}
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
