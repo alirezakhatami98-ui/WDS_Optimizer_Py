@@ -548,7 +548,7 @@ static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
             SIZE_T q = 0;
             const WCHAR *handle_suffix = j ? L"_REFERENCE_HANDLE" : L"_PRIMARY_HANDLE";
             const WCHAR *access_suffix = j ? L"_REFERENCE_ACCESS" : L"_PRIMARY_ACCESS";
-            const WCHAR *access_suffix = j ? L"_REFERENCE_EXPECTED_ACCESS" : L"_PRIMARY_EXPECTED_ACCESS";
+            const WCHAR *expected_access_suffix = j ? L"_REFERENCE_EXPECTED_ACCESS" : L"_PRIMARY_EXPECTED_ACCESS";
             const WCHAR *attr_suffix = j ? L"_REFERENCE_ATTRIBUTES" : L"_PRIMARY_ATTRIBUTES";
             const WCHAR *flags_suffix = j ? L"_REFERENCE_FLAGS" : L"_PRIMARY_FLAGS";
             for (SIZE_T k = 0; prefixes[i][k] && q < 20; ++k) handle_label[q++] = prefixes[i][k];
@@ -558,7 +558,7 @@ static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
 
             q = 0;
             for (SIZE_T k = 0; prefixes[i][k] && q < 20; ++k) expected_access_label[q++] = prefixes[i][k];
-            for (SIZE_T k = 0; access_suffix[k] && q < 63; ++k) expected_access_label[q++] = access_suffix[k];
+            for (SIZE_T k = 0; expected_access_suffix[k] && q < 63; ++k) expected_access_label[q++] = expected_access_suffix[k];
             expected_access_label[q] = 0;
             append_hex(expected_access_label, j ? slot->expected_reference_access : slot->expected_primary_access);
 
@@ -581,7 +581,7 @@ static void append_fixture_evidence(HANDLE snapshot_buffer, ULONG returned)
                 info, returned, (HANDLE)g_expected_handle_values[i * 2 + j]);
             if (entry) {
                 DWORD flags = 0;
-                        append_hex(access_label, entry->GrantedAccess);
+                append_hex(access_label, entry->GrantedAccess);
                 append_hex(attr_label, entry->HandleAttributes);
                 if (handles[j] && GetHandleInformation(handles[j], &flags))
                     append_hex(flags_label, flags);
