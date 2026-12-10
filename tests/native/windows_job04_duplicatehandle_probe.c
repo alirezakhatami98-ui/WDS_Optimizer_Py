@@ -27,7 +27,7 @@
 
 #define WAIT_MS 10000UL
 #define REPORT_CHARS 2048
-#define FILE_CHARS 256
+#define FILE_CHARS 2048
 #define MAX_SNAPSHOT_BYTES (64UL * 1024UL * 1024UL)
 #define MIN_SNAPSHOT_BYTES (1024UL * 1024UL)
 #define OBJ_PROTECT_CLOSE 0x00000001UL
@@ -144,6 +144,39 @@ static BOOL get_token_owner(HANDLE process, PSID *owner)
     }
     ok = TRUE;
 done:
+    if (buffer) HeapFree(GetProcessHeap(), 0, buffer);
+    if (token) CloseHandle(token);
+    return ok;
+}
+
+static BOOL get_token_sid_text(
+    HANDLE process, TOKEN_INFORMATION_CLASS information_class,
+    wchar_t *output, size_t output_count)
+{
+    HANDLE token = NULL;
+    DWORD needed = 0;
+    BYTE *buffer = NULL;
+    PSID sid = NULL;
+    LPWSTR sid_text = NULL;
+    BOOL ok = FALSE;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return FALSE;
+    GetTokenInformation(token, information_class, NULL, 0, &needed);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || needed == 0) goto done;
+    buffer = (BYTE *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, needed);
+    if (!buffer) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); goto done; }
+    if (!GetTokenInformation(token, information_class, buffer, needed, &needed))
+        goto done;
+    if (information_class == TokenOwner)
+        sid = ((PTOKEN_OWNER)buffer)->Owner;
+    else if (information_class == TokenUser)
+        sid = ((PTOKEN_USER)buffer)->User.Sid;
+    else
+        goto done;
+    if (!ConvertSidToStringSidW(sid, &sid_text)) goto done;
+    if (FAILED(StringCchCopyW(output, output_count, sid_text))) goto done;
+    ok = TRUE;
+done:
+    if (sid_text) LocalFree(sid_text);
     if (buffer) HeapFree(GetProcessHeap(), 0, buffer);
     if (token) CloseHandle(token);
     return ok;
@@ -471,7 +504,11 @@ static BOOL creator_mode(
     const wchar_t *control_path, const wchar_t *handoff_path,
     const ProbeCase *test)
 {
-    wchar_t control[FILE_CHARS], handoff[FILE_CHARS];
+    wchar_t control[FILE_CHARS], handoff[REPORT_CHARS];
+    wchar_t creator_user[184], creator_owner[184];
+    wchar_t recipient_user[184], recipient_owner[184];
+    FILETIME creator_creation;
+    DWORD creator_object_access = 0, creator_object_attrs = 0;
     wchar_t *end = NULL;
     unsigned long long raw_process_handle, raw_pid;
     HANDLE recipient = NULL, object = NULL, target_handle = NULL;
@@ -499,12 +536,29 @@ static BOOL creator_mode(
         !GetProcessTimes(recipient, &actual_creation, &exit_time,
                          &kernel_time, &user_time) ||
         CompareFileTime(&actual_creation, &expected_creation) != 0 ||
-        !token_owners_match(recipient) || !no_thread_impersonation())
+        !token_owners_match(recipient) || !no_thread_impersonation() ||
+        !get_token_sid_text(GetCurrentProcess(), TokenUser,
+                           creator_user, ARRAYSIZE(creator_user)) ||
+        !get_token_sid_text(GetCurrentProcess(), TokenOwner,
+                           creator_owner, ARRAYSIZE(creator_owner)) ||
+        !get_token_sid_text(recipient, TokenUser,
+                           recipient_user, ARRAYSIZE(recipient_user)) ||
+        !get_token_sid_text(recipient, TokenOwner,
+                           recipient_owner, ARRAYSIZE(recipient_owner)) ||
+        wcscmp(creator_user, recipient_user) != 0 ||
+        wcscmp(creator_owner, recipient_owner) != 0 ||
+        !get_process_creation(GetCurrentProcess(), &creator_creation))
         goto done;
     if (!audit_remote_process_handle(recipient, recipient,
             PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
             pid, &expected_creation)) goto done;
     if (!build_case_object(test, &object, &sd, &sddl)) goto done;
+    if (!find_access_snapshot(
+            (PFN_NT_QUERY_SYSTEM_INFORMATION)GetProcAddress(
+                GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"),
+            object, &creator_object_access, &creator_object_attrs) ||
+        creator_object_access != (test->section ? SECTION_ALL_ACCESS : EVENT_ALL_ACCESS) ||
+        creator_object_attrs != 0) goto done;
     if (!no_thread_impersonation()) goto done;
     if (!DuplicateHandle(GetCurrentProcess(), object, recipient,
             &target_handle, desired, FALSE, 0)) goto done;
