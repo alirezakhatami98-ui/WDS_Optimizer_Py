@@ -550,10 +550,10 @@ static BOOL parse_decimal_field(
         if (*end != L' ') return FALSE;
         *cursor = end + 1;
     } else {
-        if (*end == L'\\0') {
+        if (*end == L'\0') {
             *cursor = end;
-        } else if (*end == L'\\r' && end[1] == L'\\n' &&
-                   end[2] == L'\\0') {
+        } else if (*end == L'\r' && end[1] == L'\n' &&
+                   end[2] == L'\0') {
             *cursor = end + 2;
         } else {
             return FALSE;
