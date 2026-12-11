@@ -150,6 +150,9 @@ $cases = @(
 )
 
 $controllerResults = [Collections.Generic.List[object]]::new()
+if (-not (Get-Variable -Name WdsP2HandleAuditRetainedHandles -Scope Global -ErrorAction SilentlyContinue)) {
+    $global:WdsP2HandleAuditRetainedHandles = [Collections.Generic.List[object]]::new()
+}
 
 foreach ($case in $cases) {
     $caseDir = Join-Path $root $case.Id
@@ -367,10 +370,6 @@ foreach ($case in $cases) {
         }
 
         if ($retainHandles) {
-            if ($null -eq $global:WdsP2HandleAuditRetainedHandles) {
-                $global:WdsP2HandleAuditRetainedHandles = [Collections.Generic.List[object]]::new()
-            }
-
             $global:WdsP2HandleAuditRetainedHandles.Add([pscustomobject]@{
                 Case = $case.Id
                 ProcessId = $processInfo.dwProcessId
