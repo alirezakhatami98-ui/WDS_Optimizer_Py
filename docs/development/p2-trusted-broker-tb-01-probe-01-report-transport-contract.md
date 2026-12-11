@@ -60,28 +60,61 @@ Byte mode is selected so that framing and exact-length validation are explicit a
 
 The pipe shall be created with an explicit security descriptor. The implementation must not rely on a permissive default Named Pipe DACL.
 
-The intended access policy is:
+The design candidate is a protected, non-inheriting DACL with only the following explicit allow ACEs:
 
-- Service Probe identity: only the rights required to create and operate its single outbound server instance.
-- Observer A's interactive logon SID: read access only.
-- SYSTEM: only the administrative access required by the operating environment and evidence handling.
-- All other identities: no access.
+| Order | Trustee | Proposed access mask | Purpose |
+|---:|---|---:|---|
+| 1 | Resolved Service SID | `0x00120116` | Create the single server instance and perform the required outbound-pipe write operations |
+| 2 | Observer A's Logon SID | `0x00120089` | Open the client endpoint and read the report |
+| 3 | OWNER RIGHTS (`S-1-3-4`) | `0x00020000` | Preserve `READ_CONTROL` for the owner while suppressing the owner's implicit `WRITE_DAC` right |
 
-The DACL shall be protected against unintended inheritance. The owner, group, DACL-present state, DACL-protected state, ACE order, ACE types, flags, access masks, and trustee SIDs shall be recorded and checked against the implementation's approved descriptor.
+The security descriptor owner is intended to be the resolved Service Account SID. The implementation must resolve and record the account SID and Service SID independently and record whether they are equal. If they are equal, the descriptor must contain only one Service SID allow ACE; it must not add a duplicate ACE for the same SID. The OWNER RIGHTS ACE remains a separate ACE.
+
+The DACL must be present, protected against inheritance, and contain no inherited ACEs. The implementation must record the owner, group, DACL-present and DACL-protected states, ACE count, ACE order, ACE types, flags, masks, and trustee SIDs. No access decision is based on the group field; its actual value must nevertheless be recorded.
+
+No explicit allow ACE is proposed for SYSTEM, Administrators, Everyone, Authenticated Users, or Anonymous. In particular, SYSTEM is not included merely by convention: no SYSTEM access requirement has been identified for this report channel. If implementation evidence establishes a required SYSTEM operation, stop and return to design rather than silently broadening the DACL.
 
 ### 4.1 Important scope limitation
 
 A Logon SID identifies a logon session, not one particular process. Granting read access to Observer A's Logon SID therefore permits other processes running in that same logon session to attempt to read the pipe. This design does not claim process-exclusive authorization.
 
-The report must contain no secret. The transport is a local evidence channel, not a defense against a malicious process already running in Observer A's logon session, a local administrator, SYSTEM, or kernel-mode code.
+The report must contain no secret. The transport is a local evidence channel, not a defense against a malicious process already running in Observer A's logon session, a local administrator, SYSTEM, or kernel-mode code. The absence of an explicit SYSTEM or Administrators ACE is not a claim that the design defeats privileged actors or privilege-based access paths.
 
-### 4.2 Exact access masks remain an implementation gate
+### 4.2 Proposed access-mask derivation
 
-The exact ACE masks and the rights required by the server's create/connect/write operations must be verified against the documented Named Pipe access model and tested in the reference environment before implementation is authorized. Generic rights must not be used as unexplained shorthand.
+These are explicit hexadecimal ACE masks, not generic-rights shorthand. The proposed values are derived from the documented Named Pipe access model:
 
-In particular, the implementation must account for the Named Pipe-specific `FILE_CREATE_PIPE_INSTANCE` right and the overlap between that right and generic write mappings. It must not grant Observer A `FILE_CREATE_PIPE_INSTANCE`, write, attribute modification, or pipe-control rights.
+| Trustee | Mask | Included rights |
+|---|---:|---|
+| Service SID | `0x00120116` | `FILE_WRITE_DATA` (`0x00000002`), `FILE_APPEND_DATA` / `FILE_CREATE_PIPE_INSTANCE` (`0x00000004`), `FILE_WRITE_EA` (`0x00000010`), `FILE_WRITE_ATTRIBUTES` (`0x00000100`), `READ_CONTROL` (`0x00020000`), `SYNCHRONIZE` (`0x00100000`) |
+| Observer Logon SID | `0x00120089` | `FILE_READ_DATA` (`0x00000001`), `FILE_READ_EA` (`0x00000008`), `FILE_READ_ATTRIBUTES` (`0x00000080`), `READ_CONTROL` (`0x00020000`), `SYNCHRONIZE` (`0x00100000`) |
+| OWNER RIGHTS | `0x00020000` | `READ_CONTROL` only |
 
-The implementation must prove that Observer A can open and read the pipe with the selected read-only mask and cannot create another instance or write to the pipe. If these conditions cannot be achieved with a narrowly scoped descriptor, stop and return to design; do not broaden the DACL as a workaround.
+For `PIPE_ACCESS_OUTBOUND`, the server handle receives the Named Pipe `FILE_GENERIC_WRITE` rights together with `SYNCHRONIZE`. The Named Pipe access check for creating a server instance also requires `FILE_CREATE_PIPE_INSTANCE`. On Named Pipes, `FILE_CREATE_PIPE_INSTANCE` and `FILE_APPEND_DATA` share the same `0x00000004` bit. Consequently, the Service SID mask deliberately contains that bit, while the Observer mask does not. This is why the implementation must not substitute `FILE_GENERIC_WRITE` in an Observer ACE.
+
+The read-only client opens the outbound pipe with `GENERIC_READ`. Its Named Pipe mapping corresponds to the Observer mask above: read data, read attributes, read extended attributes, read the DACL, and synchronize. It does not include write data, append/create-instance, write attributes, write extended attributes, `WRITE_DAC`, or `WRITE_OWNER`.
+
+The OWNER RIGHTS SID represents the current owner. An ACE for this SID causes the access check to ignore the owner's implicit `READ_CONTROL` and `WRITE_DAC` rights. The proposed OWNER RIGHTS ACE explicitly grants `READ_CONTROL` only; it does not grant `WRITE_DAC`. The Service SID ACE independently grants the service's required pipe-operation rights, without granting `WRITE_DAC` or `WRITE_OWNER`.
+
+Microsoft references for this derivation:
+- [Named Pipe Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
+- [Named Pipe Open Modes](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-open-modes)
+- [File Access Rights Constants](https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants)
+- [Security Identifiers — OWNER RIGHTS](https://learn.microsoft.com/en-us/windows/security/identity-protection/access-control/security-identifiers)
+
+### 4.3 Implementation and validation gate
+
+The masks above are the approved design candidate for this probe, not a claim that the descriptor has already been implemented or empirically validated on Windows 10 build 19045. They remain an implementation gate until all of the following are demonstrated using the actual Service Probe and Observer tokens:
+
+1. The Service Probe can create the first `PIPE_ACCESS_OUTBOUND` instance and complete the bounded report write with the proposed Service SID ACE.
+2. Observer A can open the client endpoint with `GENERIC_READ` and read the complete report.
+3. Observer A cannot write data, append data, write attributes or extended attributes, create another pipe instance, change the DACL, or change the owner.
+4. The owner is the resolved Service Account SID, the OWNER RIGHTS ACE is present, and an owner access check does not obtain `WRITE_DAC` or `WRITE_OWNER` through implicit owner rights.
+5. The retrieved security descriptor matches the expected protected-DACL state, ACE count, order, types, flags, masks, and trustee SIDs.
+6. A process outside Observer A's logon session is denied, while the accepted same-logon-session read limitation in §4.1 is recorded.
+
+The implementation must not assume that assigning the Service Account SID as owner will succeed merely because it is the configured service account. It must verify the resulting owner on the actual pipe object. If the owner cannot be set or verified as specified, or any required access test fails, stop and return to design; do not substitute a different owner, add a SYSTEM ACE, or broaden any mask as a workaround.
+
 
 ## 5. Pipe instance and server identity checks
 
@@ -239,8 +272,8 @@ A valid report transport is a prerequisite for interpreting the Service Probe's 
 The following must be resolved and documented before source implementation is authorized:
 
 1. Exact pipe name and single-instance lifecycle.
-2. Exact owner, group, protected DACL, ACE order, trustee SIDs, and access masks.
-3. Proof that Observer A can read but cannot write or create a pipe instance.
+2. The proposed owner SID, group value, protected DACL, ACE order, trustee SIDs, and masks in §4, with confirmation that the actual pipe object's descriptor matches them.
+3. Runtime proof that the Service Probe can create/write with its proposed mask and Observer A can read but cannot write, create a pipe instance, or modify the DACL/owner.
 4. Fixed report encoding, byte order, field lengths, maximum frame size, and server pipe buffer sizing.
 5. Exact finite server-connect, client-open/wait, read, and write time limits and overlapped-I/O cancellation/completion handling.
 6. Independent SCM PID and process-creation-time verification procedure.
