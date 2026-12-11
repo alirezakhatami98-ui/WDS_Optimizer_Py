@@ -103,6 +103,8 @@ The fixed Service Probe must:
 - read its own Process Object security descriptor using `GetSecurityInfo` on its own process handle;
 - report the Process Object security descriptor owner, DACL presence/control flags, and ordered ACE details;
 - report exact API return values and Win32 errors;
+- create the first instance of the approved report pipe before reporting the service state as RUNNING to SCM; if first-instance creation fails, fail service startup and never attach to or reuse an existing pipe;
+- after Observer A connects, obtain the connected client PID with `GetNamedPipeClientProcessId` on the server-side pipe handle and include it in the report;
 - remain alive and stable for the bounded Observer attempts; and
 - accept no arbitrary commands or executable input from Observer A.
 
@@ -112,7 +114,7 @@ The Service Probe's report is evidence supplied by the process under test. The C
 
 ## 6. Observer A access probes
 
-Observer A obtains the current service PID from SCM using the service's status information, verifies that the service is in the expected running state, and issues independent `OpenProcess` calls.
+Observer A obtains the current service PID from SCM using the service's status information and verifies that the service is in the expected running state. Before the primary access probes, Observer A opens and retains a separate identity-verification handle to that PID with `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`, obtains its creation FILETIME with `GetProcessTimes`, and verifies that the process is still unsignaled. This retained handle is used only to establish that the same target process remains alive throughout the primary probe window; its access request and result are recorded separately. Observer A then issues independent `OpenProcess` calls using the exact masks below.
 
 | Probe | Requested access | Role |
 |---|---|---|
@@ -131,13 +133,13 @@ For every call, record:
 - Observer A token identity and elevation/privilege state; and
 - attempt sequence and timestamp.
 
-Every successfully returned process handle must be closed by Observer A after the result has been recorded. No returned handle is passed to another process or used for any operation other than the bounded identity/handle bookkeeping expressly defined by the implementation.
+Every successfully returned primary/comparator process handle must be closed by Observer A after the result has been recorded. The separate identity-verification handle is retained until all primary probes and post-probe identity checks are complete, then closed and accounted for. No returned handle is passed to another process or used for any operation other than the bounded identity/handle bookkeeping expressly defined by the implementation.
 
 If the primary `OpenProcess(PROCESS_DUP_HANDLE)` call succeeds, the experiment is FAIL even if the other comparator probes fail. The experiment does not call `DuplicateHandle` after that success.
 
 ### 6.1 Target identity and PID reuse
 
-Observer A must not treat a PID as a durable identity. The SCM-reported PID must correspond to the same live service instance for the complete probe window. The Service Probe's self-reported creation FILETIME is recorded and associated with the SCM PID. If the service restarts, exits, changes PID, or the identity binding becomes ambiguous during the probe, stop and classify INCONCLUSIVE.
+Observer A must not treat a PID as a durable identity. The SCM-reported PID must correspond to the same live service instance for the complete probe window. The separately opened identity-verification handle is retained throughout the primary probes. Observer A records its creation FILETIME and verifies with `WaitForSingleObject` that this handle remains unsignaled before and after each primary probe. Because the retained handle refers to the original process object, an unsignaled result establishes that this process has not exited and its PID has not become available for reuse during that interval. Observer A also rechecks the SCM service state and PID after the probes. The Service Probe's self-reported creation FILETIME must match the independently observed creation FILETIME. If the service restarts, exits, changes PID, the retained process handle becomes signaled, or the identity binding becomes ambiguous during the probe, stop and classify INCONCLUSIVE.
 
 ## 7. Process Object DACL and Service Object DACL
 
@@ -159,18 +161,18 @@ Failure to read the Service Object DACL does not by itself change the primary `O
 
 ## 8. Report transport — unresolved implementation prerequisite
 
-The Service Probe must communicate its self-reported PID, creation FILETIME, token identities, and Process Object DACL to the evidence collector. The transport is not frozen by this contract.
+The Service Probe communicates its self-reported PID, creation FILETIME, token identities, Process Object DACL, and the PID of the connected Observer client to the evidence collector. The approved transport is the one-way Named Pipe defined in the companion Report Transport Contract.
 
-Before implementation, a separate design note must choose and specify a bounded transport (for example, a narrowly ACLed named pipe or a dedicated report file), including:
+Before implementation, the companion Report Transport Contract and its acceptance gates must be satisfied, including:
 
-- object name/path and namespace;
-- exact owner and DACL;
-- which identity can create, write, and read;
-- how the report is bound to the exact service instance;
-- how partial, stale, replayed, or replaced reports are rejected; and
-- how transport handles and artifacts are accounted for.
+- exact pipe name, first-instance lifecycle, owner, and protected DACL;
+- exact server/client access masks and proof that Observer A is read-only;
+- how the service's SCM RUNNING state is ordered after successful first-instance creation;
+- how the report is bound to the exact service instance and Observer client PID;
+- bounded overlapped I/O, framing, cancellation, and partial-report rejection; and
+- how transport handles and evidence artifacts are accounted for.
 
-The transport's own ACL is an independent security boundary. A successful transport operation does not prove anything about the Process Object DACL. If a safe, bounded transport cannot be specified without introducing unapproved system ACL changes, stop; do not improvise a channel during implementation.
+The transport's own ACL is an independent security boundary. A successful transport operation does not prove anything about the Process Object DACL. The Observer client must not rely on `GetNamedPipeServerProcessId` being callable on its client-side pipe handle. Instead, it independently binds the service PID to SCM and a retained process handle/creation time; the Service Probe reports the connected Observer PID obtained server-side with `GetNamedPipeClientProcessId`. If the service cannot create its first pipe instance before reporting RUNNING, or if any identity binding fails, stop; do not improvise a channel during implementation.
 
 ## 9. Classification
 
@@ -192,7 +194,7 @@ A successful primary call is sufficient for FAIL; no `DuplicateHandle` operation
 
 ### INCONCLUSIVE
 
-Classify INCONCLUSIVE for any of the following:
+Classify INCONCLUSIVE for any of the following, except that a primary success already independently bound to the intended live service process is classified FAIL under §9.1:
 
 - an error other than `ERROR_ACCESS_DENIED` on the primary call;
 - Observer A is elevated or has `SeDebugPrivilege` enabled;
@@ -200,11 +202,17 @@ Classify INCONCLUSIVE for any of the following:
 - PID/creation-time binding is missing, stale, or ambiguous;
 - Process Object DACL cannot be read or is incomplete;
 - the service restarts or exits during the probe;
-- report transport integrity cannot be established;
+- report transport integrity cannot be established when required to establish a PASS;
 - wrong OS build or architecture;
 - unexpected API result, incomplete evidence, or unexplained mismatch.
 
 Comparator results do not override the primary classification. They are diagnostic evidence only.
+
+### 9.1 Verdict precedence when the report transport fails
+
+A successful `OpenProcess(PROCESS_DUP_HANDLE)` call is classified FAIL even if the report transport later fails, but only when Observer A can independently establish that the successful handle targeted the intended service-process instance. Observer A must have retained the separate identity-verification process handle from before the primary call, verified its creation FILETIME against the SCM-bound service instance, and confirmed that the retained handle remained unsignaled across the primary call. The service PID/state must also remain consistent on the post-probe SCM check. This proves that the original target process remained alive while the primary PID-based `OpenProcess` call was made, so PID reuse cannot explain the successful handle.
+
+If the primary call succeeds but the intended process identity cannot be established by these independent checks, classify INCONCLUSIVE rather than FAIL. If the primary call fails, a valid report transport and all other required evidence remain necessary for PASS. Thus a broken report channel cannot erase an independently proven primary FAIL, but it does prevent PASS.
 
 ## 10. Fail-stop and evidence preservation
 
