@@ -35,6 +35,7 @@ The implementation shall use the following configuration:
 | Data type | `PIPE_TYPE_BYTE` |
 | Client read mode | `PIPE_READMODE_BYTE` |
 | Wait mode | `PIPE_WAIT`, with bounded connection and I/O handling |
+| I/O mode | `FILE_FLAG_OVERLAPPED` on both server and client handles |
 | Instance count | Exactly one |
 | First instance | `FILE_FLAG_FIRST_PIPE_INSTANCE` |
 | Remote clients | `PIPE_REJECT_REMOTE_CLIENTS` |
