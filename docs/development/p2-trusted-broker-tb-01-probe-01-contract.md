@@ -159,9 +159,9 @@ The experiment should separately record the Service Object security descriptor w
 
 Failure to read the Service Object DACL does not by itself change the primary `OpenProcess` outcome, but it must be reported as unavailable. It must not be substituted for the Process Object DACL or used to infer the Process Object's access policy.
 
-## 8. Report transport — unresolved implementation prerequisite
+## 8. Report transport — approved architecture; implementation prerequisites remain
 
-The Service Probe communicates its self-reported PID, creation FILETIME, token identities, Process Object DACL, and the PID of the connected Observer client to the evidence collector. The approved transport is the one-way Named Pipe defined in the companion Report Transport Contract.
+The Service Probe communicates its self-reported PID, creation FILETIME, token identities, Process Object DACL, and the PID of the connected Observer client to the evidence collector. The approved transport is the one-way Named Pipe defined in the companion Report Transport Contract. The Observer client PID is obtained by the Service Probe using `GetNamedPipeClientProcessId` on its server-side pipe handle and must match Observer A's independently obtained PID.
 
 Before implementation, the companion Report Transport Contract and its acceptance gates must be satisfied, including:
 
@@ -188,9 +188,9 @@ PASS means only that this exact Observer A token could not obtain the requested 
 
 ### FAIL
 
-Classify FAIL if Observer A successfully obtains a process handle with the requested `PROCESS_DUP_HANDLE` right.
+Classify FAIL if Observer A successfully obtains a process handle with the requested `PROCESS_DUP_HANDLE` right and independently binds that successful call to the intended live service-process instance as specified in §9.1.
 
-A successful primary call is sufficient for FAIL; no `DuplicateHandle` operation is performed.
+No `DuplicateHandle` operation is performed.
 
 ### INCONCLUSIVE
 
@@ -250,6 +250,11 @@ SERVICE_SID_TYPE=
 SERVICE_STATE=
 SERVICE_PROCESS_ID=
 SERVICE_PROCESS_CREATION_TIME=
+OBSERVER_CLIENT_PID=
+IDENTITY_PROCESS_HANDLE_ACCESS_MASK=SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION
+IDENTITY_PROCESS_HANDLE_CREATION_TIME=
+IDENTITY_PROCESS_HANDLE_PRE_PROBE_WAIT_RESULT=
+IDENTITY_PROCESS_HANDLE_POST_PROBE_WAIT_RESULT=
 
 PROCESS_DACL_READ_RESULT=
 PROCESS_DACL_OWNER=
