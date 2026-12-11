@@ -47,9 +47,11 @@ The pipe name shall be fixed, versioned, and specific to this probe (for example
 
 If first-instance creation fails because the name is already occupied, the run is INCONCLUSIVE and fail-stops. The Service Probe must not connect to, reuse, or replace an existing pipe instance.
 
-The server creates the outbound pipe before publishing that it is ready to report. Observer A connects as a read-only client. The server accepts one connection, writes one framed report, flushes it, and closes its server handle. Observer A reads the exact framed length, validates the report, and closes its client handle. No second report or reconnect is accepted during the same service-process instance.
+The Service Probe must create the first pipe instance successfully before it reports the service state as RUNNING to SCM. If pipe creation fails, service startup fails; the process must not report RUNNING and must not connect to or reuse another instance. This ordering, together with the SCM-reported running state and service-process identity checks in §5, is the evidence that the expected service instance created the pipe.
 
-Byte mode is selected so that framing and exact-length validation are explicit and do not depend on message-mode read semantics. A successful write or flush is not proof that Observer A accepted a valid report.
+Observer A connects as a read-only client. After connection, the Service Probe obtains the connected client's PID with `GetNamedPipeClientProcessId` on its server-side pipe handle and includes that PID in the report. Observer A accepts the report only if this client PID equals its own independently obtained process ID. The server accepts one connection, writes one framed report, and closes its server handle after the overlapped write has completed. Observer A reads the exact framed length, validates the report, and closes its client handle. No second report or reconnect is accepted during the same service-process instance.
+
+Byte mode is selected so that framing and exact-length validation are explicit and do not depend on message-mode read semantics. The implementation must not call `FlushFileBuffers`: that API can wait for the client to consume all buffered data and would undermine the bounded-I/O requirement. A successful write completion is not proof that Observer A accepted a valid report.
 
 ## 4. DACL and identity boundary
 
@@ -82,18 +84,21 @@ The implementation must prove that Observer A can open and read the pipe with th
 
 Observer A shall obtain the service PID independently from SCM using the service status information. The service must be in the expected running state.
 
-After connecting, Observer A shall:
+Observer A shall:
 
-1. obtain the server PID from the connected pipe handle using `GetNamedPipeServerProcessId`;
-2. compare that PID with the PID independently obtained from SCM;
-3. open the service process with only the access needed for independent identity verification;
-4. obtain its creation time using `GetProcessTimes`;
-5. compare the independently observed creation time with the report's service creation time; and
-6. ensure the same service process instance remains valid throughout the bounded report/probe window.
+1. obtain the service PID independently from SCM and confirm the service is RUNNING;
+2. connect to the fixed pipe using read-only access;
+3. open the SCM-reported service process with `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`;
+4. obtain that process handle's creation time using `GetProcessTimes` and confirm the process has not exited;
+5. receive the report and compare its service PID and creation time with the independently observed values;
+6. confirm that the Service Probe's reported client PID, obtained server-side with `GetNamedPipeClientProcessId`, equals Observer A's own PID; and
+7. confirm the service remains RUNNING with the same PID and that the held identity-verification process handle remains unsignaled through the bounded probe window.
 
-A PID match alone is insufficient because Windows may reuse PIDs. A service restart, PID change, process exit, creation-time mismatch, or ambiguous identity binding makes the run INCONCLUSIVE.
+The client-side Observer must not call `GetNamedPipeServerProcessId`; this contract does not rely on that API being supported for a client handle. The service's SCM RUNNING state is published only after it has successfully created the first pipe instance. A pre-existing pipe therefore causes service startup failure rather than being accepted as the service's channel.
 
-The additional process handle used for identity verification is separate from the primary `OpenProcess(PROCESS_DUP_HANDLE)` probe. Its requested access mask and result must be recorded separately and must not be confused with the primary probe result.
+A PID match alone is insufficient because Windows may reuse PIDs. Holding the independently opened process handle and verifying that it remains unsignaled establishes that the observed process did not exit during the probe window; if it exits, the run is INCONCLUSIVE. A service restart, PID change, process exit, creation-time mismatch, or ambiguous identity binding also makes the run INCONCLUSIVE.
+
+The identity-verification process handle is separate from each primary `OpenProcess(PROCESS_DUP_HANDLE)` attempt. Its requested access mask and result must be recorded separately and must not be confused with the primary probe result.
 
 ## 6. Run freshness and replay handling
 
@@ -104,8 +109,8 @@ Freshness is bounded by the conjunction of:
 - the fixed service name;
 - the SCM-reported live service PID;
 - the independently observed process creation time;
-- the connected pipe server PID;
-- first-instance creation of the fixed pipe name;
+- the Service Probe's successful first-instance creation before it reports RUNNING to SCM;
+- the Service Probe's reported client PID matching Observer A's PID;
 - one accepted connection and one accepted report per service-process instance; and
 - rejection of any incomplete, duplicate, or identity-mismatched report.
 
@@ -126,6 +131,7 @@ TOTAL_LENGTH
 SERVICE_NAME
 SERVICE_PID
 SERVICE_CREATION_TIME
+OBSERVER_CLIENT_PID
 
 SERVICE_ACCOUNT_NAME
 SERVICE_ACCOUNT_SID
@@ -162,11 +168,11 @@ The transport must not silently repair, default, or fill missing report fields f
 
 ## 8. Bounded connection and I/O behavior
 
-Connection, write, read, and flush operations must be bounded by explicit finite time limits chosen and documented in the implementation plan.
+Connection, write, and read operations must use overlapped I/O with explicit finite deadlines selected and documented before implementation. `PIPE_WAIT` does not itself provide a finite timeout. Each pending operation must have a separately accounted event/overlapped state as required by the implementation.
 
-The implementation must handle partial reads and writes explicitly. It must not assume that one read returns the entire frame or that one write makes the complete report available to the client.
+The implementation must handle partial reads and writes explicitly. It must not assume that one read returns the entire frame or that one write makes the complete report available to the client. `FlushFileBuffers` must not be used because it can wait for the client to consume all buffered data.
 
-On timeout, broken pipe, unexpected disconnect, short transfer, or any I/O error:
+On timeout, cancellation, broken pipe, unexpected disconnect, short transfer, or any I/O error:
 
 - classify the transport as INCONCLUSIVE;
 - preserve the exact API result and error code;
@@ -180,12 +186,12 @@ Every transport-related handle must be accounted for, including:
 
 - the Service Probe's Named Pipe server handle;
 - Observer A's Named Pipe client handle;
-- any event or wait handle introduced by the implementation; and
-- any process handle used for independent server identity verification.
+- any event or wait handle introduced for overlapped I/O; and
+- the process handle used for independent service-process identity verification.
 
 For each handle, record its owner process, purpose, creation/open result, access requested where applicable, and close result. No handle may be silently inherited or transferred.
 
-If an operation's handle state is uncertain, it must be reported as unresolved; it must not be described as closed. Any unresolved handle state causes the transport result to be INCONCLUSIVE and invokes the parent contract's fail-stop/evidence-preservation rules.
+If an overlapped operation is cancelled, cancellation is only a request: the implementation must wait for and record its terminal completion before releasing the associated OVERLAPPED structure, event, or pipe handle. If terminal completion or handle state cannot be established within the bounded recovery procedure, the operation and its handles remain unresolved; they must not be described as closed. Any unresolved handle state causes the transport result to be INCONCLUSIVE and invokes the parent contract's fail-stop/evidence-preservation rules.
 
 The report file, logs, and sidecars are evidence artifacts. They must be uniquely associated with the run's evidence directory, hashed where required by the parent evidence plan, and retained. This contract does not authorize cleanup.
 
@@ -196,7 +202,7 @@ The report transport is VALID only if all of the following hold:
 - the expected first pipe instance was created by the Service Probe;
 - the explicit security descriptor matches the approved implementation descriptor;
 - Observer A connected using read-only access;
-- the connected server PID matches the SCM service PID;
+- the Service Probe's reported client PID matches Observer A's PID;
 - the service process creation time is independently verified and matches the report;
 - exactly one complete, correctly framed report was read;
 - all required fields pass validation; and
@@ -232,7 +238,7 @@ The following must be resolved and documented before source implementation is au
 2. Exact owner, group, protected DACL, ACE order, trustee SIDs, and access masks.
 3. Proof that Observer A can read but cannot write or create a pipe instance.
 4. Fixed report encoding, byte order, field lengths, and maximum frame size.
-5. Exact finite connection/read/write/flush time limits.
+5. Exact finite connection/read/write time limits and overlapped-I/O cancellation/completion handling.
 6. Independent SCM PID and process-creation-time verification procedure.
 7. Complete transport handle inventory and close accounting.
 8. Evidence file naming, hashing, and association with the parent experiment.
