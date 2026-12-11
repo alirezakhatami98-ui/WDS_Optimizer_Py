@@ -48,13 +48,13 @@ The test must not weaken a security descriptor, enable `SeDebugPrivilege`, or br
 
 | Role | Required configuration |
 |---|---|
-| Service Probe | Dedicated Virtual Service Account: `NT SERVICE\\WDSOptimizerProbe` |
+| Service Probe | Dedicated Virtual Service Account: `NT SERVICE\\WDSOptimizerProbe`; start type: `SERVICE_DEMAND_START` only |
 | Service SID | Service SID associated with the exact service name |
 | Observer A | Ordinary interactive user account; non-elevated |
 | OS | Windows 10 Pro, build 19045 |
 | Architecture | x64 |
 
-The service name is fixed for this experiment: `WDSOptimizerProbe`. It must not collide with an existing service.
+The service name is fixed for this experiment: `WDSOptimizerProbe`. It must not collide with an existing service. The service must be configured for `SERVICE_DEMAND_START` only and must not have automatic or trigger-start configuration; Observer A is the only intended start initiator for this probe.
 
 ### 3.1 Virtual Service Account and Service SID distinction
 
@@ -81,9 +81,9 @@ Observer A is also the service-control program for this bounded probe; no separa
 SE_GROUP_LOGON_ID = 0xC0000000
 ```
 
-The SID must be valid and exactly one qualifying entry must be found. Observer A converts that SID to its canonical string form, retains the binary SID for its own comparison, and passes the string as the sole service-specific argument to one `StartServiceW` call. The service receives the service name as `ServiceMain` argument zero and the Logon SID string as its one additional argument. It must validate and echo that SID in the report.
+The SID must be valid and exactly one qualifying entry must be found. Observer A converts that SID to its canonical string form with `ConvertSidToStringSidW`, retains the binary SID for its own comparison, and passes the string as the sole service-specific argument to one `StartServiceW` call with `dwNumServiceArgs = 2` (service name plus one service-specific argument). The service receives the service name as `ServiceMain` argument zero and the Logon SID string as its one additional argument. It must validate and echo that SID in the report.
 
-The startup argument is configuration input, not independent proof of the caller's identity or proof that the SID is a Logon SID. The Service Probe validates only its SID syntax and uses it to form the Observer read ACE. Observer A independently derives its own Logon SID from its token and accepts the report only when the echoed SID is byte-for-byte equal to that independently derived SID. A missing, malformed, non-canonical, or mismatching SID makes the run INCONCLUSIVE. The report contains no secret; the pipe ACL is a same-logon-session read restriction, not a way to authenticate the process that supplied the startup argument.
+The startup argument is configuration input, not independent proof of the caller's identity or proof that the SID is a Logon SID. The Service Probe validates only its SID syntax and uses it to form the Observer read ACE. Observer A independently derives its own Logon SID from its token, converts it to the canonical string form, and accepts the report only when the echoed string exactly matches that canonical string and the parsed report SID is binary-equal to the retained token SID (for example, using `EqualSid`). A missing, malformed, non-canonical, or mismatching SID makes the run INCONCLUSIVE. The report contains no secret; the pipe ACL is a same-logon-session read restriction, not a way to authenticate the process that supplied the startup argument.
 
 No SID is transported through the process command line, environment, registry, a second IPC channel, or an Observer-to-service pipe message.
 
@@ -93,7 +93,7 @@ Before any service installation or native execution is separately authorized, th
 
 1. The target host is Windows 10 Pro build 19045, x64.
 2. The service name is unused and reserved for this probe.
-3. The service runs under the specified Virtual Service Account.
+3. The service runs under the specified Virtual Service Account and is configured for `SERVICE_DEMAND_START` only, without automatic or trigger-start configuration.
 4. The service SID type is exactly `SERVICE_SID_TYPE_UNRESTRICTED`.
 5. Observer A runs as the ordinary interactive user, without elevation.
 6. Observer A is not relying on `SeDebugPrivilege`; its presence and enabled state are recorded, and an enabled `SeDebugPrivilege` makes the run INCONCLUSIVE.
@@ -287,8 +287,10 @@ SERVICE_STATE=
 SERVICE_PROCESS_ID=
 SERVICE_PROCESS_CREATION_TIME=
 OBSERVER_CLIENT_PID=
-OBSERVER_LOGON_SID=
+OBSERVER_LOGON_SID_LOCAL=
 OBSERVER_LOGON_SID_SOURCE=TOKEN_GROUPS_SE_GROUP_LOGON_ID
+OBSERVER_LOGON_SID_REPORT=
+OBSERVER_LOGON_SID_MATCH=
 SERVICE_START_API_RESULT=
 SERVICE_START_API_ERROR=
 SERVICE_START_ARGUMENT_COUNT=
