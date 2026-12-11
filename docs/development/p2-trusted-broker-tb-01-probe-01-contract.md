@@ -72,6 +72,21 @@ No result may depend on assuming that these SID values differ.
 
 For this first probe, the Service SID type is fixed to `SERVICE_SID_TYPE_UNRESTRICTED`. This is a deliberate baseline configuration, not a claim that unrestricted mode is the final production choice. Restricted Service SID behavior is outside this experiment and would require a separately designed test.
 
+### 3.2 Observer Logon SID provenance and service startup
+
+Observer A is also the service-control program for this bounded probe; no separate Launcher executable is introduced. Before starting the dedicated service, Observer A obtains its own access token and calls `GetTokenInformation(TokenGroups)`. It identifies the Logon SID by locating the single `SID_AND_ATTRIBUTES` entry for which:
+
+```text
+(Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID
+SE_GROUP_LOGON_ID = 0xC0000000
+```
+
+The SID must be valid and exactly one qualifying entry must be found. Observer A converts that SID to its canonical string form, retains the binary SID for its own comparison, and passes the string as the sole service-specific argument to one `StartServiceW` call. The service receives the service name as `ServiceMain` argument zero and the Logon SID string as its one additional argument. It must validate and echo that SID in the report.
+
+The startup argument is configuration input, not independent proof of the caller's identity or proof that the SID is a Logon SID. The Service Probe validates only its SID syntax and uses it to form the Observer read ACE. Observer A independently derives its own Logon SID from its token and accepts the report only when the echoed SID is byte-for-byte equal to that independently derived SID. A missing, malformed, non-canonical, or mismatching SID makes the run INCONCLUSIVE. The report contains no secret; the pipe ACL is a same-logon-session read restriction, not a way to authenticate the process that supplied the startup argument.
+
+No SID is transported through the process command line, environment, registry, a second IPC channel, or an Observer-to-service pipe message.
+
 ## 4. Preconditions
 
 Before any service installation or native execution is separately authorized, the design requires these conditions:
@@ -85,8 +100,11 @@ Before any service installation or native execution is separately authorized, th
 7. Observer A's token user SID, groups, integrity level, elevation state, and relevant privileges are recorded.
 8. The service process identity is bound by PID and process creation time.
 9. The Service Probe can report its own process identity and read its own Process Object security descriptor.
-10. A bounded report transport is selected and reviewed before implementation. The transport must not require weakening unrelated system ACLs and must not be treated as proof of the Process Object DACL.
-11. All service installation, account configuration, ACL changes, native execution, and cleanup have their own explicit approvals.
+10. Observer A can obtain exactly one valid Logon SID from its own token's `TokenGroups` information using the `SE_GROUP_LOGON_ID` attribute.
+11. Observer A is the service-control program for this probe and can invoke exactly one `StartServiceW` call while the dedicated service is STOPPED, passing its canonical Logon SID as the sole service-specific startup argument.
+12. The newly created dedicated Service Object DACL grants the Observer account SID only the rights required by this contract: `SERVICE_START` (0x0010), `SERVICE_QUERY_STATUS` (0x0004), and `READ_CONTROL` (0x00020000), combined as 0x00020014. It grants no `SERVICE_STOP`, `SERVICE_CHANGE_CONFIG`, `DELETE`, `WRITE_DAC`, or `WRITE_OWNER` right to Observer A. This applies only to the new probe service object; no existing service DACL may be changed. The service-object DACL configuration remains a separately authorized ACL operation.
+13. A bounded report transport is selected and reviewed before implementation. The transport must not require weakening unrelated system ACLs and must not be treated as proof of the Process Object DACL.
+14. All service installation, account configuration, ACL changes, native execution, and cleanup have their own explicit approvals.
 
 If any required precondition cannot be verified, the result is INCONCLUSIVE.
 
@@ -107,6 +125,14 @@ The fixed Service Probe must:
 - after Observer A connects, obtain the connected client PID with `GetNamedPipeClientProcessId` on the server-side pipe handle and include it in the report;
 - remain alive and stable for the bounded Observer attempts; and
 - accept no arbitrary commands or executable input from Observer A.
+
+### 5.1 Startup argument validation
+
+The Observer Logon SID is supplied only through the arguments passed to `StartServiceW`. The Service Probe's `ServiceMain` must receive exactly two arguments: the exact service name `WDSOptimizerProbe` at index zero and one canonical SID string at index one. It must reject missing, additional, duplicate, malformed, oversized, or non-canonical arguments and fail service startup without creating the pipe. It must parse the SID as a SID value, validate it, convert it back to its canonical string form, and require an exact string match before using it in the pipe DACL. No other startup parameter is accepted.
+
+The Service Probe cannot treat the supplied SID as proof of the StartService caller's token identity. It records the value as `OBSERVER_LOGON_SID` in the report. Observer A independently compares that value with the Logon SID extracted from its own token. A mismatch prevents acceptance of the report and makes the run INCONCLUSIVE.
+
+The Service Probe must not obtain this SID from its own Virtual Service Account token: that token belongs to the service identity, not Observer A's interactive logon session.
 
 The Process Object DACL evidence must include, where retrievable, the owner SID, DACL-present state, DACL-protected state, ACE count, and each ACE's type, flags, access mask, and trustee SID. Any unreadable or ambiguous descriptor field makes the result INCONCLUSIVE.
 
@@ -141,6 +167,14 @@ If the primary `OpenProcess(PROCESS_DUP_HANDLE)` call succeeds, the experiment i
 
 Observer A must not treat a PID as a durable identity. The SCM-reported PID must correspond to the same live service instance for the complete probe window. The separately opened identity-verification handle is retained throughout the primary probes. Observer A records its creation FILETIME and verifies with `WaitForSingleObject` that this handle remains unsignaled before and after each primary probe. Because the retained handle refers to the original process object, an unsignaled result establishes that this process has not exited and its PID has not become available for reuse during that interval. Observer A also rechecks the SCM service state and PID after the probes. The Service Probe's self-reported creation FILETIME must match the independently observed creation FILETIME. If the service restarts, exits, changes PID, the retained process handle becomes signaled, or the identity binding becomes ambiguous during the probe, stop and classify INCONCLUSIVE.
 
+### 6.2 Starting the dedicated service
+
+Before service startup, Observer A must verify through SCM that the dedicated service is STOPPED. It opens the SCM with `SC_MANAGER_CONNECT` and the fixed service object with only the rights required for this probe: `SERVICE_START | SERVICE_QUERY_STATUS | READ_CONTROL` (0x00020014). It records the service-object access result and, where available, reads the supplementary Service Object security descriptor.
+
+Observer A then makes exactly one `StartServiceW` call with two argument strings: `WDSOptimizerProbe` and the canonical Logon SID obtained from its own token. The service object's DACL must grant these limited rights to Observer A's account SID, not to Everyone or a broad interactive-user group. The implementation must not change the service object's DACL at run time. The service is not reused if it was already running before this call; an already-running service, a start error, an unexpected state, or failure to reach RUNNING within the fixed deadline makes the run INCONCLUSIVE. No start retry is permitted.
+
+Observer A waits for the bounded SCM state transition, then obtains the service PID and independently opens the identity-verification process handle as specified above. The Service Probe creates and arms the first pipe instance before reporting RUNNING. The Logon SID supplied in the startup argument must later match the SID independently held by Observer A and the value echoed in the complete report.
+
 ## 7. Process Object DACL and Service Object DACL
 
 These are separate security descriptors and must never be conflated.
@@ -167,6 +201,8 @@ Before implementation, the companion Report Transport Contract and its acceptanc
 
 - exact pipe name, first-instance lifecycle, owner, and protected DACL;
 - exact server/client access masks and proof that Observer A is read-only;
+- how Observer A obtains its Logon SID, supplies it as the sole `StartServiceW` argument, and independently verifies the echoed value;
+- the limited Service Object DACL rights needed for service start/status query and supplementary descriptor reading;
 - how the service's SCM RUNNING state is ordered after successful first-instance creation and arming of overlapped `ConnectNamedPipe`, including `ERROR_IO_PENDING` and `ERROR_PIPE_CONNECTED` handling;
 - how the report is bound to the exact service instance and Observer client PID;
 - bounded overlapped I/O, framing, cancellation, and partial-report rejection; and
@@ -251,6 +287,14 @@ SERVICE_STATE=
 SERVICE_PROCESS_ID=
 SERVICE_PROCESS_CREATION_TIME=
 OBSERVER_CLIENT_PID=
+OBSERVER_LOGON_SID=
+OBSERVER_LOGON_SID_SOURCE=TOKEN_GROUPS_SE_GROUP_LOGON_ID
+SERVICE_START_API_RESULT=
+SERVICE_START_API_ERROR=
+SERVICE_START_ARGUMENT_COUNT=
+SERVICE_START_ARGUMENT_LOGON_SID=
+SERVICE_STATE_BEFORE_START=
+SERVICE_STATE_AFTER_START=
 IDENTITY_PROCESS_HANDLE_ACCESS_MASK=SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION
 IDENTITY_PROCESS_HANDLE_CREATION_TIME=
 IDENTITY_PROCESS_HANDLE_PRE_PROBE_WAIT_RESULT=
@@ -262,6 +306,7 @@ PROCESS_DACL_PRESENT=
 PROCESS_DACL_PROTECTED=
 PROCESS_DACL_ACE_COUNT=
 PROCESS_DACL_ACE_DETAILS=
+PROCESS_DACL_FINGERPRINT=
 
 SERVICE_OBJECT_DACL_READ_RESULT=
 SERVICE_OBJECT_DACL=
