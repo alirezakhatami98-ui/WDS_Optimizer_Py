@@ -44,11 +44,11 @@ The implementation shall use the following configuration:
 | Impersonation | Not used |
 | Application messages | Exactly one bounded report per service-process instance |
 
-The pipe name shall be fixed, versioned, and specific to this probe (for example, `\\.\pipe\WDSOptimizerProbe-TB01-v1`). The implementation must use the exact approved name consistently; it must not derive a name from untrusted input.
+The pipe name is fixed to `\\.\pipe\WDSOptimizerProbe-TB01-v1`. The implementation must use this exact name consistently; it must not derive a name from untrusted input.
 
 If first-instance creation fails because the name is already occupied, the run is INCONCLUSIVE and fail-stops. The Service Probe must not connect to, reuse, or replace an existing pipe instance.
 
-The Service Probe must create the first pipe instance with `FILE_FLAG_FIRST_PIPE_INSTANCE`, then arm `ConnectNamedPipe` using a valid overlapped structure and manual-reset event before it reports the service state as RUNNING to SCM. The server must correctly handle `ERROR_IO_PENDING` (connection pending) and `ERROR_PIPE_CONNECTED` (a client connected between instance creation and the connect call); the latter is an established connection, not a startup failure. If pipe creation or connection arming fails, service startup fails; the process must not report RUNNING and must not connect to or reuse another instance. This ordering, together with the SCM-reported running state and service-process identity checks in §5, is the evidence that the expected service instance created the pipe.
+The Service Probe must create the first pipe instance with `FILE_FLAG_FIRST_PIPE_INSTANCE`, then arm `ConnectNamedPipe` using a valid overlapped structure and manual-reset event before it reports the service state as RUNNING to SCM. Interpret the result as follows: an immediate successful return means the connection is established; `FALSE` with `ERROR_PIPE_CONNECTED` is also an established connection and is not a startup failure; `FALSE` with `ERROR_IO_PENDING` means the operation is pending and must be completed under a finite deadline by waiting for the operation event and then confirming terminal success with `GetOverlappedResult`. A signaled event alone is not proof of successful completion. The implementation must not wait for or query a pending operation after the `ERROR_PIPE_CONNECTED` case, because no connection operation remains pending. Only after one of these success-equivalent states is established may the server call `GetNamedPipeClientProcessId` or begin writing the report. Any other result, timeout, cancellation, or failed terminal completion makes startup/transport INCONCLUSIVE. If pipe creation or connection arming fails, the process must not report RUNNING and must not connect to or reuse another instance. This ordering, together with the SCM-reported running state and service-process identity checks in §5, is the evidence that the expected service instance created the pipe.
 
 Observer A establishes the client connection with a read-only `CreateFile` open. If that call returns `ERROR_PIPE_BUSY`, it may make one finite `WaitNamedPipe` call and then one bounded `CreateFile` attempt; it must not retry blindly. If another same-session process wins the single-instance connection race, the client PID check will fail and the run is INCONCLUSIVE; no second connection or retry is permitted. The client handle is opened with `FILE_FLAG_OVERLAPPED` for subsequent pipe reads. After connection, the Service Probe obtains the connected client's PID with `GetNamedPipeClientProcessId` on its server-side pipe handle and includes it in the report. Observer A accepts the report only if this client PID equals its own independently obtained process ID.
 
@@ -56,11 +56,23 @@ The server accepts one connection and writes one framed report. After the overla
 
 Byte mode is selected so that framing and exact-length validation are explicit and do not depend on message-mode read semantics. The implementation must not call `FlushFileBuffers`: that API can wait for the client to consume all buffered data and would undermine the bounded-I/O requirement. Closing or disconnecting the server endpoint is also prohibited before the Observer has read the complete frame because unread data may be discarded. A successful write completion is not proof that Observer A accepted a valid report. The implementation gate in §13 must fix a maximum report size and server buffer sizing; it must not assume that a single write completes immediately or that configured pipe buffer sizes are guaranteed capacities.
 
+### 3.1 Observer Logon SID and SCM service-start path
+
+Observer A obtains its own Logon SID from its token by calling `GetTokenInformation(TokenGroups)` and selecting the single `SID_AND_ATTRIBUTES` entry for which `(Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID` (`SE_GROUP_LOGON_ID = 0xC0000000`). The SID must be valid; zero or multiple qualifying entries make the run INCONCLUSIVE. Observer A retains the binary SID and its canonical string representation for independent comparison.
+
+Observer A is also the service-control program; no separate Launcher executable or second IPC channel is introduced. Before startup it verifies that the dedicated service is STOPPED, opens it with `SERVICE_START | SERVICE_QUERY_STATUS | READ_CONTROL` (0x00020014), and makes exactly one `StartServiceW` call with two argument strings: `WDSOptimizerProbe` followed by the canonical Logon SID string. The first argument is the service name; the second is the only service-specific argument delivered to `ServiceMain`. The Service Probe must require exactly these two arguments, validate the SID string and its canonical round-trip form, and fail startup on any missing, extra, malformed, oversized, or non-canonical input. It uses this SID for the Observer read ACE and echoes it as `OBSERVER_LOGON_SID` in the report.
+
+The startup argument is not authentication proof. The Service Probe cannot independently establish that the SID belongs to the caller of `StartServiceW`; it validates only the SID value. Observer A therefore independently compares the report's `OBSERVER_LOGON_SID` with the SID extracted from its own token. Any mismatch makes the transport INCONCLUSIVE. The report contains no secret, and the pipe DACL is not claimed to authenticate the process that supplied the startup argument.
+
+The DACL of the newly created probe Service Object must grant Observer A's account SID only the service rights required for this workflow: `SERVICE_START` (0x0010), `SERVICE_QUERY_STATUS` (0x0004), and `READ_CONTROL` (0x00020000), combined as 0x00020014. The last right permits the supplementary Service Object security descriptor query described in the parent contract. The Observer account SID must not receive `SERVICE_STOP`, `SERVICE_CHANGE_CONFIG`, `DELETE`, `WRITE_DAC`, or `WRITE_OWNER`. Do not grant `SERVICE_START` to Everyone, Authenticated Users, or a broad interactive-user group. This applies only to the new dedicated probe service; no existing service DACL may be modified. The Service Object DACL is distinct from the Named Pipe DACL, and its installation/configuration remains a separately authorized ACL operation. The service DACL is not changed at run time.
+
+If the service is already running before Observer A's start request, if the one `StartServiceW` call fails, or if the service does not reach RUNNING within the fixed startup deadline, the run is INCONCLUSIVE and fail-stops. No service reuse, repeated start request, or automatic restart is permitted.
+
 ## 4. DACL and identity boundary
 
 The pipe shall be created with an explicit security descriptor. The implementation must not rely on a permissive default Named Pipe DACL.
 
-The design candidate is a protected, non-inheriting DACL with only the following explicit allow ACEs:
+The design candidate is a protected, non-inheriting DACL with only the following explicit allow ACEs. The Observer trustee in the table is the exact Logon SID supplied in the one-shot service-start argument described in §3.1; the Observer process independently verifies that the echoed SID equals its own token-derived Logon SID before accepting the report:
 
 | Order | Trustee | Proposed access mask | Purpose |
 |---:|---|---:|---|
@@ -122,13 +134,16 @@ Observer A shall obtain the service PID independently from SCM using the service
 
 Observer A shall:
 
-1. obtain the service PID independently from SCM and confirm the service is RUNNING;
-2. connect to the fixed pipe using read-only access;
-3. open the SCM-reported service process with `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`;
-4. obtain that process handle's creation time using `GetProcessTimes` and confirm the process has not exited;
-5. receive the report and compare its service PID and creation time with the independently observed values;
-6. confirm that the Service Probe's reported client PID, obtained server-side with `GetNamedPipeClientProcessId`, equals Observer A's own PID; and
-7. confirm the service remains RUNNING with the same PID and that the held identity-verification process handle remains unsignaled through the bounded probe window.
+1. independently derive its Logon SID from its own `TokenGroups` using `SE_GROUP_LOGON_ID`, and retain its canonical SID and binary form;
+2. confirm that the service was STOPPED before startup, issue the single `StartServiceW` request with the service name and that Logon SID as the sole service-specific argument, and wait within the fixed deadline for SCM to report RUNNING;
+3. obtain the service PID independently from SCM and confirm the service is RUNNING;
+4. connect to the fixed pipe using read-only access;
+5. open the SCM-reported service process with `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`;
+6. obtain that process handle's creation time using `GetProcessTimes` and confirm the process has not exited;
+7. receive the report and compare its service PID and creation time with the independently observed values;
+8. compare the report's `OBSERVER_LOGON_SID` byte-for-byte with the Logon SID independently derived from Observer A's token;
+9. confirm that the Service Probe's reported client PID, obtained server-side with `GetNamedPipeClientProcessId`, equals Observer A's own PID; and
+10. confirm the service remains RUNNING with the same PID and that the held identity-verification process handle remains unsignaled through the bounded probe window.
 
 The client-side Observer must not call `GetNamedPipeServerProcessId`; this contract does not rely on that API being supported for a client handle. The service's SCM RUNNING state is published only after it has successfully created the first pipe instance. A pre-existing pipe therefore causes service startup failure rather than being accepted as the service's channel.
 
@@ -168,6 +183,7 @@ SERVICE_NAME
 SERVICE_PID
 SERVICE_CREATION_TIME
 OBSERVER_CLIENT_PID
+OBSERVER_LOGON_SID
 
 SERVICE_ACCOUNT_NAME
 SERVICE_ACCOUNT_SID
@@ -190,7 +206,7 @@ REPORT_COMPLETE
 Requirements:
 
 - `MAGIC` must identify this report protocol.
-- `PROTOCOL_VERSION` must match the one version implemented by the probe.
+- `PROTOCOL_VERSION` is fixed to `1` for this contract revision and must match exactly.
 - Length fields must be validated before variable-length fields are parsed.
 - `TOTAL_LENGTH` must be within a fixed maximum selected before implementation.
 - All required fields must be present and structurally valid.
@@ -201,6 +217,8 @@ Requirements:
 - `REPORT_COMPLETE` is set only after the Service Probe has completed report construction. It is not, by itself, proof that the transport delivered the complete frame.
 
 The transport must not silently repair, default, or fill missing report fields from a previous run.
+
+The Service Probe's fields that correspond to the parent experiment evidence schema (including service identity, account/Service SIDs, Process Object DACL, connected Observer PID, and `OBSERVER_LOGON_SID`) must be copied into the parent evidence record without reinterpretation. Observer-owned facts, including the Logon SID independently extracted from its own token, service-start API results, token privileges, process-handle identity checks, and `OpenProcess` results, must be recorded locally by Observer A. The parent record must retain both the independently measured Observer Logon SID and the report-echoed SID comparison result; the service's echo is not a substitute for Observer A's own token evidence.
 
 ## 8. Bounded connection and I/O behavior
 
@@ -271,14 +289,16 @@ A valid report transport is a prerequisite for interpreting the Service Probe's 
 
 The following must be resolved and documented before source implementation is authorized:
 
-1. Exact pipe name and single-instance lifecycle.
-2. The proposed owner SID, group value, protected DACL, ACE order, trustee SIDs, and masks in §4, with confirmation that the actual pipe object's descriptor matches them.
-3. Runtime proof that the Service Probe can create/write with its proposed mask and Observer A can read but cannot write, create a pipe instance, or modify the DACL/owner.
-4. Fixed report encoding, byte order, field lengths, maximum frame size, and server pipe buffer sizing.
-5. Exact finite server-connect, client-open/wait, read, and write time limits and overlapped-I/O cancellation/completion handling.
-6. Independent SCM PID and process-creation-time verification procedure.
-7. Complete transport handle inventory and close accounting.
-8. Evidence file naming, hashing, and association with the parent experiment.
+1. The fixed pipe name and single-instance lifecycle in §3.
+2. The Observer Logon SID extraction rule, the one-shot `StartServiceW` argument contract, canonical SID validation, and independent Observer comparison.
+3. The limited Service Object DACL rights for Observer A (`SERVICE_START | SERVICE_QUERY_STATUS | READ_CONTROL` for the specified account SID only), with explicit confirmation that no existing service object is modified.
+4. The proposed pipe owner SID, group value, protected DACL, ACE order, trustee SIDs, and masks in §4, with confirmation that the actual pipe object's descriptor matches them.
+5. Runtime proof that the Service Probe can create/write with its proposed mask and Observer A can read but cannot write, create a pipe instance, or modify the DACL/owner.
+6. Fixed report encoding, byte order, field lengths, maximum frame size, protocol version, and server pipe buffer sizing.
+7. Exact finite server-connect, client-open/wait, read, and write time limits and overlapped-I/O cancellation/completion handling, including terminal completion of `ConnectNamedPipe`.
+8. Independent SCM PID and process-creation-time verification procedure, plus exact matching of the startup Logon SID, report SID, and Observer token SID.
+9. Complete transport handle inventory and close accounting.
+10. Evidence file naming, hashing, parent-schema field mapping, and association with the parent experiment.
 
 These are implementation prerequisites, not permission to improvise. Any unresolved gate blocks implementation and native execution.
 
