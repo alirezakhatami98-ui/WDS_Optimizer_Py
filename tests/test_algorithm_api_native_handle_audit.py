@@ -277,7 +277,7 @@ def test_controller_never_retains_process_duplication_capability_or_retries():
     text = CONTROLLER.read_text(encoding="utf-8").casefold()
     assert "process_dup_handle" not in text
     assert "duplicate_close_source" not in text
-    assert "no retry or next case" in text
+    assert "no later case will run" in text
     assert "createprocessw" in text
     assert "terminateprocess" not in text
 
