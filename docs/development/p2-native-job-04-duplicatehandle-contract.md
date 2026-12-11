@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-04 Restricted-Handle DuplicateHandle Feasibility Contract
 
-**Status:** IMPLEMENTATION DRAFT — fixed C helper and Python static source-contract tests added; local static-test execution pending. Compile/link, native execution, ACL changes, and cleanup remain NOT AUTHORIZED
+**Status:** DESIGN REVISION RECORDED — complete per-role handle-table auditing and exact Section creator-handle access reconciliation are mandatory blockers. Fixed C helper and 22 local static source-contract tests exist; user-reported static tests pass. Compile/link, native execution, ACL changes, and cleanup remain NOT AUTHORIZED
 **Date:** 2026-12-10
 **Branch:** `work/p2-windows-sandbox`
 **Parent:** `p2-native-job-04-contract.md`
@@ -116,6 +116,8 @@ If provisioning fails with `ERROR_ACCESS_DENIED`, classify the Section design as
 
 Creator closes the original broad Section handle and all temporary transfer handles before Recipient resumes.
 
+**Exact Creator Section-handle access expectation (reference-build constraint):** the accepted Handle Audit fixture for the same `CreateFileMappingW` page-file-backed Section construction records the API-returned Creator handle's exact granted-access mask as `0x000F0007`. The DUPHANDLE implementation and its audit manifest must use this explicit reference value for the broad Creator Section handle; it must not compare that handle against the `SECTION_ALL_ACCESS` macro or infer the granted mask from the macro name. The previously observed Handle Audit value is the empirical reference for Windows 10 Pro 22H2 build 19045 x64 only. Preserve the numeric value and its provenance in evidence. If the target build, creation parameters, SDK assumptions, or independently measured value differ, classify the result INCONCLUSIVE and stop; do not silently substitute a different mask. This requirement applies only to the broad Creator Section handle. The Recipient provisioning handle remains exactly `SECTION_MAP_READ`, and every self-duplicate's actual granted access must be independently measured from the complete handle-table snapshot.
+
 Use a separate fresh Section for each forbidden-right attempt.
 
 Forbidden requests:
@@ -210,6 +212,23 @@ Use the already accepted handle-audit contract; do not invent a second access-ma
 
 Do not persist raw kernel object pointers or unrelated system handle-table contents. Filter the handle audit to the exact Creator/Recipient PIDs and exact handles needed for the test. A missing or ambiguous field is INCONCLUSIVE.
 
+### 7.1 Mandatory complete Creator/Recipient handle-table audits
+
+The selected-handle checks currently implemented in the helper are not a complete handle-table audit. Before this contract can pass source review or proceed to compile/link, the implementation must integrate the accepted procedure in `p2-native-job-04-handle-audit-contract.md` independently inside both Creator and Recipient. A successful HAT-01 standalone feasibility result does not satisfy this integration requirement.
+
+Define separate, explicit Creator and Recipient manifests. Each manifest must enumerate every handle expected at each declared audit barrier and specify, for each entry: logical name/slot, runtime handle value, expected object type, independently retained reference where required, exact granted-access mask, inheritability, protect-from-close state, creation/receipt source, and the precise phase at which the handle must be closed or retained. The manifest must also identify every temporary audit handle and every handle that must already have been closed at that barrier. The manifest must be derived from the fixed source control flow; it must not be a count-only approximation.
+
+At each barrier, take a complete system extended-handle snapshot, filter by the exact process ID plus verified process creation identity, and compare the entire observed per-process handle set against that role's manifest. Reject any unlisted/extra handle, missing handle, duplicate slot/value, wrong object identity or type, exact access-mask mismatch, inheritability mismatch, protect-from-close mismatch, or ambiguous/unstable snapshot. A matching handle count is not sufficient. Use the accepted zero-access duplicate, object-identity, type, and original-handle flag checks; do not use `GetHandleInformation` as an access-mask query and do not request broader audit-duplicate rights.
+
+Required audit barriers:
+
+1. **Creator, before handoff:** after object creation, restricted provisioning, and closure of the broad object handle and temporary Recipient-process handle, audit Creator's complete table before Creator reports success/exits. Its manifest must prove that no broad tested-object handle or temporary process capability remains.
+2. **Recipient, before probes:** after Controller confirms Creator's successful exit and before any same-process duplicate attempt, audit Recipient's complete table. It must contain only the exact manifest-approved restricted object handle plus explicitly enumerated unavoidable process/runtime handles; no Creator process handle, broad object handle, or unlisted handle is permitted.
+3. **Recipient, after each duplicate probe:** after recording the duplicate's granted access and operation result, close that duplicate, then perform a complete post-probe audit proving that the duplicate is absent and that the remaining table exactly matches the expected phase manifest. This applies to successful controls and forbidden-right attempts; failed duplicate calls must also leave the table unchanged.
+4. **Audit self-accounting:** each audit must take the required pre/post snapshots, close every temporary zero-access inspection duplicate, and prove that no audit-created handle remains in the final snapshot. Any failure to prove closure or snapshot consistency is INCONCLUSIVE.
+
+The helper must reach the declared quiescent barrier with no concurrent thread or trusted harness actor mutating the audited process table. The audit itself must not leave logging, evidence, IPC, or diagnostic handles outside the manifest. If the fixed architecture cannot provide a complete, stable, exactly auditable table for either role, the design remains unproven; do not weaken the manifest or replace it with per-handle spot checks. All failures are fail-stop, preserve evidence, and prohibit starting the next case.
+
 Evidence must be written to a unique disposable directory with exclusive creation, bounded file sizes, and explicit flush/close. Retain the directory after the run. Do not automatically delete it.
 
 ## 8. Bounds and failure behavior
@@ -285,11 +304,11 @@ cleanup.
 
 ### 10.3 Remaining blockers — compile gate remains closed
 
-1. **Complete handle-table inventory is not integrated.** The current helper still audits selected process/object handles. It does not compare the complete Creator/Recipient handle tables with exact allowlists, reject every unlisted handle, or enforce the full pre/post snapshot consistency contract in `p2-native-job-04-handle-audit-contract.md`. This remains a separate blocking prerequisite; selected-handle checks must not be described as a complete-table audit.
-2. **Repository/source identity remains external.** The helper cannot independently verify the Git branch/commit or its source-file hash. The read-only PowerShell preflight must check the expected branch, exact commit, clean working tree, and source SHA-256. It must also compare the compiled executable SHA-256 with the approved binary hash before any invocation.
-3. **Evidence hashing and complete failure evidence remain open.** The helper does not calculate its own source/binary SHA-256 or the final evidence-file SHA-256. The approved external procedure must capture these hashes and retain the output. Creator/Recipient now attempt structured phase records, but last-error values at generic failure exits are best-effort, and report-write failures can still leave stderr-only evidence. The failure paths require another source review and negative-path static coverage before compile approval.
-4. **Fail-stop is intentionally blocking.** If process exit remains uncertain, Controller may wait indefinitely while retaining its exact handle. An operator must not terminate Controller if that retention is required. If Controller is terminated externally, Windows closes its handles; no persistence across Controller termination is claimed.
-5. **Undocumented native interfaces remain.** `SystemExtendedHandleInformation`, its local structure definition, and `NtQueryObject` layouts remain undocumented dependencies. Their exact-build behavior and layout assumptions require further source review, compile/link, and separately approved native validation. No portability claim is made.
+1. **Complete per-role handle-table inventory is not integrated — compile blocker.** The current helper still audits selected process/object handles. It does not compare the complete Creator and Recipient handle tables with separate exact phase manifests, reject every unlisted handle, or enforce the full pre/post snapshot and audit-handle-closure contract in `p2-native-job-04-handle-audit-contract.md`. Implement and independently test the Creator-before-handoff, Recipient-before-probes, and Recipient-after-each-probe barriers in §7.1. The standalone HAT-01 result is only a feasibility prerequisite and does not satisfy this integration requirement.
+2. **Section Creator-handle mask is inconsistent and must be reconciled.** The current source's comparison against `SECTION_ALL_ACCESS` conflicts with the accepted Handle Audit reference value `0x000F0007` for the same `CreateFileMappingW` construction on Windows 10 Pro 22H2 build 19045 x64. Replace the macro-based assumption with the explicit, provenance-recorded reference expectation in §4.3, and independently measure the actual mask from the complete handle-table snapshot. Keep the Recipient mask exactly `SECTION_MAP_READ`. If the observed reference cannot be reproduced under the exact declared build and construction, classify INCONCLUSIVE; do not guess or silently normalize the value.\n\n3. **Repository/source identity remains external.** The helper cannot independently verify the Git branch/commit or its source-file hash. The read-only PowerShell preflight must check the expected branch, exact commit, clean working tree, and source SHA-256. It must also compare the compiled executable SHA-256 with the approved binary hash before any invocation.
+4. **Evidence hashing and complete failure evidence remain open.** The helper does not calculate its own source/binary SHA-256 or the final evidence-file SHA-256. The approved external procedure must capture these hashes and retain the output. Creator/Recipient now attempt structured phase records, but last-error values at generic failure exits are best-effort, and report-write failures can still leave stderr-only evidence. The failure paths require another source review and negative-path static coverage before compile approval.
+5. **Fail-stop is intentionally blocking.** If process exit remains uncertain, Controller may wait indefinitely while retaining its exact handle. An operator must not terminate Controller if that retention is required. If Controller is terminated externally, Windows closes its handles; no persistence across Controller termination is claimed.
+6. **Undocumented native interfaces remain.** `SystemExtendedHandleInformation`, its local structure definition, and `NtQueryObject` layouts remain undocumented dependencies. Their exact-build behavior and layout assumptions require further source review, compile/link, and separately approved native validation. No portability claim is made.
 
 These gaps remain FAIL/INCONCLUSIVE blockers. They do not permit weakening the DACL, requested access masks, audit requirements, or process topology.
 
@@ -307,7 +326,7 @@ These gaps remain FAIL/INCONCLUSIVE blockers. They do not permit weakening the D
 1. Documentation/design review of this contract — complete.
 2. Separate approval for fixed native source implementation and static-test authoring — granted 2026-12-10; implementation draft added.
 3. Portable source-contract tests, run by the user locally — pending.
-4. Source review and reconciliation of the known gaps in §10.
+4. Source review and reconciliation of the known gaps in §10, including complete per-role handle-table audits and the Section Creator-handle mask correction in §§4.3 and 7.1.
 5. Separate approval for compile/link only.
 6. Review exact source/binary hashes and read-only preflight.
 7. Separate explicit one-time approval for native execution, after the exact command, effects, and expected outcomes are presented.
