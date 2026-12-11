@@ -214,7 +214,7 @@ The transport's own ACL is an independent security boundary. A successful transp
 
 ### PASS — limited observation
 
-Classify PASS only when all required identities, token properties, process identity, Process Object DACL evidence, and test preconditions are verified, and the primary call:
+Classify PASS only when all required identities (including exact agreement between Observer A's token-derived Logon SID, the sole `StartServiceW` argument, and the report echo), token properties, process identity, Process Object DACL evidence, and test preconditions are verified, and the primary call:
 
 `OpenProcess(PROCESS_DUP_HANDLE, FALSE, service_pid)`
 
@@ -234,6 +234,7 @@ Classify INCONCLUSIVE for any of the following, except that a primary success al
 
 - an error other than `ERROR_ACCESS_DENIED` on the primary call;
 - Observer A is elevated or has `SeDebugPrivilege` enabled;
+- Observer A's Logon SID cannot be extracted uniquely, or the token-derived SID, service-start argument, and report SID do not match;
 - service account, Service SID, or Service SID type cannot be verified;
 - PID/creation-time binding is missing, stale, or ambiguous;
 - Process Object DACL cannot be read or is incomplete;
@@ -287,6 +288,8 @@ SERVICE_STATE=
 SERVICE_PROCESS_ID=
 SERVICE_PROCESS_CREATION_TIME=
 OBSERVER_CLIENT_PID=
+REPORT_PIPE_NAME=\\\\.\\pipe\\WDSOptimizerProbe-TB01-v1
+REPORT_PROTOCOL_VERSION=1
 OBSERVER_LOGON_SID_LOCAL=
 OBSERVER_LOGON_SID_SOURCE=TOKEN_GROUPS_SE_GROUP_LOGON_ID
 OBSERVER_LOGON_SID_REPORT=
