@@ -253,20 +253,25 @@ def test_controller_uses_suspended_noninheriting_creation_and_narrows_handles():
     assert resume_at < close_thread_at < clear_thread_at < wait_at
 
 
-def test_controller_waits_fail_stop_and_retains_handles_until_signal():
+def test_controller_wait_is_bounded_and_unresolved_handles_are_retained():
     text = CONTROLLER.read_text(encoding="utf-8")
-    wait_start = text.index("$waitResult = [HandleAuditControllerNative]::WaitForSingleObject")
+    wait_start = text.index("while ($true) {", text.index("$waitClock ="))
     wait_end = text.index("$signaled = $true", wait_start)
     wait = text[wait_start:wait_end]
-    assert "while ($waitResult -ne 0)" in wait
-    assert "Start-Sleep -Seconds 1" in wait
-    assert "no retry or next case" in text.casefold()
-    cleanup = text[text.index("    finally {", wait_end):text.index("$controllerResults | Format-Table")]
-    assert "if (-not $signaled)" in cleanup
-    assert "while ($true)" in cleanup
-    assert "WaitForSingleObject($waitHandle, 10000)" in cleanup
-    assert cleanup.index("if (-not $signaled)") < cleanup.index("CloseHandle($processInfo.hProcess)")
+    assert "60000 - [int]$waitClock.ElapsedMilliseconds" in wait
+    assert "[Math]::Min(10000, $remainingMs)" in wait
+    assert "0x00000102" in wait
+    assert "$retainHandles = $true" in wait
+    assert "60-second total wait limit" in wait
+    assert "no later case will run" in wait.casefold()
 
+    cleanup = text[text.index("    finally {", wait_end):text.index("$controllerResults | Format-Table")]
+    assert "while ($waitClock.ElapsedMilliseconds -lt 60000)" in cleanup
+    assert "$global:WdsP2HandleAuditRetainedHandles.Add(" in cleanup
+    assert "if ($retainHandles)" in cleanup
+    assert cleanup.index("if ($retainHandles)") < cleanup.index("CloseHandle($processInfo.hProcess)")
+    assert "Keep this PowerShell session open" in cleanup
+    assert "while ($true)" not in cleanup
 
 def test_controller_never_retains_process_duplication_capability_or_retries():
     text = CONTROLLER.read_text(encoding="utf-8").casefold()
