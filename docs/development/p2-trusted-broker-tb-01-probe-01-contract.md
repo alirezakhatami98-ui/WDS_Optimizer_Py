@@ -103,7 +103,7 @@ The fixed Service Probe must:
 - read its own Process Object security descriptor using `GetSecurityInfo` on its own process handle;
 - report the Process Object security descriptor owner, DACL presence/control flags, and ordered ACE details;
 - report exact API return values and Win32 errors;
-- create the first instance of the approved report pipe before reporting the service state as RUNNING to SCM; if first-instance creation fails, fail service startup and never attach to or reuse an existing pipe;
+- create the first instance of the approved report pipe and arm its overlapped `ConnectNamedPipe` operation before reporting the service state as RUNNING to SCM; correctly handle both `ERROR_IO_PENDING` and the already-connected `ERROR_PIPE_CONNECTED` case; if creation or arming fails, fail service startup and never attach to or reuse an existing pipe;
 - after Observer A connects, obtain the connected client PID with `GetNamedPipeClientProcessId` on the server-side pipe handle and include it in the report;
 - remain alive and stable for the bounded Observer attempts; and
 - accept no arbitrary commands or executable input from Observer A.
@@ -167,12 +167,12 @@ Before implementation, the companion Report Transport Contract and its acceptanc
 
 - exact pipe name, first-instance lifecycle, owner, and protected DACL;
 - exact server/client access masks and proof that Observer A is read-only;
-- how the service's SCM RUNNING state is ordered after successful first-instance creation;
+- how the service's SCM RUNNING state is ordered after successful first-instance creation and arming of overlapped `ConnectNamedPipe`, including `ERROR_IO_PENDING` and `ERROR_PIPE_CONNECTED` handling;
 - how the report is bound to the exact service instance and Observer client PID;
 - bounded overlapped I/O, framing, cancellation, and partial-report rejection; and
 - how transport handles and evidence artifacts are accounted for.
 
-The transport's own ACL is an independent security boundary. A successful transport operation does not prove anything about the Process Object DACL. The Observer client must not rely on `GetNamedPipeServerProcessId` being callable on its client-side pipe handle. Instead, it independently binds the service PID to SCM and a retained process handle/creation time; the Service Probe reports the connected Observer PID obtained server-side with `GetNamedPipeClientProcessId`. If the service cannot create its first pipe instance before reporting RUNNING, or if any identity binding fails, stop; do not improvise a channel during implementation.
+The transport's own ACL is an independent security boundary. A successful transport operation does not prove anything about the Process Object DACL. The Observer client must not rely on `GetNamedPipeServerProcessId` being callable on its client-side pipe handle. Instead, it independently binds the service PID to SCM and a retained process handle/creation time; the Service Probe reports the connected Observer PID obtained server-side with `GetNamedPipeClientProcessId`. The service must create its first pipe instance and arm overlapped `ConnectNamedPipe` before reporting RUNNING; `ERROR_IO_PENDING` means the connection is pending, while `ERROR_PIPE_CONNECTED` means a client connected in the intervening window and must be treated as an established connection. If creation or arming fails, or if any identity binding fails, stop; do not improvise a channel during implementation.
 
 ## 9. Classification
 
