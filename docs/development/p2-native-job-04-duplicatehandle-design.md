@@ -385,3 +385,67 @@ The following remain unresolved and block implementation:
 ### 15.9 Authorization boundary
 
 This revision is design documentation only. It does not authorize source or test edits, test execution, compilation/linking, native execution, ACL/security changes, elevation, service/worker deployment, or cleanup. Each stage requires separate explicit approval.
+
+
+## 16. Design revision — cooperative barrier and single-thread quiescence protocol
+
+**Status:** PROTOCOL ACCEPTED AS THE DESIGN DIRECTION; VALIDATION AND IMPLEMENTATION NOT AUTHORIZED
+
+The approved design direction is a cooperative child barrier followed by Controller suspension of the child's primary thread and an external verification that the target process has exactly one live thread before the Controller audits its handle table. This section narrows the earlier broad "process-wide suspension or equivalent" question. It does not claim that the protocol has been implemented or proven on the reference host.
+
+### 16.1 Barrier protocol
+
+Each child checkpoint uses two explicitly provisioned synchronization handles:
+- a **Ready** event, signaled by the child after it has completed the checkpoint's prescribed work and closed all stage-local temporary handles; and
+- a **Release** event, on which the child's primary thread waits until the Controller has completed the external audit and authorizes continuation.
+
+The events must be created and provisioned by the Controller while the child is suspended, with exact access rights and non-inheritable attributes. Their remote handle values, object identities, types, granted access, origin, and lifetime must appear in that child's checkpoint Manifest. The Controller's local event handles are tracked separately in its own handle ledger. No event, pipe, or other synchronization handle may be introduced implicitly or omitted from either ledger.
+
+The child must not perform handle-table operations after signaling Ready, other than entering the prescribed wait on Release. The implementation must ensure the Ready signal and wait sequence cannot be bypassed or reordered. The Controller must not interpret Ready alone as proof of quiescence.
+
+### 16.2 Controller suspension and thread census
+
+After observing Ready, the Controller:
+1. verifies the child PID and creation FILETIME against the recorded process identity;
+2. opens or uses a validated handle to the child's primary thread;
+3. calls `SuspendThread` on that thread and checks the returned previous suspend count against the protocol's exact expected value;
+4. obtains a system thread snapshot and counts every live thread belonging to the child PID;
+5. requires exactly one thread, matching the recorded primary thread identity;
+6. repeats the thread census at the required stability boundary and rejects any added, missing, or mismatched thread; and
+7. only then begins the Controller-owned full handle-table audit.
+
+The child is considered quiescent only if the primary thread is confirmed suspended and the complete thread census establishes that no other live thread in the process can mutate its handle table. If any additional thread exists, if the primary thread cannot be identified, if suspend-count behavior is unexpected, or if the census is incomplete/unstable, the result is INCONCLUSIVE and the Controller must fail-stop without proceeding.
+
+### 16.3 Required proof obligations and limitations
+
+This protocol is conditional on all of the following being established before implementation:
+- the fixed helper and its CRT/runtime dependencies do not create any additional live threads before or during the checkpoint;
+- no external process other than the Controller has rights that permit it to create threads in the child or mutate the child handle table through process-handle duplication;
+- the Controller's own process/thread handles have only the minimum rights required and are included in its own accounting;
+- the thread enumeration method is complete for the target process and reference Windows build;
+- the Ready/Release event protocol cannot race with the suspension and census sequence;
+- no thread can be created between the final thread census and completion of the handle-table audit; and
+- the Controller's own audit procedure does not require resuming the child.
+
+The design must explicitly assess whether the Controller's process access rights, any Creator-held Recipient process handle, and any other process handle distributed during setup permit external mutation during each checkpoint. In particular, Creator must not retain a Recipient process handle with `PROCESS_DUP_HANDLE` or `PROCESS_CREATE_THREAD` rights during Recipient's audit window.
+
+A single-thread count is not, by itself, a universal proof against kernel activity or privileged external interference. The claim is limited to the fixed helper, the validated access-rights boundary, and the reference environment. If those assumptions cannot be demonstrated, the checkpoint is INCONCLUSIVE.
+
+### 16.4 Resume and fail-stop rules
+
+After a successful audit, the Controller may authorize continuation only through the defined Release event protocol and a checked resume of the primary thread. The implementation design must define exact ordering and verify the relevant API results; it must not signal Release while leaving the thread indefinitely suspended or resume an unexpected suspend count.
+
+On any failure after suspension, the Controller retains the relevant process/thread handles and evidence and stops. It must not automatically call `TerminateProcess`, resume the child, close retained handles, or delete evidence. Any exceptional recovery action requires a separate design decision and explicit authorization.
+
+### 16.5 Acceptance criteria added
+
+Before implementation, the design review must additionally resolve:
+- [ ] Exact Ready/Release event provisioning, rights, identities, and per-checkpoint Manifest entries.
+- [ ] Exact primary-thread identity binding and expected `SuspendThread` return/suspend-count semantics.
+- [ ] Complete, stable thread enumeration on the reference build.
+- [ ] Evidence that no additional runtime/helper threads are created.
+- [ ] Proof that no non-Controller process can create threads in, duplicate handles into, or otherwise mutate the target process during an audit window.
+- [ ] Proof that no thread-creation race remains between final thread census and audit completion.
+- [ ] Exact checked Release/resume ordering and fail-stop behavior.
+
+No source, test, build, native execution, ACL/security change, deployment, or cleanup is authorized by this design revision.
