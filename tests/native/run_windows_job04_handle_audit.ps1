@@ -184,6 +184,8 @@ foreach ($case in $cases) {
     $restrictedProcess = [IntPtr]::Zero
     $restrictedThread = [IntPtr]::Zero
     $signaled = $false
+    $retainHandles = $false
+    $waitClock = [Diagnostics.Stopwatch]::StartNew()
 
     try {
         $currentProcess = [HandleAuditControllerNative]::GetCurrentProcess()
@@ -219,18 +221,26 @@ foreach ($case in $cases) {
         }
         $restrictedThread = [IntPtr]::Zero
 
-        $waitResult = [HandleAuditControllerNative]::WaitForSingleObject($restrictedProcess, 10000)
-        while ($waitResult -ne 0) {
-            # Fail-stop: retain the exact process/thread handles; no retry or next case.
-            if ($waitResult -eq 0xFFFFFFFF) {
-                Start-Sleep -Seconds 1
+        while ($true) {
+            $remainingMs = 60000 - [int]$waitClock.ElapsedMilliseconds
+            if ($remainingMs -le 0) {
+                $retainHandles = $true
+                throw "Helper exceeded the 60-second total wait limit for $($case.Id); no later case will run."
             }
-            elseif ($waitResult -ne 0x00000102) {
-                Start-Sleep -Seconds 1
+
+            $waitSliceMs = [uint32][Math]::Min(10000, $remainingMs)
+            $waitResult = [HandleAuditControllerNative]::WaitForSingleObject($restrictedProcess, $waitSliceMs)
+            if ($waitResult -eq 0) {
+                $signaled = $true
+                break
             }
-            $waitResult = [HandleAuditControllerNative]::WaitForSingleObject($restrictedProcess, 10000)
+            if ($waitResult -eq 0x00000102) {
+                continue
+            }
+
+            $retainHandles = $true
+            throw "WaitForSingleObject returned unexpected status 0x$('{0:X8}' -f $waitResult) for $($case.Id); no later case will run."
         }
-        $signaled = $true
 
         [uint32]$exitCode = 0
         if (-not [HandleAuditControllerNative]::GetExitCodeProcess($restrictedProcess, [ref]$exitCode)) {
@@ -322,39 +332,69 @@ foreach ($case in $cases) {
         })
     }
     finally {
-        if (-not $signaled) {
-            # no retry or next case: uncertainty never authorizes handle release.
+        if (-not $signaled -and -not $retainHandles) {
+            # Bound every failure path, including failures before ResumeThread.
             $waitHandle = $restrictedProcess
             if ($waitHandle -eq [IntPtr]::Zero) {
                 $waitHandle = $processInfo.hProcess
             }
+
             if ($waitHandle -eq [IntPtr]::Zero) {
-                throw 'No exact process handle remains; Controller cannot safely release or continue.'
+                $retainHandles = $true
+                Write-Warning "No process handle remains for $($case.Id); Controller cannot prove process termination."
+            }
+            else {
+                while ($waitClock.ElapsedMilliseconds -lt 60000) {
+                    $remainingMs = 60000 - [int]$waitClock.ElapsedMilliseconds
+                    $waitSliceMs = [uint32][Math]::Min(10000, [Math]::Max(1, $remainingMs))
+                    $holdResult = [HandleAuditControllerNative]::WaitForSingleObject($waitHandle, $waitSliceMs)
+                    if ($holdResult -eq 0) {
+                        $signaled = $true
+                        break
+                    }
+                    if ($holdResult -ne 0x00000102) {
+                        $retainHandles = $true
+                        Write-Warning "WaitForSingleObject returned unexpected status 0x$('{0:X8}' -f $holdResult) for $($case.Id)."
+                        break
+                    }
+                }
+
+                if (-not $signaled) {
+                    $retainHandles = $true
+                    Write-Warning "The 60-second total wait limit expired for $($case.Id); process handles will be retained in this PowerShell session."
+                }
+            }
+        }
+
+        if ($retainHandles) {
+            if ($null -eq $global:WdsP2HandleAuditRetainedHandles) {
+                $global:WdsP2HandleAuditRetainedHandles = [Collections.Generic.List[object]]::new()
             }
 
-            while ($true) {
-                $holdResult = [HandleAuditControllerNative]::WaitForSingleObject($waitHandle, 10000)
-                if ($holdResult -eq 0) {
-                    $signaled = $true
-                    break
-                }
-                if ($holdResult -eq 0xFFFFFFFF -or $holdResult -ne 0x00000102) {
-                    Start-Sleep -Seconds 1
-                }
-            }
-        }
+            $global:WdsP2HandleAuditRetainedHandles.Add([pscustomobject]@{
+                Case = $case.Id
+                ProcessId = $processInfo.dwProcessId
+                ProcessHandle = if ($restrictedProcess -ne [IntPtr]::Zero) { $restrictedProcess } else { $processInfo.hProcess }
+                ThreadHandle = if ($restrictedThread -ne [IntPtr]::Zero) { $restrictedThread } else { $processInfo.hThread }
+                EvidenceDirectory = $root
+            })
 
-        if ($processInfo.hProcess -ne [IntPtr]::Zero) {
-            [void][HandleAuditControllerNative]::CloseHandle($processInfo.hProcess)
+            Write-Warning 'No handle was closed for the unresolved process. Retained handles are recorded in $global:WdsP2HandleAuditRetainedHandles.'
+            Write-Warning 'Do not start another case. Keep this PowerShell session open until the process is independently reconciled.'
         }
-        if ($processInfo.hThread -ne [IntPtr]::Zero) {
-            [void][HandleAuditControllerNative]::CloseHandle($processInfo.hThread)
-        }
-        if ($restrictedProcess -ne [IntPtr]::Zero) {
-            [void][HandleAuditControllerNative]::CloseHandle($restrictedProcess)
-        }
-        if ($restrictedThread -ne [IntPtr]::Zero) {
-            [void][HandleAuditControllerNative]::CloseHandle($restrictedThread)
+        else {
+            if ($processInfo.hProcess -ne [IntPtr]::Zero) {
+                [void][HandleAuditControllerNative]::CloseHandle($processInfo.hProcess)
+            }
+            if ($processInfo.hThread -ne [IntPtr]::Zero) {
+                [void][HandleAuditControllerNative]::CloseHandle($processInfo.hThread)
+            }
+            if ($restrictedProcess -ne [IntPtr]::Zero) {
+                [void][HandleAuditControllerNative]::CloseHandle($restrictedProcess)
+            }
+            if ($restrictedThread -ne [IntPtr]::Zero) {
+                [void][HandleAuditControllerNative]::CloseHandle($restrictedThread)
+            }
         }
     }
 }
