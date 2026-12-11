@@ -263,6 +263,7 @@ The report transport is VALID only if all of the following hold:
 - the explicit security descriptor matches the approved implementation descriptor;
 - Observer A connected using read-only access;
 - the Service Probe's reported client PID matches Observer A's PID;
+- the report's `OBSERVER_LOGON_SID` exactly matches Observer A's canonical token-derived Logon SID and is binary-equal to that token SID;
 - the SCM-reported service PID matches the report's service PID;
 - the service process creation time is independently verified and matches the report;
 - exactly one complete, correctly framed report was read;
