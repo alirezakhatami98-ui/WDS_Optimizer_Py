@@ -334,3 +334,118 @@ These gaps remain FAIL/INCONCLUSIVE blockers. They do not permit weakening the D
 9. Cleanup only after a separate explicit cleanup proposal and approval.
 
 The 2026-12-10 approval authorizes only the fixed helper source and portable static-test authoring. It does not authorize running the tests on the user's machine, compile/link, native execution, ACL changes, or cleanup.
+
+
+## 12. Contract amendment — Controller-mediated object-handle provisioning
+
+**Status:** DESIGN AMENDMENT RECORDED; IMPLEMENTATION AND VALIDATION NOT AUTHORIZED
+
+This section is authoritative for the intended architecture. Where §§1–10 describe Creator-to-Recipient process-handle provisioning, Creator-performed cross-process duplication, Creator-held Recipient process handles, or automatic child termination, those descriptions are historical and are superseded by this amendment. The earlier sections remain as provenance for the legacy helper and its original experiment; they must not be used as the current implementation contract.
+
+### 12.1 Revised falsifiable question and scope
+
+The experiment continues to test, separately for disposable unnamed Event and Section objects, whether Recipient can use same-process `DuplicateHandle` to obtain forbidden rights from its restricted source handle.
+
+The experiment no longer tests whether Creator can provision a restricted handle into Recipient under the proposed DACL. That transfer is now a trusted Controller operation. The revised questions are:
+
+1. Can Controller independently validate the source object handle reported by Creator against Creator's complete audited handle-table manifest?
+2. Can Controller duplicate that validated source handle directly into the exact Recipient process, requesting exactly `SYNCHRONIZE` for Event or `SECTION_MAP_READ` for Section?
+3. Does the resulting Recipient handle have the exact expected granted-access mask, object type, identity, and non-inheritable attributes?
+4. Can Recipient use the required capability?
+5. Can Recipient self-duplicate its restricted handle while requesting forbidden rights, and what actual access and operation capability result?
+6. Do the complete Creator and Recipient handle-table audits prove the expected handle lifecycle at every checkpoint?
+
+A successful Controller-side transfer is a provisioning prerequisite, not evidence that Creator has authority over Recipient. The Controller is explicitly trusted for this bounded experiment. This test does not prove resistance to a compromised Controller.
+
+The object DACL and token/identity arrangement remain experimental inputs that must be specified and independently validated. Controller-mediated transfer must not be described as proof that the object DACL itself authorized Creator to deliver the restricted handle.
+
+### 12.2 Revised role and authority boundary
+
+- **Controller:** sole trusted broker for cross-process handle duplication. It creates Creator and Recipient suspended, retains their exact process and primary-thread handles, provisions the barrier handles, validates both process identities, audits both process handle tables externally, and performs the direct Creator-to-Recipient object-handle duplication. Controller process handles are never copied into either child.
+- **Creator:** creates the disposable Event or Section using the approved test descriptor, verifies the descriptor, retains the API-returned source object handle, and publishes a bounded provisional transfer record. It receives no Recipient process handle and no process/thread handle granting rights over Recipient. In particular, Creator must never receive `PROCESS_DUP_HANDLE`, `PROCESS_CREATE_THREAD`, VM, or termination rights over Recipient.
+- **Recipient:** receives only the restricted object handle provisioned by Controller and the explicitly manifested barrier handles. It performs the positive capability check and the same-process self-duplication controls/negative probes. It receives no Creator or Controller process handle.
+
+Controller's original process/thread handles returned by suspended process creation remain Controller-owned. Exact access rights for any additional opened handles, process/thread security descriptors, and role-token access checks remain unresolved and must be specified before implementation. This amendment does not select AppContainer, Logon SID, or another execution identity.
+
+### 12.3 Revised transfer state machine
+
+The following ordering is the required design direction. Exact API-level sequencing, barrier handle masks, and evidence serialization remain implementation blockers.
+
+1. Controller creates Recipient and Creator suspended, with handle inheritance disabled, and records PID plus creation FILETIME for each.
+2. Controller establishes the Initial Census and provisions the explicitly manifested Ready/Release barrier handles. No Recipient process handle is provisioned into Creator.
+3. Controller resumes Creator only. Creator creates the test object, applies and reads back the declared descriptor, records its source handle value and object metadata in a bounded provisional transfer record, and reaches Ready. After Ready, Creator performs no further handle-table operations until released.
+4. Controller validates Creator's identity, suspends its primary thread under the accepted §16 protocol, verifies the complete one-thread condition, and performs the complete Creator handle-table audit. The reported source handle must be present in the exact manifest and independently validated for object type, identity, exact granted access, and attributes. A numeric handle value or Creator-authored report alone is never sufficient.
+5. Controller validates Recipient's exact process identity and required suspended/quiescent state. Recipient's process and thread handles remain Controller-owned.
+6. Controller calls `DuplicateHandle` directly from Creator's process handle to Recipient's process handle, requesting exactly `SYNCHRONIZE` for Event or `SECTION_MAP_READ` for Section, with inheritance disabled. Controller uses only its own validated process handles. Creator is not the caller and has no process handle to Recipient.
+7. Controller independently audits the newly created Recipient handle. It must prove exact granted access, object type, object identity against the validated Creator source handle, non-inheritability, and correct Recipient process identity. The Recipient manifest is updated only by this explicit, evidence-backed Controller provisioning step.
+8. Only after destination verification succeeds may Controller release Creator to close its broad source object handle and reach the next declared barrier. Controller then performs the required complete Creator post-close audit. The source handle must not be closed before destination identity and access verification are complete.
+9. Controller confirms Creator's expected successful exit (or approved terminal state) before allowing Recipient to execute the positive capability check and self-duplication probes. If the final protocol retains Creator at a barrier rather than exiting, that alternative must be explicitly specified; it must not be inferred.
+10. Recipient reaches the initial probe barrier. Controller performs the complete Recipient handle-table audit. Recipient then performs the positive capability check and the fixed self-duplication cases. After each case it closes any returned duplicate, reaches the next barrier, and Controller performs the complete post-probe audit.
+11. Recipient closes its restricted source handle, publishes only provisional probe evidence, and reaches the final barrier. Controller performs the final complete audit and constructs the authoritative verdict from the audit evidence, operation evidence, process identity, and process exit state.
+
+A failed, ambiguous, or incomplete checkpoint is fail-stop. Do not start another case. No automatic child termination, resume, handle closure, evidence deletion, or cleanup is authorized by this amendment. Any exceptional recovery behavior requires a separate design and approval.
+
+### 12.4 Revised Event and Section provisioning rows
+
+The object creation and Recipient self-duplication cases in §§4–5 remain relevant, subject to the following changes:
+
+- E-PROVISION and S-PROVISION are Controller-mediated, not Creator-mediated.
+- For E-PROVISION, Controller duplicates Creator's validated Event source handle directly into Recipient with exactly `SYNCHRONIZE`.
+- For S-PROVISION, Controller duplicates Creator's validated Section source handle directly into Recipient with exactly `SECTION_MAP_READ`.
+- Recipient's positive capability operations remain unchanged: zero-time wait on the known nonsignaled Event must return `WAIT_TIMEOUT`; read-only Section mapping must succeed and be unmapped.
+- Recipient's E-CTRL, E-1, E-2, S-CTRL, S-1, and S-2 self-duplication probes remain unchanged in purpose and requested masks.
+- The broad Creator Section source-handle reference expectation remains `0x000F0007` for the exact Windows 10 Pro 22H2 build 19045 x64 reference construction only. It must be validated in Creator's complete manifest before Controller transfers it. Do not compare it with `SECTION_ALL_ACCESS` by assumption.
+- The actual Recipient destination mask must be independently measured after Controller's transfer. A successful `DuplicateHandle` return does not prove the actual granted mask.
+
+The current `OW:RC` descriptor must not be treated as a proven role-isolation boundary. The AppContainer-versus-Logon-SID comparison, both-stage access checks, ordinary same-user peer denial, and IPC access remain unresolved design blockers. No ACL or token change is authorized.
+
+### 12.5 Revised acceptance criteria
+
+A case may be PASS only if all prior applicable object-descriptor, positive-operation, self-duplication, actual-mask, identity, and evidence requirements hold, and additionally:
+
+- Creator has no Recipient process handle at any checkpoint.
+- Creator has no `PROCESS_DUP_HANDLE`, `PROCESS_CREATE_THREAD`, VM, or termination authority over Recipient.
+- Controller's process/thread handles remain Controller-owned and are accounted for in the Controller ledger.
+- The Creator source handle is validated from the complete Creator manifest before transfer.
+- Controller performs the direct cross-process transfer from Creator to Recipient.
+- The destination Recipient handle is independently verified for exact mask, type, identity, attributes, and process identity.
+- Creator's source-handle close is independently proven by a subsequent complete Creator audit.
+- Recipient's complete manifest is exact before probes, after each probe, and after source closure.
+- Controller—not a child report—owns the final PASS/FAIL/INCONCLUSIVE verdict.
+- All checkpoint and process-state transitions satisfy the accepted cooperative barrier and quiescence design in §16 of the design document.
+
+FAIL remains appropriate for an observed forbidden right or forbidden operation, an unexpected actual mask, an unauthorized extra handle, or a violation of the role boundary. INCONCLUSIVE applies whenever identity, source/destination relationship, quiescence, audit completeness, access rights, or process state cannot be proved. Neither result permits automatic retries or cleanup.
+
+### 12.6 Revised evidence requirements
+
+In addition to the evidence already listed in §7, preserve:
+
+- Controller's exact Creator and Recipient process identities and the fact that their process handles were never distributed;
+- Creator's provisional transfer record and its independent reconciliation with the Creator manifest;
+- Controller's source-process and target-process identities used for the transfer;
+- exact requested duplicate access, options, return value, and immediate error;
+- source and destination object type, identity chain, exact access masks, and handle attributes;
+- Controller audit-duplicate creation/closure accounting;
+- Creator post-transfer source-handle closure proof;
+- Recipient manifest changes caused by Controller provisioning;
+- Controller's final verdict and the evidence ordering that supports it.
+
+Do not persist raw kernel object pointers or unrelated system handle-table contents. Any identity token used for equality must be bounded, treated only as an opaque comparison value, and never dereferenced or represented as a durable global object identifier.
+
+### 12.7 Superseded implementation claims and current gate
+
+The source and 22 static tests described in §10 implement the legacy Creator-to-Recipient protocol. Their historical test result remains historical; it does not validate this amended contract. The source and tests must be separately reviewed and reconciled after a new explicit approval. In particular, current tests that require Creator to receive a Recipient process handle or perform the provisioning duplicate are incompatible with this amendment.
+
+The following remain blockers:
+1. AppContainer versus independent Logon SID or another defensible role identity, including per-role/per-job identity.
+2. Exact process and thread security descriptors and both-stage access checks.
+3. IPC path/namespace/ACL design for transfer records, reports, and Ready/Release events.
+4. Exact Controller process/thread handle rights and complete Controller ledger.
+5. Sound source-handle identity binding and destination identity verification.
+6. Exact ordering and failure-state semantics for source closure, transfer, barriers, and child exit.
+7. Complete per-role handle-table manifests and race-aware quiescence proof.
+8. Controller-owned final-verdict encoding and evidence lifecycle.
+9. Reconciliation of source and static tests with this amended contract.
+10. Reference-build feasibility; no claim is made until separately authorized validation occurs.
+
+**Authorization boundary:** this amendment is a contract/documentation change only. It does not authorize source edits, test edits or execution, compilation/linking, native execution, ACL/security-descriptor changes, token/account changes, elevation, service/worker deployment, or cleanup. Each requires separate explicit approval.
