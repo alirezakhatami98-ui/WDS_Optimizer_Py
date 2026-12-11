@@ -256,7 +256,7 @@ def test_controller_uses_suspended_noninheriting_creation_and_narrows_handles():
 def test_controller_wait_is_bounded_and_unresolved_handles_are_retained():
     text = CONTROLLER.read_text(encoding="utf-8")
     wait_start = text.index("while ($true) {", text.index("$waitClock ="))
-    wait_end = text.index("$signaled = $true", wait_start)
+    wait_end = text.index("        [uint32]$exitCode", wait_start)
     wait = text[wait_start:wait_end]
     assert "60000 - [int]$waitClock.ElapsedMilliseconds" in wait
     assert "[Math]::Min(10000, $remainingMs)" in wait
