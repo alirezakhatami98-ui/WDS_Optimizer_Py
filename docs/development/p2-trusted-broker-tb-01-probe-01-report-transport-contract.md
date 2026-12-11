@@ -35,7 +35,7 @@ The implementation shall use the following configuration:
 | Data type | `PIPE_TYPE_BYTE` |
 | Client read mode | `PIPE_READMODE_BYTE` |
 | Wait mode | `PIPE_WAIT`, with bounded connection and I/O handling |
-| I/O mode | `FILE_FLAG_OVERLAPPED` on both server and client handles |
+| I/O mode | `FILE_FLAG_OVERLAPPED` on both server and client handles for pipe I/O; client `CreateFile` connection establishment is a synchronous open |
 | Instance count | Exactly one |
 | First instance | `FILE_FLAG_FIRST_PIPE_INSTANCE` |
 | Remote clients | `PIPE_REJECT_REMOTE_CLIENTS` |
@@ -48,11 +48,13 @@ The pipe name shall be fixed, versioned, and specific to this probe (for example
 
 If first-instance creation fails because the name is already occupied, the run is INCONCLUSIVE and fail-stops. The Service Probe must not connect to, reuse, or replace an existing pipe instance.
 
-The Service Probe must create the first pipe instance successfully before it reports the service state as RUNNING to SCM. If pipe creation fails, service startup fails; the process must not report RUNNING and must not connect to or reuse another instance. This ordering, together with the SCM-reported running state and service-process identity checks in §5, is the evidence that the expected service instance created the pipe.
+The Service Probe must create the first pipe instance with `FILE_FLAG_FIRST_PIPE_INSTANCE`, then arm `ConnectNamedPipe` using a valid overlapped structure and manual-reset event before it reports the service state as RUNNING to SCM. The server must correctly handle `ERROR_IO_PENDING` (connection pending) and `ERROR_PIPE_CONNECTED` (a client connected between instance creation and the connect call); the latter is an established connection, not a startup failure. If pipe creation or connection arming fails, service startup fails; the process must not report RUNNING and must not connect to or reuse another instance. This ordering, together with the SCM-reported running state and service-process identity checks in §5, is the evidence that the expected service instance created the pipe.
 
-Observer A connects as a read-only client. After connection, the Service Probe obtains the connected client's PID with `GetNamedPipeClientProcessId` on its server-side pipe handle and includes that PID in the report. Observer A accepts the report only if this client PID equals its own independently obtained process ID. The server accepts one connection, writes one framed report, and closes its server handle after the overlapped write has completed. Observer A reads the exact framed length, validates the report, and closes its client handle. No second report or reconnect is accepted during the same service-process instance.
+Observer A establishes the client connection with a read-only `CreateFile` open. If that call returns `ERROR_PIPE_BUSY`, it may make one finite `WaitNamedPipe` call and then one bounded `CreateFile` attempt; it must not retry blindly. If another same-session process wins the single-instance connection race, the client PID check will fail and the run is INCONCLUSIVE; no second connection or retry is permitted. The client handle is opened with `FILE_FLAG_OVERLAPPED` for subsequent pipe reads. After connection, the Service Probe obtains the connected client's PID with `GetNamedPipeClientProcessId` on its server-side pipe handle and includes it in the report. Observer A accepts the report only if this client PID equals its own independently obtained process ID.
 
-Byte mode is selected so that framing and exact-length validation are explicit and do not depend on message-mode read semantics. The implementation must not call `FlushFileBuffers`: that API can wait for the client to consume all buffered data and would undermine the bounded-I/O requirement. A successful write completion is not proof that Observer A accepted a valid report.
+The server accepts one connection and writes one framed report. After the overlapped write has reached terminal successful completion, the Service Probe retains its server pipe handle open for the remainder of that service-process lifetime. It does not call `DisconnectNamedPipe` and does not close the server handle after writing. Observer A reads the exact framed length, validates the report, and closes its client handle. No second report or reconnect is accepted during the same service-process instance. The server pipe handle is an intentionally retained live handle, not a leak or a handle reported as closed; its eventual closure occurs only as part of normal service-process termination, which this experiment does not initiate automatically.
+
+Byte mode is selected so that framing and exact-length validation are explicit and do not depend on message-mode read semantics. The implementation must not call `FlushFileBuffers`: that API can wait for the client to consume all buffered data and would undermine the bounded-I/O requirement. Closing or disconnecting the server endpoint is also prohibited before the Observer has read the complete frame because unread data may be discarded. A successful write completion is not proof that Observer A accepted a valid report. The implementation gate in §13 must fix a maximum report size and server buffer sizing; it must not assume that a single write completes immediately or that configured pipe buffer sizes are guaranteed capacities.
 
 ## 4. DACL and identity boundary
 
@@ -169,9 +171,9 @@ The transport must not silently repair, default, or fill missing report fields f
 
 ## 8. Bounded connection and I/O behavior
 
-Connection, write, and read operations must use overlapped I/O with explicit finite deadlines selected and documented before implementation. `PIPE_WAIT` does not itself provide a finite timeout. Each pending operation must have a separately accounted event/overlapped state as required by the implementation.
+The server's `ConnectNamedPipe` operation must use overlapped I/O with a valid `OVERLAPPED` structure and manual-reset event. The client establishes its connection with a read-only `CreateFile` call; if it receives `ERROR_PIPE_BUSY`, it may call `WaitNamedPipe` once with a finite timeout and then make one bounded `CreateFile` attempt. `WaitNamedPipe` only waits for an available instance and does not guarantee that the subsequent open will succeed. A failed second open, a connection race, or any other connection error is INCONCLUSIVE; no blind retry is permitted. Pipe `ReadFile` and `WriteFile` operations use overlapped I/O with explicit finite deadlines selected and documented before implementation. `PIPE_WAIT` is the pipe wait mode and does not itself provide a finite timeout. Each pending operation must have a separately accounted event/overlapped state as required by the implementation.
 
-The implementation must handle partial reads and writes explicitly. It must not assume that one read returns the entire frame or that one write makes the complete report available to the client. `FlushFileBuffers` must not be used because it can wait for the client to consume all buffered data.
+The implementation must handle partial reads and writes explicitly. It must not assume that one read returns the entire frame or that one write makes the complete report available to the client. The maximum report size and server-side input/output buffer sizes must be fixed and documented before implementation. A write that remains pending while the client drains the pipe must be handled under the finite deadline. `FlushFileBuffers` must not be used because it can wait for the client to consume all buffered data.
 
 On timeout, cancellation, broken pipe, unexpected disconnect, short transfer, or any I/O error:
 
@@ -185,12 +187,12 @@ On timeout, cancellation, broken pipe, unexpected disconnect, short transfer, or
 
 Every transport-related handle must be accounted for, including:
 
-- the Service Probe's Named Pipe server handle;
+- the Service Probe's Named Pipe server handle, intentionally retained after the report write until the service process exits;
 - Observer A's Named Pipe client handle;
 - any event or wait handle introduced for overlapped I/O; and
 - the process handle used for independent service-process identity verification.
 
-For each handle, record its owner process, purpose, creation/open result, access requested where applicable, and close result. No handle may be silently inherited or transferred.
+For each handle, record its owner process, purpose, creation/open result, access requested where applicable, and terminal disposition. No handle may be silently inherited or transferred. The server pipe handle is the explicit exception to prompt close accounting: after a successful report write it remains intentionally open until the service process exits, and the evidence must record it as retained rather than closed. The implementation must not call `DisconnectNamedPipe` or close this handle merely to make the accounting appear complete.
 
 If an overlapped operation is cancelled, cancellation is only a request: the implementation must wait for and record its terminal completion before releasing the associated OVERLAPPED structure, event, or pipe handle. If terminal completion or handle state cannot be established within the bounded recovery procedure, the operation and its handles remain unresolved; they must not be described as closed. Any unresolved handle state causes the transport result to be INCONCLUSIVE and invokes the parent contract's fail-stop/evidence-preservation rules.
 
@@ -208,7 +210,7 @@ The report transport is VALID only if all of the following hold:
 - the service process creation time is independently verified and matches the report;
 - exactly one complete, correctly framed report was read;
 - all required fields pass validation; and
-- all transport handles are accounted for and closed or explicitly reported unresolved.
+- all transport handles are accounted for: client and completed overlapped-operation handles are closed with results recorded; the server pipe handle is explicitly recorded as intentionally retained until service-process exit; any other unresolved handle is reported as unresolved.
 
 Any failure, ambiguity, timeout, mismatch, duplicate, or incomplete evidence makes the transport INCONCLUSIVE. Transport validity does not set the parent experiment's PASS or FAIL result.
 
@@ -239,8 +241,8 @@ The following must be resolved and documented before source implementation is au
 1. Exact pipe name and single-instance lifecycle.
 2. Exact owner, group, protected DACL, ACE order, trustee SIDs, and access masks.
 3. Proof that Observer A can read but cannot write or create a pipe instance.
-4. Fixed report encoding, byte order, field lengths, and maximum frame size.
-5. Exact finite connection/read/write time limits and overlapped-I/O cancellation/completion handling.
+4. Fixed report encoding, byte order, field lengths, maximum frame size, and server pipe buffer sizing.
+5. Exact finite server-connect, client-open/wait, read, and write time limits and overlapped-I/O cancellation/completion handling.
 6. Independent SCM PID and process-creation-time verification procedure.
 7. Complete transport handle inventory and close accounting.
 8. Evidence file naming, hashing, and association with the parent experiment.
