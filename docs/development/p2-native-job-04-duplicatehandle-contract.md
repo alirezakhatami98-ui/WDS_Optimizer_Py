@@ -1,6 +1,6 @@
 # P2 — NATIVE-JOB-04 Restricted-Handle DuplicateHandle Feasibility Contract
 
-**Status:** DESIGN REVISION RECORDED — complete per-role handle-table auditing and exact Section creator-handle access reconciliation are mandatory blockers. Fixed C helper and 22 local static source-contract tests exist; user-reported static tests pass. Compile/link, native execution, ACL changes, and cleanup remain NOT AUTHORIZED
+**Status:** DESIGN AMENDMENT RECORDED — §12 supersedes the legacy Creator-to-Recipient provisioning protocol in §§1–10. Controller-mediated transfer is the approved design direction; identity isolation, exact access descriptors, source/destination identity proof, and barrier ordering remain unresolved blockers. Existing helper/static tests describe the legacy protocol and do not validate the amended contract. Compile/link, native execution, ACL changes, deployment, and cleanup remain NOT AUTHORIZED
 **Date:** 2026-12-10
 **Branch:** `work/p2-windows-sandbox`
 **Parent:** `p2-native-job-04-contract.md`
