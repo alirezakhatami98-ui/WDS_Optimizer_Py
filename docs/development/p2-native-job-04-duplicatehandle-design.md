@@ -262,3 +262,126 @@ This document records design only. It does not authorize:
 - cleanup/deletion of any evidence or artifacts.
 
 Each such stage requires its own explicit approval.
+
+
+## 15. Design revision — Controller-owned Census and external audits
+
+**Status:** PROPOSED ARCHITECTURE ACCEPTED FOR DESIGN REVISION; IMPLEMENTATION NOT AUTHORIZED
+
+The approved direction is to retain the Controller / Creator / Recipient topology and move complete handle-table enumeration and manifest comparison to the Controller wherever technically valid. This section refines the earlier in-process audit proposal. It does not claim that the external audit protocol has been implemented or experimentally validated.
+
+### 15.1 Pre-CRT Initial Census through suspended creation
+
+The current `launch_fixed()` creates Creator and Recipient with `CREATE_SUSPENDED` and `bInheritHandles=FALSE`. This provides a potential pre-user-code census point without changing the current `wmain`/CRT entry strategy:
+
+1. Create Recipient suspended.
+2. Before resuming its primary thread, capture a full system extended-handle snapshot and extract every row for Recipient's PID.
+3. Create Creator suspended.
+4. Before resuming its primary thread, capture the corresponding full snapshot for Creator.
+5. Bind each census to the PID and creation FILETIME obtained through the Controller's process handle.
+6. Classify every observed handle; no observed entry is automatically trusted.
+
+The exact census point must be documented relative to any Controller-side `DuplicateHandle` provisioning into Creator. In the current flow, Creator receives the remote Recipient process handle while still suspended. The Creator census must therefore occur after that provisioning if the intended initial manifest is to include that handle. Recipient's census should occur before any later handle is provisioned into it.
+
+This approach avoids assuming that `bInheritHandles=FALSE` means the child has no handles. It also avoids a custom entry point solely for census capture. It remains subject to reference-build validation: the returned snapshot must be complete, process identity must match, and every initial handle must be classified.
+
+### 15.2 Controller-owned full-table enumeration
+
+At each approved checkpoint, the Controller is the proposed owner of the full-table snapshot and exact-set comparison:
+
+1. Obtain a fresh full system extended-handle snapshot.
+2. Select all entries for the target PID, not merely known numeric handle values.
+3. Verify the target PID still refers to the process identity recorded by the Controller (PID plus creation FILETIME, while the process handle remains valid).
+4. Compare the complete target handle set against the role-and-checkpoint Manifest.
+5. Compare every entry's handle value, granted access, object type index, object token, and handle attributes against the expected record.
+6. Reject extra, missing, duplicated, unstable, or mismatched entries.
+7. Repeat snapshots at the specified boundaries and require exact stability where the protocol requires it.
+
+The object pointer/token in a system extended-handle snapshot is treated as an opaque equality token only for the bounded comparison it supports; it is not dereferenced, exposed as a user-mode pointer, or treated as a durable global object identifier. Handle reuse and object lifetime must be controlled by keeping the relevant process and object handles alive across the comparison. If the identity cannot be bound unambiguously, the result is INCONCLUSIVE.
+
+### 15.3 Object identity and type verification
+
+The existing per-handle audit method uses a zero-access duplicate, `CompareObjectHandles`, and `NtQueryObject(ObjectTypeInformation)`. Moving audit ownership to Controller changes the process in which audit duplicates are created.
+
+The design must not assume that a duplicate created in Controller proves identity by itself. For each target handle requiring independent verification, the Controller must:
+- duplicate the target handle into its own table with the minimum permitted access (zero desired access where supported), non-inheritable;
+- verify the duplicate's object type;
+- compare it against an independently established reference for the expected object when such a reference exists; and
+- close the Controller-side duplicate and verify closure.
+
+For objects without an independently held reference, the design must state exactly which evidence binds the target handle to its expected identity (for example, a previously recorded opaque object token while the target handle remained continuously open). If that chain cannot be established, mark the identity check INCONCLUSIVE. Do not claim that `CompareObjectHandles(target-duplicate, duplicate)` alone establishes the expected identity: those two handles are duplicates of the same source by construction.
+
+The Controller's own temporary duplicates do not alter the Creator or Recipient handle tables. Their lifecycle must nevertheless be tracked in a Controller-side audit ledger, and all must be closed before the Controller proceeds.
+
+### 15.4 Quiescence protocol — unresolved implementation detail
+
+A process waiting at a defined protocol barrier is not, by itself, proof that its entire handle table is quiescent. The implementation design must account for every thread that could create, close, or replace handles.
+
+The preferred direction is for each child to reach a fixed barrier and perform no further handle operations until Controller authorization. The design must then establish whether the process has any other live threads capable of mutating the table and how those threads are prevented from doing so. Suspending only the primary thread is insufficient if another thread can run. A process-wide suspension or equivalent mechanism may be evaluated, but its API semantics, races, error handling, and interaction with the barrier must be specified before implementation.
+
+Repeated equal snapshots are useful stability evidence but do not prove that no transient mutation occurred between them. If quiescence cannot be established, return INCONCLUSIVE.
+
+### 15.5 Proposed external checkpoint sequence
+
+**Creator**
+1. Controller creates Recipient suspended and captures its Initial Census.
+2. Controller creates Creator suspended, provisions the Recipient process handle into Creator, writes the Control record, and captures Creator's Initial Census at the explicitly selected point.
+3. Controller resumes Creator.
+4. Creator validates inputs, creates the object, verifies its DACL and restricted remote handle, closes broad/local temporary handles, publishes Handoff, then reaches a barrier without exiting.
+5. Controller performs the complete Creator checkpoint audit while Creator is quiescent.
+6. Only after PASS does Controller authorize Creator to exit. Creator's process exit is then independently confirmed.
+
+**Recipient**
+1. Recipient remains suspended until Creator's checkpoint has passed and Creator's successful exit is confirmed.
+2. Controller resumes Recipient.
+3. Recipient reads Handoff, validates identity and source handle, then reaches the initial audit barrier before any duplication probe.
+4. Controller audits the complete Recipient table.
+5. Controller authorizes the fixed probe. After each probe, Recipient closes any duplicate and reaches the next barrier; Controller repeats the complete audit while the source handle remains present.
+6. Recipient closes the source handle, publishes a provisional report, closes the report file handle, and reaches the final barrier.
+7. Controller performs the final complete audit. Only after PASS does Controller authorize Recipient to exit.
+8. Controller accepts the case only when the provisional report, final audit result, process identity, and successful process exit all agree.
+
+The exact barrier signaling mechanism and its own handles must be included in the relevant manifests. A barrier must not be implemented by silently introducing untracked events, pipes, or other handles.
+
+### 15.6 Provisional evidence and final verdict
+
+The child report is evidence of the probe operation only; it is not the authoritative final verdict. The Controller owns the final verdict after the external final audit and successful child exit.
+
+The protocol must preserve evidence for all of the following independently:
+- probe result and operation error;
+- exact checkpoint Manifest comparison;
+- object identity/type verification result;
+- closure of Controller-side audit duplicates;
+- child process identity and exit code; and
+- Controller's final accepted/rejected/inconclusive verdict.
+
+A provisional PASS followed by audit failure, timeout, missing evidence, or nonzero exit is never PASS. The durable encoding and file lifecycle of the Controller's final verdict remain to be specified; no final marker format is frozen here.
+
+### 15.7 Controller fail-stop reconciliation
+
+The current Controller failure path can call `TerminateProcess` on Creator and Recipient. That behavior conflicts with the approved fail-stop direction unless a separately justified exception is designed and approved.
+
+The revised design must define, for each failure point:
+- whether a child is suspended, running, at a barrier, or exited;
+- which process/thread handles and evidence are retained;
+- whether any child is allowed to continue;
+- how the Controller prevents progression to the next case; and
+- what independent evidence is required before any retained handle may be closed.
+
+No automatic termination, cleanup, or evidence deletion is authorized by this design revision. Existing failure-path behavior must not be treated as approved merely because it exists in the current source.
+
+### 15.8 Updated unresolved blockers
+
+The following remain unresolved and block implementation:
+1. Exact pre-Resume Census timing for both roles, including Creator's remote Recipient process handle provisioning.
+2. Classification of every startup/initial handle on the reference build.
+3. A complete, race-aware quiescence mechanism covering all threads in each child process.
+4. A sound identity-binding method for every Manifest object, including cases without an independently held reference.
+5. Exact barrier signaling and accounting for barrier handles.
+6. Durable Controller-owned final verdict format and evidence ordering.
+7. Reconciliation of all Controller failure paths with fail-stop behavior and retained evidence.
+8. Validation of Controller-side duplicate permissions and closure accounting.
+
+### 15.9 Authorization boundary
+
+This revision is design documentation only. It does not authorize source or test edits, test execution, compilation/linking, native execution, ACL/security changes, elevation, service/worker deployment, or cleanup. Each stage requires separate explicit approval.
