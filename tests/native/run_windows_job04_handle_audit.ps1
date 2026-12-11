@@ -373,8 +373,10 @@ foreach ($case in $cases) {
             $global:WdsP2HandleAuditRetainedHandles.Add([pscustomobject]@{
                 Case = $case.Id
                 ProcessId = $processInfo.dwProcessId
-                ProcessHandle = if ($restrictedProcess -ne [IntPtr]::Zero) { $restrictedProcess } else { $processInfo.hProcess }
-                ThreadHandle = if ($restrictedThread -ne [IntPtr]::Zero) { $restrictedThread } else { $processInfo.hThread }
+                OriginalProcessHandle = $processInfo.hProcess
+                OriginalThreadHandle = $processInfo.hThread
+                RestrictedProcessHandle = $restrictedProcess
+                RestrictedThreadHandle = $restrictedThread
                 EvidenceDirectory = $root
             })
 
