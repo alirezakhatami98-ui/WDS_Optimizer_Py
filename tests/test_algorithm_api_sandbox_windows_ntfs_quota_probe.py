@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import importlib.util
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -182,9 +184,9 @@ def test_probe_outcome_never_passes_without_a_native_quota_readback():
 @pytest.mark.parametrize(
     ("overrides", "expected"),
     [
-        ({"within_quota_written": 63}, "WITHIN_QUOTA_WRITE_FAILED"),
+        ({"within_quota_written": 63}, "INCONCLUSIVE_WITHIN_QUOTA_WRITE"),
         ({"overflow_written": 32}, "OVERFLOW_NOT_REJECTED"),
-        ({"physical_free_after": 511}, "INCONCLUSIVE_VOLUME_FREE_SPACE"),
+        ({"physical_free_after": 511}, "ABORTED_VOLUME_FREE_SPACE_RESERVE"),
         ({"file_owner_matches": False}, "INCONCLUSIVE_OWNER_MISMATCH"),
     ],
 )
@@ -204,6 +206,127 @@ def test_probe_outcome_rejects_incomplete_or_ambiguous_evidence(
     inputs.update(overrides)
 
     assert _PROBE.classify_probe_outcome(**inputs) == expected
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_classification", "expected_result"),
+    [
+        (
+            {"physical_free_after": None},
+            "INCONCLUSIVE_VOLUME_FREE_SPACE_UNKNOWN",
+            "INCONCLUSIVE",
+        ),
+        (
+            {"file_owner_matches": None},
+            "INCONCLUSIVE_OWNER_UNVERIFIED",
+            "INCONCLUSIVE",
+        ),
+        (
+            {"file_owner_matches": False},
+            "INCONCLUSIVE_OWNER_MISMATCH",
+            "INCONCLUSIVE",
+        ),
+    ],
+)
+def test_missing_or_mismatched_evidence_is_never_a_proven_failure(
+    overrides, expected_classification, expected_result
+):
+    inputs = {
+        "within_quota_written": 64,
+        "within_quota_requested": 64,
+        "overflow_written": 32,
+        "overflow_requested": 32,
+        "overflow_error_code": None,
+        "physical_free_after": 1024,
+        "minimum_free_required": 512,
+        "file_owner_matches": True,
+    }
+    inputs.update(overrides)
+
+    classification = _PROBE.classify_probe_outcome(**inputs)
+    assert classification == expected_classification
+    assert _PROBE._result_vocabulary(classification) == expected_result
+
+
+def test_completed_overflow_write_is_a_test_failure_when_context_is_verified():
+    classification = _PROBE.classify_probe_outcome(
+        within_quota_written=64,
+        within_quota_requested=64,
+        overflow_written=32,
+        overflow_requested=32,
+        overflow_error_code=None,
+        physical_free_after=1024,
+        minimum_free_required=512,
+        file_owner_matches=True,
+    )
+
+    assert classification == "OVERFLOW_NOT_REJECTED"
+    assert _PROBE._result_vocabulary(classification) == "FAIL"
+
+
+@pytest.mark.parametrize(
+    ("error_code", "expected_classification"),
+    [
+        (112, "DISK_FULL_NOT_QUOTA_PROOF"),
+        (1816, "INCONCLUSIVE_GENERIC_QUOTA_ERROR"),
+        (1295, "QUOTA_EXCEEDED_CONFIGURATION_UNVERIFIED"),
+        (5, "INCONCLUSIVE_UNRECOGNIZED_ERROR"),
+    ],
+)
+def test_ambiguous_or_unverified_os_errors_remain_inconclusive(
+    error_code, expected_classification
+):
+    classification = _PROBE.classify_probe_outcome(
+        within_quota_written=64,
+        within_quota_requested=64,
+        overflow_written=16,
+        overflow_requested=32,
+        overflow_error_code=error_code,
+        physical_free_after=1024,
+        minimum_free_required=512,
+        file_owner_matches=True,
+    )
+
+    assert classification == expected_classification
+    assert _PROBE._result_vocabulary(classification) == "INCONCLUSIVE"
+
+
+def test_safety_precondition_violation_is_aborted_not_failed():
+    classification = _PROBE.classify_probe_outcome(
+        within_quota_written=64,
+        within_quota_requested=64,
+        overflow_written=16,
+        overflow_requested=32,
+        overflow_error_code=1295,
+        physical_free_after=511,
+        minimum_free_required=512,
+        file_owner_matches=True,
+    )
+
+    assert _PROBE._result_vocabulary(classification) == "ABORTED"
+
+
+def test_cli_reports_aborted_when_probe_cannot_proceed(monkeypatch, capsys):
+    monkeypatch.setattr(
+        _PROBE,
+        "_parse_args",
+        lambda _argv=None: Namespace(
+            workspace=Path("."),
+            quota_limit_bytes=1024,
+            within_quota_bytes=512,
+            overflow_bytes=1024,
+            expected_owner_sid="S-1-5-21-1-2-3-1001",
+            evidence_dir=Path("."),
+        ),
+    )
+
+    def abort_probe(*_args, **_kwargs):
+        raise RuntimeError("required preflight evidence unavailable")
+
+    monkeypatch.setattr(_PROBE, "run_probe", abort_probe)
+
+    assert _PROBE.main() == 2
+    assert json.loads(capsys.readouterr().out)["result"] == "ABORTED"
 
 
 def test_probe_requires_opt_in_before_writing(tmp_path, monkeypatch):

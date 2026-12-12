@@ -189,6 +189,33 @@ catch {
     $currentSid = $null
 }
 
+$physicalDiskInventoryStatus = "INCONCLUSIVE"
+$physicalDiskInventory = @()
+try {
+    $physicalDiskInventory = @(
+        Get-Disk -ErrorAction Stop | ForEach-Object {
+            [ordered]@{
+                number = $_.Number
+                model = $_.FriendlyName
+                bus_type = [string]$_.BusType
+                size_bytes = $_.Size
+                is_boot = $_.IsBoot
+                is_system = $_.IsSystem
+                operational_status = @($_.OperationalStatus | ForEach-Object { [string]$_ })
+            }
+        }
+    )
+    if ($physicalDiskInventory.Count -gt 0) {
+        $physicalDiskInventoryStatus = "AVAILABLE"
+    }
+    else {
+        $physicalDiskInventoryStatus = "INCONCLUSIVE_EMPTY_OUTPUT"
+    }
+}
+catch {
+    $physicalDiskInventoryStatus = "INCONCLUSIVE"
+}
+
 $volumes = @()
 foreach ($letter in $letters) {
     $logical = $null
@@ -223,8 +250,8 @@ foreach ($letter in $letters) {
                 model = $disk.FriendlyName
                 bus_type = [string]$disk.BusType
                 size_bytes = $disk.Size
-                is_boot = [bool]$disk.IsBoot
-                is_system = [bool]$disk.IsSystem
+                is_boot = $disk.IsBoot
+                is_system = $disk.IsSystem
                 operational_status = @($disk.OperationalStatus | ForEach-Object { [string]$_ })
             }
         }
@@ -321,6 +348,8 @@ $result = [ordered]@{
     machine = $machineFacts
     current_identity_sid = $currentSid
     elevation_state = $elevation
+    physical_disk_inventory_status = $physicalDiskInventoryStatus
+    physical_disks = @($physicalDiskInventory)
     volumes = @($volumes)
     available_commands = @($availableCommands)
     available_modules = @($modules)

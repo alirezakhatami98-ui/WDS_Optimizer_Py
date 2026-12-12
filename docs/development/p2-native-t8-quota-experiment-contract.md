@@ -81,10 +81,30 @@ plan never recommends provisioning. A candidate is blocked if its volume is
 missing, non-NTFS, not fixed, unhealthy/unknown, on a boot/system disk, on F:,
 has unknown physical-disk mapping, or cannot preserve the declared reserve.
 
-The plan lists required test identities, test cases, preconditions, abort
-conditions, and conservative recovery steps. All native cases initially have
-result `NOT RUN`. The supported result vocabulary is `PASS`, `FAIL`,
-`INCONCLUSIVE`, `NOT RUN`, and `NOT APPLICABLE`. The current evidence writer
+The plan reports technical feasibility separately from capacity arithmetic,
+capacity verification, and authorization. A `POTENTIALLY_FEASIBLE` technical
+assessment is not provisioning readiness: `storage_capacity_verified`,
+`provisioning_authorized`, `native_tests_authorized`, and
+`provisioning_execution_ready` remain false. Capacity arithmetic can only be
+reported as sufficient under the explicitly unapproved 16 GiB hypothesis;
+the hypothesis is not approved and no dedicated volume exists. No plan grants
+authorization or recommends provisioning.
+
+The read-only preflight records a complete `Get-Disk` inventory and preserves
+unknown boot/system flag values. The test-volume validator requires valid,
+consistent target disk numbers and records, explicit boolean boot/system facts,
+and an identified boot/system disk in that inventory. Missing, malformed, or
+contradictory inventory is rejected; the target must not share any identified
+boot/system disk. The selected volume must still pass the F: exclusion.
+
+All native cases initially have result `NOT RUN`. The evidence result vocabulary
+is `PASS`, `FAIL`, `INCONCLUSIVE`, `ABORTED`, `NOT RUN`, and `NOT APPLICABLE`.
+`FAIL` means sufficient evidence shows the tested behavior failed;
+`INCONCLUSIVE` means the evidence cannot establish success or failure; and
+`ABORTED` means a safety precondition was violated or unavailable. Missing
+owner or physical-free-space evidence is not a proven failure. A completed
+overflow write is a test failure only when the expected write, target owner,
+and physical-space context are established. The current evidence writer
 rejects `PASS`; no current T8 native controller can issue one.
 
 ## 4. Quota result evidence and Windows errors

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 
-_RESULTS = {"PASS", "FAIL", "INCONCLUSIVE", "NOT RUN", "NOT APPLICABLE"}
+_RESULTS = {"PASS", "FAIL", "INCONCLUSIVE", "ABORTED", "NOT RUN", "NOT APPLICABLE"}
 _DEFAULT_VHDX_HYPOTHESIS = 16 * 1024**3
 _FORBIDDEN_EVIDENCE_KEY = re.compile(
     r"password|credential|secret|username|user_name|serialnumber", re.IGNORECASE
@@ -218,6 +218,105 @@ def run_read_only_preflight(
     return report
 
 
+def _is_disk_number(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _physical_disk_validation_errors(
+    preflight: dict[str, Any],
+    target: dict[str, Any] | None,
+) -> list[str]:
+    errors: list[str] = []
+    inventory = preflight.get("physical_disks")
+    if (
+        preflight.get("physical_disk_inventory_status") != "AVAILABLE"
+        or not isinstance(inventory, list)
+        or not inventory
+    ):
+        errors.append("Complete physical-disk inventory is unavailable.")
+        return errors
+
+    inventory_by_number: dict[int, dict[str, Any]] = {}
+    for disk in inventory:
+        if not isinstance(disk, dict) or not _is_disk_number(disk.get("number")):
+            errors.append("Physical-disk inventory contains a malformed disk number.")
+            continue
+        number = disk["number"]
+        if number in inventory_by_number:
+            errors.append("Physical-disk inventory contains duplicate disk numbers.")
+            continue
+        inventory_by_number[number] = disk
+        if not isinstance(disk.get("is_boot"), bool) or not isinstance(
+            disk.get("is_system"), bool
+        ):
+            errors.append(
+                "Physical-disk inventory has unknown boot/system status."
+            )
+
+    system_numbers = {
+        number
+        for number, disk in inventory_by_number.items()
+        if disk.get("is_boot") is True or disk.get("is_system") is True
+    }
+    if not system_numbers:
+        errors.append("No boot/system disk was positively identified.")
+
+    if target is None:
+        errors.append("Target volume physical-disk mapping is unavailable.")
+        return errors
+    disk_numbers = target.get("physical_disk_numbers")
+    if (
+        not isinstance(disk_numbers, list)
+        or not disk_numbers
+        or any(not _is_disk_number(number) for number in disk_numbers)
+        or len(set(disk_numbers)) != len(disk_numbers)
+    ):
+        errors.append("Target volume has a missing or malformed physical-disk mapping.")
+        return errors
+
+    target_records = target.get("physical_disks")
+    if not isinstance(target_records, list) or not target_records:
+        errors.append("Target volume physical-disk records are missing.")
+        return errors
+    records_by_number: dict[int, dict[str, Any]] = {}
+    for disk in target_records:
+        if not isinstance(disk, dict) or not _is_disk_number(disk.get("number")):
+            errors.append("Target volume contains a malformed physical-disk record.")
+            continue
+        number = disk["number"]
+        if number in records_by_number:
+            errors.append("Target volume contains duplicate physical-disk records.")
+            continue
+        records_by_number[number] = disk
+        if not isinstance(disk.get("is_boot"), bool) or not isinstance(
+            disk.get("is_system"), bool
+        ):
+            errors.append("Target volume boot/system status is unknown.")
+
+    if set(records_by_number) != set(disk_numbers):
+        errors.append(
+            "Target volume disk numbers and physical-disk records are inconsistent."
+        )
+    for number, target_disk in records_by_number.items():
+        inventory_disk = inventory_by_number.get(number)
+        if inventory_disk is None:
+            errors.append(
+                "Target volume references a disk absent from the complete inventory."
+            )
+            continue
+        if (
+            target_disk.get("is_boot") != inventory_disk.get("is_boot")
+            or target_disk.get("is_system") != inventory_disk.get("is_system")
+        ):
+            errors.append(
+                "Target volume and physical-disk inventory have contradictory status."
+            )
+
+    if set(disk_numbers).intersection(system_numbers):
+        errors.append("Test volume shares a physical disk with a boot/system volume.")
+    return errors
+
+
 def build_experiment_plan(
     preflight: dict[str, Any],
     *,
@@ -253,100 +352,82 @@ def build_experiment_plan(
         ),
         None,
     )
-    reasons: list[str] = []
+    technical_reasons: list[str] = []
+    capacity_reasons: list[str] = []
     if preflight.get("schema") != "wds-p2-t8-read-only-preflight-v1":
-        reasons.append("Read-only preflight schema is missing or unrecognized.")
+        technical_reasons.append("Read-only preflight schema is missing or unrecognized.")
     if preflight.get("os_query_status") != "AVAILABLE":
-        reasons.append("Operating-system facts were not successfully collected.")
+        technical_reasons.append("Operating-system facts were not successfully collected.")
     if preflight.get("machine_query_status") != "AVAILABLE":
-        reasons.append("Machine model was not successfully collected.")
+        technical_reasons.append("Machine model was not successfully collected.")
     if volume is None:
-        reasons.append("Candidate volume facts are missing or unavailable.")
-    elif str(volume.get("filesystem") or "").upper() != "NTFS":
-        reasons.append("Candidate is not verified as NTFS.")
-    elif volume.get("drive_type") != "Fixed":
-        reasons.append("Candidate is not verified as a fixed local volume.")
+        technical_reasons.append("Candidate volume facts are missing or unavailable.")
+    else:
+        if volume.get("query_status") != "AVAILABLE":
+            technical_reasons.append("Candidate volume metadata is unavailable.")
+        if str(volume.get("filesystem") or "").upper() != "NTFS":
+            technical_reasons.append("Candidate is not verified as NTFS.")
+        if volume.get("drive_type") != "Fixed":
+            technical_reasons.append("Candidate is not verified as a fixed local volume.")
     if volume and volume.get("health") != "Healthy":
-        reasons.append("Candidate volume health is not verified as Healthy.")
+        technical_reasons.append("Candidate volume health is not verified as Healthy.")
     if letter == "F":
-        reasons.append(
+        technical_reasons.append(
             "F: is a personal-data volume on the inspected machine and is excluded."
         )
+    technical_reasons.extend(
+        _physical_disk_validation_errors(preflight, volume)
+    )
     if host_reserve_bytes is None:
-        reasons.append("An approved host free-space reserve was not supplied.")
+        capacity_reasons.append("An approved host free-space reserve was not supplied.")
     if metadata_reserve_bytes is None:
-        reasons.append("A measured metadata reserve was not supplied.")
+        capacity_reasons.append("A measured metadata reserve was not supplied.")
     free_bytes = volume.get("free_bytes") if volume else None
     if isinstance(free_bytes, bool) or not isinstance(free_bytes, int):
         free_bytes = None
     if free_bytes is None:
-        reasons.append("Candidate free space is unknown.")
+        capacity_reasons.append("Candidate free space is unknown.")
     elif host_reserve_bytes is not None and (
         free_bytes - vhdx_capacity_bytes < host_reserve_bytes
     ):
-        reasons.append("Fixed VHDX capacity would violate the declared host reserve.")
-    candidate_disks = volume.get("physical_disk_numbers") if volume else None
-    if (
-        not isinstance(candidate_disks, list)
-        or not candidate_disks
-        or any(
-            isinstance(number, bool) or not isinstance(number, int)
-            for number in candidate_disks
+        capacity_reasons.append(
+            "Fixed VHDX capacity would violate the declared host reserve."
         )
-    ):
-        reasons.append("Physical-disk relationship is unknown.")
-    if volume and volume.get("is_boot_or_system") is True:
-        reasons.append("Candidate is a boot/system volume.")
-    if (
-        isinstance(candidate_disks, list)
-        and candidate_disks
-        and all(
-            isinstance(number, int) and not isinstance(number, bool)
-            for number in candidate_disks
-        )
-    ):
-        facts_by_number: dict[Any, list[dict[str, Any]]] = {}
-        for item in volumes:
-            if not isinstance(item, dict):
-                continue
-            disk_facts = item.get("physical_disks", [])
-            if not isinstance(disk_facts, list):
-                continue
-            for disk in disk_facts:
-                if isinstance(disk, dict):
-                    facts_by_number.setdefault(disk.get("number"), []).append(disk)
-        candidate_facts = [
-            facts_by_number.get(number, []) for number in candidate_disks
-        ]
-        if any(
-            not records
-            or any(
-                not isinstance(record.get("is_boot"), bool)
-                or not isinstance(record.get("is_system"), bool)
-                for record in records
-            )
-            for records in candidate_facts
-        ):
-            reasons.append("Physical-disk relationship is unknown.")
-        elif any(
-            record.get("is_boot") or record.get("is_system")
-            for records in candidate_facts
-            for record in records
-        ):
-            reasons.append("Candidate shares a physical disk with a boot/system volume.")
     if (
         metadata_reserve_bytes is not None
         and metadata_reserve_bytes >= vhdx_capacity_bytes
     ):
-        reasons.append("Metadata reserve must be smaller than the VHDX capacity.")
+        capacity_reasons.append(
+            "Metadata reserve must be smaller than the VHDX capacity."
+        )
 
-    ready = not reasons
+    if capacity_reasons:
+        capacity_status = (
+            "INSUFFICIENT"
+            if any(
+                "violate the declared host reserve" in reason
+                or "Metadata reserve must be smaller" in reason
+                for reason in capacity_reasons
+            )
+            else "UNVERIFIED"
+        )
+    else:
+        capacity_status = "SUFFICIENT_UNDER_UNAPPROVED_HYPOTHESIS"
+    blockers = technical_reasons + capacity_reasons
+    candidate_disks = volume.get("physical_disk_numbers") if volume else None
     return {
         "schema": "wds-p2-t8-experiment-plan-v1",
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "result": "NOT RUN",
+        "technical_feasibility": (
+            "POTENTIALLY_FEASIBLE" if not technical_reasons else "BLOCKED"
+        ),
+        "storage_capacity_status": capacity_status,
+        "storage_capacity_verified": False,
+        "provisioning_authorized": False,
+        "native_tests_authorized": False,
+        "provisioning_execution_ready": False,
         "provisioning_recommended": False,
-        "provisioning_ready": ready,
         "candidate": {
             "drive_letter": letter + ":",
             "filesystem": volume.get("filesystem") if volume else None,
@@ -399,7 +480,9 @@ def build_experiment_plan(
             "Preserve the VHDX, accounts, quota entries, and evidence until separately reviewed.",
             "Before manual cleanup, independently prove no test process holds the volume and confirm exact resource ownership.",
         ],
-        "blockers": reasons,
+        "technical_blockers": technical_reasons,
+        "capacity_blockers": capacity_reasons,
+        "blockers": blockers,
         "provisioning_implemented": False,
         "provisioning_limit": (
             "No mutating script is supplied: VHD cmdlet support, quota readback, "
@@ -441,19 +524,7 @@ def validate_preprovisioned_test_volume(
         errors.append("Test volume is not verified as a fixed local volume.")
     if target.get("health") != "Healthy":
         errors.append("Test volume health is not verified as Healthy.")
-    disk_numbers = target.get("physical_disk_numbers")
-    if not isinstance(disk_numbers, list) or not disk_numbers:
-        errors.append("Test volume physical-disk relationship is unknown.")
-    else:
-        system_disks = {
-            disk.get("number")
-            for volume in volumes
-            if isinstance(volume, dict)
-            for disk in volume.get("physical_disks", [])
-            if isinstance(disk, dict) and (disk.get("is_boot") or disk.get("is_system"))
-        }
-        if set(disk_numbers).intersection(system_disks):
-            errors.append("Test volume shares a physical disk with a boot/system volume.")
+    errors.extend(_physical_disk_validation_errors(preflight, target))
     return errors
 
 
@@ -461,7 +532,12 @@ def render_plan_text(plan: dict[str, Any]) -> str:
     lines = [
         "WDS P2 T8 native feasibility plan",
         f"Result: {plan.get('result', 'NOT RUN')}",
-        f"Provisioning ready: {plan.get('provisioning_ready', False)}",
+        f"Technical feasibility: {plan.get('technical_feasibility', 'BLOCKED')}",
+        f"Storage capacity: {plan.get('storage_capacity_status', 'UNVERIFIED')}",
+        f"Storage capacity verified: {plan.get('storage_capacity_verified', False)}",
+        f"Provisioning authorized: {plan.get('provisioning_authorized', False)}",
+        f"Native tests authorized: {plan.get('native_tests_authorized', False)}",
+        f"Provisioning execution ready: {plan.get('provisioning_execution_ready', False)}",
         f"Provisioning recommended: {plan.get('provisioning_recommended', False)}",
         (
             "Storage hypothesis: fixed VHDX, "

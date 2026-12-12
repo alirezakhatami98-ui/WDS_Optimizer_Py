@@ -44,6 +44,40 @@ def _verified_quota_evidence(**updates):
     return evidence
 
 
+def _native_preflight(
+    *,
+    target_disk_numbers=(2,),
+    target_disk_records=None,
+    inventory=None,
+    inventory_status="AVAILABLE",
+):
+    if target_disk_records is None:
+        target_disk_records = [
+            {"number": number, "is_boot": False, "is_system": False}
+            for number in target_disk_numbers
+        ]
+    if inventory is None:
+        inventory = [
+            {"number": 0, "is_boot": True, "is_system": True},
+            {"number": 2, "is_boot": False, "is_system": False},
+        ]
+    return {
+        "physical_disk_inventory_status": inventory_status,
+        "physical_disks": inventory,
+        "volumes": [
+            {
+                "drive_letter": "T:",
+                "query_status": "AVAILABLE",
+                "filesystem": "NTFS",
+                "drive_type": "Fixed",
+                "health": "Healthy",
+                "physical_disk_numbers": list(target_disk_numbers),
+                "physical_disks": target_disk_records,
+            }
+        ],
+    }
+
+
 def test_command_classification_keeps_denied_and_empty_output_inconclusive():
     denied = _T8.classify_command_result(
         returncode=1, output="", error="Access is denied"
@@ -171,9 +205,15 @@ def test_plan_capacity_math_can_be_ready_without_recommending_provisioning():
         "schema": "wds-p2-t8-read-only-preflight-v1",
         "os_query_status": "AVAILABLE",
         "machine_query_status": "AVAILABLE",
+        "physical_disk_inventory_status": "AVAILABLE",
+        "physical_disks": [
+            {"number": 0, "is_boot": True, "is_system": True},
+            {"number": 1, "is_boot": False, "is_system": False},
+        ],
         "volumes": [
             {
                 "drive_letter": "D:",
+                "query_status": "AVAILABLE",
                 "filesystem": "NTFS",
                 "drive_type": "Fixed",
                 "health": "Healthy",
@@ -193,12 +233,63 @@ def test_plan_capacity_math_can_be_ready_without_recommending_provisioning():
         metadata_reserve_bytes=1 * 1024**3,
     )
 
-    assert plan["provisioning_ready"] is True
+    assert plan["technical_feasibility"] == "POTENTIALLY_FEASIBLE"
+    assert (
+        plan["storage_capacity_status"]
+        == "SUFFICIENT_UNDER_UNAPPROVED_HYPOTHESIS"
+    )
+    assert plan["storage_capacity_verified"] is False
+    assert plan["provisioning_authorized"] is False
+    assert plan["native_tests_authorized"] is False
+    assert plan["provisioning_execution_ready"] is False
     assert plan["provisioning_recommended"] is False
     assert plan["storage_hypothesis"]["maximum_aggregate_run_quota_bytes"] == (
         15 * 1024**3
     )
-    assert "NOT RUN" in _T8.render_plan_text(plan)
+    rendered = _T8.render_plan_text(plan)
+    assert "NOT RUN" in rendered
+    assert "Provisioning authorized: False" in rendered
+
+
+def test_capacity_failure_does_not_conflate_technical_feasibility_or_authorization():
+    preflight = {
+        "schema": "wds-p2-t8-read-only-preflight-v1",
+        "os_query_status": "AVAILABLE",
+        "machine_query_status": "AVAILABLE",
+        "physical_disk_inventory_status": "AVAILABLE",
+        "physical_disks": [
+            {"number": 0, "is_boot": True, "is_system": True},
+            {"number": 2, "is_boot": False, "is_system": False},
+        ],
+        "volumes": [
+            {
+                "drive_letter": "D:",
+                "query_status": "AVAILABLE",
+                "filesystem": "NTFS",
+                "drive_type": "Fixed",
+                "health": "Healthy",
+                "free_bytes": 10 * 1024**3,
+                "physical_disk_numbers": [2],
+                "physical_disks": [
+                    {"number": 2, "is_boot": False, "is_system": False}
+                ],
+            }
+        ],
+    }
+
+    plan = _T8.build_experiment_plan(
+        preflight,
+        candidate_drive="D",
+        host_reserve_bytes=2 * 1024**3,
+        metadata_reserve_bytes=1 * 1024**3,
+    )
+
+    assert plan["technical_feasibility"] == "POTENTIALLY_FEASIBLE"
+    assert plan["storage_capacity_status"] == "INSUFFICIENT"
+    assert plan["storage_capacity_verified"] is False
+    assert plan["provisioning_authorized"] is False
+    assert plan["native_tests_authorized"] is False
+    assert plan["provisioning_execution_ready"] is False
 
 
 @pytest.mark.parametrize(
@@ -253,13 +344,17 @@ def test_plan_blocks_invalid_or_unsafe_storage_candidates(
         metadata_reserve_bytes=metadata_reserve,
     )
 
-    assert plan["provisioning_ready"] is False
+    assert plan["provisioning_execution_ready"] is False
     assert plan["provisioning_recommended"] is False
     assert any(expected_reason in reason for reason in plan["blockers"])
 
 
 def test_plan_blocks_system_disk_and_unknown_physical_relationship():
     preflight = {
+        "physical_disk_inventory_status": "AVAILABLE",
+        "physical_disks": [
+            {"number": 0, "is_boot": True, "is_system": True},
+        ],
         "volumes": [
             {
                 "drive_letter": "C:",
@@ -293,7 +388,7 @@ def test_plan_blocks_system_disk_and_unknown_physical_relationship():
         host_reserve_bytes=100,
         metadata_reserve_bytes=100,
     )
-    assert any("relationship is unknown" in reason for reason in unknown["blockers"])
+    assert any("physical-disk" in reason for reason in unknown["blockers"])
     for disk_numbers in ([], [1]):
         missing_disk_facts = _T8.build_experiment_plan(
             {
@@ -313,27 +408,13 @@ def test_plan_blocks_system_disk_and_unknown_physical_relationship():
             metadata_reserve_bytes=100,
         )
         assert any(
-            "relationship is unknown" in reason
+            "physical-disk" in reason
             for reason in missing_disk_facts["blockers"]
         )
 
 
 def test_native_probe_volume_preflight_rejects_personal_and_unverified_targets():
-    preflight = {
-        "volumes": [
-            {
-                "drive_letter": "T:",
-                "query_status": "AVAILABLE",
-                "filesystem": "NTFS",
-                "drive_type": "Fixed",
-                "health": "Healthy",
-                "physical_disk_numbers": [2],
-                "physical_disks": [
-                    {"number": 2, "is_boot": False, "is_system": False}
-                ],
-            }
-        ]
-    }
+    preflight = _native_preflight()
 
     assert _T8.validate_preprovisioned_test_volume(preflight, "T") == []
     assert any(
@@ -344,6 +425,123 @@ def test_native_probe_volume_preflight_rejects_personal_and_unverified_targets()
         "facts are missing" in message
         for message in _T8.validate_preprovisioned_test_volume(preflight, "R")
     )
+
+
+@pytest.mark.parametrize(
+    ("preflight", "expected_error"),
+    [
+        (
+            _native_preflight(target_disk_records=[]),
+            "physical-disk records are missing",
+        ),
+        (
+            _native_preflight(
+                inventory_status="UNAVAILABLE",
+            ),
+            "Complete physical-disk inventory is unavailable",
+        ),
+        (
+            _native_preflight(
+                inventory=[
+                    {"number": 0, "is_boot": True, "is_system": True},
+                    {"number": 2, "is_system": False},
+                ]
+            ),
+            "unknown boot/system status",
+        ),
+        (
+            _native_preflight(
+                inventory=[
+                    {"number": 0, "is_boot": True, "is_system": True},
+                    {"number": 2, "is_boot": False},
+                ]
+            ),
+            "unknown boot/system status",
+        ),
+        (
+            _native_preflight(
+                target_disk_numbers=("2",),
+                target_disk_records=[
+                    {"number": "2", "is_boot": False, "is_system": False}
+                ],
+            ),
+            "malformed physical-disk mapping",
+        ),
+        (
+            _native_preflight(
+                inventory=[
+                    {"number": 0, "is_boot": True, "is_system": True},
+                    {"number": "2", "is_boot": False, "is_system": False},
+                ]
+            ),
+            "malformed disk number",
+        ),
+        (
+            _native_preflight(
+                inventory=[
+                    {"number": 0, "is_boot": True, "is_system": True},
+                    {"number": 2, "is_boot": True, "is_system": False},
+                ]
+            ),
+            "contradictory status",
+        ),
+        (
+            _native_preflight(
+                inventory=[
+                    {"number": 0, "is_boot": True, "is_system": True},
+                    {"number": 2, "is_boot": False, "is_system": False},
+                    {"number": 2, "is_boot": False, "is_system": False},
+                ]
+            ),
+            "duplicate disk numbers",
+        ),
+        (
+            _native_preflight(
+                inventory=[
+                    {"number": 2, "is_boot": False, "is_system": False},
+                ]
+            ),
+            "No boot/system disk was positively identified",
+        ),
+        (
+            _native_preflight(
+                target_disk_numbers=(0,),
+                target_disk_records=[
+                    {"number": 0, "is_boot": True, "is_system": True}
+                ],
+            ),
+            "shares a physical disk with a boot/system volume",
+        ),
+    ],
+)
+def test_native_probe_volume_validation_fails_closed_on_disk_evidence(
+    preflight, expected_error
+):
+    errors = _T8.validate_preprovisioned_test_volume(preflight, "T")
+    assert any(expected_error in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("target_record", "expected_error"),
+    [
+        ({"number": 2, "is_system": False}, "boot/system status is unknown"),
+        ({"number": 2, "is_boot": False}, "boot/system status is unknown"),
+    ],
+)
+def test_native_probe_volume_validation_rejects_missing_target_disk_flags(
+    target_record, expected_error
+):
+    preflight = _native_preflight(target_disk_records=[target_record])
+    assert any(
+        expected_error in error
+        for error in _T8.validate_preprovisioned_test_volume(preflight, "T")
+    )
+
+
+def test_native_probe_volume_validation_accepts_verified_independent_target():
+    preflight = _native_preflight()
+
+    assert _T8.validate_preprovisioned_test_volume(preflight, "T") == []
 
 
 def test_quota_classification_never_trusts_caller_supplied_readback_fields():
@@ -399,6 +597,15 @@ def test_evidence_writer_requires_marked_external_directory_and_hashes_report(tm
     assert result["sha256"] == hashlib.sha256(report_path.read_bytes()).hexdigest()
     saved_report = json.loads(report_path.read_text(encoding="utf-8"))
     assert saved_report["result"] == "NOT RUN"
+    aborted_report = dict(saved_report, result="ABORTED")
+    aborted_ref = _T8.write_evidence_report(
+        evidence_dir,
+        aborted_report,
+        repository_root=tmp_path / "repository",
+    )
+    assert json.loads(Path(aborted_ref["path"]).read_text(encoding="utf-8"))[
+        "result"
+    ] == "ABORTED"
     saved_report["result"] = "PASS"
     with pytest.raises(ValueError, match="cannot record PASS"):
         _T8.write_evidence_report(

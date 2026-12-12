@@ -46,16 +46,11 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _result_vocabulary(classification: str, overflow_written: int, overflow_requested: int) -> str:
-    if classification in {
-        "WITHIN_QUOTA_WRITE_FAILED",
-        "OVERFLOW_NOT_REJECTED",
-        "INCONCLUSIVE_OWNER_MISMATCH",
-        "INCONCLUSIVE_VOLUME_FREE_SPACE",
-    }:
+def _result_vocabulary(classification: str) -> str:
+    if classification == "OVERFLOW_NOT_REJECTED":
         return "FAIL"
-    if overflow_written == overflow_requested and overflow_requested > 0:
-        return "FAIL"
+    if classification.startswith("ABORTED_"):
+        return "ABORTED"
     return "INCONCLUSIVE"
 
 
@@ -118,21 +113,30 @@ def classify_probe_outcome(
     overflow_written: int,
     overflow_requested: int,
     overflow_error_code: int | None,
-    physical_free_after: int,
+    physical_free_after: int | None,
     minimum_free_required: int,
-    file_owner_matches: bool,
+    file_owner_matches: bool | None,
 ) -> str:
     """Classify a write outcome without asserting hard-quota enforcement."""
     if within_quota_written != within_quota_requested:
-        return "WITHIN_QUOTA_WRITE_FAILED"
-    if overflow_written >= overflow_requested:
+        return "INCONCLUSIVE_WITHIN_QUOTA_WRITE"
+    if (
+        physical_free_after is None
+        or isinstance(physical_free_after, bool)
+        or not isinstance(physical_free_after, int)
+        or physical_free_after < 0
+    ):
+        return "INCONCLUSIVE_VOLUME_FREE_SPACE_UNKNOWN"
+    if physical_free_after < minimum_free_required:
+        return "ABORTED_VOLUME_FREE_SPACE_RESERVE"
+    if not isinstance(file_owner_matches, bool):
+        return "INCONCLUSIVE_OWNER_UNVERIFIED"
+    if not file_owner_matches:
+        return "INCONCLUSIVE_OWNER_MISMATCH"
+    if overflow_written >= overflow_requested and overflow_requested > 0:
         return "OVERFLOW_NOT_REJECTED"
     if overflow_error_code is None:
         return "INCONCLUSIVE_MISSING_WINERROR"
-    if physical_free_after < minimum_free_required:
-        return "INCONCLUSIVE_VOLUME_FREE_SPACE"
-    if not file_owner_matches:
-        return "INCONCLUSIVE_OWNER_MISMATCH"
 
     error_class = classify_limit_error(overflow_error_code)
     if error_class == "disk_full":
@@ -489,24 +493,21 @@ def run_probe(
         getattr(overflow_error, "winerror", None) if overflow_error else None
     )
     within_winerror = getattr(within_error, "winerror", None) if within_error else None
-    if physical_free_after is None:
-        classification = "INCONCLUSIVE_VOLUME_FREE_SPACE_UNKNOWN"
-    elif file_owner_sid is None:
-        classification = "INCONCLUSIVE_OWNER_UNVERIFIED"
-    else:
-        classification = classify_probe_outcome(
-            within_quota_written=within_written,
-            within_quota_requested=within_quota_bytes,
-            overflow_written=overflow_written,
-            overflow_requested=overflow_bytes,
-            overflow_error_code=overflow_winerror,
-            physical_free_after=physical_free_after,
-            minimum_free_required=_MINIMUM_VOLUME_RESERVE_BYTES,
-            file_owner_matches=(
-                file_owner_sid.casefold() == expected_owner_sid.casefold()
-            ),
-        )
-    result = _result_vocabulary(classification, overflow_written, overflow_bytes)
+    classification = classify_probe_outcome(
+        within_quota_written=within_written,
+        within_quota_requested=within_quota_bytes,
+        overflow_written=overflow_written,
+        overflow_requested=overflow_bytes,
+        overflow_error_code=overflow_winerror,
+        physical_free_after=physical_free_after,
+        minimum_free_required=_MINIMUM_VOLUME_RESERVE_BYTES,
+        file_owner_matches=(
+            file_owner_sid.casefold() == expected_owner_sid.casefold()
+            if file_owner_sid is not None
+            else None
+        ),
+    )
+    result = _result_vocabulary(classification)
     try:
         evidence_hash = (
             _sha256_file(evidence_path) if evidence_path.exists() else None
@@ -612,7 +613,7 @@ def main(argv: list[str] | None = None) -> int:
             evidence_directory=args.evidence_dir,
         )
     except (OSError, RuntimeError, ValueError, SandboxError) as exc:
-        print(json.dumps({"result": "INCONCLUSIVE", "error": str(exc)}))
+        print(json.dumps({"result": "ABORTED", "error": str(exc)}))
         return 2
     print(json.dumps(report, sort_keys=True))
     return 0 if report["result"] == "PASS" else 1
