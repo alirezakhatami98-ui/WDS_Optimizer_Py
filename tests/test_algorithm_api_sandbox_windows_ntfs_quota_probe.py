@@ -94,7 +94,7 @@ class _PartialThenFailStream:
         self.error = error
         self.calls = 0
 
-    def write(self, data):
+    def write(self, _data):
         self.calls += 1
         if self.calls == 1:
             return 3
@@ -111,7 +111,7 @@ def test_partial_write_error_preserves_progress_and_original_windows_error(
     error.winerror = 1295
     stream = _PartialThenFailStream(error)
     monkeypatch.setattr(_PROBE.os, "urandom", lambda size: b"x" * size)
-    monkeypatch.setattr(_PROBE.os, "fsync", lambda descriptor: None)
+    monkeypatch.setattr(_PROBE.os, "fsync", lambda _descriptor: None)
 
     written, caught = _PROBE._write_and_flush(stream, 10)
 
@@ -142,14 +142,28 @@ def test_probe_outcome_never_confirms_unverified_quota_configuration(
         physical_free_after=1024,
         minimum_free_required=512,
         file_owner_matches=True,
-        quota_configuration_verified=False,
     )
 
     assert result == expected
     assert result != "PASS"
 
 
-def test_probe_outcome_pass_requires_independently_verified_quota_configuration():
+def test_missing_windows_error_is_inconclusive_not_a_quota_rejection():
+    result = _PROBE.classify_probe_outcome(
+        within_quota_written=64,
+        within_quota_requested=64,
+        overflow_written=16,
+        overflow_requested=32,
+        overflow_error_code=None,
+        physical_free_after=1024,
+        minimum_free_required=512,
+        file_owner_matches=True,
+    )
+
+    assert result == "INCONCLUSIVE_MISSING_WINERROR"
+
+
+def test_probe_outcome_never_passes_without_a_native_quota_readback():
     result = _PROBE.classify_probe_outcome(
         within_quota_written=64,
         within_quota_requested=64,
@@ -159,10 +173,10 @@ def test_probe_outcome_pass_requires_independently_verified_quota_configuration(
         physical_free_after=1024,
         minimum_free_required=512,
         file_owner_matches=True,
-        quota_configuration_verified=True,
     )
 
-    assert result == "PASS"
+    assert result == "QUOTA_EXCEEDED_CONFIGURATION_UNVERIFIED"
+    assert result != "PASS"
 
 
 @pytest.mark.parametrize(
@@ -186,7 +200,6 @@ def test_probe_outcome_rejects_incomplete_or_ambiguous_evidence(
         "physical_free_after": 1024,
         "minimum_free_required": 512,
         "file_owner_matches": True,
-        "quota_configuration_verified": True,
     }
     inputs.update(overrides)
 

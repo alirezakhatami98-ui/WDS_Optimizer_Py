@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -22,6 +24,39 @@ _CHUNK_BYTES = 64 * 1024
 _MINIMUM_VOLUME_RESERVE_BYTES = 64 * 1024 * 1024
 _MAX_PROBE_WRITE_BYTES = 256 * 1024 * 1024
 _SID_PATTERN = re.compile(r"S-1-(?:\d+-)*\d+\Z", re.IGNORECASE)
+
+
+def _load_experiment_helpers():
+    helper_path = Path(__file__).with_name("windows_t8_experiment.py")
+    spec = importlib.util.spec_from_file_location(
+        "windows_t8_experiment", helper_path
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("The T8 experiment helper could not be loaded.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _result_vocabulary(classification: str, overflow_written: int, overflow_requested: int) -> str:
+    if classification in {
+        "WITHIN_QUOTA_WRITE_FAILED",
+        "OVERFLOW_NOT_REJECTED",
+        "INCONCLUSIVE_OWNER_MISMATCH",
+        "INCONCLUSIVE_VOLUME_FREE_SPACE",
+    }:
+        return "FAIL"
+    if overflow_written == overflow_requested and overflow_requested > 0:
+        return "FAIL"
+    return "INCONCLUSIVE"
 
 
 def _positive_integer(value: object, name: str) -> int:
@@ -44,6 +79,8 @@ def validate_probe_inputs(
         raise ValueError("workspace must be an existing absolute directory.")
     if root.is_symlink():
         raise ValueError("workspace must not be a symbolic link.")
+    if root.drive.casefold() == "f:":
+        raise ValueError("F: is a personal-data volume and cannot be a quota test target.")
 
     limit = _positive_integer(quota_limit_bytes, "quota_limit_bytes")
     within = _positive_integer(within_quota_bytes, "within_quota_bytes")
@@ -84,13 +121,14 @@ def classify_probe_outcome(
     physical_free_after: int,
     minimum_free_required: int,
     file_owner_matches: bool,
-    quota_configuration_verified: bool,
 ) -> str:
-    """Return PASS only when a verified storage quota rejected the overflow."""
+    """Classify a write outcome without asserting hard-quota enforcement."""
     if within_quota_written != within_quota_requested:
         return "WITHIN_QUOTA_WRITE_FAILED"
-    if overflow_written >= overflow_requested or overflow_error_code is None:
+    if overflow_written >= overflow_requested:
         return "OVERFLOW_NOT_REJECTED"
+    if overflow_error_code is None:
+        return "INCONCLUSIVE_MISSING_WINERROR"
     if physical_free_after < minimum_free_required:
         return "INCONCLUSIVE_VOLUME_FREE_SPACE"
     if not file_owner_matches:
@@ -102,8 +140,6 @@ def classify_probe_outcome(
     if error_class == "generic_quota_error":
         return "INCONCLUSIVE_GENERIC_QUOTA_ERROR"
     if error_class == "storage_quota_exceeded":
-        if quota_configuration_verified:
-            return "PASS"
         return "QUOTA_EXCEEDED_CONFIGURATION_UNVERIFIED"
     return "INCONCLUSIVE_UNRECOGNIZED_ERROR"
 
@@ -287,6 +323,7 @@ def run_probe(
     within_quota_bytes: int,
     overflow_bytes: int,
     expected_owner_sid: str,
+    evidence_directory: Path | None = None,
 ) -> dict[str, Any]:
     """Write a disposable file and record whether NTFS rejects quota overflow."""
     from wds_optimizer.algorithm_api.sandbox.windows_quota_probe import (
@@ -296,6 +333,7 @@ def run_probe(
     from wds_optimizer.algorithm_api.sandbox.windows_acl import (
         inspect_trusted_windows_path,
     )
+    from wds_optimizer.algorithm_api.sandbox.errors import SandboxError
 
     root = validate_probe_inputs(
         workspace,
@@ -306,11 +344,37 @@ def run_probe(
     )
     if os.environ.get(_OPT_IN) != "1":
         raise RuntimeError(f"Set {_OPT_IN}=1 to run the native write probe.")
+    if evidence_directory is None:
+        raise RuntimeError(
+            "An explicitly marked evidence directory is required before native writes."
+        )
     if sys.platform != "win32":
         raise RuntimeError("The native quota probe requires Windows.")
     if _current_process_is_elevated():
         raise RuntimeError("Run the native quota probe without elevation.")
-    inspect_trusted_windows_path(str(root), expected_directory=True)
+    experiment = _load_experiment_helpers()
+    evidence_root = experiment._check_evidence_destination(
+        evidence_directory,
+        repository_root=Path(__file__).resolve().parents[2],
+    )
+    preflight = experiment.run_read_only_preflight(
+        tuple(dict.fromkeys(("C", root.drive.rstrip(":\\").upper())))
+    )
+    os_facts = preflight.get("operating_system")
+    machine_facts = preflight.get("machine")
+    if not isinstance(os_facts, dict) or not isinstance(machine_facts, dict):
+        raise RuntimeError(
+            "Read-only OS/machine preflight is incomplete; no quota probe was started."
+        )
+    volume_errors = experiment.validate_preprovisioned_test_volume(
+        preflight, root.drive.rstrip(":\\")
+    )
+    if volume_errors:
+        raise RuntimeError(
+            "The workspace volume failed read-only preflight: "
+            + "; ".join(volume_errors)
+        )
+    path_snapshot = inspect_trusted_windows_path(str(root), expected_directory=True)
     if next(root.iterdir(), None) is not None:
         raise RuntimeError("The disposable quota workspace must be empty.")
 
@@ -330,66 +394,160 @@ def run_probe(
     if user_sid.casefold() != expected_owner_sid.casefold():
         raise RuntimeError("The process token user SID does not match the expected run SID.")
 
+    base_evidence = {
+        "test_id": "NATIVE-T8-QUOTA-01",
+        "machine_model": machine_facts.get("model") or "UNKNOWN",
+        "windows_edition": os_facts.get("edition") or "UNKNOWN",
+        "windows_version": os_facts.get("version") or "UNKNOWN",
+        "windows_build": os_facts.get("build") or "UNKNOWN",
+        "architecture": os_facts.get("architecture") or "UNKNOWN",
+        "volume_identity": (
+            f"{volume.volume_root}|serial:{path_snapshot.volume_serial_number}"
+        ),
+        "physical_disk_numbers": next(
+            (
+                item.get("physical_disk_numbers")
+                for item in preflight.get("volumes", [])
+                if isinstance(item, dict)
+                and str(item.get("drive_letter", "")).rstrip(":\\").upper()
+                == root.drive.rstrip(":\\").upper()
+            ),
+            None,
+        ),
+        "filesystem": volume.filesystem,
+        "operation": "bounded fixed-code file writes and quota-overflow attempt",
+        "expected_run_sid": expected_owner_sid,
+        "token_user_sid": user_sid,
+        "requested_quota_limit_bytes": quota_limit_bytes,
+        "quota_configuration_source": "caller_supplied_only",
+        "quota_configuration_independently_queried": False,
+        "quota_configuration_verified_for_result": False,
+        "quota_readback_status": "NOT AVAILABLE",
+        "quota_tracking_state": "UNKNOWN",
+        "quota_enforcement_state": "UNKNOWN",
+        "observed_quota_limit_bytes": None,
+        "observed_quota_usage_before_bytes": None,
+        "observed_quota_usage_after_bytes": None,
+        "preflight_elevation_state": preflight.get("elevation_state", "UNKNOWN"),
+        "physical_free_bytes_before": physical_free_before,
+        "physical_free_bytes_after": None,
+        "evidence_files": [],
+    }
+    initial_evidence_ref = experiment.write_evidence_report(
+        evidence_root,
+        {**base_evidence, "result": "NOT RUN", "phase": "before_native_write"},
+        repository_root=Path(__file__).resolve().parents[2],
+    )
+
     evidence_path = root / ("wds-t8-quota-" + uuid.uuid4().hex + ".bin")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
-    descriptor = os.open(evidence_path, flags, 0o600)
     within_written = 0
     within_error: OSError | None = None
     overflow_written = 0
     overflow_error: OSError | None = None
-    with os.fdopen(descriptor, "wb", buffering=0) as stream:
-        within_written, within_error = _write_and_flush(
-            stream, within_quota_bytes
-        )
-        if within_error is None:
-            overflow_written, overflow_error = _write_and_flush(
-                stream, overflow_bytes
-            )
+    operation_error: OSError | None = None
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(evidence_path, flags, 0o600)
+    except OSError as exc:
+        operation_error = exc
+        within_error = exc
+    if descriptor is not None:
+        try:
+            with os.fdopen(descriptor, "wb", buffering=0) as stream:
+                within_written, within_error = _write_and_flush(
+                    stream, within_quota_bytes
+                )
+                if within_error is None:
+                    overflow_written, overflow_error = _write_and_flush(
+                        stream, overflow_bytes
+                    )
+        except OSError as exc:
+            operation_error = exc
+            if within_written < within_quota_bytes and within_error is None:
+                within_error = exc
+            elif overflow_error is None:
+                overflow_error = exc
 
-    _, _, physical_free_after = _volume_space(root)
-    file_owner_sid = inspect_created_file_owner_sid(evidence_path)
+    physical_free_after: int | None
+    space_after_error: OSError | None = None
+    try:
+        _, _, physical_free_after = _volume_space(root)
+    except OSError as exc:
+        physical_free_after = None
+        space_after_error = exc
+    file_owner_sid: str | None = None
+    owner_error: SandboxError | OSError | None = None
+    if evidence_path.exists():
+        try:
+            file_owner_sid = inspect_created_file_owner_sid(evidence_path)
+        except (OSError, SandboxError) as exc:
+            owner_error = exc
     overflow_winerror = (
         getattr(overflow_error, "winerror", None) if overflow_error else None
     )
     within_winerror = getattr(within_error, "winerror", None) if within_error else None
-    result = classify_probe_outcome(
-        within_quota_written=within_written,
-        within_quota_requested=within_quota_bytes,
-        overflow_written=overflow_written,
-        overflow_requested=overflow_bytes,
-        overflow_error_code=overflow_winerror,
-        physical_free_after=physical_free_after,
-        minimum_free_required=_MINIMUM_VOLUME_RESERVE_BYTES,
-        file_owner_matches=(
-            file_owner_sid.casefold() == expected_owner_sid.casefold()
-        ),
-        quota_configuration_verified=False,
-    )
-    return {
-        "test_id": "WDS-T8-NTFS-PER-SID-QUOTA-01",
+    if physical_free_after is None:
+        classification = "INCONCLUSIVE_VOLUME_FREE_SPACE_UNKNOWN"
+    elif file_owner_sid is None:
+        classification = "INCONCLUSIVE_OWNER_UNVERIFIED"
+    else:
+        classification = classify_probe_outcome(
+            within_quota_written=within_written,
+            within_quota_requested=within_quota_bytes,
+            overflow_written=overflow_written,
+            overflow_requested=overflow_bytes,
+            overflow_error_code=overflow_winerror,
+            physical_free_after=physical_free_after,
+            minimum_free_required=_MINIMUM_VOLUME_RESERVE_BYTES,
+            file_owner_matches=(
+                file_owner_sid.casefold() == expected_owner_sid.casefold()
+            ),
+        )
+    result = _result_vocabulary(classification, overflow_written, overflow_bytes)
+    try:
+        evidence_hash = (
+            _sha256_file(evidence_path) if evidence_path.exists() else None
+        )
+        evidence_files = (
+            [{"name": evidence_path.name, "sha256": evidence_hash}]
+            if evidence_hash
+            else []
+        )
+        evidence_hash_status = "AVAILABLE" if evidence_hash else "NOT CREATED"
+    except OSError as exc:
+        evidence_files = []
+        evidence_hash_status = "UNAVAILABLE"
+        evidence_hash_error = str(exc)
+    report = {
+        **base_evidence,
         "claim_scope": (
-            "This probe does not independently read the quota entry. It cannot "
-            "report PASS for hard-quota enforcement; concurrent runs, aggregate "
-            "capacity, and recovery are also not verified."
+            "A single identity was tested. The quota entry was not independently "
+            "queried; this result cannot PASS hard-quota enforcement. Concurrent "
+            "runs, aggregate capacity, and recovery are not verified."
         ),
         "result": result,
-        "windows_build": sys.getwindowsversion().build,
+        "classification": classification,
         "process_id": os.getpid(),
         "volume_root": volume.volume_root,
-        "filesystem": volume.filesystem,
         "file_volume_quotas_capability": volume.supports_quotas,
         "volume_capacity_bytes": volume_capacity,
-        "physical_free_bytes_before": physical_free_before,
         "physical_free_bytes_after": physical_free_after,
         "free_bytes_available_to_caller_before": available_before,
         "required_volume_free_bytes": required_free,
-        "expected_run_sid": expected_owner_sid,
-        "token_user_sid": user_sid,
         "created_file_owner_sid": file_owner_sid,
-        "requested_quota_limit_bytes": quota_limit_bytes,
-        "quota_configuration_source": "caller_supplied_only",
+        "owner_query_error": str(owner_error) if owner_error else None,
+        "volume_space_after_error": (
+            str(space_after_error) if space_after_error else None
+        ),
+        "operation_error_type": (
+            type(operation_error).__name__ if operation_error else None
+        ),
+        "operation_error_winerror": (
+            getattr(operation_error, "winerror", None) if operation_error else None
+        ),
         "within_quota_requested_bytes": within_quota_bytes,
         "within_quota_written_bytes": within_written,
         "overflow_requested_bytes": overflow_bytes,
@@ -410,13 +568,23 @@ def run_probe(
             type(overflow_error).__name__ if overflow_error else None
         ),
         "evidence_file": str(evidence_path),
+        "evidence_file_hash_status": evidence_hash_status,
+        "evidence_files": evidence_files,
         "evidence_cleanup": "not_performed",
         "quota_configuration_changed": False,
-        "quota_configuration_independently_queried": False,
-        "quota_configuration_verified_for_result": False,
         "accounts_changed": False,
         "acl_changed": False,
     }
+    if evidence_hash_status == "UNAVAILABLE":
+        report["evidence_file_hash_error"] = evidence_hash_error
+    final_evidence_ref = experiment.write_evidence_report(
+        evidence_root,
+        report,
+        repository_root=Path(__file__).resolve().parents[2],
+    )
+    report["evidence_report"] = final_evidence_ref
+    report["initial_evidence_report"] = initial_evidence_ref
+    return report
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -426,6 +594,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--within-quota-bytes", type=int, required=True)
     parser.add_argument("--overflow-bytes", type=int, required=True)
     parser.add_argument("--expected-owner-sid", required=True)
+    parser.add_argument("--evidence-dir", type=Path, required=True)
     return parser.parse_args(argv)
 
 
@@ -440,6 +609,7 @@ def main(argv: list[str] | None = None) -> int:
             within_quota_bytes=args.within_quota_bytes,
             overflow_bytes=args.overflow_bytes,
             expected_owner_sid=args.expected_owner_sid,
+            evidence_directory=args.evidence_dir,
         )
     except (OSError, RuntimeError, ValueError, SandboxError) as exc:
         print(json.dumps({"result": "INCONCLUSIVE", "error": str(exc)}))

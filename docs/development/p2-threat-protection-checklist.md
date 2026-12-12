@@ -1069,4 +1069,5 @@ No private user SID values are copied into this checklist.
 **Stage 2 focused regression:** USER-REPORTED COMPLETE — no failure reported; numeric summary not present in the supplied output  
 **Stage 2 native access-check:** VERIFIED — 1 passed, 24 deselected; tested host/fixture only  
 **Hard workspace quota:** NOT ENFORCED — REQUIRED OPEN GATE  
+**T8 native experiment tooling:** Read-only preflight, capacity-plan guards, evidence serialization, and portable unit tests added on `copilot/p2-sandbox-audit`; native preflight/provisioning/write tests NOT RUN. The existing single-identity write probe is not a complete case controller; per-SID quota readback and the full nine-case native orchestration remain unimplemented. See `p2-native-t8-quota-experiment-contract.md`.
 **Production Ledger ACL / persistent consent activation / production Worker:** NOT AUTHORIZED

@@ -237,17 +237,23 @@ cannot produce a PASS for hard-quota enforcement. It does not provision
 identities or quotas, change ACLs, delete evidence, or independently query
 quota configuration.
 
-Error classification is intentionally conservative: Win32 error 1295
-(`ERROR_DISK_QUOTA_EXCEEDED`) is reported as a storage-quota error, but still
-does not identify or verify the per-SID quota entry. Error 112
-(`ERROR_DISK_FULL`) is not treated as quota proof. Error 1816
-(`ERROR_NOT_ENOUGH_QUOTA`) is treated as a generic quota error, not specific
-evidence of an NTFS disk quota. Exact NTFS behavior and error mapping must
-still be confirmed by an authorized native experiment.
+Error classification is intentionally conservative. Error 112
+(`ERROR_DISK_FULL`) is ambiguous between per-user quota exhaustion and
+physical volume exhaustion. Error 1816 (`ERROR_NOT_ENOUGH_QUOTA`) is generic.
+Error 1295 (`ERROR_DISK_QUOTA_EXCEEDED`) is not by itself definitive evidence
+that the intended per-SID NTFS quota caused the failure. None of these errors
+establishes quota enforcement without independent readback of the target SID's
+tracking/enforcement state, hard limit and usage, matching file owner, and
+physical free space. Exact NTFS behavior and error mapping still require an
+authorized native experiment.
 
 For example, after a separately authorized fixture is provisioned, the
 following command runs an 80 MiB quota case with 64 MiB expected to fit; the
-workspace must already exist and be empty:
+workspace must already exist and be empty. `--evidence-dir` must identify an
+existing directory outside the repository and F: with the reviewed
+`WDS-T8-EXPERIMENT-DIRECTORY.json` marker. The helper first records a NOT RUN
+intent report there and then writes a final report; no report or test payload
+is automatically removed.
 
 ```powershell
 $env:WDS_RUN_WINDOWS_NTFS_QUOTA_PROBE = "1"
@@ -256,8 +262,14 @@ $env:WDS_RUN_WINDOWS_NTFS_QUOTA_PROBE = "1"
   --quota-limit-bytes 83886080 `
   --within-quota-bytes 67108864 `
   --overflow-bytes 33554432 `
-  --expected-owner-sid "S-1-5-21-111-222-333-1001"
+  --expected-owner-sid "S-1-5-21-111-222-333-1001" `
+  --evidence-dir "C:\WDS-T8-Evidence"
 ```
+
+The read-only preflight and test-case/evidence contract are documented in
+`p2-native-t8-quota-experiment-contract.md`. No provisioning script is
+provided until VHD and per-SID quota readback capabilities have been reviewed
+on the intended host.
 
 For the independent-quota experiment, run the same command concurrently under
 two pre-provisioned accounts, using separate empty workspace directories on
