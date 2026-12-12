@@ -176,6 +176,98 @@ This design is not accepted as implemented or verified. In particular:
 
 No per-run or aggregate hard quota is currently claimed as enforced.
 
+### 8.1 T8 implementation direction
+
+The practical Windows desktop candidate is a Service-owned, preallocated
+fixed-capacity NTFS data volume, with one fresh local Windows account per run
+and an enforced NTFS hard quota entry for that account SID. A fixed-size VHDX
+is the preferred provisioning carrier when installation can reserve its full
+backing capacity; a separately provisioned fixed-capacity NTFS volume is an
+equivalent deployment option. Dynamic VHDX is not acceptable because its
+backing file can consume host-volume space as it grows.
+
+The Service must enable quota enforcement only on this dedicated data volume,
+install and verify each run SID's limit before creating or resuming its Worker,
+and verify the actual token user/default owner and created-file owner SID. The
+Worker's workspace, TEMP, TMP, LOCALAPPDATA, and every other writable runtime
+location must resolve onto this volume. The sum of admitted per-run limits
+must remain below the volume capacity by a measured metadata reserve. The
+preallocated backing capacity and an installation-time free-space reserve
+protect the Host from worker allocation on the backing volume. A normal
+service/Host restart must preserve quota entries and resource ownership; an
+ambiguous run remains reserved rather than being recycled.
+
+This direction relies on documented NTFS semantics: file data-stream space is
+charged to the file owner's SID, and an enforced hard quota can deny additional
+space. `IDiskQuotaControl` exposes volume quota state, per-SID entries, and
+quota usage/limits. `GetVolumeInformation`'s `FILE_VOLUME_QUOTAS` bit alone
+does not prove enforcement. The existing AppContainer-only probe found files
+owned by the interactive user's SID, so the AppContainer package SID cannot
+be used as the quota key without changing the launch identity.
+
+| Candidate | Enforcement and isolation | Desktop/deployment fit | T8 disposition |
+|---|---|---|---|
+| Unique local account per run + NTFS per-SID hard quota | NTFS documents owner-SID charging and hard denial; independently scoped if each file owner is the run SID | Built into NTFS on client Windows, but account and quota management require a privileged broker | Selected quota mechanism; token ownership and over-limit behavior still require native proof |
+| Dedicated fixed-capacity NTFS volume / fixed-size VHDX | Filesystem capacity gives an aggregate ceiling; separate volumes alone do not provide per-run limits on a shared volume | VHD attachment requires `SE_MANAGE_VOLUME_PRIVILEGE`; broker and one-time capacity reservation required | Selected aggregate and Host-reserve boundary; verify fixed backing allocation, recovery, and access scope |
+| One VHD/VHDX per run | Each mounted filesystem has an independent capacity ceiling | Repeats privileged mount/recovery work for every run and consumes reserved host space per run | Feasible alternative, higher lifecycle and storage cost; not selected |
+| Windows Containers with `StorageSandboxSize` | Microsoft documents a per-container storage control for Windows Server; exact hard over-limit behavior and mapped-volume coverage require empirical proof | Resource-control documentation applies to Windows Server 2019/2022/2025; client deployment adds Hyper-V/runtime prerequisites and support limitations | Not selected for the desktop default; evaluate only as a separate deployment profile |
+| FSRM folder quotas | Server role supports folder quotas; not an NTFS per-user quota on client Windows | Windows Server role and administrative provisioning | Not selected for desktop |
+| Job Objects, counters, scans, or cleanup | Job Objects provide process/CPU/memory/I/O-rate controls, not a hard disk-space ceiling; counters and scans are bypassable/racy | Low setup cost but does not meet the security requirement | Rejected as a quota substitute |
+
+This is an implementation direction, not a claim that T8 is complete. Native
+gates remain: account/token and file-owner identity; enforced quota state and
+per-SID limit readback; successful below-limit writes and OS-level over-limit
+denial with physical volume space remaining; independent concurrent runs;
+fixed-volume aggregate capacity and Host reserve; all writable-path coverage;
+and process termination plus Service/Host restart recovery. Account creation,
+quota changes, VHD provisioning/attachment, Service installation, and ACL
+changes require a separately authorized native experiment.
+
+The first fixed-code write probe is
+`tests/native/windows_ntfs_quota_probe.py`. It requires an already provisioned
+NTFS test volume, an already configured hard quota, a dedicated writable
+workspace, and execution under the account whose SID is charged. With
+`WDS_RUN_WINDOWS_NTFS_QUOTA_PROBE=1`, it records the actual token SID and file
+owner, refuses elevated execution, verifies physical free space before and
+after writing a bounded payload, and records the exact Win32 error (if any)
+from the over-limit attempt. It does not provision identities or quotas,
+change ACLs, delete evidence, or
+independently query quota configuration. A PASS is limited to this one
+account's owner/write/overflow observation; it is not a T8 acceptance result.
+For example, after a separately authorized fixture is provisioned, the
+following command runs an 80 MiB quota case with 64 MiB expected to fit; the
+workspace must already exist and be empty:
+
+```powershell
+$env:WDS_RUN_WINDOWS_NTFS_QUOTA_PROBE = "1"
+& ".\.venv\Scripts\python.exe" tests\native\windows_ntfs_quota_probe.py `
+  --workspace "T:\wds-quota-test\run-a" `
+  --quota-limit-bytes 83886080 `
+  --within-quota-bytes 67108864 `
+  --overflow-bytes 33554432 `
+  --expected-owner-sid "S-1-5-21-111-222-333-1001"
+```
+
+For the independent-quota experiment, run the same command concurrently under
+two pre-provisioned accounts, using separate empty workspace directories on
+the same test volume and each account's actual SID. Service restart, aggregate
+capacity, and writable-path coverage require additional integration probes.
+
+Microsoft references:
+
+- [Disk Quota Limits](https://learn.microsoft.com/en-us/windows/win32/fileio/disk-quota-limits)
+- [Managing Disk Quotas](https://learn.microsoft.com/en-us/windows/win32/fileio/managing-disk-quotas)
+- [IDiskQuotaControl](https://learn.microsoft.com/en-us/windows/win32/api/dskquota/nn-dskquota-idiskquotacontrol)
+- [IDiskQuotaControl::SetQuotaState](https://learn.microsoft.com/en-us/windows/win32/api/dskquota/nf-dskquota-idiskquotacontrol-setquotastate)
+- [IDiskQuotaControl::AddUserSid](https://learn.microsoft.com/en-us/windows/win32/api/dskquota/nf-dskquota-idiskquotacontrol-addusersid)
+- [IDiskQuotaUser::GetQuotaInformation](https://learn.microsoft.com/en-us/windows/win32/api/dskquota/nf-dskquota-idiskquotauser-getquotainformation)
+- [NetUserAdd](https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/nf-lmaccess-netuseradd)
+- [CreateProcessAsUserW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw)
+- [AttachVirtualDisk](https://learn.microsoft.com/en-us/windows/win32/api/virtdisk/nf-virtdisk-attachvirtualdisk)
+- [Windows container resource controls](https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/resource-controls)
+- [Windows container storage](https://learn.microsoft.com/en-us/virtualization/windowscontainers/manage-containers/container-storage)
+- [FSRM overview](https://learn.microsoft.com/en-us/windows-server/storage/fsrm/fsrm-overview)
+
 ## 9. Failure and recovery requirements
 
 The Service must safely handle:
