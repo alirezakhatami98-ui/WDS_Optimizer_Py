@@ -230,10 +230,21 @@ workspace, and execution under the account whose SID is charged. With
 `WDS_RUN_WINDOWS_NTFS_QUOTA_PROBE=1`, it records the actual token SID and file
 owner, refuses elevated execution, verifies physical free space before and
 after writing a bounded payload, and records the exact Win32 error (if any)
-from the over-limit attempt. It does not provision identities or quotas,
-change ACLs, delete evidence, or
-independently query quota configuration. A PASS is limited to this one
-account's owner/write/overflow observation; it is not a T8 acceptance result.
+from the over-limit attempt. The supplied quota limit is only an input for
+choosing write sizes; it is not read back from NTFS. The report therefore marks
+the quota configuration as caller-supplied and unverified, and this probe
+cannot produce a PASS for hard-quota enforcement. It does not provision
+identities or quotas, change ACLs, delete evidence, or independently query
+quota configuration.
+
+Error classification is intentionally conservative: Win32 error 1295
+(`ERROR_DISK_QUOTA_EXCEEDED`) is reported as a storage-quota error, but still
+does not identify or verify the per-SID quota entry. Error 112
+(`ERROR_DISK_FULL`) is not treated as quota proof. Error 1816
+(`ERROR_NOT_ENOUGH_QUOTA`) is treated as a generic quota error, not specific
+evidence of an NTFS disk quota. Exact NTFS behavior and error mapping must
+still be confirmed by an authorized native experiment.
+
 For example, after a separately authorized fixture is provisioned, the
 following command runs an 80 MiB quota case with 64 MiB expected to fit; the
 workspace must already exist and be empty:
@@ -256,6 +267,7 @@ capacity, and writable-path coverage require additional integration probes.
 Microsoft references:
 
 - [Disk Quota Limits](https://learn.microsoft.com/en-us/windows/win32/fileio/disk-quota-limits)
+- [System Error Codes 1000-1299 (includes ERROR_DISK_QUOTA_EXCEEDED)](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--1000-1299-)
 - [Managing Disk Quotas](https://learn.microsoft.com/en-us/windows/win32/fileio/managing-disk-quotas)
 - [IDiskQuotaControl](https://learn.microsoft.com/en-us/windows/win32/api/dskquota/nn-dskquota-idiskquotacontrol)
 - [IDiskQuotaControl::SetQuotaState](https://learn.microsoft.com/en-us/windows/win32/api/dskquota/nf-dskquota-idiskquotacontrol-setquotastate)

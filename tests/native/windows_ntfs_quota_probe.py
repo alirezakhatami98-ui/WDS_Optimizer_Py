@@ -64,12 +64,48 @@ def validate_probe_inputs(
 
 
 def classify_limit_error(error_code: int | None) -> str:
-    """Classify only documented Windows disk-full/quota-exceeded errors."""
+    """Classify the reported Win32 error without inferring its quota owner."""
     if error_code == 112:
         return "disk_full"
     if error_code == 1816:
-        return "quota_exceeded"
+        return "generic_quota_error"
+    if error_code == 1295:
+        return "storage_quota_exceeded"
     return "unrecognized_or_inconclusive"
+
+
+def classify_probe_outcome(
+    *,
+    within_quota_written: int,
+    within_quota_requested: int,
+    overflow_written: int,
+    overflow_requested: int,
+    overflow_error_code: int | None,
+    physical_free_after: int,
+    minimum_free_required: int,
+    file_owner_matches: bool,
+    quota_configuration_verified: bool,
+) -> str:
+    """Return PASS only when a verified storage quota rejected the overflow."""
+    if within_quota_written != within_quota_requested:
+        return "WITHIN_QUOTA_WRITE_FAILED"
+    if overflow_written >= overflow_requested or overflow_error_code is None:
+        return "OVERFLOW_NOT_REJECTED"
+    if physical_free_after < minimum_free_required:
+        return "INCONCLUSIVE_VOLUME_FREE_SPACE"
+    if not file_owner_matches:
+        return "INCONCLUSIVE_OWNER_MISMATCH"
+
+    error_class = classify_limit_error(overflow_error_code)
+    if error_class == "disk_full":
+        return "DISK_FULL_NOT_QUOTA_PROOF"
+    if error_class == "generic_quota_error":
+        return "INCONCLUSIVE_GENERIC_QUOTA_ERROR"
+    if error_class == "storage_quota_exceeded":
+        if quota_configuration_verified:
+            return "PASS"
+        return "QUOTA_EXCEEDED_CONFIGURATION_UNVERIFIED"
+    return "INCONCLUSIVE_UNRECOGNIZED_ERROR"
 
 
 def _current_process_user_sid() -> str:
@@ -194,14 +230,29 @@ def _current_process_is_elevated() -> bool:
 
 def _write_exact(stream: Any, byte_count: int) -> int:
     written = 0
-    while written < byte_count:
-        size = min(_CHUNK_BYTES, byte_count - written)
-        data = os.urandom(size)
-        count = stream.write(data)
-        if count is None or count <= 0:
-            raise OSError("The probe stream accepted no bytes.")
-        written += count
+    try:
+        while written < byte_count:
+            size = min(_CHUNK_BYTES, byte_count - written)
+            data = os.urandom(size)
+            count = stream.write(data)
+            if count is None or count <= 0 or count > size:
+                raise OSError("The probe stream returned an invalid write count.")
+            written += count
+    except OSError as exc:
+        exc.bytes_written = written
+        raise
     return written
+
+
+def _write_and_flush(stream: Any, byte_count: int) -> tuple[int, OSError | None]:
+    written = 0
+    try:
+        written = _write_exact(stream, byte_count)
+        os.fsync(stream.fileno())
+    except OSError as exc:
+        written = getattr(exc, "bytes_written", written)
+        return written, exc
+    return written, None
 
 
 def _volume_space(path: Path) -> tuple[int, int, int]:
@@ -285,36 +336,45 @@ def run_probe(
         flags |= os.O_BINARY
     descriptor = os.open(evidence_path, flags, 0o600)
     within_written = 0
+    within_error: OSError | None = None
     overflow_written = 0
-    overflow_error: int | None = None
-    overflow_exception: str | None = None
+    overflow_error: OSError | None = None
     with os.fdopen(descriptor, "wb", buffering=0) as stream:
-        within_written = _write_exact(stream, within_quota_bytes)
-        os.fsync(stream.fileno())
-        try:
-            overflow_written = _write_exact(stream, overflow_bytes)
-            os.fsync(stream.fileno())
-        except OSError as exc:
-            overflow_error = getattr(exc, "winerror", None)
-            overflow_exception = type(exc).__name__
+        within_written, within_error = _write_and_flush(
+            stream, within_quota_bytes
+        )
+        if within_error is None:
+            overflow_written, overflow_error = _write_and_flush(
+                stream, overflow_bytes
+            )
 
     _, _, physical_free_after = _volume_space(root)
     file_owner_sid = inspect_created_file_owner_sid(evidence_path)
-    limit_error = classify_limit_error(overflow_error)
-    passed = (
-        within_written == within_quota_bytes
-        and overflow_written < overflow_bytes
-        and limit_error in {"disk_full", "quota_exceeded"}
-        and physical_free_after >= _MINIMUM_VOLUME_RESERVE_BYTES
-        and file_owner_sid.casefold() == expected_owner_sid.casefold()
+    overflow_winerror = (
+        getattr(overflow_error, "winerror", None) if overflow_error else None
+    )
+    within_winerror = getattr(within_error, "winerror", None) if within_error else None
+    result = classify_probe_outcome(
+        within_quota_written=within_written,
+        within_quota_requested=within_quota_bytes,
+        overflow_written=overflow_written,
+        overflow_requested=overflow_bytes,
+        overflow_error_code=overflow_winerror,
+        physical_free_after=physical_free_after,
+        minimum_free_required=_MINIMUM_VOLUME_RESERVE_BYTES,
+        file_owner_matches=(
+            file_owner_sid.casefold() == expected_owner_sid.casefold()
+        ),
+        quota_configuration_verified=False,
     )
     return {
         "test_id": "WDS-T8-NTFS-PER-SID-QUOTA-01",
         "claim_scope": (
-            "One process identity and fixture only; quota entry readback, concurrent "
-            "runs, aggregate capacity, and recovery are not verified."
+            "This probe does not independently read the quota entry. It cannot "
+            "report PASS for hard-quota enforcement; concurrent runs, aggregate "
+            "capacity, and recovery are also not verified."
         ),
-        "result": "PASS" if passed else "FAIL_OR_INCONCLUSIVE",
+        "result": result,
         "windows_build": sys.getwindowsversion().build,
         "process_id": os.getpid(),
         "volume_root": volume.volume_root,
@@ -328,18 +388,32 @@ def run_probe(
         "expected_run_sid": expected_owner_sid,
         "token_user_sid": user_sid,
         "created_file_owner_sid": file_owner_sid,
-        "configured_quota_bytes": quota_limit_bytes,
+        "requested_quota_limit_bytes": quota_limit_bytes,
+        "quota_configuration_source": "caller_supplied_only",
         "within_quota_requested_bytes": within_quota_bytes,
         "within_quota_written_bytes": within_written,
         "overflow_requested_bytes": overflow_bytes,
         "overflow_written_bytes": overflow_written,
-        "overflow_winerror": overflow_error,
-        "overflow_classification": limit_error,
-        "overflow_exception_type": overflow_exception,
+        "within_write_winerror": within_winerror,
+        "within_write_errno": getattr(within_error, "errno", None),
+        "within_write_error_message": str(within_error) if within_error else None,
+        "within_write_exception_type": (
+            type(within_error).__name__ if within_error else None
+        ),
+        "overflow_winerror": overflow_winerror,
+        "overflow_errno": getattr(overflow_error, "errno", None),
+        "overflow_error_message": (
+            str(overflow_error) if overflow_error else None
+        ),
+        "overflow_classification": classify_limit_error(overflow_winerror),
+        "overflow_exception_type": (
+            type(overflow_error).__name__ if overflow_error else None
+        ),
         "evidence_file": str(evidence_path),
         "evidence_cleanup": "not_performed",
         "quota_configuration_changed": False,
         "quota_configuration_independently_queried": False,
+        "quota_configuration_verified_for_result": False,
         "accounts_changed": False,
         "acl_changed": False,
     }

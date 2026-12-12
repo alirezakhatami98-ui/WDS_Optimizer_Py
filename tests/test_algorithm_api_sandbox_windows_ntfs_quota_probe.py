@@ -79,13 +79,118 @@ def test_probe_rejects_invalid_expected_sid(tmp_path, sid):
     ("error_code", "expected"),
     [
         (112, "disk_full"),
-        (1816, "quota_exceeded"),
+        (1816, "generic_quota_error"),
+        (1295, "storage_quota_exceeded"),
         (5, "unrecognized_or_inconclusive"),
         (None, "unrecognized_or_inconclusive"),
     ],
 )
 def test_only_recognized_windows_limit_errors_are_classified(error_code, expected):
     assert _PROBE.classify_limit_error(error_code) == expected
+
+
+class _PartialThenFailStream:
+    def __init__(self, error):
+        self.error = error
+        self.calls = 0
+
+    def write(self, data):
+        self.calls += 1
+        if self.calls == 1:
+            return 3
+        raise self.error
+
+    def fileno(self):
+        return 1
+
+
+def test_partial_write_error_preserves_progress_and_original_windows_error(
+    monkeypatch,
+):
+    error = OSError("storage quota exceeded")
+    error.winerror = 1295
+    stream = _PartialThenFailStream(error)
+    monkeypatch.setattr(_PROBE.os, "urandom", lambda size: b"x" * size)
+    monkeypatch.setattr(_PROBE.os, "fsync", lambda descriptor: None)
+
+    written, caught = _PROBE._write_and_flush(stream, 10)
+
+    assert written == 3
+    assert caught is error
+    assert caught.bytes_written == 3
+    assert caught.winerror == 1295
+
+
+@pytest.mark.parametrize(
+    ("error_code", "expected"),
+    [
+        (112, "DISK_FULL_NOT_QUOTA_PROOF"),
+        (1816, "INCONCLUSIVE_GENERIC_QUOTA_ERROR"),
+        (1295, "QUOTA_EXCEEDED_CONFIGURATION_UNVERIFIED"),
+        (5, "INCONCLUSIVE_UNRECOGNIZED_ERROR"),
+    ],
+)
+def test_probe_outcome_never_confirms_unverified_quota_configuration(
+    error_code, expected
+):
+    result = _PROBE.classify_probe_outcome(
+        within_quota_written=64,
+        within_quota_requested=64,
+        overflow_written=16,
+        overflow_requested=32,
+        overflow_error_code=error_code,
+        physical_free_after=1024,
+        minimum_free_required=512,
+        file_owner_matches=True,
+        quota_configuration_verified=False,
+    )
+
+    assert result == expected
+    assert result != "PASS"
+
+
+def test_probe_outcome_pass_requires_independently_verified_quota_configuration():
+    result = _PROBE.classify_probe_outcome(
+        within_quota_written=64,
+        within_quota_requested=64,
+        overflow_written=16,
+        overflow_requested=32,
+        overflow_error_code=1295,
+        physical_free_after=1024,
+        minimum_free_required=512,
+        file_owner_matches=True,
+        quota_configuration_verified=True,
+    )
+
+    assert result == "PASS"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"within_quota_written": 63}, "WITHIN_QUOTA_WRITE_FAILED"),
+        ({"overflow_written": 32}, "OVERFLOW_NOT_REJECTED"),
+        ({"physical_free_after": 511}, "INCONCLUSIVE_VOLUME_FREE_SPACE"),
+        ({"file_owner_matches": False}, "INCONCLUSIVE_OWNER_MISMATCH"),
+    ],
+)
+def test_probe_outcome_rejects_incomplete_or_ambiguous_evidence(
+    overrides, expected
+):
+    inputs = {
+        "within_quota_written": 64,
+        "within_quota_requested": 64,
+        "overflow_written": 16,
+        "overflow_requested": 32,
+        "overflow_error_code": 1295,
+        "physical_free_after": 1024,
+        "minimum_free_required": 512,
+        "file_owner_matches": True,
+        "quota_configuration_verified": True,
+    }
+    inputs.update(overrides)
+
+    assert _PROBE.classify_probe_outcome(**inputs) == expected
 
 
 def test_probe_requires_opt_in_before_writing(tmp_path, monkeypatch):
