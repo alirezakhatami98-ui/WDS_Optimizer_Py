@@ -46,6 +46,7 @@ def _verified_quota_evidence(**updates):
 
 def _native_preflight(
     *,
+    drive_letter="T",
     target_disk_numbers=(2,),
     target_disk_records=None,
     inventory=None,
@@ -66,7 +67,7 @@ def _native_preflight(
         "physical_disks": inventory,
         "volumes": [
             {
-                "drive_letter": "T:",
+                "drive_letter": f"{drive_letter}:",
                 "query_status": "AVAILABLE",
                 "filesystem": "NTFS",
                 "drive_type": "Fixed",
@@ -76,6 +77,18 @@ def _native_preflight(
             }
         ],
     }
+
+
+def _write_t8_volume_marker(volume_root, *, serial_number=1234, **updates):
+    marker = {
+        "schema": _T8._T8_VOLUME_MARKER_SCHEMA,
+        "purpose": _T8._T8_VOLUME_MARKER_PURPOSE,
+        "volume_serial_number": serial_number,
+    }
+    marker.update(updates)
+    path = volume_root / _T8._T8_VOLUME_MARKER_NAME
+    path.write_text(json.dumps(marker), encoding="utf-8")
+    return path
 
 
 def test_command_classification_keeps_denied_and_empty_output_inconclusive():
@@ -419,7 +432,9 @@ def test_native_probe_volume_preflight_rejects_personal_and_unverified_targets()
     assert _T8.validate_preprovisioned_test_volume(preflight, "T") == []
     assert any(
         "F: is a personal-data volume" in message
-        for message in _T8.validate_preprovisioned_test_volume(preflight, "F")
+        for message in _T8.validate_preprovisioned_test_volume(
+            _native_preflight(drive_letter="F"), "F"
+        )
     )
     assert any(
         "facts are missing" in message
@@ -542,6 +557,102 @@ def test_native_probe_volume_validation_accepts_verified_independent_target():
     preflight = _native_preflight()
 
     assert _T8.validate_preprovisioned_test_volume(preflight, "T") == []
+
+
+def test_t8_volume_marker_validates_expected_identity_and_volume_serial(tmp_path):
+    _write_t8_volume_marker(tmp_path)
+
+    identity = _T8.validate_t8_dedicated_volume_marker(
+        tmp_path, observed_volume_serial_number=1234
+    )
+
+    assert identity == {
+        "marker_name": "WDS-T8-DEDICATED-VOLUME.json",
+        "identity": "WDS-P2-T8-DEDICATED-TEST-VOLUME",
+        "volume_serial_verified": True,
+    }
+
+
+def test_t8_volume_marker_rejects_missing_marker(tmp_path):
+    with pytest.raises(ValueError, match="marker is missing"):
+        _T8.validate_t8_dedicated_volume_marker(
+            tmp_path, observed_volume_serial_number=1234
+        )
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "not-json",
+        "{}",
+        json.dumps(
+            {
+                "schema": "wds-p2-t8-dedicated-volume-v1",
+                "purpose": "WDS-P2-T8-DEDICATED-TEST-VOLUME",
+                "volume_serial_number": True,
+            }
+        ),
+    ],
+)
+def test_t8_volume_marker_rejects_malformed_content(tmp_path, contents):
+    (tmp_path / _T8._T8_VOLUME_MARKER_NAME).write_text(
+        contents, encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="marker is malformed"):
+        _T8.validate_t8_dedicated_volume_marker(
+            tmp_path, observed_volume_serial_number=1234
+        )
+
+
+@pytest.mark.parametrize(
+    ("updates", "serial_number"),
+    [
+        ({"purpose": "OTHER-VOLUME"}, 1234),
+        ({}, 5678),
+    ],
+)
+def test_t8_volume_marker_rejects_mismatched_identity(tmp_path, updates, serial_number):
+    _write_t8_volume_marker(tmp_path, **updates)
+
+    with pytest.raises(ValueError, match="identity does not match"):
+        _T8.validate_t8_dedicated_volume_marker(
+            tmp_path, observed_volume_serial_number=serial_number
+        )
+
+
+def test_t8_volume_marker_rejects_inaccessible_marker(tmp_path, monkeypatch):
+    marker = _write_t8_volume_marker(tmp_path)
+    original_open = Path.open
+
+    def deny_marker_open(path, *args, **kwargs):
+        if path == marker:
+            raise PermissionError("fixture access denied")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_marker_open)
+    with pytest.raises(RuntimeError, match="marker is inaccessible"):
+        _T8.validate_t8_dedicated_volume_marker(
+            tmp_path, observed_volume_serial_number=1234
+        )
+
+
+def test_valid_t8_marker_does_not_bypass_physical_disk_separation(tmp_path):
+    _write_t8_volume_marker(tmp_path)
+    assert _T8.validate_t8_dedicated_volume_marker(
+        tmp_path, observed_volume_serial_number=1234
+    )
+    shared_disk_preflight = _native_preflight(
+        target_disk_numbers=(0,),
+        target_disk_records=[
+            {"number": 0, "is_boot": True, "is_system": True}
+        ],
+    )
+
+    errors = _T8.validate_preprovisioned_test_volume(
+        shared_disk_preflight, "T"
+    )
+    assert any("shares a physical disk" in error for error in errors)
 
 
 def test_quota_classification_never_trusts_caller_supplied_readback_fields():

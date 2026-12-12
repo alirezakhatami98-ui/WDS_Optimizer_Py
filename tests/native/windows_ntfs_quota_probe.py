@@ -379,12 +379,19 @@ def run_probe(
             + "; ".join(volume_errors)
         )
     path_snapshot = inspect_trusted_windows_path(str(root), expected_directory=True)
-    if next(root.iterdir(), None) is not None:
-        raise RuntimeError("The disposable quota workspace must be empty.")
-
     volume = inspect_volume_quota_capability(root)
     if volume.filesystem.casefold() != "ntfs" or not volume.supports_quotas:
         raise RuntimeError("The probe requires a local NTFS volume with quota support.")
+    dedicated_volume_identity = experiment.validate_t8_dedicated_volume_marker(
+        Path(volume.volume_root),
+        observed_volume_serial_number=path_snapshot.volume_serial_number,
+    )
+    workspace_entries = list(root.iterdir())
+    if root.resolve() == Path(volume.volume_root).resolve():
+        marker_path = Path(volume.volume_root) / dedicated_volume_identity["marker_name"]
+        workspace_entries = [entry for entry in workspace_entries if entry != marker_path]
+    if workspace_entries:
+        raise RuntimeError("The disposable quota workspace must be empty.")
 
     required_free = within_quota_bytes + overflow_bytes + _MINIMUM_VOLUME_RESERVE_BYTES
     available_before, volume_capacity, physical_free_before = _volume_space(root)
@@ -407,6 +414,11 @@ def run_probe(
         "architecture": os_facts.get("architecture") or "UNKNOWN",
         "volume_identity": (
             f"{volume.volume_root}|serial:{path_snapshot.volume_serial_number}"
+        ),
+        "dedicated_volume_marker": dedicated_volume_identity["marker_name"],
+        "dedicated_volume_identity": dedicated_volume_identity["identity"],
+        "dedicated_volume_serial_verified": (
+            dedicated_volume_identity["volume_serial_verified"]
         ),
         "physical_disk_numbers": next(
             (

@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import uuid
@@ -22,6 +23,10 @@ from typing import Any, Callable
 
 _RESULTS = {"PASS", "FAIL", "INCONCLUSIVE", "ABORTED", "NOT RUN", "NOT APPLICABLE"}
 _DEFAULT_VHDX_HYPOTHESIS = 16 * 1024**3
+_T8_VOLUME_MARKER_NAME = "WDS-T8-DEDICATED-VOLUME.json"
+_T8_VOLUME_MARKER_SCHEMA = "wds-p2-t8-dedicated-volume-v1"
+_T8_VOLUME_MARKER_PURPOSE = "WDS-P2-T8-DEDICATED-TEST-VOLUME"
+_MAX_T8_VOLUME_MARKER_BYTES = 4096
 _FORBIDDEN_EVIDENCE_KEY = re.compile(
     r"password|credential|secret|username|user_name|serialnumber", re.IGNORECASE
 )
@@ -220,6 +225,73 @@ def run_read_only_preflight(
 
 def _is_disk_number(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def validate_t8_dedicated_volume_marker(
+    volume_root: Path,
+    *,
+    observed_volume_serial_number: int,
+) -> dict[str, Any]:
+    """Verify the pre-existing T8 marker is bound to the observed volume serial."""
+    root = Path(volume_root)
+    if not root.is_absolute() or not root.is_dir() or root.is_symlink():
+        raise ValueError("T8 volume root must be an existing absolute directory.")
+    if (
+        isinstance(observed_volume_serial_number, bool)
+        or not isinstance(observed_volume_serial_number, int)
+        or observed_volume_serial_number < 0
+    ):
+        raise ValueError("Observed volume serial number is invalid.")
+
+    marker = root / _T8_VOLUME_MARKER_NAME
+    try:
+        marker_stat = marker.lstat()
+    except FileNotFoundError as exc:
+        raise ValueError("The T8 dedicated-volume marker is missing.") from exc
+    except OSError as exc:
+        raise RuntimeError("The T8 dedicated-volume marker is inaccessible.") from exc
+
+    file_attributes = getattr(marker_stat, "st_file_attributes", 0)
+    if (
+        not stat.S_ISREG(marker_stat.st_mode)
+        or marker.is_symlink()
+        or file_attributes & 0x400
+    ):
+        raise ValueError("The T8 dedicated-volume marker is not a regular file.")
+    if marker_stat.st_size > _MAX_T8_VOLUME_MARKER_BYTES:
+        raise ValueError("The T8 dedicated-volume marker is malformed.")
+    try:
+        with marker.open("rb") as stream:
+            marker_bytes = stream.read(_MAX_T8_VOLUME_MARKER_BYTES + 1)
+    except OSError as exc:
+        raise RuntimeError("The T8 dedicated-volume marker is inaccessible.") from exc
+    if len(marker_bytes) > _MAX_T8_VOLUME_MARKER_BYTES:
+        raise ValueError("The T8 dedicated-volume marker is malformed.")
+    try:
+        marker_content = json.loads(marker_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("The T8 dedicated-volume marker is malformed.") from exc
+    if (
+        not isinstance(marker_content, dict)
+        or set(marker_content)
+        != {"schema", "purpose", "volume_serial_number"}
+        or isinstance(marker_content.get("volume_serial_number"), bool)
+        or not isinstance(marker_content.get("volume_serial_number"), int)
+        or marker_content["volume_serial_number"] < 0
+    ):
+        raise ValueError("The T8 dedicated-volume marker is malformed.")
+    if (
+        marker_content["schema"] != _T8_VOLUME_MARKER_SCHEMA
+        or marker_content["purpose"] != _T8_VOLUME_MARKER_PURPOSE
+        or marker_content["volume_serial_number"]
+        != observed_volume_serial_number
+    ):
+        raise ValueError("The T8 dedicated-volume marker identity does not match.")
+    return {
+        "marker_name": _T8_VOLUME_MARKER_NAME,
+        "identity": _T8_VOLUME_MARKER_PURPOSE,
+        "volume_serial_verified": True,
+    }
 
 
 def _physical_disk_validation_errors(
@@ -463,6 +535,8 @@ def build_experiment_plan(
         "preconditions": [
             "Separate written authorization for any privileged provisioning and native writes.",
             "Dedicated disposable fixed-capacity NTFS volume; never the existing F: personal-data volume.",
+            "Pre-existing T8 dedicated-volume marker matches the volume serial read from the workspace handle.",
+            "The T8 marker is never created or repaired automatically.",
             "Independent quota tracking/enforcement, per-SID hard limit and usage readback.",
             "Distinct pre-provisioned test accounts; no passwords in command lines, plans, or evidence.",
             "Dedicated evidence directory with the WDS T8 marker; preserve evidence.",
@@ -470,6 +544,7 @@ def build_experiment_plan(
         ],
         "abort_conditions": [
             "Unexpected target drive, volume identity, physical-disk relationship, or initial state.",
+            "T8 dedicated-volume marker is missing, malformed, inaccessible, or does not match the observed volume serial.",
             "Unknown host reserve, unknown capacity, dynamic VHDX, or insufficient free space.",
             "Quota state, SID, file owner, or physical free-space observation is unavailable.",
             "Any test requires elevation not explicitly authorized for that separate stage.",

@@ -13,7 +13,7 @@ fixture. It tests only fixed repository-authored probes. It must not load a
 plugin or execute a user algorithm.
 
 The current checkout is on `copilot/p2-sandbox-audit` at
-`3033acf21a8a6835e4493810075495fe7b45bbf6`. The known machine facts supplied
+`6a986d645c5ab45be9bc88fa6ea064a618338655`. The known machine facts supplied
 for planning are Windows 10 Pro build 19045 x64, approximately 7.91 GiB RAM,
 one approximately 480 GB physical SATA disk, and C:/F: on that same disk.
 F: has personal files and is not an experiment volume. Its reported roughly
@@ -97,6 +97,33 @@ and an identified boot/system disk in that inventory. Missing, malformed, or
 contradictory inventory is rejected; the target must not share any identified
 boot/system disk. The selected volume must still pass the F: exclusion.
 
+### Dedicated T8 test-volume identity
+
+Before any target-volume write, the native quota probe requires a pre-existing
+`WDS-T8-DEDICATED-VOLUME.json` file at the volume root. Its JSON object must
+contain exactly these fields and values:
+
+- `schema`: `wds-p2-t8-dedicated-volume-v1`
+- `purpose`: `WDS-P2-T8-DEDICATED-TEST-VOLUME`
+- `volume_serial_number`: a non-negative JSON integer equal to the serial
+  number independently read from the workspace path's Windows file handle
+
+The probe obtains the volume root and filesystem information through the
+existing read-only volume API, then compares the marker serial to
+`inspect_trusted_windows_path()`'s handle-derived volume serial. The marker is
+read as a bounded, regular, non-reparse file. Missing, malformed, inaccessible,
+or mismatched marker data aborts the probe. The marker is never created,
+repaired, or overwritten by the tooling. If the workspace is the volume root,
+the marker is the sole allowed pre-existing entry; otherwise the disposable
+workspace remains empty before the probe.
+
+The marker is an explicit designation and wrong-volume safety check, not a
+cryptographic credential or proof that quota settings, ACLs, capacity, or
+other preparation are correct. Volume serials and marker contents may be
+copied or altered by someone with sufficient access. Identity validation does
+not authorize provisioning or native execution; both still require separate
+authorization. F: remains prohibited regardless of marker contents.
+
 All native cases initially have result `NOT RUN`. The evidence result vocabulary
 is `PASS`, `FAIL`, `INCONCLUSIVE`, `ABORTED`, `NOT RUN`, and `NOT APPLICABLE`.
 `FAIL` means sufficient evidence shows the tested behavior failed;
@@ -174,12 +201,15 @@ Native execution requires separate authorization for each stage:
 
 1. Review the read-only preflight and select a dedicated host volume that is
    not F:, is not a boot/system target, and has justified free-space reserve.
-2. Review exact VHDX/storage, account, quota APIs, target paths, and initial
+2. Separately designate and prepare the test volume through an authorized
+   process, then independently verify its marker and actual volume serial.
+   The feasibility tooling never creates the marker.
+3. Review exact VHDX/storage, account, quota APIs, target paths, and initial
    state; authorize provisioning separately.
-3. Independently read back tracking/enforcement state, A/B SID entries,
+4. Independently read back tracking/enforcement state, A/B SID entries,
    hard limits, and usage before any write probe.
-4. Approve bounded fixed-code identity/write tests and the evidence directory.
-5. Review the retained evidence; approve recovery/cleanup separately.
+5. Approve bounded fixed-code identity/write tests and the evidence directory.
+6. Review the retained evidence; approve recovery/cleanup separately.
 
 Abort on any mismatch, access denial, unknown identity/volume mapping, reserve
 breach, unexpected existing resource, unconfirmed process exit, or ambiguous

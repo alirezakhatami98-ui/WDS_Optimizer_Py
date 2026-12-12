@@ -4,6 +4,7 @@ import json
 import importlib.util
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -340,3 +341,85 @@ def test_probe_requires_opt_in_before_writing(tmp_path, monkeypatch):
             expected_owner_sid="S-1-5-21-1-2-3-1001",
         )
     assert list(tmp_path.iterdir()) == []
+
+
+def test_missing_dedicated_marker_aborts_before_target_or_evidence_writes(
+    tmp_path, monkeypatch
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    drive = workspace.drive.rstrip(":\\").upper()
+    if not drive:
+        pytest.skip("This ordering test uses Windows drive-letter path semantics.")
+    if drive == "F":
+        pytest.skip("F: is prohibited as a native probe target.")
+    helpers = _PROBE._load_experiment_helpers()
+    preflight = {
+        "schema": "wds-p2-t8-read-only-preflight-v1",
+        "operating_system": {"edition": "fixture"},
+        "machine": {"model": "fixture"},
+        "physical_disk_inventory_status": "AVAILABLE",
+        "physical_disks": [
+            {"number": 0, "is_boot": True, "is_system": True},
+            {"number": 2, "is_boot": False, "is_system": False},
+        ],
+        "volumes": [
+            {
+                "drive_letter": drive + ":",
+                "query_status": "AVAILABLE",
+                "filesystem": "NTFS",
+                "drive_type": "Fixed",
+                "health": "Healthy",
+                "physical_disk_numbers": [2],
+                "physical_disks": [
+                    {"number": 2, "is_boot": False, "is_system": False}
+                ],
+            }
+        ],
+    }
+    helpers.run_read_only_preflight = lambda _drives: preflight
+    helpers._check_evidence_destination = lambda directory, **_kwargs: directory
+    evidence_writes = []
+    helpers.write_evidence_report = lambda *args, **kwargs: evidence_writes.append(
+        (args, kwargs)
+    )
+    monkeypatch.setattr(_PROBE, "_load_experiment_helpers", lambda: helpers)
+    monkeypatch.setattr(_PROBE, "_current_process_is_elevated", lambda: False)
+    monkeypatch.setattr(_PROBE.sys, "platform", "win32")
+    monkeypatch.setenv(_PROBE._OPT_IN, "1")
+
+    from wds_optimizer.algorithm_api.sandbox import windows_acl, windows_quota_probe
+
+    monkeypatch.setattr(
+        windows_acl,
+        "inspect_trusted_windows_path",
+        lambda *_args, **_kwargs: SimpleNamespace(volume_serial_number=1234),
+    )
+    monkeypatch.setattr(
+        windows_quota_probe,
+        "inspect_volume_quota_capability",
+        lambda _root: SimpleNamespace(
+            volume_root=str(tmp_path),
+            filesystem="NTFS",
+            supports_quotas=True,
+        ),
+    )
+    monkeypatch.setattr(
+        _PROBE,
+        "_volume_space",
+        lambda *_args: pytest.fail("No space measurement should follow marker failure."),
+    )
+
+    with pytest.raises(ValueError, match="marker is missing"):
+        _PROBE.run_probe(
+            workspace,
+            quota_limit_bytes=1024,
+            within_quota_bytes=512,
+            overflow_bytes=1024,
+            expected_owner_sid="S-1-5-21-1-2-3-1001",
+            evidence_directory=tmp_path,
+        )
+
+    assert list(workspace.iterdir()) == []
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["workspace"]
+    assert evidence_writes == []
