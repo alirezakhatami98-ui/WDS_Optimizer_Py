@@ -379,6 +379,13 @@ def test_missing_dedicated_marker_aborts_before_target_or_evidence_writes(
     }
     helpers.run_read_only_preflight = lambda _drives: preflight
     helpers._check_evidence_destination = lambda directory, **_kwargs: directory
+    marker_checks = []
+
+    def reject_missing_marker(volume_root, *, observed_volume_serial_number):
+        marker_checks.append((volume_root, observed_volume_serial_number))
+        raise ValueError("fixture marker is missing")
+
+    helpers.validate_t8_dedicated_volume_marker = reject_missing_marker
     evidence_writes = []
     helpers.write_evidence_report = lambda *args, **kwargs: evidence_writes.append(
         (args, kwargs)
@@ -422,4 +429,5 @@ def test_missing_dedicated_marker_aborts_before_target_or_evidence_writes(
 
     assert list(workspace.iterdir()) == []
     assert sorted(path.name for path in tmp_path.iterdir()) == ["workspace"]
+    assert marker_checks == [(Path(tmp_path), 1234)]
     assert evidence_writes == []

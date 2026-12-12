@@ -79,16 +79,74 @@ def _native_preflight(
     }
 
 
-def _write_t8_volume_marker(volume_root, *, serial_number=1234, **updates):
+def _t8_volume_marker_bytes(*, serial_number=1234, **updates):
     marker = {
         "schema": _T8._T8_VOLUME_MARKER_SCHEMA,
         "purpose": _T8._T8_VOLUME_MARKER_PURPOSE,
         "volume_serial_number": serial_number,
     }
     marker.update(updates)
-    path = volume_root / _T8._T8_VOLUME_MARKER_NAME
-    path.write_text(json.dumps(marker), encoding="utf-8")
-    return path
+    return json.dumps(marker).encode("utf-8")
+
+
+class _FakeT8MarkerHandleApi:
+    def __init__(
+        self,
+        path,
+        *,
+        content=None,
+        volume_serial_number=1234,
+        final_path=None,
+        file_type=1,
+        file_attributes=0x20,
+        inspect_error=None,
+        read_error=None,
+        open_error=None,
+        close_error=None,
+    ):
+        self.handle = object()
+        self.content = (
+            _t8_volume_marker_bytes() if content is None else content
+        )
+        self.info = _T8._T8MarkerHandleInfo(
+            file_type=file_type,
+            file_attributes=file_attributes,
+            volume_serial_number=volume_serial_number,
+            file_index=9876,
+            file_size=len(self.content),
+            final_path=str(path) if final_path is None else final_path,
+        )
+        self.inspect_error = inspect_error
+        self.read_error = read_error
+        self.open_error = open_error
+        self.close_error = close_error
+        self.opened_paths = []
+        self.inspected_handles = []
+        self.read_handles = []
+        self.closed_handles = []
+
+    def open_marker(self, path):
+        self.opened_paths.append(path)
+        if self.open_error is not None:
+            raise self.open_error
+        return self.handle
+
+    def inspect_marker_handle(self, handle):
+        self.inspected_handles.append(handle)
+        if self.inspect_error is not None:
+            raise self.inspect_error
+        return self.info
+
+    def read_marker_handle(self, handle, maximum_bytes):
+        self.read_handles.append((handle, maximum_bytes))
+        if self.read_error is not None:
+            raise self.read_error
+        return self.content
+
+    def close_handle(self, handle):
+        self.closed_handles.append(handle)
+        if self.close_error is not None:
+            raise self.close_error
 
 
 def test_command_classification_keeps_denied_and_empty_output_inconclusive():
@@ -560,10 +618,11 @@ def test_native_probe_volume_validation_accepts_verified_independent_target():
 
 
 def test_t8_volume_marker_validates_expected_identity_and_volume_serial(tmp_path):
-    _write_t8_volume_marker(tmp_path)
+    marker_path = tmp_path / _T8._T8_VOLUME_MARKER_NAME
+    api = _FakeT8MarkerHandleApi(marker_path)
 
     identity = _T8.validate_t8_dedicated_volume_marker(
-        tmp_path, observed_volume_serial_number=1234
+        tmp_path, observed_volume_serial_number=1234, _api=api
     )
 
     assert identity == {
@@ -571,76 +630,175 @@ def test_t8_volume_marker_validates_expected_identity_and_volume_serial(tmp_path
         "identity": "WDS-P2-T8-DEDICATED-TEST-VOLUME",
         "volume_serial_verified": True,
     }
+    assert api.opened_paths == [str(marker_path)]
+    assert api.inspected_handles == [api.handle]
+    assert api.read_handles == [(api.handle, _T8._MAX_T8_VOLUME_MARKER_BYTES)]
+    assert api.closed_handles == [api.handle]
 
 
-def test_t8_volume_marker_rejects_missing_marker(tmp_path):
-    with pytest.raises(ValueError, match="marker is missing"):
+def test_t8_volume_marker_serial_mismatch_closes_without_reading(tmp_path):
+    marker_path = tmp_path / _T8._T8_VOLUME_MARKER_NAME
+    api = _FakeT8MarkerHandleApi(marker_path, volume_serial_number=5678)
+
+    with pytest.raises(ValueError, match="volume serial does not match"):
         _T8.validate_t8_dedicated_volume_marker(
-            tmp_path, observed_volume_serial_number=1234
+            tmp_path, observed_volume_serial_number=1234, _api=api
         )
+
+    assert api.read_handles == []
+    assert api.closed_handles == [api.handle]
+
+
+def test_t8_volume_marker_rejects_final_path_mismatch_and_closes(tmp_path):
+    marker_path = tmp_path / _T8._T8_VOLUME_MARKER_NAME
+    api = _FakeT8MarkerHandleApi(
+        marker_path,
+        final_path=str(tmp_path / "redirected-marker.json"),
+    )
+
+    with pytest.raises(ValueError, match="final path does not match"):
+        _T8.validate_t8_dedicated_volume_marker(
+            tmp_path, observed_volume_serial_number=1234, _api=api
+        )
+
+    assert api.read_handles == []
+    assert api.closed_handles == [api.handle]
 
 
 @pytest.mark.parametrize(
-    "contents",
+    ("file_type", "file_attributes", "message"),
     [
-        "not-json",
-        "{}",
-        json.dumps(
-            {
-                "schema": "wds-p2-t8-dedicated-volume-v1",
-                "purpose": "WDS-P2-T8-DEDICATED-TEST-VOLUME",
-                "volume_serial_number": True,
-            }
+        (1, 0x400, "not a regular file"),
+        (1, 0x10, "not a regular file"),
+        (1, 0x40, "not a regular file"),
+        (2, 0, "not a disk file"),
+        (3, 0, "not a disk file"),
+        (0, 0, "not a disk file"),
+    ],
+)
+def test_t8_volume_marker_rejects_reparse_directory_device_and_other_types(
+    tmp_path, file_type, file_attributes, message
+):
+    marker_path = tmp_path / _T8._T8_VOLUME_MARKER_NAME
+    api = _FakeT8MarkerHandleApi(
+        marker_path,
+        file_type=file_type,
+        file_attributes=file_attributes,
+    )
+
+    with pytest.raises(ValueError, match=message):
+        _T8.validate_t8_dedicated_volume_marker(
+            tmp_path, observed_volume_serial_number=1234, _api=api
+        )
+
+    assert api.read_handles == []
+    assert api.closed_handles == [api.handle]
+
+
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    [
+        (b"not-json", "marker is malformed"),
+        (b"{}", "marker is malformed"),
+        (
+            _t8_volume_marker_bytes(schema="wrong-schema"),
+            "identity does not match",
+        ),
+        (
+            _t8_volume_marker_bytes(purpose="OTHER-VOLUME"),
+            "identity does not match",
+        ),
+        (
+            _t8_volume_marker_bytes(serial_number=True),
+            "marker is malformed",
+        ),
+        (
+            _t8_volume_marker_bytes(serial_number=5678),
+            "identity does not match",
         ),
     ],
 )
-def test_t8_volume_marker_rejects_malformed_content(tmp_path, contents):
-    (tmp_path / _T8._T8_VOLUME_MARKER_NAME).write_text(
-        contents, encoding="utf-8"
-    )
+def test_t8_volume_marker_rejects_malformed_json_or_identity(
+    tmp_path, contents, message
+):
+    marker_path = tmp_path / _T8._T8_VOLUME_MARKER_NAME
+    api = _FakeT8MarkerHandleApi(marker_path, content=contents)
 
-    with pytest.raises(ValueError, match="marker is malformed"):
+    with pytest.raises(ValueError, match=message):
         _T8.validate_t8_dedicated_volume_marker(
-            tmp_path, observed_volume_serial_number=1234
+            tmp_path, observed_volume_serial_number=1234, _api=api
         )
+
+    assert api.closed_handles == [api.handle]
 
 
 @pytest.mark.parametrize(
-    ("updates", "serial_number"),
+    ("api_options", "exception_type"),
     [
-        ({"purpose": "OTHER-VOLUME"}, 1234),
-        ({}, 5678),
+        ({"open_error": PermissionError("access denied")}, PermissionError),
+        ({"inspect_error": OSError("handle information unavailable")}, OSError),
+        ({"read_error": OSError("read access denied")}, OSError),
     ],
 )
-def test_t8_volume_marker_rejects_mismatched_identity(tmp_path, updates, serial_number):
-    _write_t8_volume_marker(tmp_path, **updates)
+def test_t8_volume_marker_fails_closed_on_native_api_errors_and_closes(
+    tmp_path, api_options, exception_type
+):
+    marker_path = tmp_path / _T8._T8_VOLUME_MARKER_NAME
+    api = _FakeT8MarkerHandleApi(marker_path, **api_options)
 
-    with pytest.raises(ValueError, match="identity does not match"):
+    with pytest.raises(exception_type):
         _T8.validate_t8_dedicated_volume_marker(
-            tmp_path, observed_volume_serial_number=serial_number
+            tmp_path, observed_volume_serial_number=1234, _api=api
+        )
+    if "open_error" in api_options:
+        assert api.closed_handles == []
+    else:
+        assert api.closed_handles == [api.handle]
+
+
+def test_t8_volume_marker_surfaces_handle_close_failure(tmp_path):
+    marker_path = tmp_path / _T8._T8_VOLUME_MARKER_NAME
+    api = _FakeT8MarkerHandleApi(
+        marker_path, close_error=OSError("handle close failed")
+    )
+
+    with pytest.raises(OSError, match="handle close failed"):
+        _T8.validate_t8_dedicated_volume_marker(
+            tmp_path, observed_volume_serial_number=1234, _api=api
         )
 
+    assert api.closed_handles == [api.handle]
 
-def test_t8_volume_marker_rejects_inaccessible_marker(tmp_path, monkeypatch):
-    marker = _write_t8_volume_marker(tmp_path)
-    original_open = Path.open
 
-    def deny_marker_open(path, *args, **kwargs):
-        if path == marker:
-            raise PermissionError("fixture access denied")
-        return original_open(path, *args, **kwargs)
+def test_t8_marker_bytes_are_not_read_through_a_second_path_open(
+    tmp_path, monkeypatch
+):
+    marker_path = tmp_path / _T8._T8_VOLUME_MARKER_NAME
+    api = _FakeT8MarkerHandleApi(marker_path)
 
-    monkeypatch.setattr(Path, "open", deny_marker_open)
-    with pytest.raises(RuntimeError, match="marker is inaccessible"):
-        _T8.validate_t8_dedicated_volume_marker(
-            tmp_path, observed_volume_serial_number=1234
-        )
+    def reject_marker_path_operation(path, *_args, **_kwargs):
+        if path.name == _T8._T8_VOLUME_MARKER_NAME:
+            pytest.fail("Marker must only be inspected and read through its handle.")
+        return None
+
+    monkeypatch.setattr(Path, "open", reject_marker_path_operation)
+    monkeypatch.setattr(Path, "lstat", reject_marker_path_operation)
+    monkeypatch.setattr(Path, "is_file", reject_marker_path_operation)
+    monkeypatch.setattr(Path, "is_symlink", reject_marker_path_operation)
+
+    _T8.validate_t8_dedicated_volume_marker(
+        tmp_path, observed_volume_serial_number=1234, _api=api
+    )
+
+    assert api.read_handles == [(api.handle, _T8._MAX_T8_VOLUME_MARKER_BYTES)]
+    assert api.closed_handles == [api.handle]
 
 
 def test_valid_t8_marker_does_not_bypass_physical_disk_separation(tmp_path):
-    _write_t8_volume_marker(tmp_path)
+    marker_path = tmp_path / _T8._T8_VOLUME_MARKER_NAME
+    api = _FakeT8MarkerHandleApi(marker_path)
     assert _T8.validate_t8_dedicated_volume_marker(
-        tmp_path, observed_volume_serial_number=1234
+        tmp_path, observed_volume_serial_number=1234, _api=api
     )
     shared_disk_preflight = _native_preflight(
         target_disk_numbers=(0,),

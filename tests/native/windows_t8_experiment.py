@@ -8,17 +8,18 @@ from __future__ import annotations
 
 import argparse
 import copy
+import ctypes
 import hashlib
 import json
+import ntpath
 import os
 import re
-import stat
 import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple, Protocol
 
 
 _RESULTS = {"PASS", "FAIL", "INCONCLUSIVE", "ABORTED", "NOT RUN", "NOT APPLICABLE"}
@@ -27,6 +28,11 @@ _T8_VOLUME_MARKER_NAME = "WDS-T8-DEDICATED-VOLUME.json"
 _T8_VOLUME_MARKER_SCHEMA = "wds-p2-t8-dedicated-volume-v1"
 _T8_VOLUME_MARKER_PURPOSE = "WDS-P2-T8-DEDICATED-TEST-VOLUME"
 _MAX_T8_VOLUME_MARKER_BYTES = 4096
+_FILE_TYPE_DISK = 1
+_FILE_ATTRIBUTE_DIRECTORY = 0x10
+_FILE_ATTRIBUTE_DEVICE = 0x40
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 _FORBIDDEN_EVIDENCE_KEY = re.compile(
     r"password|credential|secret|username|user_name|serialnumber", re.IGNORECASE
 )
@@ -227,15 +233,194 @@ def _is_disk_number(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+class _T8MarkerHandleInfo(NamedTuple):
+    file_type: int
+    file_attributes: int
+    volume_serial_number: int
+    file_index: int
+    file_size: int
+    final_path: str
+
+
+class _T8MarkerHandleApi(Protocol):
+    def open_marker(self, path: str) -> Any: ...
+
+    def inspect_marker_handle(self, handle: Any) -> _T8MarkerHandleInfo: ...
+
+    def read_marker_handle(self, handle: Any, maximum_bytes: int) -> bytes: ...
+
+    def close_handle(self, handle: Any) -> None: ...
+
+
+class _CtypesT8MarkerHandleApi:
+    """Open, inspect, read, and close the T8 marker using one Windows handle."""
+
+    def __init__(self) -> None:
+        if sys.platform != "win32":
+            raise RuntimeError("Native T8 marker verification requires Windows.")
+        from ctypes import wintypes
+
+        try:
+            self._kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        except (OSError, AttributeError) as exc:
+            raise RuntimeError("Windows marker APIs are unavailable.") from exc
+
+        class _FileTime(ctypes.Structure):
+            _fields_ = [("low", wintypes.DWORD), ("high", wintypes.DWORD)]
+
+        class _ByHandleFileInformation(ctypes.Structure):
+            _fields_ = [
+                ("attributes", wintypes.DWORD),
+                ("creation_time", _FileTime),
+                ("last_access_time", _FileTime),
+                ("last_write_time", _FileTime),
+                ("volume_serial_number", wintypes.DWORD),
+                ("file_size_high", wintypes.DWORD),
+                ("file_size_low", wintypes.DWORD),
+                ("number_of_links", wintypes.DWORD),
+                ("file_index_high", wintypes.DWORD),
+                ("file_index_low", wintypes.DWORD),
+            ]
+
+        self._file_info_type = _ByHandleFileInformation
+        self._create_file = self._kernel.CreateFileW
+        self._create_file.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        self._create_file.restype = wintypes.HANDLE
+        self._get_file_info = self._kernel.GetFileInformationByHandle
+        self._get_file_info.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(_ByHandleFileInformation),
+        )
+        self._get_file_info.restype = wintypes.BOOL
+        self._get_file_type = self._kernel.GetFileType
+        self._get_file_type.argtypes = (wintypes.HANDLE,)
+        self._get_file_type.restype = wintypes.DWORD
+        self._get_final_path = self._kernel.GetFinalPathNameByHandleW
+        self._get_final_path.argtypes = (
+            wintypes.HANDLE,
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+        )
+        self._get_final_path.restype = wintypes.DWORD
+        self._read_file = self._kernel.ReadFile
+        self._read_file.argtypes = (
+            wintypes.HANDLE,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p,
+        )
+        self._read_file.restype = wintypes.BOOL
+        self._close = self._kernel.CloseHandle
+        self._close.argtypes = (wintypes.HANDLE,)
+        self._close.restype = wintypes.BOOL
+
+    @staticmethod
+    def _last_error(operation: str) -> OSError:
+        error_code = ctypes.get_last_error()
+        return OSError(error_code, f"{operation} failed with Win32 error {error_code}.")
+
+    def open_marker(self, path: str) -> Any:
+        from ctypes import wintypes
+
+        handle = self._create_file(
+            path,
+            0x80000000,
+            0x00000001,
+            None,
+            3,
+            0x00200000 | 0x02000000,
+            None,
+        )
+        handle_value = (
+            handle if isinstance(handle, int) else getattr(handle, "value", None)
+        )
+        if handle_value is None or handle_value == _INVALID_HANDLE_VALUE:
+            raise self._last_error("CreateFileW(T8 marker)")
+        return wintypes.HANDLE(handle_value)
+
+    def inspect_marker_handle(self, handle: Any) -> _T8MarkerHandleInfo:
+        info = self._file_info_type()
+        if not self._get_file_info(handle, ctypes.byref(info)):
+            raise self._last_error("GetFileInformationByHandle(T8 marker)")
+        file_type = int(self._get_file_type(handle))
+        if file_type == 0:
+            raise self._last_error("GetFileType(T8 marker)")
+        final_buffer = ctypes.create_unicode_buffer(32768)
+        final_length = self._get_final_path(
+            handle, final_buffer, len(final_buffer), 0
+        )
+        if not final_length or final_length >= len(final_buffer):
+            raise self._last_error("GetFinalPathNameByHandleW(T8 marker)")
+        return _T8MarkerHandleInfo(
+            file_type=file_type,
+            file_attributes=int(info.attributes),
+            volume_serial_number=int(info.volume_serial_number),
+            file_index=(int(info.file_index_high) << 32)
+            | int(info.file_index_low),
+            file_size=(int(info.file_size_high) << 32)
+            | int(info.file_size_low),
+            final_path=final_buffer.value,
+        )
+
+    def read_marker_handle(self, handle: Any, maximum_bytes: int) -> bytes:
+        from ctypes import wintypes
+
+        content = bytearray()
+        while len(content) <= maximum_bytes:
+            requested = min(1024, maximum_bytes + 1 - len(content))
+            buffer = ctypes.create_string_buffer(requested)
+            bytes_read = wintypes.DWORD()
+            if not self._read_file(
+                handle,
+                buffer,
+                requested,
+                ctypes.byref(bytes_read),
+                None,
+            ):
+                raise self._last_error("ReadFile(T8 marker)")
+            if bytes_read.value == 0:
+                break
+            if bytes_read.value > requested:
+                raise RuntimeError("ReadFile returned an invalid marker byte count.")
+            content.extend(buffer.raw[: bytes_read.value])
+        return bytes(content)
+
+    def close_handle(self, handle: Any) -> None:
+        if not self._close(handle):
+            raise self._last_error("CloseHandle(T8 marker)")
+
+
+def _normalize_windows_final_path(path: str) -> str:
+    normalized = path.replace("/", "\\")
+    if normalized.startswith("\\\\?\\UNC\\"):
+        normalized = "\\\\" + normalized[8:]
+    elif normalized.startswith("\\\\?\\"):
+        normalized = normalized[4:]
+    elif normalized.startswith("\\??\\"):
+        normalized = normalized[4:]
+    return ntpath.normcase(ntpath.normpath(normalized))
+
+
 def validate_t8_dedicated_volume_marker(
     volume_root: Path,
     *,
     observed_volume_serial_number: int,
+    _api: _T8MarkerHandleApi | None = None,
 ) -> dict[str, Any]:
-    """Verify the pre-existing T8 marker is bound to the observed volume serial."""
+    """Verify marker metadata and bytes through one no-reparse Windows handle."""
     root = Path(volume_root)
-    if not root.is_absolute() or not root.is_dir() or root.is_symlink():
-        raise ValueError("T8 volume root must be an existing absolute directory.")
+    if not root.is_absolute():
+        raise ValueError("T8 volume root must be an absolute path.")
     if (
         isinstance(observed_volume_serial_number, bool)
         or not isinstance(observed_volume_serial_number, int)
@@ -244,29 +429,58 @@ def validate_t8_dedicated_volume_marker(
         raise ValueError("Observed volume serial number is invalid.")
 
     marker = root / _T8_VOLUME_MARKER_NAME
+    api = _api if _api is not None else _CtypesT8MarkerHandleApi()
+    handle = api.open_marker(str(marker))
     try:
-        marker_stat = marker.lstat()
-    except FileNotFoundError as exc:
-        raise ValueError("The T8 dedicated-volume marker is missing.") from exc
-    except OSError as exc:
-        raise RuntimeError("The T8 dedicated-volume marker is inaccessible.") from exc
+        info = api.inspect_marker_handle(handle)
+        if not isinstance(info, _T8MarkerHandleInfo):
+            raise RuntimeError("Windows returned invalid T8 marker handle metadata.")
+        if info.file_type != _FILE_TYPE_DISK:
+            raise ValueError("The T8 marker handle is not a disk file.")
+        if info.file_attributes & (
+            _FILE_ATTRIBUTE_DIRECTORY
+            | _FILE_ATTRIBUTE_DEVICE
+            | _FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise ValueError("The T8 marker handle is not a regular file.")
+        if (
+            isinstance(info.volume_serial_number, bool)
+            or not isinstance(info.volume_serial_number, int)
+            or info.volume_serial_number != observed_volume_serial_number
+        ):
+            raise ValueError("The T8 marker handle volume serial does not match.")
+        if (
+            isinstance(info.file_index, bool)
+            or not isinstance(info.file_index, int)
+            or info.file_index < 0
+            or isinstance(info.file_size, bool)
+            or not isinstance(info.file_size, int)
+            or info.file_size < 0
+            or info.file_size > _MAX_T8_VOLUME_MARKER_BYTES
+        ):
+            raise ValueError("The T8 dedicated-volume marker is malformed.")
+        if (
+            not isinstance(info.final_path, str)
+            or _normalize_windows_final_path(info.final_path)
+            != _normalize_windows_final_path(str(marker))
+        ):
+            raise ValueError(
+                "The T8 marker handle final path does not match its location."
+            )
 
-    file_attributes = getattr(marker_stat, "st_file_attributes", 0)
-    if (
-        not stat.S_ISREG(marker_stat.st_mode)
-        or marker.is_symlink()
-        or file_attributes & 0x400
-    ):
-        raise ValueError("The T8 dedicated-volume marker is not a regular file.")
-    if marker_stat.st_size > _MAX_T8_VOLUME_MARKER_BYTES:
-        raise ValueError("The T8 dedicated-volume marker is malformed.")
-    try:
-        with marker.open("rb") as stream:
-            marker_bytes = stream.read(_MAX_T8_VOLUME_MARKER_BYTES + 1)
-    except OSError as exc:
-        raise RuntimeError("The T8 dedicated-volume marker is inaccessible.") from exc
-    if len(marker_bytes) > _MAX_T8_VOLUME_MARKER_BYTES:
-        raise ValueError("The T8 dedicated-volume marker is malformed.")
+        marker_bytes = api.read_marker_handle(
+            handle, _MAX_T8_VOLUME_MARKER_BYTES
+        )
+        if not isinstance(marker_bytes, bytes):
+            raise RuntimeError("Windows returned invalid T8 marker bytes.")
+        if (
+            len(marker_bytes) > _MAX_T8_VOLUME_MARKER_BYTES
+            or len(marker_bytes) != info.file_size
+        ):
+            raise ValueError("The T8 dedicated-volume marker is malformed.")
+    finally:
+        api.close_handle(handle)
+
     try:
         marker_content = json.loads(marker_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
