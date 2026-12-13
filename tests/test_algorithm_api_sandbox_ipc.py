@@ -45,6 +45,11 @@ def test_parse_inherited_handle_accepts_decimal_native_values(value):
     assert parse_inherited_handle(value) == int(value)
 
 
+def test_run_preamble_rejects_non_v4_uuid():
+    with pytest.raises(SandboxProtocolError, match="UUIDv4"):
+        encode_run_preamble("550e8400-e29b-11d4-a716-446655440000")
+
+
 def test_run_preamble_is_exactly_22_bytes_and_round_trips_uuid():
     encoded = encode_run_preamble(RUN_ID)
     assert len(encoded) == PREAMBLE_SIZE == 22
