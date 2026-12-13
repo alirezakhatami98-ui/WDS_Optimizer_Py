@@ -359,3 +359,492 @@ def write_message_frame(
     flush = getattr(stream, "flush", None)
     if callable(flush):
         flush()
+
+
+# Stage A2.2 closed application protocol.
+from dataclasses import dataclass
+from enum import Enum
+from types import MappingProxyType
+
+
+class ProtocolState(str, Enum):
+    READY = "READY"
+    INITIALIZED = "INITIALIZED"
+    SOURCE_VERIFIED = "SOURCE_VERIFIED"
+    EXECUTING = "EXECUTING"
+    CANCELLING = "CANCELLING"
+    TERMINAL = "TERMINAL"
+    CLOSED = "CLOSED"
+    FAILED = "FAILED"
+
+
+@dataclass(frozen=True)
+class TransportProfile:
+    """Versioned, conservative caps for the Stage A application protocol."""
+
+    profile_version: int = 1
+    max_frame_bytes: int = 1024 * 1024
+    max_source_bytes: int = 512 * 1024
+    max_candidate_count: int = 256
+    max_nvar: int = 4096
+    max_nd: int = 4096
+    max_pipes: int = 100_000
+    max_junctions: int = 100_000
+    max_metadata_bytes: int = 64 * 1024
+    max_diagnostics_bytes: int = 64 * 1024
+    max_metrics_bytes: int = 16 * 1024
+    max_string_bytes: int = 16 * 1024
+    max_nesting: int = 12
+    max_integer: int = (1 << 53) - 1
+    max_history_items: int = 1_000_000
+
+    def __post_init__(self) -> None:
+        for name, value in self.__dict__.items():
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive integer.")
+        if self.max_frame_bytes < 1024 or self.max_source_bytes > self.max_frame_bytes:
+            raise ValueError("Transport profile frame/source limits are inconsistent.")
+        if self.max_nvar > self.max_pipes or self.max_nd > 1_000_000:
+            raise ValueError("Transport profile dimensions are inconsistent.")
+
+
+DEFAULT_TRANSPORT_PROFILE = TransportProfile()
+
+
+def _exact_object(value: Any, required: set[str], field: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != required:
+        raise SandboxProtocolError(f"{field} must contain exactly {sorted(required)}.")
+    return value
+
+
+def _integer(value: Any, field: str, profile: TransportProfile, *, minimum: int = 0) -> int:
+    if type(value) is not int or value < minimum or value > profile.max_integer:
+        raise SandboxProtocolError(f"{field} is outside the permitted integer range.")
+    return value
+
+
+def _string(value: Any, field: str, profile: TransportProfile, *, nonempty: bool = True) -> str:
+    if not isinstance(value, str) or (nonempty and not value.strip()):
+        raise SandboxProtocolError(f"{field} must be a {'non-empty ' if nonempty else ''}string.")
+    try:
+        size = len(value.encode("utf-8", errors="strict"))
+    except UnicodeEncodeError as exc:
+        raise SandboxProtocolError(f"{field} is not valid UTF-8 text.") from exc
+    if size > profile.max_string_bytes:
+        raise SandboxProtocolError(f"{field} exceeds the string-size limit.")
+    return value
+
+
+def _finite_number(value: Any, field: str, *, nullable: bool = False) -> None:
+    if nullable and value is None:
+        return
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise SandboxProtocolError(f"{field} must be a finite JSON number.")
+
+
+def _json_depth_and_size(value: Any, profile: TransportProfile, field: str) -> None:
+    _validate_json_value(value)
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise SandboxProtocolError(f"{field} is not bounded JSON data.") from exc
+    if len(encoded) > profile.max_frame_bytes:
+        raise SandboxProtocolError(f"{field} exceeds its encoded-size limit.")
+
+    def visit(item: Any, depth: int) -> None:
+        if depth > profile.max_nesting:
+            raise SandboxProtocolError(f"{field} exceeds the nesting limit.")
+        if isinstance(item, str):
+            _string(item, field, profile, nonempty=False)
+        elif isinstance(item, list):
+            for child in item:
+                visit(child, depth + 1)
+        elif isinstance(item, dict):
+            for key, child in item.items():
+                _string(key, field, profile)
+                visit(child, depth + 1)
+        elif type(item) is int and abs(item) > profile.max_integer:
+            raise SandboxProtocolError(f"{field} contains an integer outside the transport range.")
+    visit(value, 0)
+
+
+def _validate_evaluation(value: Any, profile: TransportProfile, field: str = "evaluation") -> None:
+    item = _exact_object(value, {"cost", "violation", "feasible", "converged", "pressures", "velocities"}, field)
+    if item["cost"] is not None:
+        _finite_number(item["cost"], f"{field}.cost")
+    if item["cost"] is None and item["converged"] is not False:
+        raise SandboxProtocolError(f"{field}.cost may be null only for non-convergence.")
+    _finite_number(item["violation"], f"{field}.violation")
+    if item["violation"] < 0:
+        raise SandboxProtocolError(f"{field}.violation must be non-negative.")
+    if type(item["feasible"]) is not bool or type(item["converged"]) is not bool:
+        raise SandboxProtocolError(f"{field} flags must be booleans.")
+    if item["feasible"] != (item["violation"] == 0):
+        raise SandboxProtocolError(f"{field} feasible flag conflicts with violation.")
+    if not item["converged"]:
+        if item["feasible"] or item["cost"] is not None or item["violation"] != 1e8:
+            raise SandboxProtocolError(f"{field} violates non-convergence invariants.")
+        if item["pressures"] is not None or item["velocities"] is not None:
+            raise SandboxProtocolError(f"{field} hydraulic arrays must be null on non-convergence.")
+    for name in ("pressures", "velocities"):
+        array = item[name]
+        if array is not None:
+            if not isinstance(array, list) or len(array) > profile.max_junctions:
+                raise SandboxProtocolError(f"{field}.{name} has an invalid shape.")
+            for index, number in enumerate(array):
+                _finite_number(number, f"{field}.{name}[{index}]")
+
+
+def _validate_algorithm_result(value: Any, profile: TransportProfile) -> None:
+    result = _exact_object(value, {"best_candidate", "best_evaluation", "convergence", "diagnostics"}, "result")
+    candidate = result["best_candidate"]
+    if candidate is not None:
+        if not isinstance(candidate, list) or len(candidate) > profile.max_nvar:
+            raise SandboxProtocolError("result.best_candidate has an invalid shape.")
+        for index, gene in enumerate(candidate):
+            _integer(gene, f"result.best_candidate[{index}]", profile)
+    if result["best_evaluation"] is None:
+        if candidate is not None:
+            raise SandboxProtocolError("Best candidate/evaluation must be present together.")
+    else:
+        if candidate is None:
+            raise SandboxProtocolError("Best candidate/evaluation must be present together.")
+        _validate_evaluation(result["best_evaluation"], profile, "result.best_evaluation")
+    convergence = _exact_object(result["convergence"], {"best_cost", "best_violation", "best_feasible"}, "result.convergence")
+    arrays = [convergence[name] for name in ("best_cost", "best_violation", "best_feasible")]
+    if any(not isinstance(array, list) or len(array) > profile.max_history_items for array in arrays):
+        raise SandboxProtocolError("Convergence histories must be bounded arrays.")
+    if len({len(array) for array in arrays}) != 1:
+        raise SandboxProtocolError("Convergence history arrays must have equal lengths.")
+    for index, (cost, violation, feasible) in enumerate(zip(*arrays)):
+        if cost is not None:
+            _finite_number(cost, f"convergence.best_cost[{index}]")
+        _finite_number(violation, f"convergence.best_violation[{index}]")
+        if violation < 0 or type(feasible) is not bool:
+            raise SandboxProtocolError("Convergence history contains invalid values.")
+        if feasible and violation != 0:
+            raise SandboxProtocolError("Feasible convergence entries require zero violation.")
+    diagnostics = _exact_object(result["diagnostics"], {"algorithm_specific"}, "result.diagnostics")
+    if not isinstance(diagnostics["algorithm_specific"], dict):
+        raise SandboxProtocolError("algorithm_specific diagnostics must be an object.")
+    _json_depth_and_size(diagnostics, profile, "diagnostics")
+    if len(json.dumps(diagnostics, ensure_ascii=False).encode("utf-8")) > profile.max_diagnostics_bytes:
+        raise SandboxProtocolError("Diagnostics exceed the diagnostics-size limit.")
+
+
+def _validate_payload(message_type: str, payload: Any, profile: TransportProfile, context: dict[str, Any]) -> None:
+    schemas = {
+        "initialize": {"api_version", "problem", "config"},
+        "initialized": {"api_version"},
+        "source_snapshot": {"filename", "source_text", "source_size_bytes", "source_sha256", "metadata"},
+        "source_verified": {"source_sha256", "metadata_sha256"},
+        "execute": {"entrypoint", "source_sha256"},
+        "progress": {"generation", "max_generations", "metrics"},
+        "evaluate_batch": {"candidates", "return_hydraulics"},
+        "evaluation_result": {"status", "results"},
+        "cancel": set(),
+        "complete": {"result"},
+        "cancelled": {"partial_result"},
+        "failure": {"code", "phase", "message"},
+    }
+    if message_type in {"hello", "ready"}:
+        _validate_envelope(
+            {"protocol_version": PROTOCOL_VERSION, "run_id": context["run_id"], "sequence": 1,
+             "message_id": str(uuid.uuid4()), "correlation_id": None if message_type == "hello" else str(uuid.uuid4()),
+             "type": message_type, "payload": payload},
+            expected_run_id=context["run_id"],
+            expected_direction=_MESSAGE_DIRECTIONS[message_type],
+        )
+        return
+    data = _exact_object(payload, schemas[message_type], message_type)
+
+    if message_type == "initialize":
+        if type(data["api_version"]) is not int or data["api_version"] != 2:
+            raise SandboxProtocolError("initialize.api_version must equal 2.")
+        problem = _exact_object(data["problem"], {"pipes", "diameters", "junction_names", "units"}, "problem")
+        pipes = problem["pipes"]
+        diameters = problem["diameters"]
+        junctions = problem["junction_names"]
+        if not isinstance(pipes, list) or not 1 <= len(pipes) <= profile.max_pipes:
+            raise SandboxProtocolError("problem.pipes has an invalid size.")
+        variable_count = 0
+        for index, pipe in enumerate(pipes):
+            pipe = _exact_object(pipe, {"name", "is_variable", "initial_diameter"}, f"problem.pipes[{index}]")
+            _string(pipe["name"], "pipe.name", profile)
+            if type(pipe["is_variable"]) is not bool:
+                raise SandboxProtocolError("pipe.is_variable must be boolean.")
+            variable_count += int(pipe["is_variable"])
+            if pipe["initial_diameter"] is not None:
+                _finite_number(pipe["initial_diameter"], "pipe.initial_diameter")
+                if pipe["initial_diameter"] <= 0:
+                    raise SandboxProtocolError("pipe.initial_diameter must be positive.")
+        if variable_count > profile.max_nvar:
+            raise SandboxProtocolError("Variable pipe count exceeds the profile.")
+        if not isinstance(diameters, list) or not 1 <= len(diameters) <= profile.max_nd:
+            raise SandboxProtocolError("problem.diameters has an invalid size.")
+        for index, diameter in enumerate(diameters):
+            _finite_number(diameter, f"problem.diameters[{index}]")
+            if diameter <= 0 or (index and diameter <= diameters[index - 1]):
+                raise SandboxProtocolError("Diameters must be positive and strictly increasing.")
+        if not isinstance(junctions, list) or len(junctions) > profile.max_junctions:
+            raise SandboxProtocolError("problem.junction_names has an invalid size.")
+        for name in junctions:
+            _string(name, "junction name", profile)
+        _string(problem["units"], "problem.units", profile)
+        config = _exact_object(data["config"], {"seed", "population_size", "max_generations", "params"}, "config")
+        _integer(config["seed"], "config.seed", profile)
+        _integer(config["population_size"], "config.population_size", profile, minimum=1)
+        _integer(config["max_generations"], "config.max_generations", profile, minimum=1)
+        if not isinstance(config["params"], dict):
+            raise SandboxProtocolError("config.params must be an object.")
+        _json_depth_and_size(config["params"], profile, "config.params")
+        context.update(nvar=variable_count, nd=len(diameters), max_generations=config["max_generations"])
+    elif message_type == "initialized":
+        if data["api_version"] != 2 or type(data["api_version"]) is not int:
+            raise SandboxProtocolError("initialized.api_version must equal 2.")
+    elif message_type == "source_snapshot":
+        _string(data["filename"], "source filename", profile)
+        source = data["source_text"]
+        _string(source, "source_text", profile, nonempty=False)
+        source_bytes = source.encode("utf-8")
+        _integer(data["source_size_bytes"], "source_size_bytes", profile)
+        if len(source_bytes) != data["source_size_bytes"] or len(source_bytes) > profile.max_source_bytes:
+            raise SandboxProtocolError("Source byte length is inconsistent or exceeds the profile.")
+        digest = data["source_sha256"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise SandboxProtocolError("source_sha256 must be lowercase SHA-256 hex.")
+        metadata = data["metadata"]
+        if not isinstance(metadata, dict):
+            raise SandboxProtocolError("metadata must be an object.")
+        _json_depth_and_size(metadata, profile, "metadata")
+        if len(json.dumps(metadata, ensure_ascii=False).encode("utf-8")) > profile.max_metadata_bytes:
+            raise SandboxProtocolError("Metadata exceeds the metadata-size limit.")
+        context["source_sha256"] = digest
+    elif message_type in {"source_verified", "execute"}:
+        for field in (("source_sha256", "metadata_sha256") if message_type == "source_verified" else ("source_sha256",)):
+            if not isinstance(data[field], str) or not re.fullmatch(r"[0-9a-f]{64}", data[field]):
+                raise SandboxProtocolError(f"{field} must be lowercase SHA-256 hex.")
+        if message_type == "execute":
+            if data["entrypoint"] != "run" or data["source_sha256"] != context.get("source_sha256"):
+                raise SandboxProtocolError("execute must authorize the verified fixed run entrypoint.")
+    elif message_type == "progress":
+        _integer(data["generation"], "progress.generation", profile, minimum=1)
+        _integer(data["max_generations"], "progress.max_generations", profile, minimum=1)
+        if data["generation"] > data["max_generations"] or data["max_generations"] != context.get("max_generations"):
+            raise SandboxProtocolError("Progress generation bounds are inconsistent.")
+        if not isinstance(data["metrics"], dict):
+            raise SandboxProtocolError("progress.metrics must be an object.")
+        _json_depth_and_size(data["metrics"], profile, "metrics")
+        if len(json.dumps(data["metrics"], ensure_ascii=False).encode("utf-8")) > profile.max_metrics_bytes:
+            raise SandboxProtocolError("Metrics exceed the metrics-size limit.")
+    elif message_type == "evaluate_batch":
+        candidates = data["candidates"]
+        if not isinstance(candidates, list) or not 1 <= len(candidates) <= profile.max_candidate_count:
+            raise SandboxProtocolError("Candidate batch size is outside the profile.")
+        if type(data["return_hydraulics"]) is not bool:
+            raise SandboxProtocolError("return_hydraulics must be boolean.")
+        if data["return_hydraulics"] and len(candidates) != 1:
+            raise SandboxProtocolError("Hydraulic results are limited to one candidate.")
+        for row in candidates:
+            if not isinstance(row, list) or len(row) != context.get("nvar"):
+                raise SandboxProtocolError("Candidate vector has an invalid dimension.")
+            for gene in row:
+                if _integer(gene, "candidate index", profile) >= context.get("nd"):
+                    raise SandboxProtocolError("Candidate index is outside the diameter catalogue.")
+    elif message_type == "evaluation_result":
+        if data["status"] not in {"ok", "cancelled"} or not isinstance(data["results"], list):
+            raise SandboxProtocolError("evaluation_result status/results are invalid.")
+        if data["status"] == "cancelled" and data["results"]:
+            raise SandboxProtocolError("Cancelled evaluation_result must have no results.")
+        if data["status"] == "ok":
+            expected = context.get("pending_batch_count")
+            if expected is not None and len(data["results"]) != expected:
+                raise SandboxProtocolError("Evaluation result count does not match the candidate batch.")
+            for result in data["results"]:
+                _validate_evaluation(result, profile)
+    elif message_type == "complete":
+        _validate_algorithm_result(data["result"], profile)
+    elif message_type == "cancelled":
+        if data["partial_result"] is not None:
+            _validate_algorithm_result(data["partial_result"], profile)
+    elif message_type == "failure":
+        if data["code"] not in {"BOOTSTRAP_FAILED", "INITIALIZATION_FAILED", "SOURCE_REJECTED", "IMPORT_FAILED", "ENTRYPOINT_FAILED", "ALGORITHM_FAILED", "PROTOCOL_FAILED", "WORKER_INTERNAL"}:
+            raise SandboxProtocolError("failure.code is not registered.")
+        if data["phase"] not in {"bootstrap", "initialize", "source", "execute", "evaluation", "cancel", "shutdown"}:
+            raise SandboxProtocolError("failure.phase is not registered.")
+        _string(data["message"], "failure.message", profile)
+
+
+_MESSAGE_REGISTRY = MappingProxyType({
+    "initialize": ("host_to_worker", None, "READY"),
+    "initialized": ("worker_to_host", "initialize", "READY"),
+    "source_snapshot": ("host_to_worker", None, "INITIALIZED"),
+    "source_verified": ("worker_to_host", "source_snapshot", "INITIALIZED"),
+    "execute": ("host_to_worker", None, "SOURCE_VERIFIED"),
+    "progress": ("worker_to_host", None, "EXECUTING_OR_CANCELLING"),
+    "evaluate_batch": ("worker_to_host", None, "EXECUTING_OR_CANCELLING"),
+    "evaluation_result": ("host_to_worker", "evaluate_batch", "EXECUTING_OR_CANCELLING"),
+    "cancel": ("host_to_worker", None, "EXECUTING"),
+    "complete": ("worker_to_host", None, "EXECUTING"),
+    "cancelled": ("worker_to_host", None, "CANCELLING"),
+    "failure": ("worker_to_host", None, "POST_HANDSHAKE"),
+})
+
+
+class ProtocolSession:
+    """Run-scoped application protocol validator; it never imports plugin code.
+
+    Create after the initial hello/ready handshake. Both endpoints start at
+    sequence 2 in each direction because sequence 1 belongs to that handshake.
+    """
+
+    def __init__(
+        self,
+        run_id: str | uuid.UUID,
+        *,
+        profile: TransportProfile = DEFAULT_TRANSPORT_PROFILE,
+        handshake_complete: bool = True,
+    ) -> None:
+        self.run_id = normalize_run_id(run_id)
+        if not isinstance(profile, TransportProfile):
+            raise TypeError("profile must be a TransportProfile.")
+        self.profile = profile
+        self.state = ProtocolState.READY if handshake_complete else ProtocolState.FAILED
+        self._send_sequence = {"host_to_worker": 2, "worker_to_host": 2}
+        self._receive_sequence = {"host_to_worker": 2, "worker_to_host": 2}
+        self._message_ids: set[str] = set()
+        self._outstanding: dict[str, tuple[str, str]] = {}
+        self._context: dict[str, Any] = {"run_id": self.run_id}
+        self._pending_batch_count: int | None = None
+
+    @property
+    def outstanding_count(self) -> int:
+        return len(self._outstanding)
+
+    def _fail(self, message: str) -> None:
+        self.state = ProtocolState.FAILED
+        raise SandboxProtocolError(message)
+
+    def _check_state(self, direction: str, message_type: str) -> None:
+        state = self.state.value
+        spec = _MESSAGE_REGISTRY.get(message_type)
+        if spec is None or spec[0] != direction:
+            self._fail("Unregistered message type or invalid message direction.")
+        allowed = spec[2]
+        if allowed == "POST_HANDSHAKE":
+            valid = state not in {"CLOSED", "FAILED", "TERMINAL"}
+        elif allowed == "EXECUTING_OR_CANCELLING":
+            valid = state in {"EXECUTING", "CANCELLING"}
+        else:
+            valid = state == allowed
+        if not valid:
+            self._fail(f"Message {message_type!r} is not permitted in state {state}.")
+
+    def _transition(self, message_type: str) -> None:
+        if message_type == "initialized":
+            self.state = ProtocolState.INITIALIZED
+        elif message_type == "source_verified":
+            self.state = ProtocolState.SOURCE_VERIFIED
+        elif message_type == "execute":
+            self.state = ProtocolState.EXECUTING
+        elif message_type == "cancel":
+            self.state = ProtocolState.CANCELLING
+        elif message_type in {"complete", "cancelled", "failure"}:
+            self.state = ProtocolState.TERMINAL
+
+    def create_message(
+        self,
+        direction: str,
+        message_type: str,
+        payload: dict[str, Any],
+        *,
+        correlation_id: str | None = None,
+        message_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate and create the next outbound message for this endpoint."""
+        if direction not in self._send_sequence:
+            self._fail("Invalid outbound direction.")
+        self._check_state(direction, message_type)
+        message_id = normalize_run_id(message_id or str(uuid.uuid4()))
+        if message_id in self._message_ids:
+            self._fail("Duplicate or replayed message ID.")
+        request_type = _MESSAGE_REGISTRY[message_type][1]
+        if request_type is None:
+            if correlation_id is not None:
+                self._fail(f"{message_type} must not carry a correlation ID.")
+        else:
+            if not isinstance(correlation_id, str):
+                self._fail(f"{message_type} requires a correlation ID.")
+            pending = self._outstanding.get(correlation_id)
+            if pending is None or pending[0] != request_type:
+                self._fail("Response correlation is unknown, stale, or cross-type.")
+            del self._outstanding[correlation_id]
+        _validate_payload(message_type, payload, self.profile, self._context)
+        if message_type == "evaluate_batch":
+            if any(expected == "evaluation_result" for expected, _ in self._outstanding.values()):
+                self._fail("Only one evaluation batch may be outstanding.")
+            self._pending_batch_count = len(payload["candidates"])
+        envelope = {
+            "protocol_version": PROTOCOL_VERSION,
+            "run_id": self.run_id,
+            "sequence": self._send_sequence[direction],
+            "message_id": message_id,
+            "correlation_id": correlation_id,
+            "type": message_type,
+            "payload": dict(payload),
+        }
+        _validate_envelope(envelope, expected_run_id=self.run_id, expected_direction=direction)
+        self._message_ids.add(message_id)
+        self._send_sequence[direction] += 1
+        if message_type in {"initialize", "source_snapshot", "evaluate_batch"}:
+            expected_response = {"initialize": "initialized", "source_snapshot": "source_verified", "evaluate_batch": "evaluation_result"}[message_type]
+            self._outstanding[message_id] = (expected_response, message_type)
+        self._transition(message_type)
+        return envelope
+
+    def accept_message(self, direction: str, message: Any) -> dict[str, Any]:
+        """Validate one inbound message and atomically advance session bookkeeping."""
+        if direction not in self._receive_sequence:
+            self._fail("Invalid inbound direction.")
+        self._check_state(direction, message.get("type") if isinstance(message, dict) else "")
+        validated = _validate_envelope(
+            message, expected_run_id=self.run_id, expected_direction=direction
+        )
+        if validated["sequence"] != self._receive_sequence[direction]:
+            self._fail("IPC sequence gap, duplicate, or replay detected.")
+        message_id = validated["message_id"]
+        if message_id in self._message_ids:
+            self._fail("Duplicate or replayed message ID.")
+        message_type = validated["type"]
+        request_type = _MESSAGE_REGISTRY[message_type][1]
+        correlation_id = validated["correlation_id"]
+        if request_type is None:
+            if correlation_id is not None:
+                self._fail(f"{message_type} must not carry a correlation ID.")
+        else:
+            pending = self._outstanding.get(correlation_id)
+            if pending is None or pending[0] != message_type:
+                self._fail("Response correlation is unknown, stale, or cross-type.")
+            del self._outstanding[correlation_id]
+        _validate_payload(message_type, validated["payload"], self.profile, self._context)
+        if message_type == "evaluate_batch":
+            if self._pending_batch_count is not None:
+                self._fail("Only one evaluation batch may be outstanding.")
+            self._pending_batch_count = len(validated["payload"]["candidates"])
+            self._outstanding[message_id] = ("evaluation_result", "evaluate_batch")
+        elif message_type == "evaluation_result":
+            self._pending_batch_count = None
+        elif message_type in {"initialize", "source_snapshot"}:
+            expected_response = "initialized" if message_type == "initialize" else "source_verified"
+            self._outstanding[message_id] = (expected_response, message_type)
+        self._message_ids.add(message_id)
+        self._receive_sequence[direction] += 1
+        self._transition(message_type)
+        return validated
+
+    def close(self) -> None:
+        if self.state not in {ProtocolState.TERMINAL, ProtocolState.FAILED}:
+            self._fail("Cannot close a non-terminal protocol session.")
+        if self._outstanding:
+            self._fail("Cannot close with outstanding protocol requests.")
+        self.state = ProtocolState.CLOSED
