@@ -105,11 +105,28 @@ def test_trusted_worker_bootstrap_subprocess_completes_bidirectional_ipc_handsha
 
         from wds_optimizer.algorithm_api.sandbox.ipc import host_handshake
 
-        host_handshake(
-            endpoints.worker_to_host,
-            endpoints.host_to_worker,
-            timeout_seconds=5.0,
-        )
+        try:
+            host_handshake(
+                endpoints.worker_to_host,
+                endpoints.host_to_worker,
+                timeout_seconds=5.0,
+            )
+        except Exception as exc:
+            # Preserve the child's diagnostic output when startup/handle
+            # inheritance fails instead of reporting only a pipe timeout.
+            try:
+                stdout, stderr = process.communicate(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                stdout, stderr = process.communicate(timeout=5)
+                state = "still running until forcibly terminated"
+            else:
+                state = f"exited with return code {process.returncode}"
+            raise AssertionError(
+                f"Worker bootstrap did not complete IPC handshake; {state}; "
+                f"stdout={stdout!r}; stderr={stderr!r}"
+            ) from exc
+
         stdout, stderr = process.communicate(timeout=10)
         assert process.returncode == 0, (
             f"Worker bootstrap failed with {process.returncode}; "
