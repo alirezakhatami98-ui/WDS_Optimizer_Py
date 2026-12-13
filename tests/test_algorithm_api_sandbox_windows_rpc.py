@@ -144,6 +144,30 @@ def test_real_windows_worker_subprocess_serves_host_evaluator_rpc(tmp_path):
     bootstrap = runtime / "worker_bootstrap.py"
     assert bootstrap.is_file()
 
+    # Separate interpreter/runtime activation from inherited-handle startup.
+    # This gives a precise failure before the pipe test if -I/-S or native
+    # NumPy loading is the cause.
+    runtime_check = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            str(bootstrap),
+            "--runtime-self-check",
+        ],
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=30,
+        check=False,
+    )
+    assert runtime_check.returncode == 0, (
+        "Worker runtime self-check failed before IPC launch "
+        f"(returncode={runtime_check.returncode}); "
+        f"stdout={runtime_check.stdout!r}; stderr={runtime_check.stderr!r}"
+    )
+
     endpoints = create_windows_host_pipe_endpoints()
     process = None
     adapter = None
