@@ -1,22 +1,51 @@
 """Host-only RPC adapter for the API v2 Evaluator.
 
 This module is deliberately excluded from the curated Worker runtime. It owns
-one Host Evaluator and handles only the closed evaluate_batch protocol message.
+one Host Evaluator and serializes evaluation/cancellation decisions for a run.
 """
 from __future__ import annotations
 
+import threading
 from typing import Any, BinaryIO
 
 import numpy as np
 
+from ..context import OptimizationCancelled
 from ..models import OptimizationProblem
 from .errors import SandboxProtocolError
 from .evaluator_rpc_dto import evaluation_to_payload
-from .protocol import ProtocolSession
+from .protocol import EvaluationCancellationArbiter, ProtocolSession
+
+
+class HostEvaluationControl:
+    """Thread-safe cancellation signal shared with the Host Evaluator factory.
+
+    Construct this before the Evaluator and pass is_cancelled as its
+    cancellation_check callback. The adapter sets the signal when the run is
+    cancelled; the Evaluator checks it between candidates.
+    """
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def is_cancelled(self) -> bool:
+        return self._event.is_set()
+
+    def request_cancel(self) -> bool:
+        """Set cancellation once; return False when it was already set."""
+        if self._event.is_set():
+            return False
+        self._event.set()
+        return True
 
 
 class HostEvaluatorRpcAdapter:
-    """Serve Worker evaluation requests using one Host-owned real Evaluator."""
+    """Serve Worker evaluation requests using one Host-owned real Evaluator.
+
+    Only one evaluation batch may be active. A shared arbiter decides whether
+    the batch response or cancellation wins. The evaluator's cancellation
+    callback should be cancellation_control.is_cancelled.
+    """
 
     def __init__(
         self,
@@ -26,6 +55,7 @@ class HostEvaluatorRpcAdapter:
         reader: BinaryIO,
         writer: BinaryIO,
         close_evaluator: bool = True,
+        cancellation_control: HostEvaluationControl | None = None,
     ) -> None:
         if not isinstance(session, ProtocolSession):
             raise TypeError("session must be a ProtocolSession.")
@@ -37,11 +67,20 @@ class HostEvaluatorRpcAdapter:
             raise TypeError("Host Evaluator must provide evaluate_population().")
         if not callable(getattr(evaluator, "close", None)):
             raise TypeError("Host Evaluator must provide close().")
+        if cancellation_control is not None and not isinstance(
+            cancellation_control, HostEvaluationControl
+        ):
+            raise TypeError("cancellation_control must be a HostEvaluationControl.")
         self._evaluator = evaluator
         self._session = session
         self._reader = reader
         self._writer = writer
         self._close_evaluator = bool(close_evaluator)
+        self._cancellation = cancellation_control or HostEvaluationControl()
+        self._arbiter = EvaluationCancellationArbiter()
+        self._cancel_lock = threading.Lock()
+        self._cancel_message_sent = False
+        self._cancel_requested = False
         self._closed = False
 
     @property
@@ -49,6 +88,39 @@ class HostEvaluatorRpcAdapter:
         if self._closed:
             raise RuntimeError("Host Evaluator RPC adapter is closed.")
         return self._evaluator
+
+    @property
+    def cancellation_control(self) -> HostEvaluationControl:
+        return self._cancellation
+
+    def _write_cancel_once(self) -> None:
+        with self._cancel_lock:
+            if self._cancel_message_sent:
+                return
+            self._session.write_message(
+                self._writer, "host_to_worker", "cancel", {}
+            )
+            self._cancel_message_sent = True
+
+    def request_cancel(self) -> bool:
+        """Request cooperative cancellation, preserving batch/response ordering.
+
+        Returns True only when cancellation wins arbitration against an
+        evaluation response that has not yet been reserved.
+        """
+        if self._closed:
+            raise RuntimeError("Host Evaluator RPC adapter is closed.")
+        with self._cancel_lock:
+            if self._cancel_requested:
+                return False
+            self._cancel_requested = True
+        self._cancellation.request_cancel()
+        cancellation_won = self._arbiter.request_cancel()
+        if cancellation_won or self._arbiter.response_written:
+            self._write_cancel_once()
+        # If a response is currently reserved, serve_once writes it first and
+        # then emits cancel after mark_response_written().
+        return cancellation_won
 
     def serve_once(self, *, timeout_seconds: float | None = None) -> dict[str, Any]:
         """Handle exactly one Worker evaluation request."""
@@ -65,16 +137,42 @@ class HostEvaluatorRpcAdapter:
 
         payload = request["payload"]
         matrix = np.asarray(payload["candidates"], dtype=np.int64).T
-        if payload["return_hydraulics"]:
-            results = (
-                self._evaluator.evaluate(matrix[:, 0], return_hydraulics=True),
-            )
-        else:
-            results = self._evaluator.evaluate_population(matrix)
+        try:
+            if payload["return_hydraulics"]:
+                results = (
+                    self._evaluator.evaluate(matrix[:, 0], return_hydraulics=True),
+                )
+            else:
+                results = self._evaluator.evaluate_population(matrix)
+        except OptimizationCancelled:
+            results = ()
 
+        if self._arbiter.reserve_response():
+            response_payload = {
+                "status": "ok",
+                "results": [evaluation_to_payload(item) for item in results],
+                "nfe": int(self._evaluator.nfe),
+                "n_sim": int(self._evaluator.n_sim),
+            }
+            response = self._session.write_message(
+                self._writer,
+                "host_to_worker",
+                "evaluation_result",
+                response_payload,
+                correlation_id=request["message_id"],
+            )
+            cancel_after_response = self._arbiter.mark_response_written()
+            if cancel_after_response:
+                self._write_cancel_once()
+            return response
+
+        # Cancellation won before response reservation. The cancel message is
+        # emitted before this correlated empty result, as required by A2.2.
+        if not self._cancel_message_sent:
+            self._write_cancel_once()
         response_payload = {
-            "status": "ok",
-            "results": [evaluation_to_payload(item) for item in results],
+            "status": "cancelled",
+            "results": [],
             "nfe": int(self._evaluator.nfe),
             "n_sim": int(self._evaluator.n_sim),
         }
