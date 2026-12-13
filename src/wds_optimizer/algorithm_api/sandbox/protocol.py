@@ -653,7 +653,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
             source_bytes = source.encode("utf-8", errors="strict")
         except UnicodeEncodeError as exc:
             raise SandboxProtocolError("source_text must be valid UTF-8.") from exc
-        _integer(data["source_size_bytes"], "source_size_bytes", profile)
+        _integer(data["source_size_bytes"], "source_size_bytes", profile, minimum=1)
         if len(source_bytes) != data["source_size_bytes"] or len(source_bytes) > profile.max_source_bytes:
             raise SandboxProtocolError("Source byte length is inconsistent or exceeds the profile.")
         digest = data["source_sha256"]
@@ -724,6 +724,10 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
                 raise SandboxProtocolError("Evaluation result count does not match the candidate batch.")
             for result in data["results"]:
                 _validate_evaluation(result, profile, context=context)
+                if not context.get("pending_return_hydraulics", False) and (
+                    result["pressures"] is not None or result["velocities"] is not None
+                ):
+                    raise SandboxProtocolError("Hydraulic arrays were returned when not requested.")
     elif message_type == "complete":
         _validate_algorithm_result(data["result"], profile, context)
     elif message_type == "cancelled":
@@ -886,12 +890,14 @@ class ProtocolSession:
                 self._fail("Only one evaluation batch may be outstanding.")
             self._pending_batch_count = len(payload["candidates"])
             self._context["pending_batch_count"] = self._pending_batch_count
+            self._context["pending_return_hydraulics"] = payload["return_hydraulics"]
         if message_type in {"complete", "cancelled"} and self._outstanding:
             self._fail("A successful terminal message cannot overtake outstanding protocol requests.")
         if message_type == "failure":
             self._outstanding.clear()
             self._pending_batch_count = None
             self._context.pop("pending_batch_count", None)
+            self._context.pop("pending_return_hydraulics", None)
         if self._send_sequence[direction] > self.profile.max_integer:
             self._fail("IPC sequence counter exhausted its safe integer range.")
         envelope = {
@@ -973,6 +979,7 @@ class ProtocolSession:
                 self._fail("Only one evaluation batch may be outstanding.")
             self._pending_batch_count = len(validated["payload"]["candidates"])
             self._context["pending_batch_count"] = self._pending_batch_count
+            self._context["pending_return_hydraulics"] = validated["payload"]["return_hydraulics"]
             self._outstanding[message_id] = ("evaluation_result", "evaluate_batch")
         elif message_type == "evaluation_result":
             expected_status = "cancelled" if self.state is ProtocolState.CANCELLING else "ok"
