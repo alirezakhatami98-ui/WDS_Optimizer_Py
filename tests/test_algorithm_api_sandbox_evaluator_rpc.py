@@ -310,3 +310,123 @@ def test_host_adapter_closes_only_its_owned_evaluator_once():
     assert evaluator.closed
     with pytest.raises(RuntimeError, match="closed"):
         _ = adapter.evaluator
+
+
+def test_host_rpc_cancellation_wins_before_response_and_returns_correlated_cancelled_result():
+    import time
+
+    from wds_optimizer.algorithm_api.context import OptimizationCancelled
+    from wds_optimizer.algorithm_api.sandbox.evaluator_rpc import HostEvaluationControl
+
+    host_session, worker_session = make_executing_sessions()
+    host_to_worker = MemoryPipe()
+    worker_to_host = MemoryPipe()
+    problem = make_problem()
+    control = HostEvaluationControl()
+
+    class BlockingEvaluator(FakeHostEvaluator):
+        def __init__(self, value):
+            super().__init__(value)
+            self.started = threading.Event()
+
+        def evaluate_population(self, population):
+            self.started.set()
+            while not control.is_cancelled():
+                time.sleep(0.001)
+            raise OptimizationCancelled()
+
+    evaluator = BlockingEvaluator(problem)
+    adapter = HostEvaluatorRpcAdapter(
+        evaluator,
+        host_session,
+        reader=worker_to_host,
+        writer=host_to_worker,
+        cancellation_control=control,
+    )
+    request = worker_session.write_message(
+        worker_to_host,
+        "worker_to_host",
+        "evaluate_batch",
+        {"candidates": [[0, 1]], "return_hydraulics": False},
+    )
+    errors = []
+
+    def serve():
+        try:
+            adapter.serve_once(timeout_seconds=2)
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    assert evaluator.started.wait(2)
+    assert adapter.request_cancel() is True
+    thread.join(2)
+    assert not thread.is_alive()
+    assert not errors
+
+    cancel = worker_session.read_message(
+        host_to_worker, "host_to_worker", timeout_seconds=2
+    )
+    response = worker_session.read_message(
+        host_to_worker, "host_to_worker", timeout_seconds=2
+    )
+    assert cancel["type"] == "cancel"
+    assert response["type"] == "evaluation_result"
+    assert response["correlation_id"] == request["message_id"]
+    assert response["payload"] == {
+        "status": "cancelled",
+        "results": [],
+        "nfe": 0,
+        "n_sim": 0,
+    }
+    assert worker_session.state.value == "CANCELLING"
+    adapter.close()
+    assert evaluator.closed
+
+
+def test_host_rpc_response_reservation_wins_and_cancel_is_written_after_response():
+    host_session, worker_session = make_executing_sessions()
+    host_to_worker = MemoryPipe()
+    worker_to_host = MemoryPipe()
+    problem = make_problem()
+    evaluator = FakeHostEvaluator(problem)
+    adapter = HostEvaluatorRpcAdapter(
+        evaluator,
+        host_session,
+        reader=worker_to_host,
+        writer=host_to_worker,
+    )
+    request = worker_session.write_message(
+        worker_to_host,
+        "worker_to_host",
+        "evaluate_batch",
+        {"candidates": [[0, 1]], "return_hydraulics": False},
+    )
+
+    response = adapter.serve_once(timeout_seconds=2)
+    assert response["type"] == "evaluation_result"
+    assert response["payload"]["status"] == "ok"
+    assert adapter.request_cancel() is False
+
+    received_response = worker_session.read_message(
+        host_to_worker, "host_to_worker", timeout_seconds=2
+    )
+    cancel = worker_session.read_message(
+        host_to_worker, "host_to_worker", timeout_seconds=2
+    )
+    assert received_response["type"] == "evaluation_result"
+    assert received_response["correlation_id"] == request["message_id"]
+    assert cancel["type"] == "cancel"
+    assert worker_session.state.value == "CANCELLING"
+    adapter.close()
+
+
+def test_host_evaluation_control_is_idempotent():
+    from wds_optimizer.algorithm_api.sandbox.evaluator_rpc import HostEvaluationControl
+
+    control = HostEvaluationControl()
+    assert control.is_cancelled() is False
+    assert control.request_cancel() is True
+    assert control.is_cancelled() is True
+    assert control.request_cancel() is False
