@@ -71,6 +71,7 @@ class FakeApi:
             assert "-NoProfile" in command_line
         self.capability_sids = tuple(capability_sids)
         self.inherited_handles = tuple(inherited_handles)
+        self.command_line = command_line
         self._event("create_suspended_process")
         return "process", "thread", 4321
 
@@ -220,7 +221,8 @@ def test_worker_creation_passes_exact_pipe_allowlist_and_closes_child_copies(tmp
     assert pipes.child_closed is True
     assert pipes.closed is False
     assert worker.pipe_endpoints is pipes
-    assert "--ipc-self-check" in api.events or worker.process_id == 4321
+    assert "--ipc-self-check" in api.command_line
+    assert "257" in api.command_line and "514" in api.command_line
 
 
 def test_resume_is_explicit_and_only_allowed_once(tmp_path):
