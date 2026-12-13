@@ -115,7 +115,7 @@ Requirements:
 - One serialized writer per direction. Frames must never interleave.
 - EOF, broken pipe, or process exit without a valid terminal message is a supervisor-level transport/forced-termination outcome, not a fabricated protocol error.
 
-The current `sandbox/protocol.py` already provides basic length-prefixed JSON framing, duplicate-key rejection, and non-finite-number rejection. It does not yet provide the complete envelope, message schemas, sequencing, correlation, or state machine.
+The current `sandbox/protocol.py` provides bounded length-prefixed JSON framing, duplicate-key rejection, non-finite-number rejection, the run-scoped envelope, and strict initial `hello` / `ready` schemas. The general application message registry, session-wide sequencing/replay/correlation enforcement, and state machine remain outstanding.
 
 ### 2.6 Evaluator RPC semantics
 
@@ -449,8 +449,10 @@ The following results were reported by the developer after pulling the correspon
 |---|---|---|
 | `a4783cea55bdcf537cd5fc0c39006262af633043` | Windows process, pipes, and IPC tests | 64 passed |
 | `a4783cea55bdcf537cd5fc0c39006262af633043` | Foundation, bootstrap, runtime builder, and manifest tests | 64 passed |
+| `8ae05911231e65b9494a7296d44dc0b14c355c9a` | `pytest tests/test_algorithm_api_sandbox_windows_pipes.py -q` | 2 passed in 0.56s |
+| `8ae05911231e65b9494a7296d44dc0b14c355c9a` | IPC, Windows process, foundation, bootstrap, runtime builder, and manifest regression group | 131 passed in 5.25s |
 
-These are developer-reported test results, not independently reproduced results in this document. They establish the stated test-suite outcomes only; they do not establish native AppContainer, Job, ACL, or production isolation.
+The latest two results were reported by the developer after pulling commit `8ae05911231e65b9494a7296d44dc0b14c355c9a` on the Windows development machine. The Windows-only pipe test includes the fixed-bootstrap real-subprocess bidirectional run-scoped handshake. Total reported result for these two commands: **133 passed, 0 failed**. These results establish the tested transport and regression behavior only; they do not establish native AppContainer, Job, ACL, hard-storage, network, or production isolation.
 
 ### 7.2 A2.1 run-scoped handshake implementation status
 
@@ -467,14 +469,14 @@ The current implementation includes:
 - Worker teardown that confirms process exit before releasing owned process, Job, and IPC handles.
 - A Windows-only subprocess integration test updated to exercise the run-scoped preamble and handshake through the fixed bootstrap.
 
-**Implementation status: IMPLEMENTED — NOT VERIFIED on the Windows host.** The code and focused tests are committed, but the updated native subprocess test and regression groups still require the user's execution. The initial handshake schema is implemented; the full application message registry, session-wide replay/correlation tracking, state machine, and approved transport profile remain outstanding. Do not mark A2 complete or enable plugin dispatch.
+**Initial handshake status: VERIFIED for the tested Windows development environment at commit `8ae05911231e65b9494a7296d44dc0b14c355c9a`.** The developer ran the Windows-only fixed-bootstrap subprocess test (2 passed) and the stated regression group (131 passed). The native subprocess case exercises actual inherited anonymous-pipe endpoints, the 22-byte run preamble, and the correlated run-scoped hello/ready handshake. This is verification of the tested Stage A transport path, not of Windows security isolation. The full application message registry, session-wide replay/correlation tracking, state machine, and approved transport profile remain outstanding. Do not mark A2 complete or enable plugin dispatch.
 
 ### 7.3 Immediate next action
 
 1. Pull the latest commits on `work/p2-windows-sandbox`.
 2. Run the focused IPC, protocol, bootstrap, runtime-builder/manifest, Windows pipe, and Windows process regression tests.
 3. Run the Windows-only fixed-bootstrap subprocess test and report its exact result separately from portable tests.
-4. Resolve any concrete failures before updating the evidence status.
+4. Record the reported 133-pass result as evidence for the initial A2.1 run-scoped handshake.
 5. Implement A2.2: the complete message-schema registry, session sequence/replay/correlation tracking, legal state transitions, transport caps, and corresponding negative tests.
 6. Keep plugin dispatch disabled. Do not claim arbitrary user-code isolation or enable plugin execution.
 
