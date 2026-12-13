@@ -453,6 +453,9 @@ The following results were reported by the developer after pulling the correspon
 | `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2` | Protocol session, IPC, and Windows process tests | 90 passed in 3.31s |
 | `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2` | Windows pipes and real-subprocess protocol tests | 5 passed in 2.15s |
 | `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2` | API v2 metadata/models, plugin metadata, sandbox foundation, bootstrap, runtime builder, and manifest regression group | 231 passed in 11.83s |
+| `fcb595fecdf81dff4aef1269a09819a9745bee34` | A3.1 Evaluator RPC/Protocol Session tests | 30 passed in 1.19s |
+| `fcb595fecdf81dff4aef1269a09819a9745bee34` | Worker Runtime builder/manifest/bootstrap tests | 28 passed in 2.82s |
+| `fcb595fecdf81dff4aef1269a09819a9745bee34` | IPC, Windows process, Windows pipes, and foundation regression tests | 108 passed in 1.83s |
 
 At commit `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2`, the developer reported **326 passed, 0 failed** across the three A2.2 command groups (90 + 5 + 231). The Windows pipe group includes the actual fixed-bootstrap subprocess control exchange and its negative cases. These results establish the tested protocol, DTO validation, runtime regression, and Windows subprocess behavior only; they do not establish native AppContainer, Job Object enforcement, ACL, hard-storage, network, or production isolation. The results are developer-reported; this repository document does not imply an independent rerun by CI.
 
@@ -485,7 +488,8 @@ This evidence supports the following limited status:
 - A2.2 protocol registry, session sequencing/correlation/state validation, DTO validation, provisional profile validation, and tested trusted-bootstrap subprocess control exchange: **VERIFIED for the test cases and environment recorded above**.
 - Transport profile values: **PROVISIONAL — NOT APPROVED** pending representative payload measurement and product-level approval.
 - Additional adversarial broken-pipe/replay coverage and integration with the full Host Supervisor/RPC adapter: **OUTSTANDING**.
-- A3.1 Host Evaluator RPC adapter and Worker Remote Evaluator façade: **IMPLEMENTED — NOT YET VERIFIED**; see the IPC contract section 8. Full Supervisor integration and real Windows subprocess RPC remain outstanding.
+- A3.1 Host Evaluator RPC adapter and Worker Remote Evaluator façade: **VERIFIED for the reported Windows test groups** at `fcb595fecdf81dff4aef1269a09819a9745bee34` (166 passed across the three focused command groups). This verifies in-memory RPC behavior and regressions, not real subprocess RPC.
+- A3.2 fixed-bootstrap real Windows subprocess RPC test path: **IMPLEMENTED — NOT YET VERIFIED**; the new test requires the pinned CPython/Windows x64 NumPy wheel to build the isolated runtime. Full Supervisor integration and cancellation arbitration remain outstanding.
 - Plugin import/dispatch, end-to-end algorithm run, and A4 lifecycle: **NOT IMPLEMENTED / OUTSTANDING**.
 
 The results do not prove AppContainer, Job Object resource enforcement, ACL, network denial, filesystem isolation, hard per-run or aggregate disk limits, or arbitrary user-code isolation. Do not enable plugin dispatch.
@@ -494,7 +498,7 @@ The results do not prove AppContainer, Job Object resource enforcement, ACL, net
 
 1. Review the exact API v2 DTO mapping and transport-profile limits against representative real network payloads; do not freeze caps based only on passing unit tests.
 2. Add further negative subprocess coverage for broken pipes and failures after initialization/source verification, including Supervisor-observed transport failure and cleanup behavior.
-3. Verify A3.1 on Windows, then complete A3.2: real trusted-bootstrap subprocess RPC, Supervisor/evaluator-factory integration, cancellation during evaluation, and deterministic ownership/cleanup.
+3. Run the new A3.2 real trusted-bootstrap subprocess RPC test on Windows; then integrate the adapter with the per-run Supervisor/evaluator factory, implement cancellation during evaluation, and verify deterministic ownership/cleanup.
 4. Keep source import and algorithm dispatch disabled until A4 and all applicable security release gates are complete.
 5. Keep all work on `work/p2-windows-sandbox`; do not create a per-change branch or merge to `main`.
 
@@ -513,4 +517,16 @@ The initial Host Evaluator RPC layer has been added on `work/p2-windows-sandbox`
 - The Worker runtime allowlist and manifest fixtures include the façade module.
 - New tests cover in-memory request/response flow, ordering/orientation, hydraulics, counters, DTO conversion, and adapter ownership.
 
-**Status: IMPLEMENTED — NOT YET VERIFIED locally.** No real Windows subprocess RPC or full Supervisor integration is claimed. User plugin import and dispatch remain disabled.
+**Status: VERIFIED for the reported Windows test groups** at `fcb595fecdf81dff4aef1269a09819a9745bee34`: 30 RPC/protocol tests, 28 runtime/bootstrap tests, and 108 IPC/process/pipes/foundation tests passed (166 total). This does not establish real subprocess RPC or full Supervisor integration. User plugin import and dispatch remain disabled.
+
+
+### 7.6 A3.2 initial real-subprocess RPC test path
+
+A fixed trusted-bootstrap test mode and Windows integration test have now been added:
+
+- worker_bootstrap.py --rpc-self-check verifies and activates the curated Worker runtime, accepts the versioned initialize/source-snapshot/execute control sequence, and exercises the actual WorkerRemoteEvaluator over the inherited anonymous pipes.
+- The Worker performs one population evaluation and one single-candidate hydraulic evaluation through RPC, then sends a protocol-validated terminal result. The source snapshot is used only for protocol/hash verification; it is never imported or executed.
+- tests/test_algorithm_api_sandbox_windows_rpc.py launches the fixed bootstrap as a real Windows subprocess and serves both requests with the Host-only HostEvaluatorRpcAdapter and a deterministic repository-owned fake Evaluator. It checks matrix orientation, ordering, hydraulic dimensions, Host counters, terminal completion, and process exit.
+- The integration test builds a fresh curated runtime with the exact pinned NumPy wheel for the active CPython version. It skips with an explicit reason if that wheel is not available in .worker-runtime-input or WDS_NUMPY_WHEEL.
+
+**Status: IMPLEMENTED — NOT YET VERIFIED on Windows.** This is a trusted-code RPC integration test, not an end-to-end user algorithm execution and not a native AppContainer/ACL/storage-isolation test. Supervisor/evaluator-factory integration and cancellation remain outstanding. Plugin source import and dispatch remain disabled.
