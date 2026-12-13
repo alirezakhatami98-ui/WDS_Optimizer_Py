@@ -20,6 +20,11 @@ from collections.abc import Sequence
 MINIMUM_PYTHON = (3, 11)
 MAXIMUM_PYTHON_EXCLUSIVE = (3, 14)
 _NUMPY_VERSION = "2.2.6"
+_NUMPY_WHEEL_HASHES = {
+    (3, 11): "e8213002e427c69c45a52bbd94163084025f533a55a59d6f9c5b820774ef3303",
+    (3, 12): "c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334c9bd84a40b2",
+    (3, 13): "b0544343a702fa80c95ad5d3d608ea3599dd54d4632df855e4c8d24eb6ecfa1c",
+}
 _MANIFEST_NAME = "worker-runtime-manifest.json"
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MAX_MANIFEST_FILES = 10_000
@@ -240,8 +245,9 @@ def verify_runtime_manifest(runtime_root: str | os.PathLike[str]) -> dict:
             f"numpy-{_NUMPY_VERSION}-cp{sys.version_info.major}{sys.version_info.minor}"
             f"-cp{sys.version_info.major}{sys.version_info.minor}-win_amd64.whl"
         )
-        or not isinstance(numpy_info["wheel_sha256"], str)
-        or not re.fullmatch(r"[0-9a-f]{64}", numpy_info["wheel_sha256"])
+        or numpy_info["wheel_sha256"] != _NUMPY_WHEEL_HASHES.get(
+            (sys.version_info.major, sys.version_info.minor)
+        )
     ):
         raise WorkerBootstrapError("Runtime does not contain the pinned NumPy package.")
 
