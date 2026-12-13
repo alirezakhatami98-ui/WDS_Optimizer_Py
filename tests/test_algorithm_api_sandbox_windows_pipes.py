@@ -339,3 +339,56 @@ def test_trusted_worker_bootstrap_rejects_malformed_initialize_message():
             process.kill()
             process.communicate(timeout=5)
         endpoints.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native EOF protocol subprocess test requires Windows")
+def test_trusted_worker_bootstrap_fails_closed_on_eof_before_initialize():
+    """EOF after hello/ready must fail the application session, not imply success."""
+    from wds_optimizer.algorithm_api.sandbox.ipc import host_handshake
+
+    endpoints = create_windows_host_pipe_endpoints()
+    process = None
+    try:
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.lpAttributeList = {
+            "handle_list": list(endpoints.inherited_handles),
+        }
+        bootstrap = (
+            Path(__file__).resolve().parents[1]
+            / "src" / "wds_optimizer" / "algorithm_api" / "sandbox"
+            / "worker_bootstrap.py"
+        )
+        process = subprocess.Popen(
+            [
+                sys.executable, "-I", "-S", str(bootstrap),
+                "--protocol-self-check",
+                str(endpoints.inherited_handles[0]),
+                str(endpoints.inherited_handles[1]),
+                endpoints.run_id,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            startupinfo=startupinfo,
+            close_fds=True,
+        )
+        endpoints.close_child_handles()
+        host_handshake(
+            endpoints.worker_to_host,
+            endpoints.host_to_worker,
+            run_id=endpoints.run_id,
+            timeout_seconds=5.0,
+        )
+        endpoints.close()
+        stdout, stderr = process.communicate(timeout=10)
+        assert process.returncode == 78, (
+            f"Worker treated premature EOF as success; returncode={process.returncode}; "
+            f"stdout={stdout!r}; stderr={stderr!r}"
+        )
+        assert stdout == b""
+        assert b"protocol self-check failed" in stderr
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate(timeout=5)
+        endpoints.close()
