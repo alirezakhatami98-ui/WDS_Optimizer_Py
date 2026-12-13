@@ -141,3 +141,136 @@ def test_trusted_worker_bootstrap_subprocess_completes_bidirectional_ipc_handsha
             process.kill()
             process.communicate(timeout=5)
         endpoints.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native protocol subprocess test requires Windows")
+def test_trusted_worker_bootstrap_completes_a22_control_exchange_without_importing_source():
+    """Exercise initialize/source verification/execute authorization in a real Worker process."""
+    import hashlib
+    import json
+
+    from wds_optimizer.algorithm_api.sandbox.ipc import host_handshake
+    from wds_optimizer.algorithm_api.sandbox.protocol import ProtocolSession
+
+    endpoints = create_windows_host_pipe_endpoints()
+    process = None
+    try:
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.lpAttributeList = {
+            "handle_list": list(endpoints.inherited_handles),
+        }
+        bootstrap = (
+            Path(__file__).resolve().parents[1]
+            / "src" / "wds_optimizer" / "algorithm_api" / "sandbox"
+            / "worker_bootstrap.py"
+        )
+        process = subprocess.Popen(
+            [
+                sys.executable, "-I", "-S", str(bootstrap),
+                "--protocol-self-check",
+                str(endpoints.inherited_handles[0]),
+                str(endpoints.inherited_handles[1]),
+                endpoints.run_id,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            startupinfo=startupinfo,
+            close_fds=True,
+        )
+        endpoints.close_child_handles()
+        handshake_ids = host_handshake(
+            endpoints.worker_to_host,
+            endpoints.host_to_worker,
+            run_id=endpoints.run_id,
+            timeout_seconds=5.0,
+        )
+        session = ProtocolSession(
+            endpoints.run_id,
+            handshake_message_ids=handshake_ids,
+        )
+        initialize = {
+            "api_version": 2,
+            "problem": {
+                "pipes": [
+                    {"name": "P-1", "is_variable": True, "initial_diameter": 0.1}
+                ],
+                "diameters": [0.1, 0.2],
+                "junction_names": [],
+                "units": "m",
+            },
+            "config": {
+                "seed": 1,
+                "population_size": 2,
+                "max_generations": 1,
+                "params": {},
+            },
+        }
+        session.write_message(
+            endpoints.host_to_worker, "host_to_worker", "initialize", initialize
+        )
+        initialized = session.read_message(
+            endpoints.worker_to_host, "worker_to_host"
+        )
+        assert initialized["type"] == "initialized"
+
+        # This source would fail immediately if imported or executed.
+        source_text = "raise RuntimeError('plugin source must remain unexecuted')\\n"
+        source_bytes = source_text.encode("utf-8")
+        metadata = {
+            "api_version": 2,
+            "short_id": "TEST",
+            "display_name": "Test",
+            "category": "test",
+            "paper_faithful": False,
+            "description": "Trusted protocol self-check",
+            "references": [],
+            "params": [],
+            "constraint_policy": "deb_prefers",
+        }
+        source_hash = hashlib.sha256(source_bytes).hexdigest()
+        session.write_message(
+            endpoints.host_to_worker,
+            "host_to_worker",
+            "source_snapshot",
+            {
+                "filename": "test-algorithm.py",
+                "source_text": source_text,
+                "source_size_bytes": len(source_bytes),
+                "source_sha256": source_hash,
+                "metadata": metadata,
+            },
+        )
+        verified = session.read_message(
+            endpoints.worker_to_host, "worker_to_host"
+        )
+        assert verified["type"] == "source_verified"
+        expected_metadata_hash = hashlib.sha256(
+            json.dumps(
+                metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+        ).hexdigest()
+        assert verified["payload"] == {
+            "source_sha256": source_hash,
+            "metadata_sha256": expected_metadata_hash,
+        }
+
+        session.write_message(
+            endpoints.host_to_worker,
+            "host_to_worker",
+            "execute",
+            {"entrypoint": "run", "source_sha256": source_hash},
+        )
+        stdout, stderr = process.communicate(timeout=10)
+        assert process.returncode == 0, (
+            f"Worker protocol self-check failed with {process.returncode}; "
+            f"stdout={stdout!r}; stderr={stderr!r}"
+        )
+        assert stdout == b""
+        assert stderr == b""
+        assert session.state.value == "EXECUTING"
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate(timeout=5)
+        endpoints.close()
