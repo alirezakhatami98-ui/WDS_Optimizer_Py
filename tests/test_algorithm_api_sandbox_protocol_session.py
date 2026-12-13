@@ -301,3 +301,52 @@ def test_protocol_failure_can_terminate_with_outstanding_batch_without_fabricati
     assert host.state is ProtocolState.TERMINAL
     assert worker.state is ProtocolState.TERMINAL
     assert host.outstanding_count == worker.outstanding_count == 0
+
+
+def test_protocol_session_rejects_non_normalized_or_invalid_api_metadata():
+    host, _ = _initialized_pair()
+    snapshot = _source_snapshot()
+    snapshot["metadata"] = dict(METADATA, unexpected_field="not allowed")
+    with pytest.raises(SandboxProtocolError, match="metadata contract"):
+        host.create_message("host_to_worker", "source_snapshot", snapshot)
+
+
+def test_protocol_session_rejects_worker_metadata_hash_mismatch():
+    _, worker = _initialized_pair()
+    snapshot = worker  # Keep the Worker endpoint as the receiver for the Host snapshot.
+    host = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
+    init = host.create_message("host_to_worker", "initialize", _initialize())
+    snapshot.accept_message("host_to_worker", init)
+    initialized = snapshot.create_message(
+        "worker_to_host", "initialized", {"api_version": 2},
+        correlation_id=init["message_id"],
+    )
+    host.accept_message("worker_to_host", initialized)
+    source = host.create_message(
+        "host_to_worker", "source_snapshot", _source_snapshot()
+    )
+    snapshot.accept_message("host_to_worker", source)
+    with pytest.raises(SandboxProtocolError, match="does not match"):
+        snapshot.create_message(
+            "worker_to_host", "source_verified",
+            {"source_sha256": SOURCE_HASH, "metadata_sha256": "0" * 64},
+            correlation_id=source["message_id"],
+        )
+
+
+def test_protocol_session_rejects_execute_before_source_verification():
+    host = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
+    with pytest.raises(SandboxProtocolError, match="not permitted"):
+        host.create_message(
+            "host_to_worker", "execute",
+            {"entrypoint": "run", "source_sha256": SOURCE_HASH},
+        )
+
+
+def test_protocol_session_rejects_hydraulic_batch_with_multiple_candidates():
+    _, worker = _executing_pair()
+    with pytest.raises(SandboxProtocolError, match="one candidate"):
+        worker.create_message(
+            "worker_to_host", "evaluate_batch",
+            {"candidates": [[0], [1]], "return_hydraulics": True},
+        )
