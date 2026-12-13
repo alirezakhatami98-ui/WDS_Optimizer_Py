@@ -6,6 +6,7 @@ launch processes, execute plugins, or provide a security-sandbox claim.
 from __future__ import annotations
 
 import os
+import struct
 import sys
 from dataclasses import dataclass
 from typing import BinaryIO
@@ -16,7 +17,7 @@ from .protocol import read_frame, write_frame
 DEFAULT_MAX_FRAME_BYTES = 1024 * 1024
 _FILE_TYPE_PIPE = 0x0003
 _HANDLE_FLAG_INHERIT = 0x00000001
-_MAX_HANDLE_VALUE = (1 << (8 * __import__("struct").calcsize("P"))) - 1
+_MAX_HANDLE_VALUE = min(sys.maxsize, (1 << (8 * struct.calcsize("P"))) - 1)
 
 
 def parse_inherited_handle(value: str) -> int:
@@ -24,8 +25,8 @@ def parse_inherited_handle(value: str) -> int:
     if not isinstance(value, str) or not value or not value.isascii() or not value.isdecimal():
         raise SandboxProtocolError("Inherited pipe handle must be a decimal integer.")
     handle = int(value, 10)
-    if handle <= 0 or handle > _MAX_HANDLE_VALUE:
-        raise SandboxProtocolError("Inherited pipe handle is outside the native pointer range.")
+    if handle <= 0 or handle > _MAX_HANDLE_VALUE or str(handle) != value:
+        raise SandboxProtocolError("Inherited pipe handle is outside the canonical native handle range.")
     return handle
 
 
