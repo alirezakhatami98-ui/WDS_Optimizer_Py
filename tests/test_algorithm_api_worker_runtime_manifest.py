@@ -1,0 +1,129 @@
+"""Tests for fail-closed validation of the curated Worker runtime manifest."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox.worker_bootstrap import (
+    WorkerBootstrapError,
+    verify_runtime_manifest,
+)
+
+
+def _make_runtime(root: Path) -> dict:
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    files = {
+        "worker_bootstrap.py": b"# trusted bootstrap\n",
+        "wds_optimizer/__init__.py": b'__version__ = "0.2.0"\n',
+        "wds_optimizer/algorithm_api/__init__.py": b"",
+        "wds_optimizer/algorithm_api/context.py": b"# context\n",
+        "wds_optimizer/algorithm_api/models.py": b"# models\n",
+        "wds_optimizer/algorithm_api/runner.py": b"# runner\n",
+        "numpy/__init__.py": b"__version__ = '2.2.6'\n",
+        "numpy-2.2.6.dist-info/METADATA": b"Name: numpy\nVersion: 2.2.6\n",
+        "numpy-2.2.6.dist-info/RECORD": b"",
+        "numpy.libs/test-native.dll": b"test native placeholder",
+    }
+    entries = []
+    for relative, content in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        entries.append({
+            "path": relative,
+            "size": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "origin": "test-fixture",
+        })
+    manifest = {
+        "format": "wds-worker-runtime-manifest",
+        "format_version": 1,
+        "api_version": 2,
+        "python": {
+            "minimum": "3.11",
+            "maximum_exclusive": "3.14",
+            "target": version,
+            "implementation": "CPython",
+            "platform": "win_amd64",
+        },
+        "numpy": {
+            "required": True,
+            "bundled": True,
+            "version": "2.2.6",
+            "wheel": f"numpy-2.2.6-{tag}-{tag}-win_amd64.whl",
+            "wheel_sha256": "0" * 64,
+        },
+        "plugin_execution_enabled": False,
+        "files": entries,
+    }
+    (root / "worker-runtime-manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
+    return manifest
+
+
+@pytest.fixture
+def windows_runtime(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    root = tmp_path / "runtime"
+    root.mkdir()
+    manifest = _make_runtime(root)
+    return root, manifest
+
+
+def test_manifest_verifies_all_listed_runtime_files(windows_runtime):
+    root, manifest = windows_runtime
+
+    verified = verify_runtime_manifest(root)
+
+    assert verified == manifest
+
+
+def test_manifest_rejects_modified_runtime_file(windows_runtime):
+    root, _ = windows_runtime
+    (root / "wds_optimizer/algorithm_api/runner.py").write_text(
+        "# modified\n", encoding="utf-8"
+    )
+
+    with pytest.raises(WorkerBootstrapError, match="SHA-256 mismatch"):
+        verify_runtime_manifest(root)
+
+
+def test_manifest_rejects_path_traversal(windows_runtime):
+    root, manifest = windows_runtime
+    manifest["files"][0]["path"] = "../outside.py"
+    (root / "worker-runtime-manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
+
+    with pytest.raises(WorkerBootstrapError, match="unsafe file path"):
+        verify_runtime_manifest(root)
+
+
+def test_manifest_rejects_plugin_execution_policy_enabled(windows_runtime):
+    root, manifest = windows_runtime
+    manifest["plugin_execution_enabled"] = True
+    (root / "worker-runtime-manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
+
+    with pytest.raises(WorkerBootstrapError, match="identity or policy"):
+        verify_runtime_manifest(root)
+
+
+def test_manifest_rejects_duplicate_json_keys(windows_runtime):
+    root, _ = windows_runtime
+    (root / "worker-runtime-manifest.json").write_text(
+        '{"format":"wds-worker-runtime-manifest",'
+        '"format":"wds-worker-runtime-manifest"}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(WorkerBootstrapError, match="duplicate JSON key"):
+        verify_runtime_manifest(root)
