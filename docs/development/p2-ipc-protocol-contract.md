@@ -185,7 +185,7 @@ All objects below reject missing and unknown keys. Booleans are not accepted as 
 - `evaluation_result`:
   - `status: "ok" | "cancelled"`.
   - `results: array[EvaluationResult]`.
-  - `nfe: non_negative_integer` and `n_sim: non_negative_integer` — authoritative cumulative counters reported by the Host Evaluator; `n_sim <= nfe`, and both counters must be monotonic across responses. an `ok` response contains exactly one result per input candidate in the same order; a `cancelled` response contains an empty array.
+  - `nfe: non_negative_integer` and `n_sim: non_negative_integer` — authoritative cumulative counters reported by the Host Evaluator; `n_sim <= nfe`, and both counters must be monotonic across responses. An `ok` response contains exactly one result per input candidate in the same order; a `cancelled` response contains an empty array.
   - Each `EvaluationResult` is exactly `{cost, violation, feasible, converged, pressures, velocities}`. `cost` is finite or null only for a non-converged result representing positive infinity. `violation` is finite and non-negative. `feasible` and `converged` are booleans. Hydraulic arrays are finite-number arrays or null and must obey the API v2 result invariants.
   - Host-owned counters/timing are never accepted from Worker payloads. The Host includes its cumulative `nfe` and `n_sim` in each Host→Worker `evaluation_result`; the Worker façade exposes only those Host-reported values.
 
@@ -297,9 +297,9 @@ Passing this protocol test establishes only the tested transport mechanics and v
 
 The first A3 implementation slice is present at the repository head following A2.2:
 
-- `sandbox/evaluator_rpc.py` defines `HostEvaluatorRpcAdapter`, which is given one Host-owned API v2 Evaluator, handles only the registered `evaluate_batch` request, and closes the owned Evaluator when its lifecycle owner closes the adapter.
-- `WorkerRemoteEvaluator` exposes the narrow `problem`, `nfe`, `n_sim`, `evaluate`, `evaluate_population`, and `close` interface expected by `run_algorithm`. It has no reference to the Host Evaluator, hydraulic runtime, or Host cache.
-- Public problem/config DTO conversion and EvaluationResult conversion are explicit and reject malformed model construction.
+- `sandbox/evaluator_rpc.py` defines `HostEvaluatorRpcAdapter`, which is given one Host-owned API v2 Evaluator, handles only the registered `evaluate_batch` request, and closes the owned Evaluator when its lifecycle owner closes the adapter. This Host-only module is excluded from the Worker runtime.
+- `sandbox/remote_evaluator.py` defines `WorkerRemoteEvaluator`, which exposes the narrow `problem`, `nfe`, `n_sim`, `evaluate`, `evaluate_population`, and `close` interface expected by `run_algorithm`. It has no reference to the Host Evaluator, hydraulic runtime, or Host cache.
+- Pure problem/config DTO conversion and EvaluationResult conversion live in `sandbox/evaluator_rpc_dto.py`; the Worker runtime contains only this DTO module and `remote_evaluator.py`, not the Host adapter or Host Evaluator implementation.
 - Public API population orientation remains `[NVar, NPopulation]`; the wire format is candidate-major and the Host adapter transposes it back before evaluation. Result ordering follows request ordering.
 - Hydraulic details are allowed only for a one-candidate request, as enforced by the protocol and the adapter.
 - Each Host evaluation response includes the cumulative Host `nfe` and `n_sim` counters. The protocol checks safe integer bounds, `n_sim <= nfe`, and monotonicity; Worker-side counters are snapshots of Host values, not independently fabricated counts.
