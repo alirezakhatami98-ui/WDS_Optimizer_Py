@@ -1,7 +1,8 @@
 """Build the curated, source-derived API v2 Worker package.
 
-The builder copies an explicit allowlist only. It never imports copied modules,
-executes plugin code, bundles NumPy, or modifies the Host source tree.
+The builder copies an explicit source allowlist and can optionally extract
+one hash-pinned CPython/Windows x64 NumPy wheel. It never imports copied
+modules, executes plugin code, or modifies the Host source tree.
 """
 
 from __future__ import annotations
@@ -9,10 +10,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import tempfile
 from typing import Any
+import zipfile
 
 
 _RUNTIME_FILES = {
@@ -24,10 +26,31 @@ _RUNTIME_FILES = {
         "wds_optimizer/algorithm_api/runner.py",
 }
 _PACKAGE_INIT = (
-    '"""Curated API v2 package exposed to the isolated Worker."""\n'
-    '__version__ = "0.2.0"\n'
+    '"""Curated API v2 package exposed to the isolated Worker."""\\n'
+    '__version__ = "0.2.0"\\n'
 )
-_API_INIT = '"""Curated public API v2 Worker modules."""\n'
+_API_INIT = '"""Curated public API v2 Worker modules."""\\n'
+
+# Official PyPI SHA-256 digests for the CPython 3.11-3.13 Windows x64 wheels.
+# These are build inputs, not runtime network dependencies.
+_NUMPY_VERSION = "2.2.6"
+_NUMPY_WHEELS = {
+    (3, 11): (
+        "numpy-2.2.6-cp311-cp311-win_amd64.whl",
+        "e8213002e427c69c45a52bbd94163084025f533a55a59d6f9c5b820774ef3303",
+    ),
+    (3, 12): (
+        "numpy-2.2.6-cp312-cp312-win_amd64.whl",
+        "c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334c9bd84a40b2",
+    ),
+    (3, 13): (
+        "numpy-2.2.6-cp313-cp313-win_amd64.whl",
+        "b0544343a702fa80c95ad5d3d608ea3599dd54d4632df855e4c8d24eb6ecfa1c",
+    ),
+}
+_MAX_WHEEL_BYTES = 50 * 1024 * 1024
+_MAX_EXPANDED_BYTES = 200 * 1024 * 1024
+_MAX_WHEEL_FILES = 5000
 
 
 class WorkerRuntimeBuildError(RuntimeError):
@@ -38,12 +61,136 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def build_worker_runtime(destination: str | os.PathLike[str]) -> Path:
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_wheel_member(name: str) -> PurePosixPath:
+    if not name or "\\\\" in name or name.startswith("/"):
+        raise WorkerRuntimeBuildError("Wheel contains an unsafe member path.")
+    path = PurePosixPath(name)
+    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+        raise WorkerRuntimeBuildError("Wheel contains an unsafe member path.")
+    if not path.parts or path.parts[0] not in {
+        "numpy", "numpy.libs", f"numpy-{_NUMPY_VERSION}.dist-info"
+    }:
+        raise WorkerRuntimeBuildError(
+            f"Wheel contains a non-allowlisted top-level path: {name!r}"
+        )
+    return path
+
+
+def _extract_verified_numpy_wheel(
+    wheel_path: Path,
+    staging: Path,
+    *,
+    python_version: tuple[int, int],
+) -> dict[str, Any]:
+    expected = _NUMPY_WHEELS.get(python_version)
+    if expected is None:
+        raise WorkerRuntimeBuildError(
+            "Pinned NumPy wheel is unavailable for this CPython version."
+        )
+    expected_name, expected_hash = expected
+    if wheel_path.name != expected_name:
+        raise WorkerRuntimeBuildError(
+            f"Expected {expected_name}, got {wheel_path.name!r}."
+        )
+    if not wheel_path.is_file() or wheel_path.is_symlink():
+        raise WorkerRuntimeBuildError("NumPy wheel must be a regular file.")
+    if wheel_path.stat().st_size > _MAX_WHEEL_BYTES:
+        raise WorkerRuntimeBuildError("NumPy wheel exceeds the size limit.")
+    actual_hash = _file_sha256(wheel_path)
+    if actual_hash != expected_hash:
+        raise WorkerRuntimeBuildError("NumPy wheel SHA-256 mismatch.")
+
+    seen: set[str] = set()
+    expanded = 0
+    extracted: list[dict[str, Any]] = []
+    try:
+        with zipfile.ZipFile(wheel_path, "r") as archive:
+            members = archive.infolist()
+            if len(members) > _MAX_WHEEL_FILES:
+                raise WorkerRuntimeBuildError("NumPy wheel has too many files.")
+            for member in members:
+                if member.is_dir():
+                    continue
+                relative = _safe_wheel_member(member.filename)
+                key = relative.as_posix().casefold()
+                if key in seen:
+                    raise WorkerRuntimeBuildError(
+                        "NumPy wheel contains duplicate/case-colliding paths."
+                    )
+                seen.add(key)
+                mode = (member.external_attr >> 16) & 0xFFFF
+                if mode and (mode & 0o170000) == 0o120000:
+                    raise WorkerRuntimeBuildError(
+                        "NumPy wheel may not contain symbolic links."
+                    )
+                if member.flag_bits & 0x1:
+                    raise WorkerRuntimeBuildError(
+                        "Encrypted wheel members are not accepted."
+                    )
+                expanded += member.file_size
+                if expanded > _MAX_EXPANDED_BYTES:
+                    raise WorkerRuntimeBuildError(
+                        "NumPy wheel expanded size exceeds the limit."
+                    )
+                target = staging.joinpath(*relative.parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                content = archive.read(member)
+                if len(content) != member.file_size:
+                    raise WorkerRuntimeBuildError(
+                        "NumPy wheel member size mismatch."
+                    )
+                target.write_bytes(content)
+                extracted.append({
+                    "path": relative.as_posix(),
+                    "size": len(content),
+                    "sha256": _sha256(content),
+                    "origin": f"{expected_name}!/{relative.as_posix()}",
+                })
+    except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
+        if isinstance(exc, WorkerRuntimeBuildError):
+            raise
+        raise WorkerRuntimeBuildError("NumPy wheel could not be read safely.") from exc
+
+    required = {
+        "numpy/__init__.py",
+        f"numpy-{_NUMPY_VERSION}.dist-info/METADATA",
+        f"numpy-{_NUMPY_VERSION}.dist-info/RECORD",
+    }
+    if not required.issubset(seen):
+        raise WorkerRuntimeBuildError(
+            "NumPy wheel is missing required package metadata."
+        )
+    if not any(path.startswith("numpy.libs/") for path in seen):
+        raise WorkerRuntimeBuildError(
+            "NumPy wheel is missing its expected native library directory."
+        )
+    return {
+        "version": _NUMPY_VERSION,
+        "wheel": expected_name,
+        "wheel_sha256": actual_hash,
+        "files": extracted,
+    }
+
+
+def build_worker_runtime(
+    destination: str | os.PathLike[str],
+    *,
+    numpy_wheel: str | os.PathLike[str] | None = None,
+    python_version: tuple[int, int] | None = None,
+) -> Path:
     """Create a new curated runtime directory and return its root.
 
-    The destination must not already exist. The build is staged in a sibling
-    temporary directory and renamed into place only after all files and the
-    manifest have been written successfully.
+    NumPy is included only when the caller supplies the exact wheel matching
+    the pinned CPython version and official SHA-256 digest. The destination
+    must not already exist.
     """
     destination_path = Path(destination).expanduser().resolve()
     if destination_path.exists():
@@ -51,9 +198,18 @@ def build_worker_runtime(destination: str | os.PathLike[str]) -> Path:
             f"Destination already exists: {destination_path}"
         )
 
-    # This file lives under src/wds_optimizer/algorithm_api/sandbox; the
-    # repository root is therefore parents[4], while the allowlist below
-    # deliberately records paths relative to that root.
+    if python_version is None:
+        import sys
+        python_version = sys.version_info[:2]
+    if (
+        not isinstance(python_version, tuple)
+        or len(python_version) != 2
+        or any(type(part) is not int for part in python_version)
+    ):
+        raise WorkerRuntimeBuildError(
+            "python_version must be a (major, minor) integer tuple."
+        )
+
     source_root = Path(__file__).resolve().parents[4]
     source_package = source_root / "src" / "wds_optimizer"
     required_source = (
@@ -74,6 +230,7 @@ def build_worker_runtime(destination: str | os.PathLike[str]) -> Path:
     )
 
     entries: list[dict[str, Any]] = []
+    numpy_record = None
     try:
         package_dir = staging / "wds_optimizer"
         api_dir = package_dir / "algorithm_api"
@@ -125,6 +282,14 @@ def build_worker_runtime(destination: str | os.PathLike[str]) -> Path:
             "origin": "src/wds_optimizer/algorithm_api/sandbox/worker_bootstrap.py",
         })
 
+        if numpy_wheel is not None:
+            numpy_record = _extract_verified_numpy_wheel(
+                Path(numpy_wheel).expanduser().resolve(),
+                staging,
+                python_version=python_version,
+            )
+            entries.extend(numpy_record["files"])
+
         entries.sort(key=lambda item: item["path"])
         manifest = {
             "format": "wds-worker-runtime-manifest",
@@ -133,15 +298,28 @@ def build_worker_runtime(destination: str | os.PathLike[str]) -> Path:
             "python": {
                 "minimum": "3.11",
                 "maximum_exclusive": "3.14",
+                "target": f"{python_version[0]}.{python_version[1]}",
+                "implementation": "CPython",
+                "platform": "win_amd64",
             },
-            "numpy": {
-                "required": True,
-                "bundled": False,
-                "note": (
-                    "NumPy must be supplied by a separately verified, "
-                    "product-controlled runtime layout."
-                ),
-            },
+            "numpy": (
+                {
+                    "required": True,
+                    "bundled": True,
+                    "version": numpy_record["version"],
+                    "wheel": numpy_record["wheel"],
+                    "wheel_sha256": numpy_record["wheel_sha256"],
+                }
+                if numpy_record is not None
+                else {
+                    "required": True,
+                    "bundled": False,
+                    "note": (
+                        "Provide the pinned CPython/Windows x64 NumPy wheel "
+                        "to create a complete Worker runtime."
+                    ),
+                }
+            ),
             "plugin_execution_enabled": False,
             "files": entries,
         }
@@ -151,7 +329,7 @@ def build_worker_runtime(destination: str | os.PathLike[str]) -> Path:
                 ensure_ascii=False,
                 sort_keys=True,
                 indent=2,
-            ) + "\n"
+            ) + "\\n"
         ).encode("utf-8")
         (staging / "worker-runtime-manifest.json").write_bytes(
             manifest_bytes
