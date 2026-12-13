@@ -399,7 +399,7 @@ def test_transport_profile_enforces_source_byte_cap():
         "source_sha256": hashlib.sha256(oversized.encode("utf-8")).hexdigest(),
         "metadata": METADATA,
     }
-    with pytest.raises(SandboxProtocolError, match="source byte length"):
+    with pytest.raises(SandboxProtocolError, match="Source byte length"):
         host.create_message("host_to_worker", "source_snapshot", payload)
 
 
