@@ -17,8 +17,8 @@ from wds_optimizer.algorithm_api.models import (
 from wds_optimizer.algorithm_api.sandbox.evaluator_rpc import HostEvaluatorRpcAdapter
 from wds_optimizer.algorithm_api.sandbox.remote_evaluator import WorkerRemoteEvaluator
 from wds_optimizer.algorithm_api.sandbox.evaluator_rpc_dto import (
-    config_from_payload, config_to_payload, problem_from_payload,
-    problem_to_payload,
+    config_from_payload, config_to_payload, evaluation_from_payload,
+    evaluation_to_payload, problem_from_payload, problem_to_payload,
 )
 from wds_optimizer.algorithm_api.sandbox.protocol import ProtocolSession
 
@@ -211,6 +211,21 @@ def test_problem_and_config_dtos_round_trip():
     np.testing.assert_array_equal(rebuilt.diameters, problem.diameters)
     config = AlgorithmConfig(seed=5, population_size=12, max_generations=30, params={"mode": "test", "ratio": 1.5})
     assert config_from_payload(config_to_payload(config)).params == config.params
+
+
+
+def test_nonconverged_evaluation_uses_null_wire_cost_and_restores_infinity():
+    failed = EvaluationResult(
+        cost=float("inf"),
+        violation=1e8,
+        feasible=False,
+        converged=False,
+    )
+    payload = evaluation_to_payload(failed)
+    assert payload["cost"] is None
+    rebuilt = evaluation_from_payload(payload)
+    assert rebuilt.cost == float("inf")
+    assert rebuilt.converged is False
 
 
 def test_remote_evaluator_transposes_candidate_major_wire_vectors_and_preserves_order():
