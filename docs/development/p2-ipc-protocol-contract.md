@@ -89,6 +89,7 @@ A2.2 implementation now present in the repository, pending local verification:
 - DTO validation for API v2 problem/config, normalized metadata, source byte count and SHA-256, fixed `run` entrypoint authorization, candidate dimensions/indices, evaluation/result invariants, progress, diagnostics, and bounded failure envelopes.
 - A per-batch `EvaluationCancellationArbiter` for response-reservation versus cancellation ordering.
 - Session read/write helpers connected to bounded frame encoding and decoding.
+- `WindowsSuspendedWorker.perform_ipc_handshake()` now returns and retains the initialized `ProtocolSession`; Worker teardown marks a non-terminal session as transport-failed and closes its bookkeeping only after process exit is confirmed.
 - A trusted bootstrap `--protocol-self-check` mode and Windows real-subprocess test for initialize → source verification → execute authorization. The test deliberately does not import or execute the supplied source.
 - Unit tests for valid lifecycle, invalid transitions/correlations, replay, sequence gaps, batch concurrency, candidate bounds, source digest mismatch, failure termination, cancellation, and profile validation.
 
@@ -97,7 +98,7 @@ Still outstanding:
 - Developer execution and correction of the new focused tests on Windows.
 - Additional negative real-subprocess coverage for malformed/replayed messages beyond invalid `initialize`, EOF at later protocol phases, and broken-pipe behavior. The current Windows tests add invalid-initialize and EOF-before-initialize cases but have not yet been executed.
 - Final transport-profile approval after representative payload measurement/benchmarking.
-- Integration of the session with the eventual Supervisor/RPC adapter; no algorithm execution or plugin dispatch is enabled.
+- Higher-level Supervisor/RPC adapter integration, Host Evaluator ownership, and algorithm execution remain outstanding; no algorithm execution or plugin dispatch is enabled.
 
 No plugin source is imported or dispatched by this handshake. Plugin dispatch remains disabled.
 
