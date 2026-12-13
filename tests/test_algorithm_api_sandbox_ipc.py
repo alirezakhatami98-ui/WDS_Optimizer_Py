@@ -135,7 +135,9 @@ def test_host_handshake_sends_preamble_and_correlated_ready():
     reader = io.BytesIO(_worker_hello())
     writer = io.BytesIO()
 
-    host_handshake(reader, writer, run_id=RUN_ID, max_frame_bytes=4096, timeout_seconds=0.5)
+    handshake_ids = host_handshake(
+        reader, writer, run_id=RUN_ID, max_frame_bytes=4096, timeout_seconds=0.5
+    )
 
     sent = writer.getvalue()
     assert sent[:PREAMBLE_SIZE] == encode_run_preamble(RUN_ID)
@@ -148,6 +150,7 @@ def test_host_handshake_sends_preamble_and_correlated_ready():
     )
     assert ready["type"] == "ready"
     assert ready["correlation_id"] == WORKER_HELLO_ID
+    assert handshake_ids == (WORKER_HELLO_ID, ready["message_id"])
     assert ready["payload"] == {"role": "host"}
 
 
