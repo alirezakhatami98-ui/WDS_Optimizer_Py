@@ -17,6 +17,10 @@ import struct
 import sys
 from collections.abc import Sequence
 
+# The runtime inventory is immutable after build; imports must not create
+# unmanifested __pycache__ files inside the verified package tree.
+sys.dont_write_bytecode = True
+
 
 MINIMUM_PYTHON = (3, 11)
 MAXIMUM_PYTHON_EXCLUSIVE = (3, 14)
