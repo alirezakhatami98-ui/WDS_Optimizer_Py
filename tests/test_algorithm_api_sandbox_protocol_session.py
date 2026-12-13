@@ -12,6 +12,7 @@ from wds_optimizer.algorithm_api.sandbox.protocol import (
     ProtocolSession,
     ProtocolState,
     TransportProfile,
+    EvaluationCancellationArbiter,
 )
 
 
@@ -266,3 +267,20 @@ def test_protocol_session_cancellation_resolves_pending_batch_before_terminal():
     assert host.state is ProtocolState.TERMINAL
     assert worker.state is ProtocolState.TERMINAL
     assert host.outstanding_count == worker.outstanding_count == 0
+
+
+def test_evaluation_cancellation_arbiter_response_reservation_wins_race():
+    arbiter = EvaluationCancellationArbiter()
+    assert arbiter.reserve_response() is True
+    assert arbiter.response_reserved is True
+    assert arbiter.request_cancel() is False
+    assert arbiter.mark_response_written() is True
+    assert arbiter.cancellation_won is False
+
+
+def test_evaluation_cancellation_arbiter_cancel_wins_before_response_reservation():
+    arbiter = EvaluationCancellationArbiter()
+    assert arbiter.request_cancel() is True
+    assert arbiter.cancellation_won is True
+    assert arbiter.reserve_response() is False
+    assert arbiter.request_cancel() is False
