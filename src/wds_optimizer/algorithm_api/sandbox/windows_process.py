@@ -621,6 +621,20 @@ class WindowsSuspendedWorker:
             )
         return self._api.get_exit_code(self.process_handle)
 
+    def perform_ipc_handshake(self) -> None:
+        """Complete the Host/Worker hello-ready exchange after the child is resumed."""
+        if self._closed:
+            raise SandboxSetupError("Cannot handshake with a closed Windows worker.")
+        if not self._resumed:
+            raise SandboxSetupError("Cannot handshake before the Windows worker is resumed.")
+        if self.pipe_endpoints is None:
+            raise SandboxSetupError("This Windows worker was created without IPC endpoints.")
+        from .ipc import host_handshake
+        host_handshake(
+            self.pipe_endpoints.worker_to_host,
+            self.pipe_endpoints.host_to_worker,
+        )
+
     def close(self) -> None:
         if self._closed:
             return
@@ -694,11 +708,12 @@ def create_suspended_windows_worker(
     _environment_block(env)  # validate duplicate names and NULs before native setup
     # Force isolated mode and disable site initialization. The trusted worker
     # bootstrap must explicitly load only approved dependency paths.
-    command = _command_line(config.worker_entrypoint, ("-I", "-S", *arguments))
     inherited_handles = ()
     if ipc_endpoints is not None:
         inherited_handles = tuple(ipc_endpoints.inherited_handles)
         _validate_inherited_handle_list(inherited_handles)
+        arguments = (*arguments, "--ipc-self-check", str(inherited_handles[0]), str(inherited_handles[1]))
+    command = _command_line(config.worker_entrypoint, ("-I", "-S", *arguments))
     job = process = thread = None
     assigned = False
     try:
