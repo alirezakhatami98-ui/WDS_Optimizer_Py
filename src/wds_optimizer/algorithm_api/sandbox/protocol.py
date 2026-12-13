@@ -481,7 +481,7 @@ def _json_depth_and_size(value: Any, profile: TransportProfile, field: str) -> N
     visit(value, 0)
 
 
-def _validate_evaluation(value: Any, profile: TransportProfile, field: str = "evaluation") -> None:
+def _validate_evaluation(value: Any, profile: TransportProfile, field: str = "evaluation", context: dict[str, Any] | None = None) -> None:
     item = _exact_object(value, {"cost", "violation", "feasible", "converged", "pressures", "velocities"}, field)
     if item["cost"] is not None:
         _finite_number(item["cost"], f"{field}.cost")
@@ -504,6 +504,8 @@ def _validate_evaluation(value: Any, profile: TransportProfile, field: str = "ev
         if array is not None:
             if not isinstance(array, list) or len(array) > profile.max_junctions:
                 raise SandboxProtocolError(f"{field}.{name} has an invalid shape.")
+            if context is not None and context.get("njunctions") is not None and len(array) != context["njunctions"]:
+                raise SandboxProtocolError(f"{field}.{name} has an invalid junction dimension.")
             for index, number in enumerate(array):
                 _finite_number(number, f"{field}.{name}[{index}]")
 
@@ -525,7 +527,7 @@ def _validate_algorithm_result(value: Any, profile: TransportProfile, context: d
     else:
         if candidate is None:
             raise SandboxProtocolError("Best candidate/evaluation must be present together.")
-        _validate_evaluation(result["best_evaluation"], profile, "result.best_evaluation")
+        _validate_evaluation(result["best_evaluation"], profile, "result.best_evaluation", context)
     convergence = _exact_object(result["convergence"], {"best_cost", "best_violation", "best_feasible"}, "result.convergence")
     arrays = [convergence[name] for name in ("best_cost", "best_violation", "best_feasible")]
     if any(not isinstance(array, list) or len(array) > profile.max_history_items for array in arrays):
@@ -637,7 +639,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
             else:
                 raise SandboxProtocolError("Configuration parameters must be scalar JSON values.")
         _json_depth_and_size(config["params"], profile, "config.params")
-        context.update(nvar=variable_count, nd=len(diameters), max_generations=config["max_generations"])
+        context.update(nvar=variable_count, nd=len(diameters), njunctions=len(junctions), max_generations=config["max_generations"])
     elif message_type == "initialized":
         if data["api_version"] != 2 or type(data["api_version"]) is not int:
             raise SandboxProtocolError("initialized.api_version must equal 2.")
@@ -720,7 +722,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
             if expected is not None and len(data["results"]) != expected:
                 raise SandboxProtocolError("Evaluation result count does not match the candidate batch.")
             for result in data["results"]:
-                _validate_evaluation(result, profile)
+                _validate_evaluation(result, profile, context=context)
     elif message_type == "complete":
         _validate_algorithm_result(data["result"], profile, context)
     elif message_type == "cancelled":
