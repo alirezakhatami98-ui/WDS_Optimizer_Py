@@ -8,6 +8,7 @@ import re
 import struct
 import hashlib
 import threading
+from functools import wraps
 from collections.abc import Mapping
 from typing import Any, BinaryIO
 
@@ -763,6 +764,15 @@ def _check_encoded_envelope_size(envelope: dict[str, Any], profile: TransportPro
         raise SandboxProtocolError("IPC envelope exceeds the configured frame limit.")
 
 
+def _synchronized_session_method(method):
+    """Serialize session state transitions across callback/transport threads."""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapped
+
+
 class ProtocolSession:
     """Run-scoped application protocol validator; it never imports plugin code.
 
@@ -782,6 +792,7 @@ class ProtocolSession:
         if not isinstance(profile, TransportProfile):
             raise TypeError("profile must be a TransportProfile.")
         self.profile = profile
+        self._lock = threading.RLock()
         self.state = ProtocolState.READY if handshake_complete else ProtocolState.FAILED
         self._send_sequence = {"host_to_worker": 2, "worker_to_host": 2}
         self._receive_sequence = {"host_to_worker": 2, "worker_to_host": 2}
@@ -830,6 +841,7 @@ class ProtocolSession:
         elif message_type in {"complete", "cancelled", "failure"}:
             self.state = ProtocolState.TERMINAL
 
+    @_synchronized_session_method
     def create_message(
         self,
         direction: str,
@@ -904,6 +916,7 @@ class ProtocolSession:
         self._transition(message_type)
         return envelope
 
+    @_synchronized_session_method
     def accept_message(self, direction: str, message: Any) -> dict[str, Any]:
         """Validate one inbound message and atomically advance session bookkeeping."""
         if direction not in self._receive_sequence:
@@ -1034,6 +1047,7 @@ class ProtocolSession:
             self.state = ProtocolState.FAILED
             raise
 
+    @_synchronized_session_method
     def close(self) -> None:
         if self.state not in {ProtocolState.TERMINAL, ProtocolState.FAILED}:
             self._fail("Cannot close a non-terminal protocol session.")
