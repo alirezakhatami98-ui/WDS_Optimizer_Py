@@ -91,6 +91,16 @@ def _safe_wheel_member(name: str) -> PurePosixPath:
 
 
 
+def _has_required_numpy_members(seen: set[str]) -> bool:
+    """Check required paths against the case-folded member index."""
+    required = {
+        "numpy/__init__.py",
+        f"numpy-{_NUMPY_VERSION}.dist-info/METADATA",
+        f"numpy-{_NUMPY_VERSION}.dist-info/RECORD",
+    }
+    return {path.casefold() for path in required}.issubset(seen)
+
+
 def _validate_empty_wheel_self_entry(
     member: zipfile.ZipInfo,
     *,
@@ -207,12 +217,7 @@ def _extract_verified_numpy_wheel(
             raise
         raise WorkerRuntimeBuildError("NumPy wheel could not be read safely.") from exc
 
-    required = {
-        "numpy/__init__.py",
-        f"numpy-{_NUMPY_VERSION}.dist-info/METADATA",
-        f"numpy-{_NUMPY_VERSION}.dist-info/RECORD",
-    }
-    if not required.issubset(seen):
+    if not _has_required_numpy_members(seen):
         raise WorkerRuntimeBuildError(
             "NumPy wheel is missing required package metadata."
         )
