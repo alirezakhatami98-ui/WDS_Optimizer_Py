@@ -32,6 +32,8 @@ _RUNTIME_FILES = {
         "wds_optimizer/algorithm_api/sandbox/protocol.py",
     "src/wds_optimizer/algorithm_api/sandbox/ipc.py":
         "wds_optimizer/algorithm_api/sandbox/ipc.py",
+    "src/wds_optimizer/algorithm_api/sandbox/evaluator_rpc.py":
+        "wds_optimizer/algorithm_api/sandbox/evaluator_rpc.py",
 }
 _PACKAGE_INIT = (
     '"""Curated API v2 package exposed to the isolated Worker."""\n'
