@@ -9,6 +9,7 @@ from wds_optimizer.algorithm_api.sandbox.errors import SandboxProtocolError
 from wds_optimizer.algorithm_api.sandbox.ipc import (
     WorkerPipeEndpoints,
     parse_inherited_handle,
+    host_handshake,
     worker_handshake,
 )
 from wds_optimizer.algorithm_api.sandbox.protocol import encode_frame, read_frame
@@ -73,3 +74,37 @@ def test_worker_handshake_rejects_eof():
     endpoints = WorkerPipeEndpoints(reader=io.BytesIO(b""), writer=io.BytesIO())
     with pytest.raises(SandboxProtocolError, match="EOF"):
         worker_handshake(endpoints)
+
+
+
+def test_host_handshake_sends_hello_and_accepts_worker_ready():
+    incoming = encode_frame(
+        "ready", {"protocol_version": 1, "role": "worker"},
+        max_frame_bytes=4096,
+    )
+    reader = io.BytesIO(incoming)
+    writer = io.BytesIO()
+
+    host_handshake(reader, writer, max_frame_bytes=4096, timeout_seconds=0.5)
+
+    sent = read_frame(io.BytesIO(writer.getvalue()), max_frame_bytes=4096)
+    assert sent == {
+        "protocol_version": 1,
+        "message_type": "hello",
+        "payload": {"protocol_version": 1, "role": "host"},
+    }
+
+
+def test_host_handshake_rejects_wrong_worker_response():
+    incoming = encode_frame(
+        "hello", {"protocol_version": 1, "role": "host"},
+        max_frame_bytes=4096,
+    )
+    with pytest.raises(SandboxProtocolError, match="response was invalid"):
+        host_handshake(io.BytesIO(incoming), io.BytesIO(), max_frame_bytes=4096)
+
+
+@pytest.mark.parametrize("timeout", [0, -1, True, float("inf"), float("nan"), "1"])
+def test_host_handshake_rejects_invalid_timeout(timeout):
+    with pytest.raises(ValueError, match="finite positive"):
+        host_handshake(io.BytesIO(b""), io.BytesIO(), timeout_seconds=timeout)
