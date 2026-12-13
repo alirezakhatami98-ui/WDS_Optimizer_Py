@@ -130,6 +130,31 @@ def make_config(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    "handles",
+    [
+        (),
+        (1,),
+        (1, 2, 3),
+        (1, 1),
+        (0, 2),
+        (-1, 2),
+        (True, 2),
+        ("1", 2),
+    ],
+)
+def test_inherited_handle_allowlist_rejects_invalid_shapes(handles):
+    with pytest.raises(ValueError):
+        windows_process._validate_inherited_handle_list(handles)
+
+
+def test_inherited_handle_allowlist_accepts_exactly_two_distinct_native_handles():
+    assert windows_process._validate_inherited_handle_list((0x100, 0x200)) == (
+        0x100,
+        0x200,
+    )
+
+
 def test_capability_sid_and_attributes_native_layout():
     import ctypes
 
