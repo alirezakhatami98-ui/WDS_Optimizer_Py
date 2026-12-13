@@ -443,3 +443,14 @@ def test_transport_profile_enforces_complete_encoded_frame_cap():
             {"generation": 1, "max_generations": 20, "metrics": {"large": "x" * 900}},
         )
     assert worker.state is ProtocolState.FAILED
+
+
+def test_protocol_session_transport_failure_abandons_pending_requests_without_terminal_message():
+    host = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
+    host.create_message("host_to_worker", "initialize", _initialize())
+    assert host.outstanding_count == 1
+    host.mark_transport_failed()
+    assert host.state is ProtocolState.FAILED
+    host.close()
+    assert host.state is ProtocolState.CLOSED
+    assert host.outstanding_count == 0
