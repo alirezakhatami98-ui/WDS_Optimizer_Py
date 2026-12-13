@@ -52,6 +52,7 @@ _REQUIRED_RUNTIME_FILES = {
     "wds_optimizer/algorithm_api/__init__.py",
     "wds_optimizer/algorithm_api/context.py",
     "wds_optimizer/algorithm_api/models.py",
+    "wds_optimizer/algorithm_api/metadata.py",
     "wds_optimizer/algorithm_api/runner.py",
     "wds_optimizer/algorithm_api/sandbox/__init__.py",
     "wds_optimizer/algorithm_api/sandbox/errors.py",
@@ -478,6 +479,60 @@ def _run_ipc_self_check(package_root: Path, arguments: list[str]) -> int:
     return 0
 
 
+def _run_protocol_self_check(package_root: Path, arguments: list[str]) -> int:
+    """Exercise the closed A2.2 control exchange without importing source code."""
+    if len(arguments) != 4 or arguments[0] != "--protocol-self-check":
+        raise WorkerBootstrapError("Protocol self-check arguments are malformed.")
+
+    sys.path.insert(0, str(package_root))
+    try:
+        from wds_optimizer.algorithm_api.sandbox.ipc import (
+            open_inherited_worker_pipes,
+            parse_inherited_handle,
+            worker_handshake,
+        )
+        from wds_optimizer.algorithm_api.sandbox.protocol import ProtocolSession, normalize_run_id
+
+        read_handle = parse_inherited_handle(arguments[1])
+        write_handle = parse_inherited_handle(arguments[2])
+        run_id = normalize_run_id(arguments[3])
+        endpoints = open_inherited_worker_pipes(read_handle, write_handle)
+        try:
+            handshake_ids = worker_handshake(endpoints, run_id=run_id)
+            session = ProtocolSession(run_id, handshake_message_ids=handshake_ids)
+            initialize = session.read_message(endpoints.reader, "host_to_worker")
+            session.write_message(
+                endpoints.writer, "worker_to_host", "initialized",
+                {"api_version": 2},
+                correlation_id=initialize["message_id"],
+            )
+            snapshot = session.read_message(endpoints.reader, "host_to_worker")
+            metadata_hash = hashlib.sha256(
+                json.dumps(
+                    snapshot["payload"]["metadata"],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            session.write_message(
+                endpoints.writer, "worker_to_host", "source_verified",
+                {
+                    "source_sha256": snapshot["payload"]["source_sha256"],
+                    "metadata_sha256": metadata_hash,
+                },
+                correlation_id=snapshot["message_id"],
+            )
+            session.read_message(endpoints.reader, "host_to_worker")
+            # This test-only mode validates the fixed execute authorization
+            # envelope, then exits without importing or invoking the snapshot.
+        finally:
+            endpoints.close()
+    except Exception as exc:
+        raise WorkerBootstrapError("Worker A2.2 protocol self-check failed.") from exc
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run fixed bootstrap checks only; user plugin dispatch remains unavailable."""
     arguments = list(sys.argv[1:] if argv is None else argv)
@@ -499,6 +554,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if arguments and arguments[0] == "--ipc-self-check":
             return _run_ipc_self_check(package_root, arguments)
+        if arguments and arguments[0] == "--protocol-self-check":
+            return _run_protocol_self_check(package_root, arguments)
     except WorkerBootstrapError as exc:
         print(f"WDS_WORKER_BOOTSTRAP_ERROR: {exc}", file=sys.stderr)
         return EXIT_UNAVAILABLE
