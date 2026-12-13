@@ -537,6 +537,99 @@ def _run_protocol_self_check(package_root: Path, arguments: list[str]) -> int:
     return 0
 
 
+
+def _run_rpc_self_check(package_root: Path, arguments: list[str]) -> int:
+    """Exercise the real Worker Remote Evaluator over inherited Windows pipes.
+
+    This fixed test mode imports no source snapshot and dispatches no algorithm.
+    The Host supplies a repository-owned fake Evaluator in the integration test.
+    """
+    if len(arguments) != 4 or arguments[0] != "--rpc-self-check":
+        raise WorkerBootstrapError("RPC self-check arguments are malformed.")
+
+    activate_verified_runtime(package_root)
+    try:
+        from wds_optimizer.algorithm_api.sandbox.evaluator_rpc_dto import (
+            evaluation_to_payload, problem_from_payload, config_from_payload,
+        )
+        from wds_optimizer.algorithm_api.sandbox.remote_evaluator import WorkerRemoteEvaluator
+        from wds_optimizer.algorithm_api.sandbox.ipc import (
+            open_inherited_worker_pipes, parse_inherited_handle, worker_handshake,
+        )
+        from wds_optimizer.algorithm_api.sandbox.protocol import ProtocolSession, normalize_run_id
+
+        read_handle = parse_inherited_handle(arguments[1])
+        write_handle = parse_inherited_handle(arguments[2])
+        run_id = normalize_run_id(arguments[3])
+        endpoints = open_inherited_worker_pipes(read_handle, write_handle)
+        try:
+            handshake_ids = worker_handshake(endpoints, run_id=run_id)
+            session = ProtocolSession(run_id, handshake_message_ids=handshake_ids)
+            initialize = session.read_message(endpoints.reader, "host_to_worker")
+            payload = initialize["payload"]
+            if payload["api_version"] != 2:
+                raise WorkerBootstrapError("RPC self-check requires API version 2.")
+            problem = problem_from_payload(payload["problem"])
+            config_from_payload(payload["config"])
+            session.write_message(
+                endpoints.writer, "worker_to_host", "initialized",
+                {"api_version": 2}, correlation_id=initialize["message_id"],
+            )
+
+            snapshot = session.read_message(endpoints.reader, "host_to_worker")
+            metadata_hash = hashlib.sha256(
+                json.dumps(
+                    snapshot["payload"]["metadata"], ensure_ascii=False,
+                    sort_keys=True, separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            session.write_message(
+                endpoints.writer, "worker_to_host", "source_verified",
+                {
+                    "source_sha256": snapshot["payload"]["source_sha256"],
+                    "metadata_sha256": metadata_hash,
+                }, correlation_id=snapshot["message_id"],
+            )
+            session.read_message(endpoints.reader, "host_to_worker")
+
+            remote = WorkerRemoteEvaluator(
+                problem, session, reader=endpoints.reader, writer=endpoints.writer,
+                timeout_seconds=10.0,
+            )
+            try:
+                population = [
+                    [index for index in range(2)]
+                    for _ in range(problem.n_variable_pipes)
+                ]
+                population_results = remote.evaluate_population(population)
+                best_candidate = [1] * problem.n_variable_pipes
+                best_evaluation = remote.evaluate(
+                    best_candidate, return_hydraulics=True,
+                )
+                result_payload = {
+                    "best_candidate": best_candidate,
+                    "best_evaluation": evaluation_to_payload(best_evaluation),
+                    "convergence": {
+                        "best_cost": [float(population_results[0].cost), float(best_evaluation.cost)],
+                        "best_violation": [float(population_results[0].violation), float(best_evaluation.violation)],
+                        "best_feasible": [bool(population_results[0].feasible), bool(best_evaluation.feasible)],
+                    },
+                    "diagnostics": {"algorithm_specific": {"rpc_self_check": True}},
+                }
+                session.write_message(
+                    endpoints.writer, "worker_to_host", "complete",
+                    {"result": result_payload},
+                )
+            finally:
+                remote.close()
+        finally:
+            endpoints.close()
+    except Exception as exc:
+        raise WorkerBootstrapError("Worker RPC self-check failed.") from exc
+    return 0
+
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run fixed bootstrap checks only; user plugin dispatch remains unavailable."""
     arguments = list(sys.argv[1:] if argv is None else argv)
@@ -560,6 +653,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run_ipc_self_check(package_root, arguments)
         if arguments and arguments[0] == "--protocol-self-check":
             return _run_protocol_self_check(package_root, arguments)
+        if arguments and arguments[0] == "--rpc-self-check":
+            return _run_rpc_self_check(package_root, arguments)
     except WorkerBootstrapError as exc:
         print(f"WDS_WORKER_BOOTSTRAP_ERROR: {exc}", file=sys.stderr)
         return EXIT_UNAVAILABLE
