@@ -31,7 +31,8 @@ EXPECTED_RUNTIME_FILES = {
     "wds_optimizer/algorithm_api/sandbox/errors.py",
     "wds_optimizer/algorithm_api/sandbox/protocol.py",
     "wds_optimizer/algorithm_api/sandbox/ipc.py",
-    "wds_optimizer/algorithm_api/sandbox/evaluator_rpc.py",
+    "wds_optimizer/algorithm_api/sandbox/evaluator_rpc_dto.py",
+    "wds_optimizer/algorithm_api/sandbox/remote_evaluator.py",
 }
 
 
