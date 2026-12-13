@@ -189,6 +189,40 @@ def test_worker_is_created_suspended_and_assigned_before_return(tmp_path):
     assert "resume_thread" not in api.events
 
 
+
+class FakePipeEndpoints:
+    inherited_handles = (0x101, 0x202)
+
+    def __init__(self):
+        self.child_closed = False
+        self.closed = False
+        self.host_to_worker = object()
+        self.worker_to_host = object()
+
+    def close_child_handles(self):
+        self.child_closed = True
+
+    def close(self):
+        self.closed = True
+
+
+def test_worker_creation_passes_exact_pipe_allowlist_and_closes_child_copies(tmp_path):
+    api = FakeApi()
+    pipes = FakePipeEndpoints()
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path),
+        make_profile(),
+        ipc_endpoints=pipes,
+        _api=api,
+    )
+
+    assert api.inherited_handles == (0x101, 0x202)
+    assert pipes.child_closed is True
+    assert pipes.closed is False
+    assert worker.pipe_endpoints is pipes
+    assert "--ipc-self-check" in api.events or worker.process_id == 4321
+
+
 def test_resume_is_explicit_and_only_allowed_once(tmp_path):
     api = FakeApi()
     worker = windows_process.create_suspended_windows_worker(
