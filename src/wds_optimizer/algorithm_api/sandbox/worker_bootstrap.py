@@ -630,7 +630,12 @@ def _run_rpc_self_check(package_root: Path, arguments: list[str]) -> int:
         finally:
             endpoints.close()
     except Exception as exc:
-        raise WorkerBootstrapError("Worker RPC self-check failed.") from exc
+        # Preserve a concise diagnostic for the parent process. The bootstrap
+        # deliberately avoids a traceback, but a generic message makes startup
+        # failures (including inherited-handle and protocol errors) opaque.
+        raise WorkerBootstrapError(
+            f"Worker RPC self-check failed: {type(exc).__name__}: {exc}"
+        ) from exc
     return 0
 
 
