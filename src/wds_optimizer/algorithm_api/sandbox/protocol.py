@@ -401,6 +401,8 @@ class TransportProfile:
     max_history_items: int = 1_000_000
 
     def __post_init__(self) -> None:
+        if self.profile_version != 1:
+            raise ValueError("Unsupported transport profile version.")
         for name, value in self.__dict__.items():
             if type(value) is not int or value <= 0:
                 raise ValueError(f"{name} must be a positive integer.")
@@ -573,9 +575,13 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         if not isinstance(pipes, list) or not 1 <= len(pipes) <= profile.max_pipes:
             raise SandboxProtocolError("problem.pipes has an invalid size.")
         variable_count = 0
+        pipe_names = set()
         for index, pipe in enumerate(pipes):
             pipe = _exact_object(pipe, {"name", "is_variable", "initial_diameter"}, f"problem.pipes[{index}]")
-            _string(pipe["name"], "pipe.name", profile)
+            pipe_name = _string(pipe["name"], "pipe.name", profile)
+            if pipe_name in pipe_names:
+                raise SandboxProtocolError("Pipe names must be unique.")
+            pipe_names.add(pipe_name)
             if type(pipe["is_variable"]) is not bool:
                 raise SandboxProtocolError("pipe.is_variable must be boolean.")
             variable_count += int(pipe["is_variable"])
@@ -593,8 +599,12 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
                 raise SandboxProtocolError("Diameters must be positive and strictly increasing.")
         if not isinstance(junctions, list) or len(junctions) > profile.max_junctions:
             raise SandboxProtocolError("problem.junction_names has an invalid size.")
+        junction_set = set()
         for name in junctions:
-            _string(name, "junction name", profile)
+            normalized_name = _string(name, "junction name", profile)
+            if normalized_name in junction_set:
+                raise SandboxProtocolError("Junction names must be unique.")
+            junction_set.add(normalized_name)
         _string(problem["units"], "problem.units", profile)
         config = _exact_object(data["config"], {"seed", "population_size", "max_generations", "params"}, "config")
         _integer(config["seed"], "config.seed", profile)
@@ -602,6 +612,21 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         _integer(config["max_generations"], "config.max_generations", profile, minimum=1)
         if not isinstance(config["params"], dict):
             raise SandboxProtocolError("config.params must be an object.")
+        reserved = {"seed", "population_size", "max_generations"}
+        for key, value in config["params"].items():
+            _string(key, "config parameter key", profile)
+            if key in reserved:
+                raise SandboxProtocolError("Configuration parameter uses a reserved key.")
+            if isinstance(value, str):
+                _string(value, "config parameter value", profile, nonempty=False)
+            elif type(value) is bool:
+                pass
+            elif type(value) is int:
+                _integer(value, "config parameter value", profile, minimum=-profile.max_integer)
+            elif type(value) is float:
+                _finite_number(value, "config parameter value")
+            else:
+                raise SandboxProtocolError("Configuration parameters must be scalar JSON values.")
         _json_depth_and_size(config["params"], profile, "config.params")
         context.update(nvar=variable_count, nd=len(diameters), max_generations=config["max_generations"])
     elif message_type == "initialized":
@@ -673,7 +698,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
                 if _integer(gene, "candidate index", profile) >= context.get("nd"):
                     raise SandboxProtocolError("Candidate index is outside the diameter catalogue.")
     elif message_type == "evaluation_result":
-        if data["status"] not in {"ok", "cancelled"} or not isinstance(data["results"], list):
+        if not isinstance(data["status"], str) or data["status"] not in {"ok", "cancelled"} or not isinstance(data["results"], list):
             raise SandboxProtocolError("evaluation_result status/results are invalid.")
         if data["status"] == "cancelled" and data["results"]:
             raise SandboxProtocolError("Cancelled evaluation_result must have no results.")
@@ -689,11 +714,13 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         if data["partial_result"] is not None:
             _validate_algorithm_result(data["partial_result"], profile, context)
     elif message_type == "failure":
-        if data["code"] not in {"BOOTSTRAP_FAILED", "INITIALIZATION_FAILED", "SOURCE_REJECTED", "IMPORT_FAILED", "ENTRYPOINT_FAILED", "ALGORITHM_FAILED", "PROTOCOL_FAILED", "WORKER_INTERNAL"}:
+        if not isinstance(data["code"], str) or data["code"] not in {"BOOTSTRAP_FAILED", "INITIALIZATION_FAILED", "SOURCE_REJECTED", "IMPORT_FAILED", "ENTRYPOINT_FAILED", "ALGORITHM_FAILED", "PROTOCOL_FAILED", "WORKER_INTERNAL"}:
             raise SandboxProtocolError("failure.code is not registered.")
-        if data["phase"] not in {"bootstrap", "initialize", "source", "execute", "evaluation", "cancel", "shutdown"}:
+        if not isinstance(data["phase"], str) or data["phase"] not in {"bootstrap", "initialize", "source", "execute", "evaluation", "cancel", "shutdown"}:
             raise SandboxProtocolError("failure.phase is not registered.")
-        _string(data["message"], "failure.message", profile)
+        failure_message = _string(data["message"], "failure.message", profile)
+        if "\\n" in failure_message or "\\r" in failure_message or "Traceback" in failure_message or re.search(r"[A-Za-z]:\\\\", failure_message):
+            raise SandboxProtocolError("failure.message must not contain tracebacks or filesystem paths.")
 
 
 _MESSAGE_REGISTRY = MappingProxyType({
@@ -806,7 +833,8 @@ class ProtocolSession:
             self.state = ProtocolState.FAILED
             raise
         if message_type in {"initialize", "source_snapshot"}:
-            if any(expected == _MESSAGE_REGISTRY[message_type][1] for expected, _ in self._outstanding.values()):
+            expected_response = {"initialize": "initialized", "source_snapshot": "source_verified"}[message_type]
+            if any(expected == expected_response for expected, _ in self._outstanding.values()):
                 self._fail(f"Only one outstanding {message_type} request is permitted.")
         if message_type == "evaluate_batch":
             if any(expected == "evaluation_result" for expected, _ in self._outstanding.values()):
