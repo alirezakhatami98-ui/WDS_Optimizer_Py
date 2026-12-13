@@ -1,0 +1,455 @@
+# P2 — WDS Worker Sandbox: Architecture Contract and Completion Roadmap
+
+**Status:** Accepted architecture baseline; implementation is staged and evidence-driven  
+**Branch:** `work/p2-windows-sandbox`  
+**Purpose:** Single working reference for the accepted Worker architecture, implementation sequence, security requirements, verification evidence, and production release gates.
+
+> **Important:** This document records design decisions and required work. It does not claim that unimplemented controls are present or that any Windows security boundary has been verified. A passing unit test is not proof of native Windows enforcement.
+
+---
+
+## 1. Product objective and security boundary
+
+WDS Optimizer is a Windows desktop engineering application for water-distribution-network optimization. It supports built-in optimization algorithms and is being extended to support user-supplied Python algorithms through Algorithm API v2.
+
+The Worker architecture must let an algorithm interact with the optimization problem through a narrow public API without giving it direct access to trusted Host implementation objects.
+
+The central boundary is:
+
+- **Host owns trusted engineering execution:** WNTR/EPANET integration, hydraulic simulation, the real Evaluator, authoritative evaluation state, application state, GUI, and final result validation.
+- **Worker owns algorithm execution:** algorithm lifecycle, algorithm-local state, and calls through a Remote Evaluator façade.
+- **Supervisor owns process lifecycle:** Worker launch, IPC endpoints, timeouts, process/Job handles, termination, exit confirmation, and cleanup coordination.
+- **Bootstrap is trusted Worker startup code:** it validates startup parameters and runtime prerequisites before any plugin source can be imported.
+- **Plugin code is untrusted input at the Host boundary:** it is never imported or executed in the Host process.
+
+The intended data path is:
+
+`User algorithm → Worker → versioned IPC → Host RPC adapter → Host Evaluator → hydraulic backend`
+
+The Worker never receives the real Evaluator, WNTR model, solver/backend objects, GUI objects, Host callbacks, internal caches, or privileged Service handles.
+
+### 1.1 What the first prototype is—and is not
+
+Stage A is a **trusted-code real-subprocess prototype**. It proves package separation, process startup, IPC, RPC, and lifecycle mechanics using repository-authored or otherwise trusted test algorithms.
+
+Stage A is not a security sandbox for arbitrary user code. It must not be exposed as a production plugin execution route and must not silently fall back to in-process execution.
+
+AppContainer, Job Object enforcement, ACLs, hard storage isolation, and any claimed network restriction require separate native evidence before arbitrary user-plugin execution can be enabled.
+
+---
+
+## 2. Accepted architectural decisions
+
+The following decisions are the baseline for implementation. Reopen them only when repository inspection or a concrete test demonstrates a contradiction.
+
+### 2.1 Host and Worker ownership
+
+1. Host constructs the trusted problem using the existing problem-building path.
+2. Host creates exactly one real API v2 Evaluator for a run using the existing internal evaluator construction path (`api._build_evaluator()`).
+3. Host retains ownership of the Evaluator and its private runtime, hydraulic backend, cache, and counters.
+4. Worker receives only serializable public DTOs and a Remote Evaluator façade.
+5. The Remote Evaluator implements the API v2 surface over IPC. Its `close()` closes only the local façade; it never closes Host resources.
+6. Host closes the real Evaluator only after the Worker has exited or been confirmed terminated and no Host evaluation operation remains active.
+7. Host independently validates the Worker result and re-evaluates the reported best candidate through the trusted Evaluator.
+
+### 2.2 API v2 and legacy compatibility
+
+- The public API v2 model behavior remains unchanged.
+- The current public optimization route still uses the legacy experiment runner; it must not be silently rerouted as part of the prototype.
+- The prototype has a dedicated explicit trusted-test entry point.
+- No in-process fallback is permitted.
+- Worker imports must not transitively import `wds_optimizer.api`, Streamlit, GUI modules, WNTR, hydraulic backends, or the real Host Evaluator.
+- The top-level `wds_optimizer/__init__.py` import behavior must be accounted for. Importing a submodule does not automatically imply an isolated package import.
+
+### 2.3 Runtime
+
+- Use a fixed, product-controlled CPython executable and trusted bootstrap.
+- The initial candidate is the selected embeddable CPython runtime, subject to actual compatibility evidence.
+- Launch the interpreter with isolated startup settings appropriate to the chosen runtime. Do not assume CPython flags have identical behavior in a frozen executable.
+- Use explicit controlled import paths. Do not depend on the current working directory, user site-packages, arbitrary environment paths, or plugin-controlled paths.
+- NumPy and every required native extension/DLL must be proven to load from the curated Worker layout.
+- Keep Host and Worker packaging/dependency collection separate. Do not collect WNTR, Streamlit, Plotly, or unrelated Host dependencies into the Worker.
+
+### 2.4 IPC and process launch
+
+The eventual Stage A Windows subprocess prototype uses two unidirectional anonymous pipes:
+
+- Host → Worker: Host owns the write endpoint; Worker inherits the read endpoint.
+- Worker → Host: Worker inherits the write endpoint; Host owns the read endpoint.
+
+Only the two Worker endpoints may be inherited. The launcher passes exactly those endpoints through an explicit Windows handle-inheritance list. The numeric handle values are passed to the fixed trusted bootstrap as decimal command-line arguments; inheritance alone does not tell the child their values.
+
+Do not use stdout/stderr or environment variables as the IPC transport.
+
+The bootstrap validates the arguments and pipe handles before normal protocol traffic. It rejects missing, malformed, out-of-range, zero, invalid, non-pipe, or identical handle values. Directional handshake tests must fail closed.
+
+The Host sends a fixed 22-byte preamble before normal messages:
+
+- 4 bytes: ASCII `WDSW`
+- 2 bytes: unsigned big-endian bootstrap protocol version (initially 1)
+- 16 bytes: raw UUIDv4 run ID
+
+The Worker validates the preamble and sends `hello` as its first normal message. The Host verifies the run ID and protocol/build compatibility before initialization.
+
+The preamble correlates a run; it is not authentication. The Worker is not trusted merely because it knows the run ID.
+
+### 2.5 Message envelope and framing
+
+The target envelope is:
+
+- `protocol_version`
+- `run_id`
+- per-direction `sequence`
+- unique `message_id`
+- `correlation_id` (nullable where explicitly allowed)
+- `type`
+- `payload`
+
+Requirements:
+
+- Strict UTF-8 and JSON parsing.
+- Four-byte length prefix and a documented maximum frame size.
+- Reject duplicate JSON keys, non-finite JSON numbers, unknown fields, invalid types, unsupported versions, wrong direction, invalid sequence, duplicate/replayed IDs, invalid correlation, and illegal message order.
+- Every payload has an exact schema; unknown keys are rejected.
+- One in-flight evaluation batch per run in the first prototype.
+- One serialized writer per direction. Frames must never interleave.
+- EOF, broken pipe, or process exit without a valid terminal message is a supervisor-level transport/forced-termination outcome, not a fabricated protocol error.
+
+The current `sandbox/protocol.py` already provides basic length-prefixed JSON framing, duplicate-key rejection, and non-finite-number rejection. It does not yet provide the complete envelope, message schemas, sequencing, correlation, or state machine.
+
+### 2.6 Evaluator RPC semantics
+
+- Wire candidate arrays are candidate-major. The Host adapter maps them to the existing API v2 population matrix orientation `[NVar, NPopulation]`.
+- Preserve candidate order and return exactly one result per accepted candidate on success.
+- For `return_hydraulics=false`, Host calls `Evaluator.evaluate_population()`.
+- For `return_hydraulics=true`, exactly one candidate is allowed and Host calls `Evaluator.evaluate(candidate, return_hydraulics=True)`.
+- The population method does not accept a `return_hydraulics` parameter.
+- Validate a complete request before starting evaluation; do not return partial population results.
+- The Host Evaluator checks cancellation before a population and between candidates, but cannot interrupt a hydraulic solve already in progress.
+- Worker-supplied diagnostics contain only `algorithm_specific`. Host supplies authoritative `nfe`, `n_sim`, and elapsed runtime.
+- The Host validates the final result and independently evaluates the best candidate.
+
+### 2.7 Serialization rules
+
+- Public API v2 model semantics must not be silently changed to fit transport constraints.
+- `EvaluationResult.feasible` must equal `(violation == 0)`.
+- Nonconverged result values must satisfy the exact model invariants, including `+inf` cost, `INVALID_VIOLATION`, and absent hydraulic arrays.
+- JSON cannot represent infinity. Encode positive infinity as `null` only in explicitly permitted nonconverged cost and convergence-history cost fields; reconstruct and validate it on the receiving side.
+- Do not permit null cost for a converged result or arbitrary nonconverged violation values.
+- Transport caps for frame size, candidate count, dimensions, metadata, diagnostics, strings, nesting, and integer magnitude are new Worker transport-profile restrictions. They are not existing `AlgorithmConfig` model guarantees. Select, document, test, and approve them before freezing the protocol.
+
+### 2.8 Static plugin metadata and source lifecycle
+
+- Host reads one immutable source snapshot and hashes the exact original bytes with SHA-256.
+- Host statically parses API v2 metadata without importing or executing plugin code.
+- Require exactly one direct module-level simple assignment to `ALGORITHM_META`; reject duplicate, nested, dynamic, or non-literal bindings according to the agreed parser rules.
+- Use `ast.literal_eval()` on the assignment value, then the API v2 metadata validator.
+- Worker independently verifies source size, digest, strict UTF-8 decoding (with only the explicitly accepted BOM behavior), and normalized metadata before import.
+- Source is transferred over IPC, never placed on the command line.
+- Worker imports source only after the explicit execute transition.
+- The existing legacy `plugin_metadata.parse_plugin_metadata()` is an API v1 parser; it is not a substitute for the API v2 extraction path.
+
+### 2.9 Cancellation, terminal arbitration, and cleanup
+
+Host and Worker each use one serialized writer for their outgoing direction.
+
+For each accepted `evaluate_batch`, Host records one outstanding request and commits exactly one correlated `evaluation_result` while the pipe remains usable.
+
+The batch-response reservation and Host cancellation decision share one arbitration lock:
+
+- If response reservation wins, the complete response frame is written first; a later `cancel` follows.
+- If cancellation wins before response reservation, Host writes `cancel` and then the one matching `evaluation_result(status="cancelled", results=[])`.
+- Worker processes `cancel` and sets its cancellation state, but keeps the corresponding RPC pending until the correlated batch response arrives. A cancelled batch response resolves the RPC; it is not the run's terminal message.
+- Once frame writing begins, finish that frame as the same frame. A broken pipe is a transport failure, not a reason to replace the response.
+- Worker terminal arbitration is atomic: exactly one of `complete`, `cancelled`, or `failure` may be committed.
+- If Worker processes cancellation before terminal commitment, cancellation wins. If terminal commitment wins first, a later cancellation request is recorded as ineffective and must not rewrite the outcome.
+- If Worker ignores cancellation, Supervisor enforces the configured grace/deadline, terminates the Job/process, and confirms process exit. Without a received terminal message, report forced termination, not a fabricated `cancelled` or `complete`.
+
+Ownership and cleanup:
+
+- Host owns the real Evaluator.
+- Worker owns only its remote façade and inherited pipe endpoints.
+- Supervisor owns process/thread/Job handles and Host-side pipe endpoints.
+- Host serializes access to its single real Evaluator operation.
+- Close the real Evaluator only after Worker exit/confirmed termination and completion of any active Host evaluation.
+- Close pipe endpoints and run resources only after their owners have stopped using them.
+- Retain the Worker lease until process exit, active Host evaluation completion, handle closure, and run/profile/workspace cleanup are confirmed.
+- If cleanup is uncertain, retain the lease and report the sandbox unavailable; do not reuse the run slot.
+
+A hydraulic solve already executing in Host cannot be interrupted by Worker termination. A separate Host-side solve timeout/recovery policy is required before production.
+
+---
+
+## 3. Threat model and protection policy
+
+The existing `p2-threat-protection-checklist.md` remains the detailed threat register. Its status vocabulary is authoritative: PROPOSED, ACCEPTED, IMPLEMENTATION REQUIRED, IMPLEMENTED — NOT VERIFIED, VERIFIED, and OUT OF SCOPE.
+
+Do not mark a threat VERIFIED merely because a related class, Windows API call, or unit test exists. Record the acceptance test, environment, exact command, result, and relevant build/runtime identity.
+
+### 3.1 Threat areas to track
+
+The threat register includes, among others:
+
+- T1: plugin crash or Host unresponsiveness.
+- T2: access to trusted Evaluator/Solver/internal objects.
+- T3: modification of trusted WDS assets.
+- T4: cross-run private data access.
+- T5: forged or invalid data sent to Host.
+- T6: execution continuing after cancellation/completion.
+- T7: CPU/memory exhaustion.
+- T8: disk exhaustion and storage impact.
+- T9: network access.
+- T10: personal-file access.
+- T11: excessive child processes/threads.
+- T12: incomplete cleanup and orphaned resources.
+- T13: IPC/Supervisor identity or trust-boundary spoofing.
+- T14: malformed/oversized IPC and resource exhaustion.
+- T15: path traversal, links, or reparse-point escape.
+
+The exact accepted scope and required protection for each threat must remain aligned with the detailed checklist. Do not silently convert every proposed threat into a product promise.
+
+### 3.2 Resource controls
+
+- CPU time, memory, process count, and wall-clock controls are to be implemented and verified through the appropriate Windows Job Object mechanisms where accepted.
+- A configured limit is not evidence of enforcement. Read back the applied configuration and test actual behavior under the intended Worker token/runtime.
+- Thread and handle counts are not automatically hard-bounded by the basic Job limits; document residual exposure and decide whether additional controls are required.
+- A Worker process limit of one does not by itself prove that no child process can be created; test the actual Job policy and breakaway behavior.
+
+### 3.3 Filesystem and hard-disk isolation
+
+**Hard per-run and aggregate storage isolation remains an independent production release gate.**
+
+The existing service contract explores a restricted resource-broker design and a dedicated fixed-capacity NTFS volume with per-run identities/quotas as a candidate. It is not a verified solution and must remain subject to native feasibility evidence.
+
+A hard disk limit may not be claimed until all Worker-writable locations are covered, including Workspace, TEMP/TMP, LOCALAPPDATA, working directories, runtime-generated files, and any other writable path.
+
+Soft monitoring, periodic cleanup, or a disk-full recovery handler are not substitutes for a required hard limit.
+
+No disk, VHD, quota, volume, or destructive filesystem experiment is authorized by this roadmap. Such experiments require a separate explicit plan and authorization.
+
+### 3.4 Network policy
+
+Do not claim network denial merely because the product is expected to work offline or because the Worker does not intentionally use networking. If network denial becomes an accepted product requirement, define the threat, enforcement boundary, and native tests before claiming it.
+
+### 3.5 User personal files
+
+The existing threat checklist records a distinction between protecting WDS trusted assets/private runs and promising protection for every personal file belonging to the interactive OS user. Preserve that boundary unless a product decision explicitly changes it.
+
+---
+
+## 4. Staged implementation roadmap
+
+The work is deliberately ordered to avoid building the entire security stack before the basic Worker architecture is useful.
+
+### Stage A — Trusted-code real-subprocess prototype
+
+**Purpose:** prove the separate-process architecture and the API v2 Worker execution path using trusted test code only.
+
+#### A0. Contract and baseline
+
+- Keep this master plan, service contract, threat checklist, and API v2 contracts mutually consistent.
+- Inspect the current repository and record baseline tests/branch state before implementation.
+- Keep changes on `work/p2-windows-sandbox`; no per-change branch creation and no merge to `main`.
+
+**Acceptance evidence:** documented baseline, clean/understood worktree, no legacy route changes.
+
+#### A1. Worker Runtime and Trusted Bootstrap
+
+- Audit the actual import graph starting at `wds_optimizer/__init__.py` and API v2 modules.
+- Create a curated Worker package boundary that avoids Host-only dependencies.
+- Implement a fixed trusted bootstrap and explicit controlled import paths.
+- Evaluate the embeddable CPython candidate and prove required standard-library imports.
+- Prove NumPy import and native DLL closure, or record the precise blocker and smallest viable alternative.
+- Keep Host and Worker packaging separate; add a separate Worker spec only if justified.
+- Add import-boundary, bootstrap, controlled-path, missing-runtime, and real-subprocess tests.
+- Do not implement IPC, plugin import, algorithm execution, or native isolation in this phase.
+
+**Acceptance evidence:** real subprocess starts with the selected interpreter; import audit proves no Host-only modules are loaded; runtime/dependency evidence is recorded.
+
+#### A2. IPC transport and Windows handle launch
+
+- Implement the two anonymous pipes and explicit child-handle inheritance list.
+- Pass numeric inherited handle values only to the fixed bootstrap.
+- Validate handles and pipe directions.
+- Implement the 22-byte run-ID preamble and first-message hello handshake.
+- Implement bounded framing and strict UTF-8/JSON parsing.
+- Add exact envelope, message schemas, sequence, correlation, direction, and state-machine validation.
+- Select and document transport caps as a separate profile.
+
+**Acceptance evidence:** real subprocess bidirectional tests, invalid-handle/handshake tests, framing/schema negative tests, EOF and broken-pipe behavior. These tests prove Stage A mechanics, not AppContainer isolation.
+
+#### A3. Host Evaluator RPC adapter and Worker Remote Evaluator
+
+- Create one Host-owned real Evaluator per run.
+- Implement the narrow Host RPC adapter and Worker Remote Evaluator façade.
+- Implement candidate-major wire vectors and matrix orientation conversion.
+- Implement the single-candidate hydraulics rule.
+- Enforce one in-flight batch and exact response correlation.
+- Keep Host counters authoritative.
+
+**Acceptance evidence:** real subprocess tests for single and batch evaluations, ordering, orientation, cache/counter behavior, invalid inputs, hydraulics, and evaluator ownership.
+
+#### A4. Static metadata, source snapshot, and plugin lifecycle
+
+- Implement API v2 static AST metadata extraction on the exact source snapshot.
+- Hash source bytes and validate digest/size on Worker.
+- Compare normalized metadata independently on Host and Worker.
+- Import source only after the explicit execute message.
+- Map import/entrypoint/runtime failures to deterministic bounded failure codes.
+- Do not import source in Host.
+
+**Acceptance evidence:** tests prove dynamic metadata is rejected without execution; source tampering, invalid encoding, digest mismatch, metadata mismatch, missing entrypoint, and import-time failures are contained in Worker.
+
+#### A5. Cancellation, terminal arbitration, and cleanup
+
+- Implement the shared Host batch-response/cancellation arbitration.
+- Implement Worker cancellation processing and one terminal arbiter.
+- Add bounded cancellation grace/deadline and forced termination.
+- Confirm process exit before releasing handles or Worker lease.
+- Add Host-side active-evaluation tracking and evaluator close ordering.
+- Specify a Host hydraulic-solve timeout/recovery policy before production use.
+
+**Acceptance evidence:** deterministic state/race tests plus real subprocess tests for cancellation at every boundary, ignored cancellation, Worker crash, timeout, pipe failure, cleanup, and no duplicate terminal.
+
+#### A6. End-to-end trusted prototype
+
+- Run one repository-authored test algorithm through the dedicated prototype entry point.
+- Use a representative test network and real Host Evaluator.
+- Verify Host-side final candidate re-evaluation.
+- Verify legacy optimization route remains unchanged.
+- Benchmark basic startup, import, serialization, IPC, evaluation throughput, and end-to-end wall time.
+- Document limitations and do not expose arbitrary user plugins.
+
+**Acceptance evidence:** reproducible integration command and recorded output; no silent in-process fallback; no claims of native security isolation.
+
+### Stage B — Native Windows isolation and enforcement
+
+**Purpose:** establish actual Windows security enforcement before arbitrary user code is enabled.
+
+#### B1. AppContainer identity and token
+
+- Create/configure the intended AppContainer identity.
+- Verify the actual Worker token and AppContainer SID before user source import.
+- Verify effective access, not merely requested configuration.
+- Fail closed if token creation, assignment, or read-back fails.
+
+#### B2. Job Object enforcement
+
+- Assign the Worker to the Job while suspended and before resuming trusted bootstrap/user source.
+- Apply and read back accepted process, memory, CPU/time, and kill-on-close policies.
+- Test child-process behavior, breakaway behavior, timeout, termination, and cleanup.
+- Confirm process exit after termination.
+
+#### B3. Handle and IPC isolation
+
+- Prove only the intended IPC handles are inherited.
+- Verify unrelated Host handles are not exposed.
+- Verify the Worker cannot access management/service IPC or privileged handles.
+- Test malformed IPC, endpoint closure, and process-exit behavior on the packaged runtime.
+
+#### B4. ACL and filesystem access
+
+- Define protected runtime, workspace, temporary, and product-data locations.
+- Verify effective ACL behavior under the actual Worker identity.
+- Test denial of Host binaries/configuration, other run data, and protected paths.
+- Test standard-user startup and fail-closed behavior.
+
+#### B5. Runtime/package closure
+
+- Run the curated Worker package under the real AppContainer/Job configuration.
+- Prove Python, NumPy, native extensions, and required DLLs load without broadening access.
+- Test on the supported Windows editions/builds and standard-user configuration.
+
+**Stage B acceptance:** native tests on the intended Windows environment prove the actual token, Job membership/configuration, handle inheritance, ACL behavior, process limits, termination, and package closure. Mocks and generic subprocess tests are not native enforcement evidence.
+
+### Stage C — Production release gates
+
+Do not enable arbitrary user-plugin execution until all applicable gates pass:
+
+1. All accepted threat controls have implementation and evidence.
+2. Worker runtime and dependency closure are verified for the supported Windows/Python matrix.
+3. All plugin execution entry points go through the Supervisor.
+4. A second run is rejected with a deterministic `WORKER_BUSY` outcome if the product policy allows only one active Worker.
+5. There is no silent in-process fallback.
+6. Host validates every Worker result and re-evaluates the best candidate.
+7. Cancellation, timeout, crash, cleanup, and recovery behavior are tested.
+8. Transport and resource caps are approved, documented, and benchmarked.
+9. Performance is benchmarked on small and large networks and representative GA, PSO, DE, and SADE workloads.
+10. Hard per-run and aggregate disk isolation is independently verified if retained as a mandatory product requirement. If it is unproven, arbitrary user-plugin execution remains disabled under that policy.
+11. Network restrictions are claimed only if they are an accepted requirement and independently verified.
+12. User-facing consent, failure, cancellation, and recovery behavior is complete.
+13. Release documentation accurately distinguishes verified controls from residual risks.
+
+---
+
+## 5. Required test and evidence discipline
+
+Every control must have a test or a documented reason why it requires native/manual evidence.
+
+### 5.1 Test layers
+
+| Layer | What it can establish | What it cannot establish alone |
+|---|---|---|
+| Unit tests | Input validation, schemas, state machines, mapping, deterministic error handling | Windows kernel enforcement |
+| Package/import tests | Curated import closure in the tested interpreter | AppContainer/ACL enforcement |
+| Real subprocess tests | Process boundary, IPC behavior, crashes, EOF, basic lifecycle | Native security token/Job/ACL guarantees |
+| Win32 integration tests | Actual handle inheritance, Job, token, ACL behavior in the tested environment | Universal support across untested Windows configurations |
+| Packaged-runtime tests | Dependency/DLL closure and behavior of the shipped Worker | Untested OS editions or configurations |
+| Adversarial tests | Specific tested hostile inputs and bypass attempts | Absence of all possible vulnerabilities |
+
+### 5.2 Evidence record
+
+For each security acceptance test, record:
+
+- Threat/control ID.
+- Test name and exact command.
+- Repository commit SHA.
+- Windows edition/build and architecture.
+- Python/Worker runtime identity and package build.
+- Whether the test was elevated or standard-user.
+- Exact result, exit code, and relevant output.
+- Any skipped test and why it was skipped.
+- Status: IMPLEMENTED — NOT VERIFIED or VERIFIED.
+
+Never mark a native control VERIFIED from a mocked test.
+
+### 5.3 Execution and approval workflow
+
+- Design and code changes may be prepared without asking the user to approve every small architectural decision.
+- Before a test that executes code, changes the OS, requires elevation, creates/deletes system resources, modifies ACLs, or performs native experiments, present the exact command, expected effects, risks, and cleanup. Obtain explicit user approval for that test/action.
+- Routine repository unit tests may be run in the development environment when available; report exact commands and results.
+- Do not run destructive filesystem, VHD, quota, disk, account, service-installation, or privileged experiments without a separate explicit authorization.
+- Do not commit, push, merge, or alter the default branch without explicit authorization.
+- Keep work on `work/p2-windows-sandbox` unless the user changes that instruction.
+
+---
+
+## 6. Current repository artifacts and their roles
+
+| Artifact | Role |
+|---|---|
+| `docs/development/p2-sandbox-master-plan.md` | This master architecture contract and implementation roadmap |
+| `docs/development/p2-sandbox-service-contract.md` | Restricted privileged resource-broker/service candidate and hard storage-isolation contract |
+| `docs/development/p2-threat-protection-checklist.md` | Threat register, protection status vocabulary, and acceptance criteria |
+| `src/wds_optimizer/algorithm_api/` | Public API v2 models, metadata, evaluator, runner, and related contracts |
+| `src/wds_optimizer/algorithm_api/sandbox/` | Existing sandbox framing, launcher, policy, and lifecycle foundations; inspect before extending |
+| `WDS_Optimizer.spec` | Existing Host packaging specification; do not contaminate it with Worker-only packaging |
+
+This master plan supplements the detailed service and threat documents; it does not silently replace their specific requirements. If two documents conflict, stop and reconcile the conflict explicitly rather than choosing whichever requirement is easier.
+
+---
+
+## 7. Immediate next action
+
+Proceed with **Stage A0/A1 only**:
+
+1. Inspect the current branch and worktree before editing.
+2. Audit the actual Python import graph and packaging configuration.
+3. Implement the curated Worker package boundary and fixed trusted Bootstrap.
+4. Add focused tests, including a real subprocess test with the selected interpreter when available.
+5. Record CPython/NumPy/DLL evidence and all unresolved blockers.
+6. Do not implement IPC, plugin import/execution, AppContainer, Job enforcement, ACL changes, or disk experiments in A1.
+
+After A1 review, proceed sequentially to A2. Do not skip ahead merely to make the architecture appear complete.
+
+**Definition of done for the overall sandbox:** all applicable Stage A, B, and C acceptance gates have evidence; arbitrary user-plugin execution remains disabled until the required gates are actually verified.
