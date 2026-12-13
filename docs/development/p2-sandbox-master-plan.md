@@ -429,7 +429,7 @@ Never mark a native control VERIFIED from a mocked test.
 | Artifact | Role |
 |---|---|
 | `docs/development/p2-sandbox-master-plan.md` | This master architecture contract and implementation roadmap |
-| `docs/development/p2-sandbox-service-contract.md` | Restricted privileged resource-broker/service candidate and hard storage-isolation contract |
+| `docs/development/p2-sandbox-service-contract.md` | Restricted privileged resource-broker/service candidate and hard storage-isolation contract |\n| `docs/development/p2-ipc-protocol-contract.md` | Run-scoped IPC preamble, envelope, initial handshake, and remaining A2 protocol work |
 | `docs/development/p2-threat-protection-checklist.md` | Threat register, protection status vocabulary, and acceptance criteria |
 | `src/wds_optimizer/algorithm_api/` | Public API v2 models, metadata, evaluator, runner, and related contracts |
 | `src/wds_optimizer/algorithm_api/sandbox/` | Existing sandbox framing, launcher, policy, and lifecycle foundations; inspect before extending |
@@ -452,26 +452,30 @@ The following results were reported by the developer after pulling the correspon
 
 These are developer-reported test results, not independently reproduced results in this document. They establish the stated test-suite outcomes only; they do not establish native AppContainer, Job, ACL, or production isolation.
 
-### 7.2 A2.1 implementation status
+### 7.2 A2.1 run-scoped handshake implementation status
 
 The current implementation includes:
 
 - Two anonymous pipes with directional Host/Worker endpoints.
 - Explicit inheritance allowlisting for exactly the two Worker endpoints.
-- Fixed bootstrap arguments carrying canonical decimal HANDLE values.
-- Worker-side inherited-pipe validation and hello/ready handshake.
-- Host-side hello/ready validation with a bounded Windows pipe-read deadline.
+- Fixed bootstrap arguments carrying canonical decimal HANDLE values and a canonical UUIDv4 run ID.
+- The exact 22-byte `WDSW` / big-endian bootstrap-version / raw UUIDv4 preamble.
+- Run-scoped JSON envelopes with exact fields, per-direction sequence values, UUIDv4 message IDs, nullable correlation IDs, and exact `hello` / `ready` payload schemas.
+- Worker-first hello after the Host preamble, followed by a Host ready response correlated to the Worker hello message ID.
+- Strict direction, run-ID, sequence, payload, duplicate-JSON-key, UTF-8, non-finite-number, and frame-size validation for the initial handshake.
+- Host-side bounded wait for the complete Worker hello frame.
 - Worker teardown that confirms process exit before releasing owned process, Job, and IPC handles.
-- A Windows-only subprocess integration test that launches the repository-authored fixed Worker bootstrap using only the explicit IPC handle list.
+- A Windows-only subprocess integration test updated to exercise the run-scoped preamble and handshake through the fixed bootstrap.
 
-**Status: IMPLEMENTED — NOT VERIFIED end-to-end.** The new native subprocess integration test has been added but still requires execution on the Windows development machine. The 22-byte run-ID preamble and the complete A2 message/state/schema contract remain outstanding; do not mark A2.1 or A2 as accepted until those requirements and the full acceptance evidence are complete.
+**Implementation status: IMPLEMENTED — NOT VERIFIED on the Windows host.** The code and focused tests are committed, but the updated native subprocess test and regression groups still require the user's execution. The initial handshake schema is implemented; the full application message registry, session-wide replay/correlation tracking, state machine, and approved transport profile remain outstanding. Do not mark A2 complete or enable plugin dispatch.
 
 ### 7.3 Immediate next action
 
-1. Review and run the new Windows-only fixed-bootstrap subprocess test on the supported Windows development environment.
-2. If it passes, record the exact commit, Windows build, Python version, command, exit code, and output.
-3. If it fails or is skipped, resolve the concrete blocker; do not infer success from the portable unit tests.
-4. Implement and test the agreed 22-byte run-ID preamble, then continue with the remaining A2 framing, message-schema, direction, sequence, correlation, and state-machine requirements.
-5. Keep plugin dispatch disabled. Do not claim arbitrary user-code isolation or enable plugin execution.
+1. Pull the latest commits on `work/p2-windows-sandbox`.
+2. Run the focused IPC, protocol, bootstrap, runtime-builder/manifest, Windows pipe, and Windows process regression tests.
+3. Run the Windows-only fixed-bootstrap subprocess test and report its exact result separately from portable tests.
+4. Resolve any concrete failures before updating the evidence status.
+5. Implement A2.2: the complete message-schema registry, session sequence/replay/correlation tracking, legal state transitions, transport caps, and corresponding negative tests.
+6. Keep plugin dispatch disabled. Do not claim arbitrary user-code isolation or enable plugin execution.
 
 **Definition of done for the overall sandbox:** all applicable Stage A, B, and C acceptance gates have evidence; arbitrary user-plugin execution remains disabled until the required gates are actually verified.
