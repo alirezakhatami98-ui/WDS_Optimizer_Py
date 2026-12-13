@@ -274,3 +274,68 @@ def test_trusted_worker_bootstrap_completes_a22_control_exchange_without_importi
             process.kill()
             process.communicate(timeout=5)
         endpoints.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native negative protocol subprocess test requires Windows")
+def test_trusted_worker_bootstrap_rejects_malformed_initialize_message():
+    """The real Worker process must fail closed on an invalid application DTO."""
+    import uuid
+
+    from wds_optimizer.algorithm_api.sandbox.ipc import host_handshake
+    from wds_optimizer.algorithm_api.sandbox.protocol import write_message_frame
+
+    endpoints = create_windows_host_pipe_endpoints()
+    process = None
+    try:
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.lpAttributeList = {
+            "handle_list": list(endpoints.inherited_handles),
+        }
+        bootstrap = (
+            Path(__file__).resolve().parents[1]
+            / "src" / "wds_optimizer" / "algorithm_api" / "sandbox"
+            / "worker_bootstrap.py"
+        )
+        process = subprocess.Popen(
+            [
+                sys.executable, "-I", "-S", str(bootstrap),
+                "--protocol-self-check",
+                str(endpoints.inherited_handles[0]),
+                str(endpoints.inherited_handles[1]),
+                endpoints.run_id,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            startupinfo=startupinfo,
+            close_fds=True,
+        )
+        endpoints.close_child_handles()
+        host_handshake(
+            endpoints.worker_to_host,
+            endpoints.host_to_worker,
+            run_id=endpoints.run_id,
+            timeout_seconds=5.0,
+        )
+        write_message_frame(
+            endpoints.host_to_worker,
+            run_id=endpoints.run_id,
+            sequence=2,
+            message_id=str(uuid.uuid4()),
+            correlation_id=None,
+            message_type="initialize",
+            payload={"api_version": 99, "problem": {}, "config": {}},
+            max_frame_bytes=1024 * 1024,
+        )
+        stdout, stderr = process.communicate(timeout=10)
+        assert process.returncode == 78, (
+            f"Malformed initialize was not rejected; returncode={process.returncode}; "
+            f"stdout={stdout!r}; stderr={stderr!r}"
+        )
+        assert stdout == b""
+        assert b"protocol self-check failed" in stderr
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate(timeout=5)
+        endpoints.close()
