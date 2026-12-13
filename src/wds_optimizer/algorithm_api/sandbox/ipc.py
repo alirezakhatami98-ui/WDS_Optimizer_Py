@@ -186,7 +186,10 @@ def _read_frame_with_timeout(
     deadline = time.monotonic() + float(timeout_seconds)
     while True:
         available = wintypes.DWORD()
-        if not peek(handle, None, 0, None, None, ctypes.byref(available)):
+        # Anonymous pipes are byte-type pipes: request total bytes
+        # available (argument 5), not bytes left in the current message
+        # (argument 6, which is not meaningful for byte-type pipes).
+        if not peek(handle, None, 0, None, ctypes.byref(available), None):
             error = ctypes.get_last_error()
             raise SandboxProtocolError(
                 f"Worker IPC pipe closed or PeekNamedPipe failed (Win32 error {error})."
