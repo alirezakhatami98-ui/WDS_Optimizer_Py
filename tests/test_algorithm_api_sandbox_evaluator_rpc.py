@@ -10,6 +10,7 @@ import pytest
 from wds_optimizer.algorithm_api.context import OptimizationCancelled
 from wds_optimizer.algorithm_api.models import (
     EvaluationResult,
+    AlgorithmConfig,
     OptimizationProblem,
     PipeInfo,
 )
@@ -210,6 +211,8 @@ def test_problem_and_config_dtos_round_trip():
     assert rebuilt.pipe_names == problem.pipe_names
     assert rebuilt.junction_names == problem.junction_names
     np.testing.assert_array_equal(rebuilt.diameters, problem.diameters)
+    config = AlgorithmConfig(seed=5, population_size=12, max_generations=30, params={"mode": "test", "ratio": 1.5})
+    assert config_from_payload(config_to_payload(config)).params == config.params
 
 
 def test_remote_evaluator_transposes_candidate_major_wire_vectors_and_preserves_order():
