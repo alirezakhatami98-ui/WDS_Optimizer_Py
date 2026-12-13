@@ -129,8 +129,8 @@ def worker_handshake(
     *,
     run_id: str,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
-) -> None:
-    """Validate the run preamble, identify the Worker, and await Host readiness."""
+ ) -> tuple[str, str]:
+    """Validate the run preamble and return the hello/ready message IDs."""
     expected_run_id = normalize_run_id(run_id)
     if read_run_preamble(endpoints.reader) != expected_run_id:
         raise SandboxProtocolError("Worker IPC preamble run ID mismatch.")
@@ -151,6 +151,7 @@ def worker_handshake(
     )
     if ready["type"] != "ready" or ready["correlation_id"] != hello_id:
         raise SandboxProtocolError("Host IPC ready response was invalid.")
+    return hello_id, ready["message_id"]
 
 
 def _read_frame_with_timeout(
@@ -239,8 +240,8 @@ def host_handshake(
     run_id: str,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
     timeout_seconds: float = 10.0,
-) -> None:
-    """Send the 22-byte run preamble, validate Worker hello, and send ready."""
+ ) -> tuple[str, str]:
+    """Send the run preamble and return the accepted hello/ready message IDs."""
     normalized_run_id = normalize_run_id(run_id)
     preamble = encode_run_preamble(normalized_run_id)
     view = memoryview(preamble)
@@ -264,9 +265,11 @@ def host_handshake(
 
     import uuid
 
+    ready_id = str(uuid.uuid4())
     write_message_frame(
         writer, run_id=normalized_run_id, sequence=1,
-        message_id=str(uuid.uuid4()), correlation_id=hello["message_id"],
+        message_id=ready_id, correlation_id=hello["message_id"],
         message_type="ready", payload={"role": "host"},
         max_frame_bytes=max_frame_bytes,
     )
+    return hello["message_id"], ready_id
