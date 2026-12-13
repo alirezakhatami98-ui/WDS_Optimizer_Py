@@ -349,3 +349,24 @@ def test_protocol_session_rejects_hydraulic_batch_with_multiple_candidates():
             "worker_to_host", "evaluate_batch",
             {"candidates": [[0], [1]], "return_hydraulics": True},
         )
+
+
+def test_protocol_session_rejects_evaluation_result_count_mismatch():
+    host, worker = _executing_pair()
+    batch = worker.create_message(
+        "worker_to_host", "evaluate_batch",
+        {"candidates": [[0], [1]], "return_hydraulics": False},
+    )
+    host.accept_message("worker_to_host", batch)
+    with pytest.raises(SandboxProtocolError, match="count does not match"):
+        host.create_message(
+            "host_to_worker", "evaluation_result",
+            {
+                "status": "ok",
+                "results": [
+                    {"cost": 1.0, "violation": 0.0, "feasible": True, "converged": True,
+                     "pressures": None, "velocities": None}
+                ],
+            },
+            correlation_id=batch["message_id"],
+        )
