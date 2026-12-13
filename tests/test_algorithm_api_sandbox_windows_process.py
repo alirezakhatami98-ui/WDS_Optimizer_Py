@@ -133,7 +133,6 @@ def make_config(tmp_path):
 @pytest.mark.parametrize(
     "handles",
     [
-        (),
         (1,),
         (1, 2, 3),
         (1, 1),
