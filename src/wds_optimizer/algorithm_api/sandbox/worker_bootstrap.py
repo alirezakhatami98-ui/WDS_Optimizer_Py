@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import re
 import stat
 import struct
 import sys
@@ -237,7 +236,10 @@ def verify_runtime_manifest(runtime_root: str | os.PathLike[str]) -> dict:
         or numpy_info["bundled"] is not True
         or numpy_info["version"] != _NUMPY_VERSION
         or not isinstance(numpy_info["wheel"], str)
-        or not re.fullmatch(r"numpy-2\.2\.6-cp3(11|12|13)-cp3(11|12|13)-win_amd64\.whl", numpy_info["wheel"])
+        or numpy_info["wheel"] != (
+            f"numpy-{_NUMPY_VERSION}-cp{sys.version_info.major}{sys.version_info.minor}"
+            f"-cp{sys.version_info.major}{sys.version_info.minor}-win_amd64.whl"
+        )
         or not isinstance(numpy_info["wheel_sha256"], str)
         or not re.fullmatch(r"[0-9a-f]{64}", numpy_info["wheel_sha256"])
     ):
