@@ -90,6 +90,32 @@ def _safe_wheel_member(name: str) -> PurePosixPath:
     return path
 
 
+
+def _validate_empty_wheel_self_entry(
+    member: zipfile.ZipInfo,
+    *,
+    expected_name: str,
+) -> None:
+    """Accept only the exact, empty root self-entry found in the pinned wheel."""
+    mode = (member.external_attr >> 16) & 0xFFFF
+    file_type = mode & 0o170000
+    if (
+        member.filename != expected_name
+        or member.is_dir()
+        or member.file_size != 0
+        or member.CRC != 0
+        or member.compress_size not in (0, 2)
+        or member.compress_type not in (
+            zipfile.ZIP_STORED,
+            zipfile.ZIP_DEFLATED,
+        )
+        or file_type not in (0, 0o100000)
+    ):
+        raise WorkerRuntimeBuildError(
+            "Wheel root self-entry is not the expected empty regular file."
+        )
+
+
 def _extract_verified_numpy_wheel(
     wheel_path: Path,
     staging: Path,
@@ -122,8 +148,24 @@ def _extract_verified_numpy_wheel(
             members = archive.infolist()
             if len(members) > _MAX_WHEEL_FILES:
                 raise WorkerRuntimeBuildError("NumPy wheel has too many files.")
+            self_entry_seen = False
             for member in members:
                 if member.is_dir():
+                    continue
+                if member.filename == expected_name:
+                    if self_entry_seen:
+                        raise WorkerRuntimeBuildError(
+                            "NumPy wheel contains duplicate root self-entries."
+                        )
+                    _validate_empty_wheel_self_entry(
+                        member,
+                        expected_name=expected_name,
+                    )
+                    if archive.read(member) != b"":
+                        raise WorkerRuntimeBuildError(
+                            "NumPy wheel root self-entry is not empty."
+                        )
+                    self_entry_seen = True
                     continue
                 relative = _safe_wheel_member(member.filename)
                 key = relative.as_posix().casefold()
