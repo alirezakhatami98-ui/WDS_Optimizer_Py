@@ -614,7 +614,12 @@ def _run_rpc_self_check(package_root: Path, arguments: list[str]) -> int:
                         "best_violation": [float(population_results[0].violation), float(best_evaluation.violation)],
                         "best_feasible": [bool(population_results[0].feasible), bool(best_evaluation.feasible)],
                     },
-                    "diagnostics": {"algorithm_specific": {"rpc_self_check": True}},
+                    "diagnostics": {"algorithm_specific": {
+                        "rpc_self_check": True,
+                        "population_costs": [float(item.cost) for item in population_results],
+                        "host_nfe": remote.nfe,
+                        "host_n_sim": remote.n_sim,
+                    }},
                 }
                 session.write_message(
                     endpoints.writer, "worker_to_host", "complete",
