@@ -167,8 +167,11 @@ def _verify_runtime_file(root: Path, relative: str, entry: dict) -> int:
 
 def verify_runtime_manifest(runtime_root: str | os.PathLike[str]) -> dict:
     """Validate manifest schema, runtime identity, paths, sizes and hashes."""
-    root = Path(runtime_root).resolve(strict=True)
-    if _is_reparse_point(root) or not root.is_dir():
+    supplied_root = Path(runtime_root).absolute()
+    if not supplied_root.exists() or _is_reparse_point(supplied_root):
+        raise WorkerBootstrapError("Runtime root must be a plain directory.")
+    root = supplied_root.resolve(strict=True)
+    if not root.is_dir():
         raise WorkerBootstrapError("Runtime root must be a plain directory.")
 
     manifest_path = root / _MANIFEST_NAME
@@ -345,7 +348,10 @@ def validate_bootstrap_environment() -> Path:
 
 def activate_verified_runtime(runtime_root: str | os.PathLike[str]) -> None:
     """Verify all packaged bytes, then activate only the curated import root."""
-    root = Path(runtime_root).resolve(strict=True)
+    supplied_root = Path(runtime_root).absolute()
+    if not supplied_root.exists() or _is_reparse_point(supplied_root):
+        raise WorkerBootstrapError("Runtime root must be a plain directory.")
+    root = supplied_root.resolve(strict=True)
     verify_runtime_manifest(root)
 
     if _module_is_loaded("numpy") or _module_is_loaded("wds_optimizer"):
