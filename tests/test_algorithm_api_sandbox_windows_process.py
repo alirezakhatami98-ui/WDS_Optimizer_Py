@@ -263,7 +263,7 @@ def test_close_terminates_job_and_closes_all_owned_handles(tmp_path):
 
     assert worker.is_closed
     assert api.events[-4:] == [
-        "terminate_job", "close:thread", "close:process", "close:job"
+        "wait:0", "close:thread", "close:process", "close:job"
     ]
 
 
@@ -565,3 +565,21 @@ def test_fixed_code_probe_rejects_unapproved_environment_before_launch(tmp_path)
             _api=api,
         )
     assert api.events == []
+
+
+
+def test_close_retains_handles_when_process_exit_cannot_be_confirmed(tmp_path):
+    api = FakeApi()
+    api.wait_completed = False
+    api.terminate_completes = False
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), make_profile(), _api=api
+    )
+    worker.resume()
+
+    with pytest.raises(SandboxSetupError, match="did not exit"):
+        worker.close(timeout_ms=25)
+
+    assert worker.is_closed is False
+    assert "close:process" not in api.events
+    assert "close:job" not in api.events
