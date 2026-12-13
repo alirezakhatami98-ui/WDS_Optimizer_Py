@@ -146,17 +146,14 @@ def test_host_handshake_sends_preamble_and_correlated_ready():
     assert ready["payload"] == {"role": "host"}
 
 
-def test_host_handshake_rejects_wrong_worker_message_type():
+def test_host_handshake_rejects_wrong_direction_message_type():
     wrong = encode_message_frame(
         run_id=RUN_ID, sequence=1, message_id=WORKER_HELLO_ID,
-        correlation_id=None, message_type="hello",
-        payload={"role": "worker", "bootstrap_version": 1},
-        max_frame_bytes=4096,
+        correlation_id=WORKER_HELLO_ID, message_type="ready",
+        payload={"role": "host"}, max_frame_bytes=4096,
     )
-    # A worker hello with a malformed role is rejected by the strict schema.
-    malformed = bytearray(wrong)
-    with pytest.raises(SandboxProtocolError):
-        host_handshake(io.BytesIO(bytes(malformed)), io.BytesIO(), run_id=RUN_ID, max_frame_bytes=4096)
+    with pytest.raises(SandboxProtocolError, match="direction"):
+        host_handshake(io.BytesIO(wrong), io.BytesIO(), run_id=RUN_ID, max_frame_bytes=4096)
 
 
 @pytest.mark.parametrize("timeout", [0, -1, True, float("inf"), float("nan"), "1"])
