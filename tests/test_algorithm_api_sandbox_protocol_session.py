@@ -376,6 +376,50 @@ def test_protocol_session_rejects_evaluation_result_count_mismatch():
         )
 
 
+
+def test_protocol_session_rejects_host_evaluator_counter_regression():
+    host, worker = _executing_pair()
+    first = worker.create_message(
+        "worker_to_host", "evaluate_batch",
+        {"candidates": [[0]], "return_hydraulics": False},
+    )
+    host.accept_message("worker_to_host", first)
+    response = host.create_message(
+        "host_to_worker", "evaluation_result",
+        {
+            "status": "ok",
+            "results": [
+                {"cost": 1.0, "violation": 0.0, "feasible": True,
+                 "converged": True, "pressures": None, "velocities": None}
+            ],
+            "nfe": 5,
+            "n_sim": 3,
+        },
+        correlation_id=first["message_id"],
+    )
+    worker.accept_message("host_to_worker", response)
+
+    second = worker.create_message(
+        "worker_to_host", "evaluate_batch",
+        {"candidates": [[1]], "return_hydraulics": False},
+    )
+    host.accept_message("worker_to_host", second)
+    with pytest.raises(SandboxProtocolError, match="monotonic"):
+        host.create_message(
+            "host_to_worker", "evaluation_result",
+            {
+                "status": "ok",
+                "results": [
+                    {"cost": 2.0, "violation": 0.0, "feasible": True,
+                     "converged": True, "pressures": None, "velocities": None}
+                ],
+                "nfe": 4,
+                "n_sim": 3,
+            },
+            correlation_id=second["message_id"],
+        )
+
+
 def test_transport_profile_enforces_source_byte_cap():
     profile = TransportProfile(max_frame_bytes=4096, max_source_bytes=512)
     host = ProtocolSession(
