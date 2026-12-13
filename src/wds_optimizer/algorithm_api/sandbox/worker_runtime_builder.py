@@ -22,6 +22,8 @@ _RUNTIME_FILES = {
         "wds_optimizer/algorithm_api/context.py",
     "src/wds_optimizer/algorithm_api/models.py":
         "wds_optimizer/algorithm_api/models.py",
+    "src/wds_optimizer/algorithm_api/metadata.py":
+        "wds_optimizer/algorithm_api/metadata.py",
     "src/wds_optimizer/algorithm_api/runner.py":
         "wds_optimizer/algorithm_api/runner.py",
     "src/wds_optimizer/algorithm_api/sandbox/errors.py":
