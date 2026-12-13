@@ -35,6 +35,7 @@ def _make_runtime(root: Path) -> dict:
         "wds_optimizer/algorithm_api/sandbox/errors.py": b"# errors\n",
         "wds_optimizer/algorithm_api/sandbox/protocol.py": b"# protocol\n",
         "wds_optimizer/algorithm_api/sandbox/ipc.py": b"# ipc\n",
+        "wds_optimizer/algorithm_api/sandbox/evaluator_rpc.py": b"# evaluator rpc\n",
         "numpy/__init__.py": b"__version__ = '2.2.6'\n",
         "numpy-2.2.6.dist-info/METADATA": b"Name: numpy\nVersion: 2.2.6\n",
         "numpy-2.2.6.dist-info/RECORD": b"",
