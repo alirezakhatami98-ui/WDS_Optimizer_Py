@@ -635,14 +635,17 @@ class WindowsSuspendedWorker:
             self.pipe_endpoints.host_to_worker,
         )
 
-    def close(self) -> None:
+    def close(self, *, timeout_ms: int = 5000) -> None:
+        """Terminate if necessary, confirm process exit, then release owned handles."""
         if self._closed:
             return
+
+        # Never close the process, Job, or IPC handles while the Worker may
+        # still be running. If exit cannot be confirmed, retain ownership so a
+        # Supervisor can continue recovery rather than silently releasing it.
+        self.terminate_and_wait(timeout_ms)
+
         errors: list[str] = []
-        try:
-            self._api.terminate_job(self.job_handle)
-        except Exception as exc:
-            errors.append(f"TerminateJobObject failed: {exc}")
         for handle in (self.thread_handle, self.process_handle, self.job_handle):
             try:
                 self._api.close_handle(handle)
