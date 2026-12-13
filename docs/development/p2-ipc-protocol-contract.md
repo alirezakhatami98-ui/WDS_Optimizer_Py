@@ -93,18 +93,152 @@ Not yet implemented in the complete A2 contract:
 
 No plugin source is imported or dispatched by this handshake. Plugin dispatch remains disabled.
 
-## 6. Required next implementation slice
+## 6. A2.2 application message registry and state contract
 
-A2.2 must define and implement:
+The following registry is the closed Stage A application protocol. It is intentionally limited to the single-file API v2 plugin workflow. It does not expose generic RPC, arbitrary method dispatch, arbitrary paths, or arbitrary executable selection.
 
-1. A session object that owns run identity, send/receive sequence counters, seen message IDs, outstanding correlations, and protocol state.
-2. A closed message registry with exact direction and payload schema for every supported message.
-3. A Host/Worker state machine with fail-closed transitions.
-4. Request/response correlation and one-in-flight-batch enforcement.
-5. Deterministic handling of duplicate IDs, replay, out-of-order frames, unknown message types, invalid payloads, EOF, and broken pipes.
-6. Unit and real-subprocess positive/negative tests.
+### 6.1 Registered message types
 
-The message schemas must remain aligned with the API v2 models and the accepted Host/Worker ownership, evaluation, source-snapshot, and cancellation contracts in `p2-sandbox-master-plan.md`. Do not invent looser payloads merely to make the transport tests pass.
+| Type | Direction | Correlation | Permitted phase | Purpose |
+|---|---|---|---|---|
+| `hello` | Worker→Host | null | Handshake | Worker identifies its fixed bootstrap protocol |
+| `ready` | Host→Worker | required: `hello.message_id` | Handshake | Host completes initial handshake |
+| `initialize` | Host→Worker | null | Ready | Supplies public problem and algorithm configuration |
+| `initialized` | Worker→Host | required: `initialize.message_id` | Initializing | Confirms DTO/config validation |
+| `source_snapshot` | Host→Worker | null | Initialized | Transfers the immutable single-file source snapshot and normalized metadata |
+| `source_verified` | Worker→Host | required: `source_snapshot.message_id` | Source transfer | Confirms byte count, SHA-256, strict decoding, and metadata validation; does not import source |
+| `execute` | Host→Worker | null | Source verified | Authorizes the fixed API v2 entrypoint `run` for the verified snapshot |
+| `progress` | Worker→Host | null | Executing/cancelling | Reports bounded progress and metrics |
+| `evaluate_batch` | Worker→Host | null | Executing/cancelling | Requests Host-owned candidate evaluation |
+| `evaluation_result` | Host→Worker | required: matching `evaluate_batch.message_id` | Executing/cancelling | Returns the one complete correlated evaluation response |
+| `cancel` | Host→Worker | null | Executing | Requests cooperative cancellation |
+| `complete` | Worker→Host | null | Executing | Successful terminal result |
+| `cancelled` | Worker→Host | null | Cancelling | Cooperative cancellation terminal result |
+| `failure` | Worker→Host | null | Any post-handshake phase | Bounded deterministic Worker failure |
+
+No other message type is valid. In particular, there is no message that selects an executable, shell, Python interpreter, module path, arbitrary Host method, or Service operation. A malformed frame or invalid state transition is a protocol failure; the receiver does not attempt to negotiate an unknown message.
+
+### 6.2 Exact payload schemas
+
+All objects below reject missing and unknown keys. Booleans are not accepted as integers. Integers must fit the approved transport integer range. Strings, arrays, maps, nesting, and total frame size are bounded by the transport profile. The profile values are a separate A2.2 acceptance item and are not yet frozen.
+
+**Initialization**
+
+- `initialize`:
+  - `api_version: integer` — exactly 2.
+  - `problem: object` — exactly:
+    - `pipes: array[PipeInfo]`, each exactly `{name: string, is_variable: boolean, initial_diameter: finite_number|null}`.
+    - `diameters: array[finite_number]`.
+    - `junction_names: array[string]`.
+    - `units: string`.
+  - `config: object` — exactly:
+    - `seed: non_negative_integer`.
+    - `population_size: positive_integer`.
+    - `max_generations: positive_integer`.
+    - `params: object` of scalar string, boolean, integer, or finite-number values.
+- `initialized`: `{api_version: 2}`.
+
+**Source snapshot and execution authorization**
+
+- `source_snapshot`:
+  - `filename: string` — display/diagnostic name only; never interpreted as a path.
+  - `source_text: string` — strict UTF-8-decoded snapshot content.
+  - `source_size_bytes: non_negative_integer` — exact UTF-8 byte length.
+  - `source_sha256: lowercase 64-character hexadecimal string` — hash of exact original source bytes under the agreed BOM/decoding policy.
+  - `metadata: object` — normalized API v2 metadata accepted by `validate_algorithm_metadata`.
+- `source_verified`: `{source_sha256: sha256, metadata_sha256: sha256}`; both values must match Host expectations.
+- `execute`: `{entrypoint: "run", source_sha256: sha256}`; the entrypoint literal is fixed and the digest must match the verified snapshot.
+
+**Progress and Host evaluation RPC**
+
+- `progress`:
+  - `generation: positive_integer`.
+  - `max_generations: positive_integer`.
+  - `metrics: object` containing only bounded JSON scalar/list/object data under the metrics sub-profile.
+- `evaluate_batch`:
+  - `candidates: array[array[integer]]` — candidate-major; each candidate contains exactly NVar integer diameter indices.
+  - `return_hydraulics: boolean`.
+  - If `return_hydraulics` is true, exactly one candidate is permitted.
+- `evaluation_result`:
+  - `status: "ok" | "cancelled"`.
+  - `results: array[EvaluationResult]`; an `ok` response contains exactly one result per input candidate in the same order; a `cancelled` response contains an empty array.
+  - Each `EvaluationResult` is exactly `{cost, violation, feasible, converged, pressures, velocities}`. `cost` is finite or null only for a non-converged result representing positive infinity. `violation` is finite and non-negative. `feasible` and `converged` are booleans. Hydraulic arrays are finite-number arrays or null and must obey the API v2 result invariants.
+  - Host-owned counters/timing are not accepted from Worker payloads.
+
+**Terminal results and failures**
+
+- `complete`:
+  - `result: AlgorithmResult`, exactly:
+    - `best_candidate: array[integer]|null`.
+    - `best_evaluation: EvaluationResult|null`.
+    - `convergence: object`, exactly `{best_cost: array[finite_number|null], best_violation: array[finite_non_negative_number], best_feasible: array[boolean]}`; all three arrays have equal length. Null cost represents positive infinity only where API v2 permits it.
+    - `diagnostics: object`, exactly `{algorithm_specific: object}`; Host supplies authoritative evaluation counters and elapsed runtime separately.
+- `cancelled`: `{partial_result: AlgorithmResult|null}`.
+- `failure`: `{code: bounded_registered_code, phase: bounded_registered_phase, message: bounded_string}`. The code and phase are enums defined by the implementation registry; raw tracebacks, paths, secrets, and arbitrary object representations are not sent.
+
+### 6.3 Session sequencing, identity, and correlation
+
+A `ProtocolSession` owns:
+
+- one immutable UUIDv4 `run_id`;
+- independent Host→Worker and Worker→Host send/receive sequence counters;
+- a run-wide set of accepted `message_id` values (both directions);
+- a closed message registry;
+- the current protocol state;
+- an outstanding-request map keyed by request message ID.
+
+Rules:
+
+1. Each direction starts at sequence 1 for the handshake and increments by exactly one for every accepted/sent message in that direction. Gaps, duplicates, negative values, booleans, and wraparound are protocol failures.
+2. Every message ID is a fresh UUIDv4 and may appear only once across both directions for the entire run. A repeated ID is rejected even if the earlier message was otherwise valid.
+3. Correlation IDs must refer to an outstanding request of the exact expected request type. Unknown, stale, duplicate, or cross-type responses are rejected.
+4. At most one `evaluate_batch` request may be outstanding. Its `evaluation_result` must match the request ID and is consumed exactly once.
+5. `ready`, `initialized`, and `source_verified` must correlate to their matching preceding Host request as specified above. Unsolicited acknowledgements are rejected.
+6. Correlation is not authentication. UUIDs are identifiers, not secrets.
+
+### 6.4 State machine
+
+The protocol state is monotonic; terminal states cannot transition back to active states.
+
+| State | Accepted next event | Next state |
+|---|---|---|
+| `HANDSHAKE` | valid `hello` / `ready` exchange | `READY` |
+| `READY` | Host `initialize` / Worker `initialized` | `INITIALIZED` |
+| `INITIALIZED` | Host `source_snapshot` / Worker `source_verified` | `SOURCE_VERIFIED` |
+| `SOURCE_VERIFIED` | Host `execute` | `EXECUTING` |
+| `EXECUTING` | `progress`, one `evaluate_batch`, matching `evaluation_result` | `EXECUTING` |
+| `EXECUTING` | Host `cancel` | `CANCELLING` |
+| `EXECUTING` | Worker `complete` or `failure` | `TERMINAL` |
+| `CANCELLING` | `progress`, matching outstanding `evaluation_result`, Worker `cancelled` or `failure` | `CANCELLING` or `TERMINAL` |
+| `TERMINAL` | close transport after terminal arbitration | `CLOSED` |
+| Any non-closed state | EOF, broken pipe, timeout, invalid frame, illegal transition | `FAILED` |
+
+A `complete` message after cancellation has been accepted is invalid; the Worker must resolve the run as `cancelled` unless terminal commitment had already won the separately specified atomic terminal arbiter. The Supervisor's observed ordering and terminal arbitration remain authoritative. A terminal message is accepted exactly once.
+
+### 6.5 Cancellation and evaluation response arbitration
+
+The accepted cancellation contract in the master plan remains authoritative:
+
+- Host batch-response reservation and Host cancellation decision share one arbitration lock.
+- If response reservation wins, the complete `evaluation_result` frame is written before a later `cancel`.
+- If cancellation wins first, Host writes `cancel` and then the one matching `evaluation_result(status="cancelled", results=[])`.
+- Worker retains the evaluation RPC as pending until its matching result arrives; receiving `cancel` alone does not resolve the RPC.
+- Worker terminal arbitration commits exactly one of `complete`, `cancelled`, or `failure`.
+- If transport breaks, Supervisor reports transport failure/forced termination; it does not fabricate a terminal protocol message.
+
+### 6.6 A2.2 implementation and acceptance checklist
+
+Implementation must add:
+
+1. A closed immutable message registry with exact direction, payload validator, correlation policy, and allowed states.
+2. A session implementation for per-direction sequence, run-wide message-ID uniqueness, outstanding correlations, and one in-flight evaluation batch.
+3. Explicit Host and Worker state-transition methods that fail closed.
+4. Payload validators for public API v2 DTOs and result invariants without importing Host Evaluator/hydraulics into Worker bootstrap.
+5. A versioned transport profile object with explicit caps for frame bytes, source bytes, candidate count, NVar, ND, metadata, diagnostics/metrics, strings, nesting, and integer magnitude.
+6. Tests for every legal and illegal transition, replay/duplicate IDs, stale/cross-type correlations, sequence gaps, two outstanding batches, invalid nested DTOs, caps, EOF, and broken pipes.
+7. Real-subprocess tests for a valid initialize/source-verify/execute control exchange and representative negative cases, still using repository-authored trusted code only.
+
+No plugin source is imported in the protocol self-check. The `execute` message is only a future protocol authorization point; actual dispatch remains disabled until A4 and all security release gates are complete.
 
 ## 7. Security and verification limits
 
