@@ -171,6 +171,20 @@ def test_builder_rejects_malformed_wheel_root_self_entry(
         )
 
 
+def test_required_numpy_metadata_check_matches_casefolded_member_index():
+    from wds_optimizer.algorithm_api.sandbox.worker_runtime_builder import (
+        _has_required_numpy_members,
+    )
+
+    seen = {
+        "numpy/__init__.py",
+        "numpy-2.2.6.dist-info/metadata",
+        "numpy-2.2.6.dist-info/record",
+    }
+    assert _has_required_numpy_members(seen)
+    assert not _has_required_numpy_members(seen - {"numpy-2.2.6.dist-info/record"})
+
+
 def test_builder_rejects_numpy_wheel_with_wrong_digest(tmp_path):
     from wds_optimizer.algorithm_api.sandbox.worker_runtime_builder import (
         _extract_verified_numpy_wheel,
