@@ -385,12 +385,24 @@ def test_host_rpc_cancellation_wins_before_response_and_returns_correlated_cance
     assert evaluator.closed
 
 
-def test_host_rpc_response_reservation_wins_and_cancel_is_written_after_response():
+def test_host_rpc_response_reservation_wins_while_write_is_in_flight():
     host_session, worker_session = make_executing_sessions()
-    host_to_worker = MemoryPipe()
     worker_to_host = MemoryPipe()
     problem = make_problem()
     evaluator = FakeHostEvaluator(problem)
+
+    class GatedPipe(MemoryPipe):
+        def __init__(self):
+            super().__init__()
+            self.write_entered = threading.Event()
+            self.allow_write = threading.Event()
+
+        def write(self, data):
+            self.write_entered.set()
+            assert self.allow_write.wait(2)
+            return super().write(data)
+
+    host_to_worker = GatedPipe()
     adapter = HostEvaluatorRpcAdapter(
         evaluator,
         host_session,
@@ -403,11 +415,24 @@ def test_host_rpc_response_reservation_wins_and_cancel_is_written_after_response
         "evaluate_batch",
         {"candidates": [[0, 1]], "return_hydraulics": False},
     )
+    errors = []
 
-    response = adapter.serve_once(timeout_seconds=2)
-    assert response["type"] == "evaluation_result"
-    assert response["payload"]["status"] == "ok"
-    assert adapter.request_cancel() is True
+    def serve():
+        try:
+            adapter.serve_once(timeout_seconds=2)
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    assert host_to_worker.write_entered.wait(2)
+    # The response has already reserved the arbitration slot. Cancellation
+    # must be deferred until the complete evaluation_result frame is written.
+    assert adapter.request_cancel() is False
+    host_to_worker.allow_write.set()
+    thread.join(2)
+    assert not thread.is_alive()
+    assert not errors
 
     received_response = worker_session.read_message(
         host_to_worker, "host_to_worker", timeout_seconds=2
