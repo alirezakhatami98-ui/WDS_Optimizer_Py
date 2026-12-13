@@ -633,6 +633,7 @@ class WindowsSuspendedWorker:
         host_handshake(
             self.pipe_endpoints.worker_to_host,
             self.pipe_endpoints.host_to_worker,
+            run_id=self.pipe_endpoints.run_id,
         )
 
     def close(self, *, timeout_ms: int = 5000) -> None:
@@ -715,7 +716,10 @@ def create_suspended_windows_worker(
     if ipc_endpoints is not None:
         inherited_handles = tuple(ipc_endpoints.inherited_handles)
         _validate_inherited_handle_list(inherited_handles)
-        arguments = (*arguments, "--ipc-self-check", str(inherited_handles[0]), str(inherited_handles[1]))
+        arguments = (
+            *arguments, "--ipc-self-check", str(inherited_handles[0]),
+            str(inherited_handles[1]), str(ipc_endpoints.run_id),
+        )
     command = _command_line(config.worker_entrypoint, ("-I", "-S", *arguments))
     job = process = thread = None
     assigned = False
