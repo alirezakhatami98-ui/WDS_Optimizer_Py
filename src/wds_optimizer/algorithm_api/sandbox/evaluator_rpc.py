@@ -77,7 +77,8 @@ class HostEvaluatorRpcAdapter:
         self._writer = writer
         self._close_evaluator = bool(close_evaluator)
         self._cancellation = cancellation_control or HostEvaluationControl()
-        self._arbiter = EvaluationCancellationArbiter()
+        self._active_arbiter: EvaluationCancellationArbiter | None = None
+        self._arbiter_lock = threading.Lock()
         self._cancel_lock = threading.Lock()
         self._cancel_message_sent = False
         self._cancel_requested = False
@@ -115,8 +116,11 @@ class HostEvaluatorRpcAdapter:
                 return False
             self._cancel_requested = True
         self._cancellation.request_cancel()
-        cancellation_won = self._arbiter.request_cancel()
-        if cancellation_won or self._arbiter.response_written:
+        with self._arbiter_lock:
+            arbiter = self._active_arbiter
+            cancellation_won = arbiter.request_cancel() if arbiter is not None else True
+            response_written = arbiter.response_written if arbiter is not None else False
+        if cancellation_won or response_written:
             self._write_cancel_once()
         # If a response is currently reserved, serve_once writes it first and
         # then emits cancel after mark_response_written().
@@ -137,6 +141,11 @@ class HostEvaluatorRpcAdapter:
 
         payload = request["payload"]
         matrix = np.asarray(payload["candidates"], dtype=np.int64).T
+        with self._arbiter_lock:
+            if self._cancel_requested:
+                raise SandboxProtocolError("Worker requested another batch after run cancellation.")
+            arbiter = EvaluationCancellationArbiter()
+            self._active_arbiter = arbiter
         try:
             if payload["return_hydraulics"]:
                 results = (
@@ -147,7 +156,7 @@ class HostEvaluatorRpcAdapter:
         except OptimizationCancelled:
             results = ()
 
-        if self._arbiter.reserve_response():
+        if arbiter.reserve_response():
             response_payload = {
                 "status": "ok",
                 "results": [evaluation_to_payload(item) for item in results],
@@ -161,28 +170,34 @@ class HostEvaluatorRpcAdapter:
                 response_payload,
                 correlation_id=request["message_id"],
             )
-            cancel_after_response = self._arbiter.mark_response_written()
+            cancel_after_response = arbiter.mark_response_written()
+            with self._arbiter_lock:
+                if self._active_arbiter is arbiter:
+                    self._active_arbiter = None
             if cancel_after_response:
                 self._write_cancel_once()
             return response
 
         # Cancellation won before response reservation. The cancel message is
         # emitted before this correlated empty result, as required by A2.2.
-        if not self._cancel_message_sent:
-            self._write_cancel_once()
+        self._write_cancel_once()
         response_payload = {
             "status": "cancelled",
             "results": [],
             "nfe": int(self._evaluator.nfe),
             "n_sim": int(self._evaluator.n_sim),
         }
-        return self._session.write_message(
+        response = self._session.write_message(
             self._writer,
             "host_to_worker",
             "evaluation_result",
             response_payload,
             correlation_id=request["message_id"],
         )
+        with self._arbiter_lock:
+            if self._active_arbiter is arbiter:
+                self._active_arbiter = None
+        return response
 
     def close(self) -> None:
         """Close the owned Host Evaluator once; safe to call repeatedly."""
