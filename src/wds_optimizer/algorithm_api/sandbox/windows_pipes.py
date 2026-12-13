@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import uuid
 from dataclasses import dataclass, field
 from typing import BinaryIO
 
@@ -32,6 +33,7 @@ class WindowsHostPipeEndpoints:
     worker_to_host: BinaryIO
     child_read_handle: int
     child_write_handle: int
+    run_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     _closed: bool = field(default=False, init=False, repr=False)
     _child_closed: bool = field(default=False, init=False, repr=False)
 
