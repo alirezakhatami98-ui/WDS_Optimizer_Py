@@ -17,6 +17,7 @@ from .models import (
     OptimizationProblem,
 )
 
+
 class EvaluatorProtocol(Protocol):
     """Minimal evaluator interface consumed by the API v2 runner.
 
@@ -25,9 +26,14 @@ class EvaluatorProtocol(Protocol):
     implementation into the runner at runtime.
     """
 
-    problem: OptimizationProblem
-    nfe: int
-    n_sim: int
+    @property
+    def problem(self) -> OptimizationProblem: ...
+
+    @property
+    def nfe(self) -> int: ...
+
+    @property
+    def n_sim(self) -> int: ...
 
     def close(self) -> None: ...
 
