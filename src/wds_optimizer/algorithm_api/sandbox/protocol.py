@@ -816,6 +816,8 @@ class ProtocolSession:
 
     def _check_state(self, direction: str, message_type: str) -> None:
         state = self.state.value
+        if not isinstance(message_type, str):
+            self._fail("IPC message type must be a registered string.")
         spec = _MESSAGE_REGISTRY.get(message_type)
         if spec is None or spec[0] != direction:
             self._fail("Unregistered message type or invalid message direction.")
