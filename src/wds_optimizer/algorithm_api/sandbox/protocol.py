@@ -926,6 +926,7 @@ class ProtocolSession:
                 self._fail("Evaluation result status conflicts with cancellation state.")
             self._pending_batch_count = None
             self._context.pop("pending_batch_count", None)
+            self._context.pop("pending_return_hydraulics", None)
         self._transition(message_type)
         return envelope
 
@@ -987,6 +988,7 @@ class ProtocolSession:
                 self._fail("Evaluation result status conflicts with cancellation state.")
             self._pending_batch_count = None
             self._context.pop("pending_batch_count", None)
+            self._context.pop("pending_return_hydraulics", None)
         elif message_type in {"initialize", "source_snapshot"}:
             expected_response = "initialized" if message_type == "initialize" else "source_verified"
             self._outstanding[message_id] = (expected_response, message_type)
@@ -996,6 +998,7 @@ class ProtocolSession:
             self._outstanding.clear()
             self._pending_batch_count = None
             self._context.pop("pending_batch_count", None)
+            self._context.pop("pending_return_hydraulics", None)
         self._message_ids.add(message_id)
         self._receive_sequence[direction] += 1
         self._transition(message_type)
@@ -1084,6 +1087,7 @@ class ProtocolSession:
             self._outstanding.clear()
             self._pending_batch_count = None
             self._context.pop("pending_batch_count", None)
+            self._context.pop("pending_return_hydraulics", None)
         elif self._outstanding:
             self._fail("Cannot close with outstanding protocol requests.")
         self.state = ProtocolState.CLOSED
