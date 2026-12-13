@@ -184,9 +184,10 @@ All objects below reject missing and unknown keys. Booleans are not accepted as 
   - If `return_hydraulics` is true, exactly one candidate is permitted.
 - `evaluation_result`:
   - `status: "ok" | "cancelled"`.
-  - `results: array[EvaluationResult]`; an `ok` response contains exactly one result per input candidate in the same order; a `cancelled` response contains an empty array.
+  - `results: array[EvaluationResult]`.
+  - `nfe: non_negative_integer` and `n_sim: non_negative_integer` — authoritative cumulative counters reported by the Host Evaluator; `n_sim <= nfe`, and both counters must be monotonic across responses. an `ok` response contains exactly one result per input candidate in the same order; a `cancelled` response contains an empty array.
   - Each `EvaluationResult` is exactly `{cost, violation, feasible, converged, pressures, velocities}`. `cost` is finite or null only for a non-converged result representing positive infinity. `violation` is finite and non-negative. `feasible` and `converged` are booleans. Hydraulic arrays are finite-number arrays or null and must obey the API v2 result invariants.
-  - Host-owned counters/timing are not accepted from Worker payloads.
+  - Host-owned counters/timing are never accepted from Worker payloads. The Host includes its cumulative `nfe` and `n_sim` in each Host→Worker `evaluation_result`; the Worker façade exposes only those Host-reported values.
 
 **Terminal results and failures**
 
@@ -290,3 +291,26 @@ No plugin source is imported in the protocol self-check. The `execute` message i
 ## 7. Security and verification limits
 
 Passing this protocol test establishes only the tested transport mechanics and validation behavior. The run ID is not an authentication secret. The protocol does not prove AppContainer, Job Object, ACL, network, filesystem, or hard-storage isolation. It does not authorize arbitrary user code execution.
+
+
+## 8. A3.1 Host Evaluator RPC adapter and Worker Remote Evaluator
+
+The first A3 implementation slice is present at the repository head following A2.2:
+
+- `sandbox/evaluator_rpc.py` defines `HostEvaluatorRpcAdapter`, which is given one Host-owned API v2 Evaluator, handles only the registered `evaluate_batch` request, and closes the owned Evaluator when its lifecycle owner closes the adapter.
+- `WorkerRemoteEvaluator` exposes the narrow `problem`, `nfe`, `n_sim`, `evaluate`, `evaluate_population`, and `close` interface expected by `run_algorithm`. It has no reference to the Host Evaluator, hydraulic runtime, or Host cache.
+- Public problem/config DTO conversion and EvaluationResult conversion are explicit and reject malformed model construction.
+- Public API population orientation remains `[NVar, NPopulation]`; the wire format is candidate-major and the Host adapter transposes it back before evaluation. Result ordering follows request ordering.
+- Hydraulic details are allowed only for a one-candidate request, as enforced by the protocol and the adapter.
+- Each Host evaluation response includes the cumulative Host `nfe` and `n_sim` counters. The protocol checks safe integer bounds, `n_sim <= nfe`, and monotonicity; Worker-side counters are snapshots of Host values, not independently fabricated counts.
+- The curated Worker runtime allowlist includes the RPC façade module. It imports only API v2 public models/context and sandbox protocol support; it does not import Host Evaluator or hydraulic modules.
+
+**A3.1 status: IMPLEMENTED — NOT YET VERIFIED on the developer's Windows machine.** The added unit/in-memory tests cover DTO round trips, request/response transport, candidate orientation and ordering, hydraulic single-candidate behavior, counter propagation, and adapter ownership. They do not yet establish a real Windows subprocess RPC exchange.
+
+Still outstanding for A3:
+
+1. Run the new RPC tests and all impacted protocol/runtime regression tests on Windows; fix any failures.
+2. Add a fixed trusted-bootstrap real-subprocess RPC test using repository-owned fake hydraulic/evaluator code, not user plugin source.
+3. Integrate the adapter with the actual per-run Host Supervisor/evaluator factory and define explicit shutdown/ownership ordering.
+4. Add cancellation while a batch is being evaluated, ensuring Host cancellation arbitration and evaluator cancellation checks produce the correlated cancelled response.
+5. Keep plugin source import and algorithm dispatch disabled. A3 RPC plumbing does not enable user algorithms.
