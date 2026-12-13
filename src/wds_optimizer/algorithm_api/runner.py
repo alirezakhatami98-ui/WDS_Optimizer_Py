@@ -5,18 +5,22 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from numbers import Integral
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from .context import AlgorithmContext
-from .evaluator import Evaluator
 from .models import (
     AlgorithmConfig,
     AlgorithmResult,
     EvaluationResult,
     OptimizationProblem,
 )
+
+if TYPE_CHECKING:
+    # Evaluator is a Host implementation. Worker-side runner imports must
+    # depend only on the public evaluator protocol at runtime, not this module.
+    from .evaluator import Evaluator
 
 
 def _validate_callable(value: Any, name: str) -> None:
