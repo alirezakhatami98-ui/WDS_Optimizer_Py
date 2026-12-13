@@ -1067,6 +1067,10 @@ _MESSAGE_PAYLOAD_FIELDS.update({
     "cancelled": {"partial_result"},
     "failure": {"code", "phase", "message"},
 })
+_MESSAGE_DIRECTIONS = MappingProxyType(dict(_MESSAGE_DIRECTIONS))
+_MESSAGE_PAYLOAD_FIELDS = MappingProxyType({
+    name: frozenset(fields) for name, fields in _MESSAGE_PAYLOAD_FIELDS.items()
+})
 
 
 class EvaluationCancellationArbiter:
