@@ -454,3 +454,24 @@ def test_protocol_session_transport_failure_abandons_pending_requests_without_te
     host.close()
     assert host.state is ProtocolState.CLOSED
     assert host.outstanding_count == 0
+
+
+def test_protocol_session_rejects_unrequested_hydraulic_arrays():
+    host, worker = _executing_pair()
+    batch = worker.create_message(
+        "worker_to_host", "evaluate_batch",
+        {"candidates": [[0]], "return_hydraulics": False},
+    )
+    host.accept_message("worker_to_host", batch)
+    with pytest.raises(SandboxProtocolError, match="when not requested"):
+        host.create_message(
+            "host_to_worker", "evaluation_result",
+            {
+                "status": "ok",
+                "results": [
+                    {"cost": 1.0, "violation": 0.0, "feasible": True, "converged": True,
+                     "pressures": [30.0], "velocities": None}
+                ],
+            },
+            correlation_id=batch["message_id"],
+        )
