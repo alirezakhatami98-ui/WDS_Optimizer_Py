@@ -335,7 +335,7 @@ def build_worker_runtime(
                 ensure_ascii=False,
                 sort_keys=True,
                 indent=2,
-            ) + "\\n"
+            ) + "\n"
         ).encode("utf-8")
         (staging / "worker-runtime-manifest.json").write_bytes(
             manifest_bytes

@@ -143,7 +143,7 @@ def test_builder_rejects_numpy_wheel_with_wrong_digest(tmp_path):
         "../outside.py",
         "numpy/../outside.py",
         "numpy/./module.py",
-        r"numpy\\\\outside.py",
+        r"numpy\\outside.py",
         "other_package/module.py",
     ],
 )
@@ -154,8 +154,3 @@ def test_builder_rejects_unsafe_numpy_wheel_member_paths(member):
 
     with pytest.raises(WorkerRuntimeBuildError):
         _safe_wheel_member(member)
-    assert manifest["python"]["implementation"] == "CPython"
-    assert manifest["python"]["platform"] == "win_amd64"
-    assert manifest["numpy"]["required"] is True
-    assert manifest["numpy"]["bundled"] is False
-    assert "pinned CPython/Windows x64 NumPy wheel" in manifest["numpy"]["note"]
