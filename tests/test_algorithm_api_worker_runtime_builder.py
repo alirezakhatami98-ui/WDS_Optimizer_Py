@@ -120,6 +120,57 @@ def test_builder_refuses_to_overwrite_an_existing_destination(tmp_path):
 
 
 
+
+def test_builder_accepts_only_the_exact_empty_wheel_root_self_entry():
+    import zipfile
+
+    from wds_optimizer.algorithm_api.sandbox.worker_runtime_builder import (
+        _validate_empty_wheel_self_entry,
+    )
+
+    expected = "numpy-2.2.6-cp312-cp312-win_amd64.whl"
+    member = zipfile.ZipInfo(expected)
+    member.file_size = 0
+    member.compress_size = 2
+    member.CRC = 0
+    member.compress_type = zipfile.ZIP_DEFLATED
+    member.external_attr = 0x81B60000
+
+    _validate_empty_wheel_self_entry(member, expected_name=expected)
+
+
+@pytest.mark.parametrize(
+    ("filename", "file_size", "crc", "external_attr"),
+    [
+        ("other.whl", 0, 0, 0x81B60000),
+        ("numpy-2.2.6-cp312-cp312-win_amd64.whl", 1, 0, 0x81B60000),
+        ("numpy-2.2.6-cp312-cp312-win_amd64.whl", 0, 1, 0x81B60000),
+        ("numpy-2.2.6-cp312-cp312-win_amd64.whl", 0, 0, 0xA1FF0000),
+    ],
+)
+def test_builder_rejects_malformed_wheel_root_self_entry(
+    filename, file_size, crc, external_attr
+):
+    import zipfile
+
+    from wds_optimizer.algorithm_api.sandbox.worker_runtime_builder import (
+        _validate_empty_wheel_self_entry,
+    )
+
+    member = zipfile.ZipInfo(filename)
+    member.file_size = file_size
+    member.compress_size = 2 if file_size == 0 else 3
+    member.CRC = crc
+    member.compress_type = zipfile.ZIP_DEFLATED
+    member.external_attr = external_attr
+
+    with pytest.raises(WorkerRuntimeBuildError, match="root self-entry"):
+        _validate_empty_wheel_self_entry(
+            member,
+            expected_name="numpy-2.2.6-cp312-cp312-win_amd64.whl",
+        )
+
+
 def test_builder_rejects_numpy_wheel_with_wrong_digest(tmp_path):
     from wds_optimizer.algorithm_api.sandbox.worker_runtime_builder import (
         _extract_verified_numpy_wheel,
