@@ -305,7 +305,7 @@ The first A3 implementation slice is present at the repository head following A2
 - Each Host evaluation response includes the cumulative Host `nfe` and `n_sim` counters. The protocol checks safe integer bounds, `n_sim <= nfe`, and monotonicity; Worker-side counters are snapshots of Host values, not independently fabricated counts.
 - The curated Worker runtime allowlist includes the RPC façade module. It imports only API v2 public models/context and sandbox protocol support; it does not import Host Evaluator or hydraulic modules.
 
-**A3.1 status: IMPLEMENTED — NOT YET VERIFIED on the developer's Windows machine.** The added unit/in-memory tests cover DTO round trips, request/response transport, candidate orientation and ordering, hydraulic single-candidate behavior, counter propagation, and adapter ownership. They do not yet establish a real Windows subprocess RPC exchange.
+**A3.1 status: VERIFIED for the reported Windows test groups** at `fcb595fecdf81dff4aef1269a09819a9745bee34`: 30 Evaluator RPC/Protocol Session tests, 28 Worker Runtime/bootstrap tests, and 108 IPC/process/pipes/foundation tests passed (166 total). These tests establish the in-memory RPC slice and regression groups, but do not by themselves establish real subprocess RPC.
 
 Still outstanding for A3:
 
@@ -314,3 +314,15 @@ Still outstanding for A3:
 3. Integrate the adapter with the actual per-run Host Supervisor/evaluator factory and define explicit shutdown/ownership ordering.
 4. Add cancellation while a batch is being evaluated, ensuring Host cancellation arbitration and evaluator cancellation checks produce the correlated cancelled response.
 5. Keep plugin source import and algorithm dispatch disabled. A3 RPC plumbing does not enable user algorithms.
+
+
+### 8.1 A3.2 fixed-bootstrap real-subprocess RPC test path
+
+A fixed test-only bootstrap mode and Windows integration test have been added:
+
+- worker_bootstrap.py --rpc-self-check verifies and activates the curated Worker runtime, completes the normal run-scoped handshake, receives and validates initialize/source-snapshot/execute messages, and constructs the real Worker-side WorkerRemoteEvaluator façade.
+- The fixed bootstrap performs one population evaluation and one single-candidate hydraulic evaluation over the inherited anonymous pipes. It sends a normal complete terminal message after both Host responses. It never imports or executes the source snapshot; the execute message is only the protocol authorization boundary for this fixed self-check.
+- tests/test_algorithm_api_sandbox_windows_rpc.py launches this bootstrap as a real Windows subprocess. The Host side uses HostEvaluatorRpcAdapter with a deterministic repository-owned fake Evaluator, and verifies ordering, population orientation, hydraulic dimensions, Host-authoritative counters, terminal state, and process exit.
+- The test creates a fresh curated runtime using the exact pinned NumPy wheel for the active CPython version. It skips if the wheel is not available in .worker-runtime-input or WDS_NUMPY_WHEEL.
+
+**A3.2 status: IMPLEMENTED — NOT YET VERIFIED on Windows.** This test covers trusted fixed code and a fake Host Evaluator; it does not yet integrate the adapter with the production per-run Supervisor/evaluator factory, run an algorithm, or test cancellation during evaluation. No plugin source import or dispatch is enabled.
