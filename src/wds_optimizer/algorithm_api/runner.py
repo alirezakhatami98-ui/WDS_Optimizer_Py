@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from numbers import Integral
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -17,10 +17,19 @@ from .models import (
     OptimizationProblem,
 )
 
-if TYPE_CHECKING:
-    # Evaluator is a Host implementation. Worker-side runner imports must
-    # depend only on the public evaluator protocol at runtime, not this module.
-    from .evaluator import Evaluator
+class EvaluatorProtocol(Protocol):
+    """Minimal evaluator interface consumed by the API v2 runner.
+
+    Both the Host Evaluator and the Worker-side Remote Evaluator implement
+    this structural contract. Keeping it here avoids importing either
+    implementation into the runner at runtime.
+    """
+
+    problem: OptimizationProblem
+    nfe: int
+    n_sim: int
+
+    def close(self) -> None: ...
 
 
 def _validate_callable(value: Any, name: str) -> None:
@@ -115,7 +124,7 @@ def run_algorithm(
     algorithm: Callable[..., AlgorithmResult],
     config: AlgorithmConfig,
     *,
-    evaluator_factory: Callable[..., Evaluator],
+    evaluator_factory: Callable[..., EvaluatorProtocol],
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
     cancellation_check: Callable[[], bool] | None = None,
 ) -> AlgorithmResult:
