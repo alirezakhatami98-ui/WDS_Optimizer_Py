@@ -91,6 +91,7 @@ def test_trusted_worker_bootstrap_subprocess_completes_bidirectional_ipc_handsha
                 "--ipc-self-check",
                 str(endpoints.inherited_handles[0]),
                 str(endpoints.inherited_handles[1]),
+                endpoints.run_id,
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -109,6 +110,7 @@ def test_trusted_worker_bootstrap_subprocess_completes_bidirectional_ipc_handsha
             host_handshake(
                 endpoints.worker_to_host,
                 endpoints.host_to_worker,
+                run_id=endpoints.run_id,
                 timeout_seconds=5.0,
             )
         except Exception as exc:
