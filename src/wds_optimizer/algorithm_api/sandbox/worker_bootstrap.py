@@ -170,6 +170,36 @@ def _verify_runtime_file(root: Path, relative: str, entry: dict) -> int:
     return info.st_size
 
 
+def _verify_exact_runtime_inventory(root: Path, expected: set[str]) -> None:
+    """Reject unmanifested files and reparse points anywhere in the runtime."""
+    actual: set[str] = set()
+    for current, directory_names, file_names in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        for name in list(directory_names):
+            directory = current_path / name
+            if _is_reparse_point(directory) or not directory.is_dir():
+                raise WorkerBootstrapError(
+                    "Runtime contains a symlink, reparse point, or invalid directory."
+                )
+        for name in file_names:
+            file_path = current_path / name
+            if _is_reparse_point(file_path) or not file_path.is_file():
+                raise WorkerBootstrapError(
+                    "Runtime contains a symlink, reparse point, or non-regular file."
+                )
+            relative = file_path.relative_to(root).as_posix()
+            if relative == _MANIFEST_NAME:
+                continue
+            actual.add(relative.casefold())
+    if actual != expected:
+        missing = sorted(expected - actual)
+        unlisted = sorted(actual - expected)
+        raise WorkerBootstrapError(
+            "Runtime file inventory differs from its manifest "
+            f"(missing={missing[:5]!r}, unlisted={unlisted[:5]!r})."
+        )
+
+
 def verify_runtime_manifest(runtime_root: str | os.PathLike[str]) -> dict:
     """Validate manifest schema, runtime identity, paths, sizes and hashes."""
     supplied_root = Path(runtime_root).absolute()
@@ -287,6 +317,10 @@ def verify_runtime_manifest(runtime_root: str | os.PathLike[str]) -> dict:
         raise WorkerBootstrapError("Runtime manifest omits required NumPy package metadata.")
     if not any(path.startswith("numpy.libs/") for path in seen):
         raise WorkerBootstrapError("Runtime manifest omits NumPy native libraries.")
+    if _MANIFEST_NAME.casefold() in seen:
+        raise WorkerBootstrapError("Runtime manifest must not list itself as a payload file.")
+
+    _verify_exact_runtime_inventory(root, seen)
 
     _require_plain_directory(root / "numpy", root=root)
     _require_plain_directory(root / "numpy.libs", root=root)
