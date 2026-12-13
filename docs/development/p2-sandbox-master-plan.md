@@ -469,7 +469,7 @@ The current implementation includes:
 - Worker teardown that confirms process exit before releasing owned process, Job, and IPC handles.
 - A Windows-only subprocess integration test updated to exercise the run-scoped preamble and handshake through the fixed bootstrap.
 
-**Initial handshake status: VERIFIED for the tested Windows development environment at commit `8ae05911231e65b9494a7296d44dc0b14c355c9a`.** The developer ran the Windows-only fixed-bootstrap subprocess test (2 passed) and the stated regression group (131 passed). The native subprocess case exercises actual inherited anonymous-pipe endpoints, the 22-byte run preamble, and the correlated run-scoped hello/ready handshake. This is verification of the tested Stage A transport path, not of Windows security isolation. The A2.2 application message registry, session-wide replay/correlation tracking, and state-machine contract are now specified in `p2-ipc-protocol-contract.md`; their implementation, approved transport profile, and acceptance tests remain outstanding. Do not mark A2 complete or enable plugin dispatch.
+**Initial handshake status: VERIFIED for the tested Windows development environment at commit `8ae05911231e65b9494a7296d44dc0b14c355c9a`.** The developer ran the Windows-only fixed-bootstrap subprocess test (2 passed) and the stated regression group (131 passed). The native subprocess case exercises actual inherited anonymous-pipe endpoints, the 22-byte run preamble, and the correlated run-scoped hello/ready handshake. This is verification of the tested Stage A transport path, not of Windows security isolation. The A2.2 application message registry and state contract are specified in `p2-ipc-protocol-contract.md`. The repository now contains the closed registry, `ProtocolSession`, DTO/source/metadata validation, per-batch cancellation arbitration, provisional transport caps, and a trusted-bootstrap real-subprocess control-exchange test. These additions are **not yet locally verified**. The transport caps remain provisional pending benchmark and product approval; negative subprocess tests and Supervisor/RPC integration remain outstanding. Do not mark A2 complete or enable plugin dispatch.
 
 ### 7.3 Immediate next action
 
@@ -477,7 +477,9 @@ The current implementation includes:
 2. Run the focused IPC, protocol, bootstrap, runtime-builder/manifest, Windows pipe, and Windows process regression tests.
 3. Run the Windows-only fixed-bootstrap subprocess test and report its exact result separately from portable tests.
 4. Record the reported 133-pass result as evidence for the initial A2.1 run-scoped handshake.
-5. Implement A2.2 according to the now-specified `p2-ipc-protocol-contract.md`: closed message registry, session sequence/replay/correlation tracking, legal state transitions, approved transport caps, and corresponding negative tests.
-6. Keep plugin dispatch disabled. Do not claim arbitrary user-code isolation or enable plugin execution.
+5. Pull the latest A2.2 implementation and run the focused protocol-session, IPC, bootstrap, runtime-builder/manifest, and Windows subprocess tests; correct any failures before recording evidence.
+6. Add negative real-subprocess cases for malformed application messages, EOF/broken pipes at protocol phases, and confirm the Supervisor's transport-failure path.
+7. Benchmark representative payload sizes and approve/freeze the transport profile; integrate the session into the Host Supervisor/RPC adapter only after those checks.
+8. Keep plugin dispatch disabled. Do not claim arbitrary user-code isolation or enable plugin execution.
 
 **Definition of done for the overall sandbox:** all applicable Stage A, B, and C acceptance gates have evidence; arbitrary user-plugin execution remains disabled until the required gates are actually verified.
