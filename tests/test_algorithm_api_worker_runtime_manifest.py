@@ -92,9 +92,8 @@ def test_manifest_verifies_all_listed_runtime_files(windows_runtime):
 
 def test_manifest_rejects_modified_runtime_file(windows_runtime):
     root, _ = windows_runtime
-    (root / "wds_optimizer/algorithm_api/runner.py").write_text(
-        "# modified\n", encoding="utf-8"
-    )
+    # Keep the byte length unchanged so this test reaches the SHA-256 check.
+    (root / "wds_optimizer/algorithm_api/runner.py").write_bytes(b"# foobar\n")
 
     with pytest.raises(WorkerBootstrapError, match="SHA-256 mismatch"):
         verify_runtime_manifest(root)
