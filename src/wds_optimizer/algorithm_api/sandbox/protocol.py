@@ -124,7 +124,7 @@ def _read_exact(stream: BinaryIO, size: int) -> bytes:
     return bytes(chunks)
 
 
-def read_frame(stream: BinaryIO, *, max_frame_bytes: int) -> dict[str, Any]:
+def read_frame(stream: BinaryIO, *, max_frame_bytes: int, _validate: bool = True) -> dict[str, Any]:
     """Read exactly one bounded frame from a binary stream."""
     limit = _positive_limit(max_frame_bytes)
     header = _read_exact(stream, _HEADER.size)
@@ -147,7 +147,7 @@ def read_frame(stream: BinaryIO, *, max_frame_bytes: int) -> dict[str, Any]:
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise SandboxProtocolError("IPC frame is not valid UTF-8 JSON.") from exc
 
-    return _validate_message(message)
+    return _validate_message(message) if _validate else message
 
 
 def write_frame(
@@ -319,7 +319,7 @@ def read_message_frame(
     normalized = normalize_run_id(run_id)
     if expected_direction not in {"host_to_worker", "worker_to_host"}:
         raise ValueError("expected_direction is invalid.")
-    message = read_frame(stream, max_frame_bytes=max_frame_bytes)
+    message = read_frame(stream, max_frame_bytes=max_frame_bytes, _validate=False)
     validated = _validate_envelope(
         message, expected_run_id=normalized, expected_direction=expected_direction
     )
