@@ -284,3 +284,20 @@ def test_evaluation_cancellation_arbiter_cancel_wins_before_response_reservation
     assert arbiter.cancellation_won is True
     assert arbiter.reserve_response() is False
     assert arbiter.request_cancel() is False
+
+
+def test_protocol_failure_can_terminate_with_outstanding_batch_without_fabricating_result():
+    host, worker = _executing_pair()
+    batch = worker.create_message(
+        "worker_to_host", "evaluate_batch",
+        {"candidates": [[0]], "return_hydraulics": False},
+    )
+    host.accept_message("worker_to_host", batch)
+    failure = worker.create_message(
+        "worker_to_host", "failure",
+        {"code": "ALGORITHM_FAILED", "phase": "evaluation", "message": "algorithm failed"},
+    )
+    host.accept_message("worker_to_host", failure)
+    assert host.state is ProtocolState.TERMINAL
+    assert worker.state is ProtocolState.TERMINAL
+    assert host.outstanding_count == worker.outstanding_count == 0
