@@ -26,6 +26,8 @@ def _subprocess_environment() -> dict[str, str]:
 def test_api_v2_runner_import_does_not_load_host_or_gui_modules():
     script = """
 import sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / "src"))
 import wds_optimizer.algorithm_api.runner
 
 forbidden = (
