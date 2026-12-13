@@ -370,3 +370,76 @@ def test_protocol_session_rejects_evaluation_result_count_mismatch():
             },
             correlation_id=batch["message_id"],
         )
+
+
+def test_transport_profile_enforces_source_byte_cap():
+    profile = TransportProfile(max_frame_bytes=4096, max_source_bytes=512)
+    host = ProtocolSession(
+        RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID), profile=profile
+    )
+    init = host.create_message("host_to_worker", "initialize", _initialize())
+    # A local test session needs the matching response before source transfer.
+    host.accept_message(
+        "worker_to_host",
+        {
+            "protocol_version": 1,
+            "run_id": RUN_ID,
+            "sequence": 2,
+            "message_id": str(uuid.uuid4()),
+            "correlation_id": init["message_id"],
+            "type": "initialized",
+            "payload": {"api_version": 2},
+        },
+    )
+    oversized = "x" * 513
+    payload = {
+        "filename": "algorithm.py",
+        "source_text": oversized,
+        "source_size_bytes": len(oversized.encode("utf-8")),
+        "source_sha256": hashlib.sha256(oversized.encode("utf-8")).hexdigest(),
+        "metadata": METADATA,
+    }
+    with pytest.raises(SandboxProtocolError, match="source byte length"):
+        host.create_message("host_to_worker", "source_snapshot", payload)
+
+
+def test_transport_profile_enforces_complete_encoded_frame_cap():
+    profile = TransportProfile(
+        max_frame_bytes=1024,
+        max_source_bytes=512,
+        max_metrics_bytes=1000,
+        max_string_bytes=950,
+    )
+    worker = ProtocolSession(
+        RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID), profile=profile
+    )
+    # Advance through the normal state transitions using validated messages.
+    host = ProtocolSession(
+        RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID), profile=profile
+    )
+    init = host.create_message("host_to_worker", "initialize", _initialize())
+    worker.accept_message("host_to_worker", init)
+    initialized = worker.create_message(
+        "worker_to_host", "initialized", {"api_version": 2},
+        correlation_id=init["message_id"],
+    )
+    host.accept_message("worker_to_host", initialized)
+    source = host.create_message("host_to_worker", "source_snapshot", _source_snapshot())
+    worker.accept_message("host_to_worker", source)
+    verified = worker.create_message(
+        "worker_to_host", "source_verified",
+        {"source_sha256": SOURCE_HASH, "metadata_sha256": METADATA_HASH},
+        correlation_id=source["message_id"],
+    )
+    host.accept_message("worker_to_host", verified)
+    execute = host.create_message(
+        "host_to_worker", "execute",
+        {"entrypoint": "run", "source_sha256": SOURCE_HASH},
+    )
+    worker.accept_message("host_to_worker", execute)
+    with pytest.raises(SandboxProtocolError, match="frame limit"):
+        worker.create_message(
+            "worker_to_host", "progress",
+            {"generation": 1, "max_generations": 20, "metrics": {"large": "x" * 900}},
+        )
+    assert worker.state is ProtocolState.FAILED
