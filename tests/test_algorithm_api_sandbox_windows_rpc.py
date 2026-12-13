@@ -173,12 +173,25 @@ def test_real_windows_worker_subprocess_serves_host_evaluator_rpc(tmp_path):
         )
         endpoints.close_child_handles()
 
-        handshake_ids = host_handshake(
-            endpoints.worker_to_host,
-            endpoints.host_to_worker,
-            run_id=endpoints.run_id,
-            timeout_seconds=10.0,
-        )
+        try:
+            handshake_ids = host_handshake(
+                endpoints.worker_to_host,
+                endpoints.host_to_worker,
+                run_id=endpoints.run_id,
+                timeout_seconds=10.0,
+            )
+        except Exception as exc:
+            # Capture the child diagnostic before the finally block kills it.
+            try:
+                stdout, stderr = process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                stdout, stderr = process.communicate(timeout=5)
+            raise AssertionError(
+                "Worker failed before completing the IPC handshake "
+                f"(returncode={process.returncode}); "
+                f"stdout={stdout!r}; stderr={stderr!r}"
+            ) from exc
         session = ProtocolSession(
             endpoints.run_id,
             handshake_message_ids=handshake_ids,
