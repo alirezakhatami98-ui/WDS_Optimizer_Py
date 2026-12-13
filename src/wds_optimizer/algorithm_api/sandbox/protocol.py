@@ -279,7 +279,7 @@ def encode_message_frame(
     )
     if type(sequence) is not int or sequence <= 0:
         raise SandboxProtocolError("IPC sequence must be a positive integer.")
-    if message_type not in _MESSAGE_DIRECTIONS:
+    if not isinstance(message_type, str) or message_type not in _MESSAGE_DIRECTIONS:
         raise SandboxProtocolError("Unknown IPC message type.")
     if not isinstance(payload, Mapping) or set(payload) != _MESSAGE_PAYLOAD_FIELDS[message_type]:
         raise SandboxProtocolError("IPC message payload has missing or unknown fields.")
