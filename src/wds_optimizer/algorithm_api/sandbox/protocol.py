@@ -1121,7 +1121,7 @@ _MESSAGE_PAYLOAD_FIELDS.update({
     "execute": {"entrypoint", "source_sha256"},
     "progress": {"generation", "max_generations", "metrics"},
     "evaluate_batch": {"candidates", "return_hydraulics"},
-    "evaluation_result": {"status", "results"},
+    "evaluation_result": {"status", "results", "nfe", "n_sim"},
     "cancel": set(),
     "complete": {"result"},
     "cancelled": {"partial_result"},
