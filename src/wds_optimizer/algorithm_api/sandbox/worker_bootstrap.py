@@ -1,12 +1,10 @@
 """Fail-closed entry point for the trusted API v2 Worker bootstrap.
 
-This module deliberately imports only the Python standard library.  It does
-not import the application package, load plugin source, or add application or
-site-packages directories to sys.path.
-
-The current A1 bootstrap supports a self-check only.  Runtime dispatch is
-intentionally unavailable until the curated Worker runtime and A2 transport
-are implemented.
+This module deliberately imports only the Python standard library. It does
+not import the application package, load plugin source, or add paths to
+sys.path. The packaged layout places this file beside the curated
+wds_optimizer package; the source-tree layout is supported for development
+self-checks only.
 """
 
 from __future__ import annotations
@@ -42,12 +40,39 @@ def _module_is_loaded(prefix: str) -> bool:
     )
 
 
-def validate_bootstrap_environment() -> Path:
-    """Validate interpreter isolation and locate the package source root.
+def _locate_worker_package_root() -> Path:
+    """Locate either a packaged curated runtime or the development source."""
+    bootstrap_dir = Path(__file__).resolve().parent
+    packaged_root = bootstrap_dir / "wds_optimizer"
+    if (
+        (packaged_root / "__init__.py").is_file()
+        and (packaged_root / "algorithm_api" / "runner.py").is_file()
+    ):
+        return bootstrap_dir
 
-    The returned path is informational at this stage.  It is deliberately
-    not inserted into sys.path: A1 has not yet produced a curated Worker
-    package, and exposing the complete Host source tree would be too broad.
+    # Development-only fallback. The runtime builder copies this bootstrap
+    # beside a curated package, so production startup should take the branch
+    # above and never expose the complete Host source tree.
+    source_root = Path(__file__).resolve().parents[3]
+    source_package = source_root / "wds_optimizer"
+    if (
+        (source_package / "__init__.py").is_file()
+        and (source_package / "algorithm_api" / "runner.py").is_file()
+    ):
+        return source_root
+
+    raise WorkerBootstrapError(
+        "Curated Worker package layout is incomplete; expected "
+        "wds_optimizer/algorithm_api/runner.py beside the bootstrap."
+    )
+
+
+def validate_bootstrap_environment() -> Path:
+    """Validate interpreter isolation and locate the Worker package root.
+
+    The returned path is informational and is deliberately not inserted into
+    sys.path. Runtime path activation will be implemented as a separate,
+    explicit step after the packaged runtime has been verified.
     """
     flags = sys.flags
     required_flags = (
@@ -88,18 +113,7 @@ def validate_bootstrap_environment() -> Path:
             + ", ".join(loaded)
         )
 
-    source_root = Path(__file__).resolve().parents[3]
-    package_init = source_root / "wds_optimizer" / "__init__.py"
-    runner_module = (
-        source_root / "wds_optimizer" / "algorithm_api" / "runner.py"
-    )
-    if not package_init.is_file() or not runner_module.is_file():
-        raise WorkerBootstrapError(
-            "Worker package layout is incomplete; expected the API v2 "
-            "package files beside the trusted bootstrap."
-        )
-
-    return source_root
+    return _locate_worker_package_root()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
