@@ -263,6 +263,11 @@ def test_real_windows_worker_subprocess_serves_host_evaluator_rpc(tmp_path):
         )
         assert terminal["type"] == "complete"
         assert terminal["payload"]["result"]["best_candidate"] == [1]
+        diagnostics = terminal["payload"]["result"]["diagnostics"]["algorithm_specific"]
+        assert diagnostics["rpc_self_check"] is True
+        assert diagnostics["population_costs"] == [1.0, 2.0]
+        assert diagnostics["host_nfe"] == 3
+        assert diagnostics["host_n_sim"] == 3
         assert terminal["payload"]["result"]["best_evaluation"] == {
             "cost": 2.0,
             "violation": 0.0,
