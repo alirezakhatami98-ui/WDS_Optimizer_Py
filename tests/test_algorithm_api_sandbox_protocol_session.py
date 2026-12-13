@@ -90,7 +90,7 @@ def _complete():
 
 def _initialized_pair():
     host = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
-    worker = ProtocolSession(RUN_ID)
+    worker = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
     request = host.create_message("host_to_worker", "initialize", _initialize())
     worker.accept_message("host_to_worker", request)
     response = worker.create_message(
@@ -155,8 +155,8 @@ def test_protocol_session_completes_initialize_source_execute_and_terminal_flow(
 
 
 def test_protocol_session_rejects_replayed_message_ids():
-    host = ProtocolSession(RUN_ID)
-    worker = ProtocolSession(RUN_ID)
+    host = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
+    worker = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
     request = host.create_message("host_to_worker", "initialize", _initialize())
     worker.accept_message("host_to_worker", request)
     replay = dict(request, sequence=3)
@@ -166,8 +166,8 @@ def test_protocol_session_rejects_replayed_message_ids():
 
 
 def test_protocol_session_rejects_sequence_gaps():
-    host = ProtocolSession(RUN_ID)
-    worker = ProtocolSession(RUN_ID)
+    host = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
+    worker = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
     request = host.create_message("host_to_worker", "initialize", _initialize())
     request["sequence"] = 3
     with pytest.raises(SandboxProtocolError, match="sequence"):
@@ -175,7 +175,7 @@ def test_protocol_session_rejects_sequence_gaps():
 
 
 def test_protocol_session_rejects_cross_type_or_stale_correlation():
-    host = ProtocolSession(RUN_ID)
+    host = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
     request = host.create_message("host_to_worker", "initialize", _initialize())
     with pytest.raises(SandboxProtocolError, match="correlation"):
         host.create_message(
