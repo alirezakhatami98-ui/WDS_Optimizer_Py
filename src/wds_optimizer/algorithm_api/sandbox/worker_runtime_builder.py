@@ -51,8 +51,11 @@ def build_worker_runtime(destination: str | os.PathLike[str]) -> Path:
             f"Destination already exists: {destination_path}"
         )
 
-    source_root = Path(__file__).resolve().parents[3]
-    source_package = source_root / "wds_optimizer"
+    # This file lives under src/wds_optimizer/algorithm_api/sandbox; the
+    # repository root is therefore parents[4], while the allowlist below
+    # deliberately records paths relative to that root.
+    source_root = Path(__file__).resolve().parents[4]
+    source_package = source_root / "src" / "wds_optimizer"
     required_source = (
         source_package / "__init__.py",
         source_package / "algorithm_api" / "runner.py",
