@@ -303,6 +303,7 @@ def build_worker_runtime(
         }
         for relative, content in generated_files.items():
             target = staging / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
             entries.append({
                 "path": relative,
