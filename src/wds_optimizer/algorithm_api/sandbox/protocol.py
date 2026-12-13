@@ -903,8 +903,12 @@ class ProtocolSession:
             "type": message_type,
             "payload": dict(payload),
         }
-        _validate_envelope(envelope, expected_run_id=self.run_id, expected_direction=direction)
-        _check_encoded_envelope_size(envelope, self.profile)
+        try:
+            _validate_envelope(envelope, expected_run_id=self.run_id, expected_direction=direction)
+            _check_encoded_envelope_size(envelope, self.profile)
+        except SandboxProtocolError:
+            self.state = ProtocolState.FAILED
+            raise
         self._message_ids.add(message_id)
         self._send_sequence[direction] += 1
         if message_type in {"initialize", "source_snapshot", "evaluate_batch"}:
@@ -932,7 +936,11 @@ class ProtocolSession:
         except SandboxProtocolError:
             self.state = ProtocolState.FAILED
             raise
-        _check_encoded_envelope_size(validated, self.profile)
+        try:
+            _check_encoded_envelope_size(validated, self.profile)
+        except SandboxProtocolError:
+            self.state = ProtocolState.FAILED
+            raise
         if validated["sequence"] > self.profile.max_integer:
             self._fail("IPC sequence exceeds the safe integer range.")
         if validated["sequence"] != self._receive_sequence[direction]:
