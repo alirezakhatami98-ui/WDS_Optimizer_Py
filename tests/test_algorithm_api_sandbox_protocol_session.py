@@ -16,6 +16,8 @@ from wds_optimizer.algorithm_api.sandbox.protocol import (
 
 
 RUN_ID = "b9c9b9d1-1b4e-4e50-9a9c-9a9d8e18b7e4"
+HELLO_ID = "8d00d95a-6c77-4eaf-8e44-5f5c46a5a28a"
+READY_ID = "2e2f03a7-6a91-4b13-8b2f-4efbdbdd5a0e"
 SOURCE = "def run(problem, evaluator, config, context):\n    return None\n"
 SOURCE_HASH = hashlib.sha256(SOURCE.encode("utf-8")).hexdigest()
 METADATA = {
@@ -87,7 +89,7 @@ def _complete():
 
 
 def _initialized_pair():
-    host = ProtocolSession(RUN_ID)
+    host = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
     worker = ProtocolSession(RUN_ID)
     request = host.create_message("host_to_worker", "initialize", _initialize())
     worker.accept_message("host_to_worker", request)
@@ -231,3 +233,11 @@ def test_transport_profile_rejects_inconsistent_or_non_integer_limits():
         TransportProfile(max_frame_bytes=100, max_source_bytes=200)
     with pytest.raises(ValueError):
         TransportProfile(max_candidate_count=True)
+
+
+def test_protocol_session_rejects_reuse_of_handshake_message_id():
+    host = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
+    with pytest.raises(SandboxProtocolError, match="Duplicate or replayed"):
+        host.create_message(
+            "host_to_worker", "initialize", _initialize(), message_id=HELLO_ID
+        )
