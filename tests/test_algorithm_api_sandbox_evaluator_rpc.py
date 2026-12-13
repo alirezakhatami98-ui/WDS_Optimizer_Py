@@ -407,7 +407,7 @@ def test_host_rpc_response_reservation_wins_and_cancel_is_written_after_response
     response = adapter.serve_once(timeout_seconds=2)
     assert response["type"] == "evaluation_result"
     assert response["payload"]["status"] == "ok"
-    assert adapter.request_cancel() is False
+    assert adapter.request_cancel() is True
 
     received_response = worker_session.read_message(
         host_to_worker, "host_to_worker", timeout_seconds=2
