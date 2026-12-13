@@ -497,14 +497,17 @@ def _validate_evaluation(value: Any, profile: TransportProfile, field: str = "ev
                 _finite_number(number, f"{field}.{name}[{index}]")
 
 
-def _validate_algorithm_result(value: Any, profile: TransportProfile) -> None:
+def _validate_algorithm_result(value: Any, profile: TransportProfile, context: dict[str, Any]) -> None:
     result = _exact_object(value, {"best_candidate", "best_evaluation", "convergence", "diagnostics"}, "result")
     candidate = result["best_candidate"]
     if candidate is not None:
         if not isinstance(candidate, list) or len(candidate) > profile.max_nvar:
             raise SandboxProtocolError("result.best_candidate has an invalid shape.")
+        if context.get("nvar") is not None and len(candidate) != context["nvar"]:
+            raise SandboxProtocolError("result.best_candidate has an invalid dimension.")
         for index, gene in enumerate(candidate):
-            _integer(gene, f"result.best_candidate[{index}]", profile)
+            if _integer(gene, f"result.best_candidate[{index}]", profile) >= context.get("nd", profile.max_nd):
+                raise SandboxProtocolError("Best candidate index is outside the diameter catalogue.")
     if result["best_evaluation"] is None:
         if candidate is not None:
             raise SandboxProtocolError("Best candidate/evaluation must be present together.")
@@ -618,6 +621,13 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         metadata = data["metadata"]
         if not isinstance(metadata, dict):
             raise SandboxProtocolError("metadata must be an object.")
+        try:
+            from ..metadata import validate_algorithm_metadata
+            normalized_metadata = validate_algorithm_metadata(metadata)
+        except (TypeError, ValueError) as exc:
+            raise SandboxProtocolError("metadata does not satisfy the API v2 metadata contract.") from exc
+        if normalized_metadata != metadata:
+            raise SandboxProtocolError("metadata must be normalized before transfer.")
         _json_depth_and_size(metadata, profile, "metadata")
         if len(json.dumps(metadata, ensure_ascii=False).encode("utf-8")) > profile.max_metadata_bytes:
             raise SandboxProtocolError("Metadata exceeds the metadata-size limit.")
@@ -674,10 +684,10 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
             for result in data["results"]:
                 _validate_evaluation(result, profile)
     elif message_type == "complete":
-        _validate_algorithm_result(data["result"], profile)
+        _validate_algorithm_result(data["result"], profile, context)
     elif message_type == "cancelled":
         if data["partial_result"] is not None:
-            _validate_algorithm_result(data["partial_result"], profile)
+            _validate_algorithm_result(data["partial_result"], profile, context)
     elif message_type == "failure":
         if data["code"] not in {"BOOTSTRAP_FAILED", "INITIALIZATION_FAILED", "SOURCE_REJECTED", "IMPORT_FAILED", "ENTRYPOINT_FAILED", "ALGORITHM_FAILED", "PROTOCOL_FAILED", "WORKER_INTERNAL"}:
             raise SandboxProtocolError("failure.code is not registered.")
@@ -795,6 +805,9 @@ class ProtocolSession:
         except SandboxProtocolError:
             self.state = ProtocolState.FAILED
             raise
+        if message_type in {"initialize", "source_snapshot"}:
+            if any(expected == _MESSAGE_REGISTRY[message_type][1] for expected, _ in self._outstanding.values()):
+                self._fail(f"Only one outstanding {message_type} request is permitted.")
         if message_type == "evaluate_batch":
             if any(expected == "evaluation_result" for expected, _ in self._outstanding.values()):
                 self._fail("Only one evaluation batch may be outstanding.")
@@ -856,6 +869,10 @@ class ProtocolSession:
         except SandboxProtocolError:
             self.state = ProtocolState.FAILED
             raise
+        if message_type in {"initialize", "source_snapshot"}:
+            expected_response = "initialized" if message_type == "initialize" else "source_verified"
+            if any(expected == expected_response for expected, _ in self._outstanding.values()):
+                self._fail(f"Only one outstanding {message_type} request is permitted.")
         if message_type == "evaluate_batch":
             if self._pending_batch_count is not None:
                 self._fail("Only one evaluation batch may be outstanding.")
