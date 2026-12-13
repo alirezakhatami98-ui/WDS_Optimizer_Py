@@ -77,7 +77,7 @@ def _complete():
                 "feasible": True,
                 "converged": True,
                 "pressures": [30.0],
-                "velocities": [1.2],
+                "velocities": [1.2, 1.3],
             },
             "convergence": {
                 "best_cost": [150.0, 123.5],
