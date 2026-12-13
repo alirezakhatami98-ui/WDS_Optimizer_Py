@@ -263,7 +263,7 @@ def test_close_terminates_job_and_closes_all_owned_handles(tmp_path):
 
     assert worker.is_closed
     assert api.events[-4:] == [
-        "wait:0", "close:thread", "close:process", "close:job"
+        "get_exit_code", "close:thread", "close:process", "close:job"
     ]
 
 
