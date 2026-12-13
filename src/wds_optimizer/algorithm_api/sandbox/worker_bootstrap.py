@@ -453,27 +453,24 @@ def activate_verified_runtime(runtime_root: str | os.PathLike[str]) -> None:
 
 def _run_ipc_self_check(package_root: Path, arguments: list[str]) -> int:
     """Validate inherited endpoints and complete the fixed hello/ready handshake."""
-    if len(arguments) != 3 or arguments[0] != "--ipc-self-check":
+    if len(arguments) != 4 or arguments[0] != "--ipc-self-check":
         raise WorkerBootstrapError("IPC self-check arguments are malformed.")
-    try:
-        read_handle = int(arguments[1], 10)
-        write_handle = int(arguments[2], 10)
-    except (TypeError, ValueError) as exc:
-        raise WorkerBootstrapError("IPC handles must be decimal integers.") from exc
-    if str(read_handle) != arguments[1] or str(write_handle) != arguments[2]:
-        raise WorkerBootstrapError("IPC handles must use canonical decimal notation.")
-    if read_handle <= 0 or write_handle <= 0 or read_handle == write_handle:
-        raise WorkerBootstrapError("IPC handles must be distinct and non-zero.")
 
     sys.path.insert(0, str(package_root))
     try:
         from wds_optimizer.algorithm_api.sandbox.ipc import (
             open_inherited_worker_pipes,
+            parse_inherited_handle,
             worker_handshake,
         )
+        from wds_optimizer.algorithm_api.sandbox.protocol import normalize_run_id
+
+        read_handle = parse_inherited_handle(arguments[1])
+        write_handle = parse_inherited_handle(arguments[2])
+        run_id = normalize_run_id(arguments[3])
         endpoints = open_inherited_worker_pipes(read_handle, write_handle)
         try:
-            worker_handshake(endpoints)
+            worker_handshake(endpoints, run_id=run_id)
         finally:
             endpoints.close()
     except Exception as exc:
