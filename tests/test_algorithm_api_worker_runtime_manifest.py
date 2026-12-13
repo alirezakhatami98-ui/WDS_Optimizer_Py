@@ -18,6 +18,11 @@ from wds_optimizer.algorithm_api.sandbox.worker_bootstrap import (
 def _make_runtime(root: Path) -> dict:
     version = f"{sys.version_info.major}.{sys.version_info.minor}"
     tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    wheel_hashes = {
+        (3, 11): "e8213002e427c69c45a52bbd94163084025f533a55a59d6f9c5b820774ef3303",
+        (3, 12): "c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334c9bd84a40b2",
+        (3, 13): "b0544343a702fa80c95ad5d3d608ea3599dd54d4632df855e4c8d24eb6ecfa1c",
+    }
     files = {
         "worker_bootstrap.py": b"# trusted bootstrap\n",
         "wds_optimizer/__init__.py": b'__version__ = "0.2.0"\n',
@@ -57,7 +62,7 @@ def _make_runtime(root: Path) -> dict:
             "bundled": True,
             "version": "2.2.6",
             "wheel": f"numpy-2.2.6-{tag}-{tag}-win_amd64.whl",
-            "wheel_sha256": "0" * 64,
+            "wheel_sha256": wheel_hashes[(sys.version_info.major, sys.version_info.minor)],
         },
         "plugin_execution_enabled": False,
         "files": entries,
