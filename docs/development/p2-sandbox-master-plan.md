@@ -429,7 +429,7 @@ Never mark a native control VERIFIED from a mocked test.
 | Artifact | Role |
 |---|---|
 | `docs/development/p2-sandbox-master-plan.md` | This master architecture contract and implementation roadmap |
-| `docs/development/p2-sandbox-service-contract.md` | Restricted privileged resource-broker/service candidate and hard storage-isolation contract |\n| `docs/development/p2-ipc-protocol-contract.md` | Run-scoped IPC preamble, envelope, initial handshake, and remaining A2 protocol work |
+| `docs/development/p2-sandbox-service-contract.md` | Restricted privileged resource-broker/service candidate and hard storage-isolation contract |\n| `docs/development/p2-ipc-protocol-contract.md` | Run-scoped IPC preamble, initial handshake, A2.2 message registry, session sequencing/correlation, and state-machine contract |
 | `docs/development/p2-threat-protection-checklist.md` | Threat register, protection status vocabulary, and acceptance criteria |
 | `src/wds_optimizer/algorithm_api/` | Public API v2 models, metadata, evaluator, runner, and related contracts |
 | `src/wds_optimizer/algorithm_api/sandbox/` | Existing sandbox framing, launcher, policy, and lifecycle foundations; inspect before extending |
@@ -469,7 +469,7 @@ The current implementation includes:
 - Worker teardown that confirms process exit before releasing owned process, Job, and IPC handles.
 - A Windows-only subprocess integration test updated to exercise the run-scoped preamble and handshake through the fixed bootstrap.
 
-**Initial handshake status: VERIFIED for the tested Windows development environment at commit `8ae05911231e65b9494a7296d44dc0b14c355c9a`.** The developer ran the Windows-only fixed-bootstrap subprocess test (2 passed) and the stated regression group (131 passed). The native subprocess case exercises actual inherited anonymous-pipe endpoints, the 22-byte run preamble, and the correlated run-scoped hello/ready handshake. This is verification of the tested Stage A transport path, not of Windows security isolation. The full application message registry, session-wide replay/correlation tracking, state machine, and approved transport profile remain outstanding. Do not mark A2 complete or enable plugin dispatch.
+**Initial handshake status: VERIFIED for the tested Windows development environment at commit `8ae05911231e65b9494a7296d44dc0b14c355c9a`.** The developer ran the Windows-only fixed-bootstrap subprocess test (2 passed) and the stated regression group (131 passed). The native subprocess case exercises actual inherited anonymous-pipe endpoints, the 22-byte run preamble, and the correlated run-scoped hello/ready handshake. This is verification of the tested Stage A transport path, not of Windows security isolation. The A2.2 application message registry, session-wide replay/correlation tracking, and state-machine contract are now specified in `p2-ipc-protocol-contract.md`; their implementation, approved transport profile, and acceptance tests remain outstanding. Do not mark A2 complete or enable plugin dispatch.
 
 ### 7.3 Immediate next action
 
@@ -477,7 +477,7 @@ The current implementation includes:
 2. Run the focused IPC, protocol, bootstrap, runtime-builder/manifest, Windows pipe, and Windows process regression tests.
 3. Run the Windows-only fixed-bootstrap subprocess test and report its exact result separately from portable tests.
 4. Record the reported 133-pass result as evidence for the initial A2.1 run-scoped handshake.
-5. Implement A2.2: the complete message-schema registry, session sequence/replay/correlation tracking, legal state transitions, transport caps, and corresponding negative tests.
+5. Implement A2.2 according to the now-specified `p2-ipc-protocol-contract.md`: closed message registry, session sequence/replay/correlation tracking, legal state transitions, approved transport caps, and corresponding negative tests.
 6. Keep plugin dispatch disabled. Do not claim arbitrary user-code isolation or enable plugin execution.
 
 **Definition of done for the overall sandbox:** all applicable Stage A, B, and C acceptance gates have evidence; arbitrary user-plugin execution remains disabled until the required gates are actually verified.
