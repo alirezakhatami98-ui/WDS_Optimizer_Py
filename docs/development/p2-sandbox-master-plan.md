@@ -505,7 +505,8 @@ The results do not prove AppContainer, Job Object resource enforcement, ACL, net
 
 The initial Host Evaluator RPC layer has been added on `work/p2-windows-sandbox`:
 
-- `sandbox/evaluator_rpc.py`: Host-owned Evaluator adapter and Worker Remote Evaluator façade.
+- `sandbox/evaluator_rpc.py`: Host-only Evaluator adapter; excluded from the Worker runtime.
+- `sandbox/remote_evaluator.py` and `sandbox/evaluator_rpc_dto.py`: Worker-side façade and pure DTO conversion; these are the only new RPC modules added to the curated Worker runtime.
 - `evaluation_result` now carries Host-authoritative cumulative `nfe` and `n_sim`; the protocol enforces safe integer bounds, `n_sim <= nfe`, and monotonic counters.
 - Candidate-major wire DTOs are converted to/from the API v2 population orientation `[NVar, NPopulation]`; results preserve candidate order.
 - Hydraulic data is returned only for a single candidate; pressure arrays are checked against junction count and velocity arrays against pipe count.
