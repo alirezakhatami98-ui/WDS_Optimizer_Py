@@ -69,14 +69,11 @@ def test_builder_manifest_hashes_match_the_packaged_files(tmp_path):
     assert manifest["format_version"] == 1
     assert manifest["api_version"] == 2
     assert manifest["plugin_execution_enabled"] is False
-    assert manifest["numpy"] == {
-        "required": True,
-        "bundled": False,
-        "note": (
-            "NumPy must be supplied by a separately verified, "
-            "product-controlled runtime layout."
-        ),
-    }
+    assert manifest["python"]["implementation"] == "CPython"
+    assert manifest["python"]["platform"] == "win_amd64"
+    assert manifest["numpy"]["required"] is True
+    assert manifest["numpy"]["bundled"] is False
+    assert "pinned CPython/Windows x64 NumPy wheel" in manifest["numpy"]["note"]
 
     for entry in manifest["files"]:
         content = (runtime / entry["path"]).read_bytes()
@@ -120,3 +117,45 @@ def test_builder_refuses_to_overwrite_an_existing_destination(tmp_path):
         build_worker_runtime(destination)
 
     assert marker.read_text(encoding="utf-8") == "keep"
+
+
+
+def test_builder_rejects_numpy_wheel_with_wrong_digest(tmp_path):
+    from wds_optimizer.algorithm_api.sandbox.worker_runtime_builder import (
+        _extract_verified_numpy_wheel,
+    )
+
+    wheel_name = "numpy-2.2.6-cp313-cp313-win_amd64.whl"
+    wheel = tmp_path / wheel_name
+    wheel.write_bytes(b"not-a-real-wheel")
+
+    with pytest.raises(WorkerRuntimeBuildError, match="SHA-256 mismatch"):
+        _extract_verified_numpy_wheel(
+            wheel,
+            tmp_path / "staging",
+            python_version=(3, 13),
+        )
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "../outside.py",
+        "numpy/../outside.py",
+        "numpy/./module.py",
+        r"numpy\\\\outside.py",
+        "other_package/module.py",
+    ],
+)
+def test_builder_rejects_unsafe_numpy_wheel_member_paths(member):
+    from wds_optimizer.algorithm_api.sandbox.worker_runtime_builder import (
+        _safe_wheel_member,
+    )
+
+    with pytest.raises(WorkerRuntimeBuildError):
+        _safe_wheel_member(member)
+    assert manifest["python"]["implementation"] == "CPython"
+    assert manifest["python"]["platform"] == "win_amd64"
+    assert manifest["numpy"]["required"] is True
+    assert manifest["numpy"]["bundled"] is False
+    assert "pinned CPython/Windows x64 NumPy wheel" in manifest["numpy"]["note"]
