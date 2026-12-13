@@ -472,6 +472,8 @@ def test_protocol_session_rejects_unrequested_hydraulic_arrays():
             "host_to_worker", "evaluation_result",
             {
                 "status": "ok",
+                "nfe": 1,
+                "n_sim": 1,
                 "results": [
                     {"cost": 1.0, "violation": 0.0, "feasible": True, "converged": True,
                      "pressures": [30.0], "velocities": None}
