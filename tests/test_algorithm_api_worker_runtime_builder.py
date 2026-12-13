@@ -26,6 +26,10 @@ EXPECTED_RUNTIME_FILES = {
     "wds_optimizer/algorithm_api/context.py",
     "wds_optimizer/algorithm_api/models.py",
     "wds_optimizer/algorithm_api/runner.py",
+    "wds_optimizer/algorithm_api/sandbox/__init__.py",
+    "wds_optimizer/algorithm_api/sandbox/errors.py",
+    "wds_optimizer/algorithm_api/sandbox/protocol.py",
+    "wds_optimizer/algorithm_api/sandbox/ipc.py",
 }
 
 
@@ -234,4 +238,9 @@ def test_generated_package_init_files_contain_real_newlines(tmp_path):
     assert b"\\n" not in api_init
     assert b"\n" in package_init
     assert b"\n" in api_init
+    sandbox_init = (
+        runtime / "wds_optimizer" / "algorithm_api" / "sandbox" / "__init__.py"
+    ).read_bytes()
+    assert b"\\n" not in sandbox_init
+    assert b"\n" in sandbox_init
 
