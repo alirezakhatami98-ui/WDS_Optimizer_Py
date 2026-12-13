@@ -808,7 +808,8 @@ class ProtocolSession:
 
     @property
     def outstanding_count(self) -> int:
-        return len(self._outstanding)
+        with self._lock:
+            return len(self._outstanding)
 
     def _fail(self, message: str) -> None:
         self.state = ProtocolState.FAILED
@@ -983,6 +984,7 @@ class ProtocolSession:
         self._transition(message_type)
         return validated
 
+    @_synchronized_session_method
     def write_message(
         self,
         stream: BinaryIO,
