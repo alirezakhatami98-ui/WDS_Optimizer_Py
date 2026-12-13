@@ -210,12 +210,12 @@ def test_trusted_worker_bootstrap_completes_a22_control_exchange_without_importi
             endpoints.host_to_worker, "host_to_worker", "initialize", initialize
         )
         initialized = session.read_message(
-            endpoints.worker_to_host, "worker_to_host"
+            endpoints.worker_to_host, "worker_to_host", timeout_seconds=5.0
         )
         assert initialized["type"] == "initialized"
 
         # This source would fail immediately if imported or executed.
-        source_text = "raise RuntimeError('plugin source must remain unexecuted')\\n"
+        source_text = "raise RuntimeError('plugin source must remain unexecuted')\n"
         source_bytes = source_text.encode("utf-8")
         metadata = {
             "api_version": 2,
@@ -242,7 +242,7 @@ def test_trusted_worker_bootstrap_completes_a22_control_exchange_without_importi
             },
         )
         verified = session.read_message(
-            endpoints.worker_to_host, "worker_to_host"
+            endpoints.worker_to_host, "worker_to_host", timeout_seconds=5.0
         )
         assert verified["type"] == "source_verified"
         expected_metadata_hash = hashlib.sha256(
