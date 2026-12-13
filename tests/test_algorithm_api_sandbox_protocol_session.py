@@ -18,7 +18,17 @@ from wds_optimizer.algorithm_api.sandbox.protocol import (
 RUN_ID = "b9c9b9d1-1b4e-4e50-9a9c-9a9d8e18b7e4"
 SOURCE = "def run(problem, evaluator, config, context):\n    return None\n"
 SOURCE_HASH = hashlib.sha256(SOURCE.encode("utf-8")).hexdigest()
-METADATA = {"api_version": 2, "short_id": "TEST", "display_name": "Test"}
+METADATA = {
+    "api_version": 2,
+    "short_id": "TEST",
+    "display_name": "Test",
+    "category": "test",
+    "paper_faithful": False,
+    "description": "Test algorithm",
+    "references": [],
+    "params": [],
+    "constraint_policy": "deb_prefers",
+}
 METADATA_HASH = hashlib.sha256(
     json.dumps(METADATA, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 ).hexdigest()
