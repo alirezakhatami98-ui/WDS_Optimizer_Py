@@ -787,10 +787,14 @@ class ProtocolSession:
             if not isinstance(correlation_id, str):
                 self._fail(f"{message_type} requires a correlation ID.")
             pending = self._outstanding.get(correlation_id)
-            if pending is None or pending[0] != request_type:
+            if pending is None or pending[0] != message_type:
                 self._fail("Response correlation is unknown, stale, or cross-type.")
             del self._outstanding[correlation_id]
-        _validate_payload(message_type, payload, self.profile, self._context)
+        try:
+            _validate_payload(message_type, payload, self.profile, self._context)
+        except SandboxProtocolError:
+            self.state = ProtocolState.FAILED
+            raise
         if message_type == "evaluate_batch":
             if any(expected == "evaluation_result" for expected, _ in self._outstanding.values()):
                 self._fail("Only one evaluation batch may be outstanding.")
@@ -824,9 +828,13 @@ class ProtocolSession:
         if direction not in self._receive_sequence:
             self._fail("Invalid inbound direction.")
         self._check_state(direction, message.get("type") if isinstance(message, dict) else "")
-        validated = _validate_envelope(
-            message, expected_run_id=self.run_id, expected_direction=direction
-        )
+        try:
+            validated = _validate_envelope(
+                message, expected_run_id=self.run_id, expected_direction=direction
+            )
+        except SandboxProtocolError:
+            self.state = ProtocolState.FAILED
+            raise
         if validated["sequence"] != self._receive_sequence[direction]:
             self._fail("IPC sequence gap, duplicate, or replay detected.")
         message_id = validated["message_id"]
@@ -843,7 +851,11 @@ class ProtocolSession:
             if pending is None or pending[0] != message_type:
                 self._fail("Response correlation is unknown, stale, or cross-type.")
             del self._outstanding[correlation_id]
-        _validate_payload(message_type, validated["payload"], self.profile, self._context)
+        try:
+            _validate_payload(message_type, validated["payload"], self.profile, self._context)
+        except SandboxProtocolError:
+            self.state = ProtocolState.FAILED
+            raise
         if message_type == "evaluate_batch":
             if self._pending_batch_count is not None:
                 self._fail("Only one evaluation batch may be outstanding.")
