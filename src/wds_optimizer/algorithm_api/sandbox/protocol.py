@@ -197,6 +197,8 @@ def normalize_run_id(run_id: str | uuid.UUID) -> str:
         value = run_id if isinstance(run_id, uuid.UUID) else uuid.UUID(run_id)
     except (ValueError, TypeError, AttributeError) as exc:
         raise SandboxProtocolError("run_id must be a valid UUID.") from exc
+    if value.version != 4:
+        raise SandboxProtocolError("run_id and message identifiers must be UUIDv4 values.")
     canonical = str(value)
     if isinstance(run_id, str) and run_id != canonical:
         raise SandboxProtocolError("run_id must use canonical lowercase UUID notation.")
@@ -217,7 +219,8 @@ def read_run_preamble(stream: BinaryIO) -> str:
         raise SandboxProtocolError("Invalid Worker IPC preamble magic.")
     if version != PREAMBLE_VERSION:
         raise SandboxProtocolError("Unsupported Worker IPC bootstrap version.")
-    return str(uuid.UUID(bytes=raw[_PREAMBLE_HEADER.size:]))
+    run_id = str(uuid.UUID(bytes=raw[_PREAMBLE_HEADER.size:]))
+    return normalize_run_id(run_id)
 
 
 def _validate_envelope(message: Any, *, expected_run_id: str, expected_direction: str) -> dict[str, Any]:
