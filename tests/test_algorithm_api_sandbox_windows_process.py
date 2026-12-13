@@ -61,7 +61,7 @@ class FakeApi:
         assert job == "job"
         self._event("verify_job")
 
-    def create_suspended_process(self, executable, command_line, sid, cwd, environment, capability_sids=()):
+    def create_suspended_process(self, executable, command_line, sid, cwd, environment, capability_sids=(), inherited_handles=()):
         assert sid is not None
         assert Path(executable).is_absolute()
         assert Path(cwd).is_absolute()
@@ -70,6 +70,7 @@ class FakeApi:
         else:
             assert "-NoProfile" in command_line
         self.capability_sids = tuple(capability_sids)
+        self.inherited_handles = tuple(inherited_handles)
         self._event("create_suspended_process")
         return "process", "thread", 4321
 
