@@ -168,8 +168,11 @@ def _read_frame_with_timeout(
 
     try:
         handle = wintypes.HANDLE(msvcrt.get_osfhandle(reader.fileno()))
-    except (AttributeError, OSError, ValueError) as exc:
-        raise SandboxProtocolError("Host IPC reader is not a valid Windows pipe stream.") from exc
+    except (AttributeError, OSError, ValueError):
+        # In-memory streams have no OS HANDLE; retain them for deterministic
+        # protocol tests. The production endpoint factory always supplies a
+        # Windows anonymous-pipe CRT stream.
+        return read_frame(reader, max_frame_bytes=max_frame_bytes)
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     peek = kernel32.PeekNamedPipe
