@@ -457,10 +457,10 @@ def _finite_number(value: Any, field: str, *, nullable: bool = False) -> None:
 
 
 def _json_depth_and_size(value: Any, profile: TransportProfile, field: str) -> None:
-    _validate_json_value(value)
     try:
+        _validate_json_value(value)
         encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
-    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+    except (TypeError, ValueError, UnicodeEncodeError, RecursionError) as exc:
         raise SandboxProtocolError(f"{field} is not bounded JSON data.") from exc
     if len(encoded) > profile.max_frame_bytes:
         raise SandboxProtocolError(f"{field} exceeds its encoded-size limit.")
@@ -665,7 +665,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         try:
             from ..metadata import validate_algorithm_metadata
             normalized_metadata = validate_algorithm_metadata(metadata)
-        except (ImportError, TypeError, ValueError) as exc:
+        except (ImportError, TypeError, ValueError, OverflowError) as exc:
             raise SandboxProtocolError("metadata does not satisfy the API v2 metadata contract.") from exc
         if normalized_metadata != metadata:
             raise SandboxProtocolError("metadata must be normalized before transfer.")
