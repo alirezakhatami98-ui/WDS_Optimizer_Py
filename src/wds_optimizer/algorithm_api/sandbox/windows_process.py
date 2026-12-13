@@ -563,6 +563,7 @@ class WindowsSuspendedWorker:
     process_id: int
     profile: WindowsAppContainerProfile = field(repr=False)
     _api: _WindowsProcessApi = field(repr=False)
+    pipe_endpoints: object | None = field(default=None, repr=False)
     _resumed: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
@@ -633,6 +634,11 @@ class WindowsSuspendedWorker:
                 self._api.close_handle(handle)
             except Exception as exc:
                 errors.append(f"CloseHandle failed: {exc}")
+        if self.pipe_endpoints is not None:
+            try:
+                self.pipe_endpoints.close()
+            except Exception as exc:
+                errors.append(f"IPC pipe cleanup failed: {exc}")
         self._closed = True
         if errors:
             raise SandboxSetupError("Windows worker cleanup was incomplete: " + " ".join(errors))
@@ -644,6 +650,7 @@ def create_suspended_windows_worker(
     *,
     arguments: Sequence[str] = (),
     environment: Mapping[str, str] | None = None,
+    ipc_endpoints: object | None = None,
     _api: _WindowsProcessApi | None = None,
 ) -> WindowsSuspendedWorker:
     """Create an AppContainer worker, configure/assign its Job, and keep it suspended.
@@ -688,6 +695,10 @@ def create_suspended_windows_worker(
     # Force isolated mode and disable site initialization. The trusted worker
     # bootstrap must explicitly load only approved dependency paths.
     command = _command_line(config.worker_entrypoint, ("-I", "-S", *arguments))
+    inherited_handles = ()
+    if ipc_endpoints is not None:
+        inherited_handles = tuple(ipc_endpoints.inherited_handles)
+        _validate_inherited_handle_list(inherited_handles)
     job = process = thread = None
     assigned = False
     try:
@@ -699,7 +710,12 @@ def create_suspended_windows_worker(
         process, thread, process_id = api.create_suspended_process(
             str(config.worker_entrypoint), command, profile.sid,
             str(config.workspace_root), env,
+            inherited_handles=inherited_handles,
         )
+        if ipc_endpoints is not None:
+            # The child has its inherited copies now; retaining Host copies of
+            # child endpoints would suppress EOF and leak HANDLEs.
+            ipc_endpoints.close_child_handles()
         if not process or not thread or process_id <= 0:
             raise SandboxSetupError("The native process creation API returned invalid process information.")
         api.assign_process(job, process)
@@ -708,6 +724,7 @@ def create_suspended_windows_worker(
         return WindowsSuspendedWorker(
             job_handle=job, process_handle=process, thread_handle=thread,
             process_id=process_id, profile=profile, _api=api,
+            pipe_endpoints=ipc_endpoints,
         )
     except Exception as exc:
         cleanup_errors: list[str] = []
@@ -727,6 +744,11 @@ def create_suspended_windows_worker(
                     api.close_handle(handle)
                 except Exception as cleanup_exc:
                     cleanup_errors.append(f"CloseHandle failed: {cleanup_exc}")
+        if ipc_endpoints is not None:
+            try:
+                ipc_endpoints.close()
+            except Exception as cleanup_exc:
+                cleanup_errors.append(f"IPC pipe cleanup failed: {cleanup_exc}")
         if cleanup_errors:
             raise SandboxSetupError(
                 "Windows worker setup failed and cleanup was incomplete: "
