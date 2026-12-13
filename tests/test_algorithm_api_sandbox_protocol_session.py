@@ -135,6 +135,8 @@ def test_protocol_session_completes_initialize_source_execute_and_terminal_flow(
         "host_to_worker", "evaluation_result",
         {
             "status": "ok",
+            "nfe": 2,
+            "n_sim": 2,
             "results": [
                 {"cost": 10.0, "violation": 0.0, "feasible": True, "converged": True,
                  "pressures": None, "velocities": None},
@@ -256,7 +258,7 @@ def test_protocol_session_cancellation_resolves_pending_batch_before_terminal():
     worker.accept_message("host_to_worker", cancel)
     cancelled_evaluation = host.create_message(
         "host_to_worker", "evaluation_result",
-        {"status": "cancelled", "results": []},
+        {"status": "cancelled", "results": [], "nfe": 1, "n_sim": 1},
         correlation_id=batch["message_id"],
     )
     worker.accept_message("host_to_worker", cancelled_evaluation)
@@ -363,6 +365,8 @@ def test_protocol_session_rejects_evaluation_result_count_mismatch():
             "host_to_worker", "evaluation_result",
             {
                 "status": "ok",
+                "nfe": 2,
+                "n_sim": 2,
                 "results": [
                     {"cost": 1.0, "violation": 0.0, "feasible": True, "converged": True,
                      "pressures": None, "velocities": None}
