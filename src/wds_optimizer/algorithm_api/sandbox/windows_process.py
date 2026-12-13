@@ -25,6 +25,7 @@ _CREATE_UNICODE_ENVIRONMENT = 0x00000400
 _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
 _PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY = 0x0002000E
 _PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009
+_PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
 _PROCESS_CREATION_CHILD_PROCESS_RESTRICTED = 0x00000001
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _JOB_OBJECT_CPU_RATE_CONTROL_INFORMATION = 15
@@ -48,6 +49,7 @@ class _WindowsProcessApi(Protocol):
     def create_suspended_process(
         self, executable: str, command_line: str, sid, cwd: str,
         environment: Mapping[str, str], capability_sids: Sequence[str] = (),
+        inherited_handles: Sequence[int] = (),
     ): ...
     def assign_process(self, job, process) -> None: ...
     def verify_job(self, job, limits) -> None: ...
@@ -62,6 +64,29 @@ class _WindowsProcessApi(Protocol):
 def _raise_last_error(operation: str) -> None:
     code = ctypes.get_last_error()
     raise SandboxSetupError(f"{operation} failed with Win32 error {code}.")
+
+
+def _validate_inherited_handle_list(handles: Sequence[int]) -> tuple[int, ...]:
+    """Validate the exact child HANDLE allowlist used by PROC_THREAD_ATTRIBUTE_HANDLE_LIST."""
+    if isinstance(handles, (str, bytes)):
+        raise ValueError("inherited_handles must be a sequence of native HANDLE integers.")
+    normalized = tuple(handles)
+    if not normalized:
+        return ()
+    if len(normalized) != 2:
+        raise ValueError("Worker IPC inheritance requires exactly two child pipe handles.")
+    maximum = (1 << (ctypes.sizeof(ctypes.c_void_p) * 8)) - 1
+    if any(
+        isinstance(handle, bool)
+        or not isinstance(handle, int)
+        or handle <= 0
+        or handle > maximum
+        for handle in normalized
+    ):
+        raise ValueError("Inherited HANDLE values must be non-zero native pointer integers.")
+    if normalized[0] == normalized[1]:
+        raise ValueError("Inherited Worker pipe HANDLE values must be distinct.")
+    return normalized
 
 
 def _environment_block(environment: Mapping[str, str]) -> str:
@@ -402,18 +427,23 @@ class _CtypesWindowsProcessApi:
         if cpu.ControlFlags & expected_flags != expected_flags or cpu.CpuRate != expected_rate:
             raise SandboxSetupError("Windows Job Object CPU hard-cap read-back did not match.")
 
-    def create_suspended_process(self, executable, command_line, sid, cwd, environment, capability_sids=()):
+    def create_suspended_process(
+        self, executable, command_line, sid, cwd, environment,
+        capability_sids=(), inherited_handles=(),
+    ):
         from ctypes import wintypes
 
+        handles = _validate_inherited_handle_list(inherited_handles)
+        attribute_count = 2 + (1 if handles else 0)
         startup = self.STARTUPINFOEXW()
         startup.StartupInfo.cb = ctypes.sizeof(self.STARTUPINFOEXW)
         size = ctypes.c_size_t()
-        self._initialize_attributes(None, 2, 0, ctypes.byref(size))
+        self._initialize_attributes(None, attribute_count, 0, ctypes.byref(size))
         if not size.value:
             _raise_last_error("InitializeProcThreadAttributeList(size)")
         storage = ctypes.create_string_buffer(size.value)
         attributes = ctypes.cast(storage, ctypes.c_void_p)
-        if not self._initialize_attributes(attributes, 2, 0, ctypes.byref(size)):
+        if not self._initialize_attributes(attributes, attribute_count, 0, ctypes.byref(size)):
             _raise_last_error("InitializeProcThreadAttributeList")
         startup.lpAttributeList = attributes
 
@@ -452,8 +482,19 @@ class _CtypesWindowsProcessApi:
                 ctypes.byref(child_policy), ctypes.sizeof(child_policy), None, None,
             ):
                 _raise_last_error("UpdateProcThreadAttribute(ChildProcessPolicy)")
+            inherited_array = None
+            if handles:
+                inherited_array = (ctypes.c_void_p * len(handles))(
+                    *(ctypes.c_void_p(handle).value for handle in handles)
+                )
+                if not self._update_attribute(
+                    attributes, 0, _PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                    ctypes.cast(inherited_array, ctypes.c_void_p),
+                    ctypes.sizeof(inherited_array), None, None,
+                ):
+                    _raise_last_error("UpdateProcThreadAttribute(HandleList)")
             if not self._create_process(
-                executable, command, None, None, False,
+                executable, command, None, None, bool(handles),
                 _CREATE_SUSPENDED | _CREATE_UNICODE_ENVIRONMENT | _EXTENDED_STARTUPINFO_PRESENT,
                 ctypes.cast(env, ctypes.c_void_p), cwd,
                 ctypes.byref(startup), ctypes.byref(info),
