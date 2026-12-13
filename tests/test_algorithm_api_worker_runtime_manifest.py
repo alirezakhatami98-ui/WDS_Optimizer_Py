@@ -132,3 +132,13 @@ def test_manifest_rejects_duplicate_json_keys(windows_runtime):
 
     with pytest.raises(WorkerBootstrapError, match="duplicate JSON key"):
         verify_runtime_manifest(root)
+
+
+def test_manifest_rejects_unlisted_runtime_file(windows_runtime):
+    root, _ = windows_runtime
+    (root / "wds_optimizer/algorithm_api/unlisted.py").write_text(
+        "# not in manifest\n", encoding="utf-8"
+    )
+
+    with pytest.raises(WorkerBootstrapError, match="inventory differs"):
+        verify_runtime_manifest(root)
