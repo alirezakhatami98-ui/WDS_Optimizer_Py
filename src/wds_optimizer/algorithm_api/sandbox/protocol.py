@@ -649,7 +649,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         try:
             from ..metadata import validate_algorithm_metadata
             normalized_metadata = validate_algorithm_metadata(metadata)
-        except (TypeError, ValueError) as exc:
+        except (ImportError, TypeError, ValueError) as exc:
             raise SandboxProtocolError("metadata does not satisfy the API v2 metadata contract.") from exc
         if normalized_metadata != metadata:
             raise SandboxProtocolError("metadata must be normalized before transfer.")
@@ -719,7 +719,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         if not isinstance(data["phase"], str) or data["phase"] not in {"bootstrap", "initialize", "source", "execute", "evaluation", "cancel", "shutdown"}:
             raise SandboxProtocolError("failure.phase is not registered.")
         failure_message = _string(data["message"], "failure.message", profile)
-        if "\\n" in failure_message or "\\r" in failure_message or "Traceback" in failure_message or re.search(r"[A-Za-z]:\\\\", failure_message):
+        if "\n" in failure_message or "\r" in failure_message or "Traceback" in failure_message or re.search(r"[A-Za-z]:\\\\", failure_message):
             raise SandboxProtocolError("failure.message must not contain tracebacks or filesystem paths.")
 
 
@@ -750,6 +750,7 @@ class ProtocolSession:
         self,
         run_id: str | uuid.UUID,
         *,
+        handshake_message_ids: tuple[str, str],
         profile: TransportProfile = DEFAULT_TRANSPORT_PROFILE,
         handshake_complete: bool = True,
     ) -> None:
@@ -760,7 +761,12 @@ class ProtocolSession:
         self.state = ProtocolState.READY if handshake_complete else ProtocolState.FAILED
         self._send_sequence = {"host_to_worker": 2, "worker_to_host": 2}
         self._receive_sequence = {"host_to_worker": 2, "worker_to_host": 2}
-        self._message_ids: set[str] = set()
+        if not isinstance(handshake_message_ids, tuple) or len(handshake_message_ids) != 2:
+            raise ValueError("handshake_message_ids must contain the accepted hello and ready IDs.")
+        normalized_handshake_ids = {normalize_run_id(item) for item in handshake_message_ids}
+        if len(normalized_handshake_ids) != 2:
+            raise ValueError("Handshake message IDs must be distinct.")
+        self._message_ids: set[str] = set(normalized_handshake_ids)
         self._outstanding: dict[str, tuple[str, str]] = {}
         self._context: dict[str, Any] = {"run_id": self.run_id}
         self._pending_batch_count: int | None = None
