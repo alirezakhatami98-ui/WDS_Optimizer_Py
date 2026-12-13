@@ -29,6 +29,7 @@ def _make_runtime(root: Path) -> dict:
         "wds_optimizer/algorithm_api/__init__.py": b"",
         "wds_optimizer/algorithm_api/context.py": b"# context\n",
         "wds_optimizer/algorithm_api/models.py": b"# models\n",
+        "wds_optimizer/algorithm_api/metadata.py": b"# metadata\n",
         "wds_optimizer/algorithm_api/runner.py": b"# runner\n",
         "wds_optimizer/algorithm_api/sandbox/__init__.py": b"# sandbox\n",
         "wds_optimizer/algorithm_api/sandbox/errors.py": b"# errors\n",
