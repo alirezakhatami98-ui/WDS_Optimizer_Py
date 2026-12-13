@@ -142,7 +142,7 @@ class HostEvaluatorRpcAdapter:
         payload = request["payload"]
         matrix = np.asarray(payload["candidates"], dtype=np.int64).T
         with self._arbiter_lock:
-            if self._cancel_requested:
+            if self._cancellation.is_cancelled():
                 raise SandboxProtocolError("Worker requested another batch after run cancellation.")
             arbiter = EvaluationCancellationArbiter()
             self._active_arbiter = arbiter
@@ -154,6 +154,8 @@ class HostEvaluatorRpcAdapter:
             else:
                 results = self._evaluator.evaluate_population(matrix)
         except OptimizationCancelled:
+            if not self._cancellation.is_cancelled():
+                raise
             results = ()
 
         if arbiter.reserve_response():
