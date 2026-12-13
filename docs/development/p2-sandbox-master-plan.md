@@ -529,4 +529,34 @@ A fixed trusted-bootstrap test mode and Windows integration test have now been a
 - tests/test_algorithm_api_sandbox_windows_rpc.py launches the fixed bootstrap as a real Windows subprocess and serves both requests with the Host-only HostEvaluatorRpcAdapter and a deterministic repository-owned fake Evaluator. It checks matrix orientation, ordering, hydraulic dimensions, Host counters, terminal completion, and process exit.
 - The integration test builds a fresh curated runtime with the exact pinned NumPy wheel for the active CPython version. It skips with an explicit reason if that wheel is not available in .worker-runtime-input or WDS_NUMPY_WHEEL.
 
-**Status: IMPLEMENTED — NOT YET VERIFIED on Windows.** This is a trusted-code RPC integration test, not an end-to-end user algorithm execution and not a native AppContainer/ACL/storage-isolation test. Supervisor/evaluator-factory integration and cancellation remain outstanding. Plugin source import and dispatch remain disabled.
+**Status: VERIFIED on the developer's Windows environment at commit d722f78800f7bd9ba82ef3ec2c3445e379257819.** The developer reported:
+
+```powershell
+pytest tests/test_algorithm_api_sandbox_windows_rpc.py -q
+# 1 passed in 18.48s
+```
+
+This verifies the fixed trusted-bootstrap real-subprocess RPC path, including runtime/NumPy preflight, inherited-pipe handshake, population and single-candidate evaluation, Host counter/result checks, terminal completion, and Worker exit. It is not an end-to-end user algorithm execution and not a native AppContainer/ACL/storage-isolation test. Full Supervisor integration and cancellation remained outstanding at that commit. Plugin source import and dispatch remain disabled.
+
+
+### 7.7 A3.3 Host-side cancellation arbitration — first implementation slice
+
+The Host Evaluator RPC adapter now has a run-scoped cancellation signal and per-batch response/cancellation arbitration:
+
+- `HostEvaluationControl` is intended to be created before the Host Evaluator; its `is_cancelled` method is passed to the Evaluator as its `cancellation_check` callback.
+- `HostEvaluatorRpcAdapter.request_cancel()` sets the shared cancellation signal and arbitrates cancellation against the active batch response.
+- If cancellation wins before response reservation, Host writes `cancel` followed by the matching `evaluation_result(status="cancelled", results=[])`.
+- If response reservation wins, Host completes the correlated `evaluation_result` write before sending `cancel`.
+- Arbitration state is per batch, so ordinary successful evaluation batches do not prevent subsequent batches.
+- Unsolicited `OptimizationCancelled` exceptions are propagated unless the Host cancellation signal is actually set.
+- Focused tests cover cancellation winning during an evaluation, response reservation winning before a later cancel, and idempotent cancellation signaling.
+
+**Status: IMPLEMENTED — NOT YET VERIFIED.** The new adapter changes and tests have not yet been run on the developer's Windows environment. This slice does not yet provide the complete Worker-side asynchronous cancellation reader, terminal cancellation arbitration for a running algorithm, or the per-run Supervisor. Do not treat A3.3 as complete until those pieces and lifecycle/cleanup tests pass.
+
+Next implementation sequence:
+
+1. Verify the Host adapter cancellation tests and existing two-batch Windows subprocess RPC regression.
+2. Implement the Worker-side control-message handling so cancellation is observed even when the algorithm is not currently waiting for an evaluation response.
+3. Add a per-run Supervisor that owns the Worker process, protocol session, Host Evaluator, RPC loop, wall-clock deadline, terminal result, and cleanup ordering.
+4. Add real-subprocess tests for cooperative cancellation, timeout, Worker crash/EOF, forced Job termination, and cleanup failure. Never fabricate a terminal protocol message after transport failure.
+5. Keep the production Worker suspended/inactive until the independent ACL and hard-storage gates are verified. No plugin dispatch is enabled by this work.
