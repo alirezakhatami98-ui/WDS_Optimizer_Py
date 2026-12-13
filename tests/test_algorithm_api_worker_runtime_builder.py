@@ -219,3 +219,19 @@ def test_builder_rejects_unsafe_numpy_wheel_member_paths(member):
 
     with pytest.raises(WorkerRuntimeBuildError):
         _safe_wheel_member(member)
+
+def test_generated_package_init_files_contain_real_newlines(tmp_path):
+    runtime = build_worker_runtime(tmp_path / "runtime")
+
+    package_init = (
+        runtime / "wds_optimizer" / "__init__.py"
+    ).read_bytes()
+    api_init = (
+        runtime / "wds_optimizer" / "algorithm_api" / "__init__.py"
+    ).read_bytes()
+
+    assert b"\\n" not in package_init
+    assert b"\\n" not in api_init
+    assert b"\n" in package_init
+    assert b"\n" in api_init
+

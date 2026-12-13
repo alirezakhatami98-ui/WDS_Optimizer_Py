@@ -26,10 +26,10 @@ _RUNTIME_FILES = {
         "wds_optimizer/algorithm_api/runner.py",
 }
 _PACKAGE_INIT = (
-    '"""Curated API v2 package exposed to the isolated Worker."""\\n'
-    '__version__ = "0.2.0"\\n'
+    '"""Curated API v2 package exposed to the isolated Worker."""\n'
+    '__version__ = "0.2.0"\n'
 )
-_API_INIT = '"""Curated public API v2 Worker modules."""\\n'
+_API_INIT = '"""Curated public API v2 Worker modules."""\n'
 
 # Official PyPI SHA-256 digests for the CPython 3.11-3.13 Windows x64 wheels.
 # These are build inputs, not runtime network dependencies.
