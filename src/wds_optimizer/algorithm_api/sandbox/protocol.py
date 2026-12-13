@@ -732,7 +732,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         if not isinstance(data["phase"], str) or data["phase"] not in {"bootstrap", "initialize", "source", "execute", "evaluation", "cancel", "shutdown"}:
             raise SandboxProtocolError("failure.phase is not registered.")
         failure_message = _string(data["message"], "failure.message", profile)
-        if "\n" in failure_message or "\r" in failure_message or "Traceback" in failure_message or re.search(r"[A-Za-z]:\\\\", failure_message):
+        if "\n" in failure_message or "\r" in failure_message or "Traceback" in failure_message or "/" in failure_message or "\\" in failure_message:
             raise SandboxProtocolError("failure.message must not contain tracebacks or filesystem paths.")
 
 
@@ -1016,7 +1016,7 @@ class EvaluationCancellationArbiter:
             if self._cancel_requested:
                 return False
             self._cancel_requested = True
-            return not self._response_reserved
+            return not self._response_reserved and not self._response_written
 
     def mark_response_written(self) -> bool:
         with self._lock:
