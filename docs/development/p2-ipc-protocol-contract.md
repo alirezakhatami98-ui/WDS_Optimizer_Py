@@ -1,6 +1,6 @@
 # P2 A2 IPC Protocol Contract
 
-**Status:** A2.1 handshake verified on the developer's Windows environment; A2.2 session/schema implementation and real-subprocess control-exchange test added but not yet locally verified  
+**Status:** A2.1 handshake and A2.2 focused protocol/subprocess test groups verified on the developer's Windows 10 Pro x64 environment at `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2`; transport profile remains provisional  
 **Branch:** `work/p2-windows-sandbox`  
 **Scope:** Stage A trusted-code subprocess prototype only. This contract does not authorize user-plugin dispatch or claim native isolation.
 
@@ -82,7 +82,7 @@ Implemented in the initial slice:
 - Existing bounded four-byte length-prefixed UTF-8/JSON framing.
 - Real Windows subprocess test updated to exercise the preamble and run-scoped handshake.
 
-A2.2 implementation now present in the repository, pending local verification:
+A2.2 implementation present in the repository and focused test groups reported passing on the developer's Windows environment:
 
 - Closed application message registry with exact direction and payload keys.
 - `ProtocolSession` for independent per-direction sequence counters, run-wide message-ID replay detection (including hello/ready), outstanding request correlation, one in-flight evaluation batch, and fail-closed state transitions.
@@ -93,12 +93,26 @@ A2.2 implementation now present in the repository, pending local verification:
 - A trusted bootstrap `--protocol-self-check` mode and Windows real-subprocess test for initialize → source verification → execute authorization. The test deliberately does not import or execute the supplied source.
 - Unit tests for valid lifecycle, invalid transitions/correlations, replay, sequence gaps, batch concurrency, candidate bounds, source digest mismatch, failure termination, cancellation, and profile validation.
 
+Verified test evidence reported at commit `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2`:
+
+```powershell
+pytest tests/test_algorithm_api_sandbox_protocol_session.py tests/test_algorithm_api_sandbox_ipc.py tests/test_algorithm_api_sandbox_windows_process.py -q
+# 90 passed in 3.31s
+
+pytest tests/test_algorithm_api_sandbox_windows_pipes.py -q
+# 5 passed in 2.15s
+
+pytest tests/test_algorithm_api_metadata.py tests/test_algorithm_api_models.py tests/test_algorithm_api_plugin_metadata.py tests/test_algorithm_api_sandbox_foundation.py tests/test_algorithm_api_worker_bootstrap.py tests/test_algorithm_api_worker_runtime_builder.py tests/test_algorithm_api_worker_runtime_manifest.py -q
+# 231 passed in 11.83s
+```
+
+Total: **326 passed, 0 failed**. The Windows subprocess group exercises the trusted bootstrap control exchange and the negative cases included in the suite. This is developer-reported evidence for the tested environment, not a claim of independent CI execution.
+
 Still outstanding:
 
-- Developer execution and correction of the new focused tests on Windows.
-- Additional negative real-subprocess coverage for malformed/replayed messages beyond invalid `initialize`, EOF at later protocol phases, and broken-pipe behavior. The current Windows tests add invalid-initialize and EOF-before-initialize cases but have not yet been executed.
+- Additional adversarial real-subprocess coverage for broken pipes, replay, and failures at later protocol phases, including explicit Supervisor-observed transport failure and cleanup.
 - Final transport-profile approval after representative payload measurement/benchmarking.
-- Higher-level Supervisor/RPC adapter integration, Host Evaluator ownership, and algorithm execution remain outstanding; no algorithm execution or plugin dispatch is enabled.
+- Higher-level Supervisor/RPC adapter integration and Host Evaluator ownership remain outstanding; no plugin source import, algorithm execution, or plugin dispatch is enabled.
 
 No plugin source is imported or dispatched by this handshake. Plugin dispatch remains disabled.
 
@@ -259,7 +273,7 @@ The frame limit is checked against the complete encoded envelope. Source text ha
 
 ### 6.8 A2.2 implementation and acceptance checklist
 
-The following implementation is now present and awaits developer-side verification:
+The following implementation is present; the focused test groups and Windows subprocess control exchange were reported passing at commit `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2`:
 
 1. Closed immutable message registry with exact direction, payload fields, correlation policy, and allowed states.
 2. `ProtocolSession` with independent sequence counters, handshake-seeded run-wide message-ID uniqueness, outstanding correlations, and one in-flight evaluation batch.
@@ -269,7 +283,7 @@ The following implementation is now present and awaits developer-side verificati
 6. Unit tests for valid lifecycle, illegal phases, replay, stale/cross-type correlations, sequence gaps, batch concurrency, nested DTOs, candidate/hydraulic bounds, cancellation, failure, and profile validation.
 7. A real Windows subprocess control-exchange test for initialize/source verification/execute authorization; negative subprocess tests for malformed initialize and EOF before initialize. These tests use trusted repository code only and deliberately do not import the source snapshot.
 
-Acceptance still requires running these tests on the developer's Windows machine, correcting failures, adding further broken-pipe/replay/phase-specific negative cases, and recording exact evidence. No plugin source is imported in the protocol self-check. The `execute` message remains an authorization-only test boundary; actual dispatch remains disabled until A4 and all security release gates are complete.
+The focused Windows verification is recorded above: 326 tests passed across the three command groups. Further broken-pipe/replay/phase-specific negative cases and full Supervisor/RPC integration remain outstanding. No plugin source is imported in the protocol self-check. The `execute` message remains an authorization-only test boundary; actual dispatch remains disabled until A4 and all security release gates are complete.
 
 No plugin source is imported in the protocol self-check. The `execute` message is only a future protocol authorization point; actual dispatch remains disabled until A4 and all security release gates are complete.
 
