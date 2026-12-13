@@ -1,6 +1,6 @@
 # P2 A2 IPC Protocol Contract
 
-**Status:** Initial run-scoped handshake implemented; complete application protocol not yet implemented or verified  
+**Status:** A2.1 handshake verified on the developer's Windows environment; A2.2 session/schema implementation and real-subprocess control-exchange test added but not yet locally verified  
 **Branch:** `work/p2-windows-sandbox`  
 **Scope:** Stage A trusted-code subprocess prototype only. This contract does not authorize user-plugin dispatch or claim native isolation.
 
@@ -75,21 +75,29 @@ Implemented in the initial slice:
 - Exact 22-byte preamble encode/decode and UUIDv4 validation.
 - Run ID propagation from Host pipe-pair creation through the fixed bootstrap command line.
 - Strict run-scoped envelope encode/decode for `hello` and `ready`.
+- Handshake functions return the accepted Worker hello and Host ready message IDs; `ProtocolSession` requires both IDs so application replay detection covers the entire run, including the handshake.
 - Exact handshake payload schemas and direction checks.
 - Sequence 1 checks for both handshake directions.
 - Worker hello message ID and Host ready correlation.
 - Existing bounded four-byte length-prefixed UTF-8/JSON framing.
 - Real Windows subprocess test updated to exercise the preamble and run-scoped handshake.
 
-Not yet implemented in the complete A2 contract:
+A2.2 implementation now present in the repository, pending local verification:
 
-- Application message schemas for initialization, source transfer, execution, evaluation RPC, cancellation, terminal completion, and failure.
-- General per-direction sequence tracking beyond the first handshake message.
-- Session-wide duplicate/replay message-ID detection.
-- Outstanding-request correlation registry and response matching for RPC.
-- Complete Host/Worker state machine and legal-transition enforcement.
-- Full payload caps and the approved transport profile.
-- Real subprocess negative tests for malformed/replayed application messages, EOF at each protocol phase, and broken-pipe behavior.
+- Closed application message registry with exact direction and payload keys.
+- `ProtocolSession` for independent per-direction sequence counters, run-wide message-ID replay detection (including hello/ready), outstanding request correlation, one in-flight evaluation batch, and fail-closed state transitions.
+- DTO validation for API v2 problem/config, normalized metadata, source byte count and SHA-256, fixed `run` entrypoint authorization, candidate dimensions/indices, evaluation/result invariants, progress, diagnostics, and bounded failure envelopes.
+- A per-batch `EvaluationCancellationArbiter` for response-reservation versus cancellation ordering.
+- Session read/write helpers connected to bounded frame encoding and decoding.
+- A trusted bootstrap `--protocol-self-check` mode and Windows real-subprocess test for initialize → source verification → execute authorization. The test deliberately does not import or execute the supplied source.
+- Unit tests for valid lifecycle, invalid transitions/correlations, replay, sequence gaps, batch concurrency, candidate bounds, source digest mismatch, failure termination, cancellation, and profile validation.
+
+Still outstanding:
+
+- Developer execution and correction of the new focused tests on Windows.
+- Negative real-subprocess tests for malformed application messages, EOF at each protocol phase, and broken-pipe behavior.
+- Final transport-profile approval after representative payload measurement/benchmarking.
+- Integration of the session with the eventual Supervisor/RPC adapter; no algorithm execution or plugin dispatch is enabled.
 
 No plugin source is imported or dispatched by this handshake. Plugin dispatch remains disabled.
 
@@ -226,7 +234,29 @@ The accepted cancellation contract in the master plan remains authoritative:
 - Worker terminal arbitration commits exactly one of `complete`, `cancelled`, or `failure`.
 - If transport breaks, Supervisor reports transport failure/forced termination; it does not fabricate a terminal protocol message.
 
-### 6.6 A2.2 implementation and acceptance checklist
+### 6.7 Provisional transport profile defaults
+
+The code currently defines profile version 1 with these conservative defaults. They are implementation defaults for testability, **not an approved final product profile**:
+
+| Limit | Default |
+|---|---:|
+| Maximum frame body | 1 MiB |
+| Source snapshot | 512 KiB |
+| Candidate count per batch | 256 |
+| Variable dimensions (NVar) | 4,096 |
+| Diameter catalogue (ND) | 4,096 |
+| Pipes / junctions | 100,000 / 100,000 |
+| Normalized metadata | 64 KiB |
+| Algorithm diagnostics | 64 KiB |
+| Progress metrics | 16 KiB |
+| Ordinary string | 16 KiB |
+| JSON nesting | 12 levels |
+| Safe integer magnitude | 2^53 − 1 |
+| Convergence history items | 1,000,000 |
+
+The frame limit is checked against the complete encoded envelope. Source text has its own byte cap rather than the ordinary-string cap. All values must be benchmarked against representative hydraulic networks and algorithm workloads; changing a cap requires updating the profile version/contract and its tests. The profile does not itself enforce CPU, memory, disk, or OS-level resource limits.
+
+### 6.8 A2.2 implementation and acceptance checklist
 
 Implementation must add:
 
