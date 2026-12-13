@@ -75,6 +75,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 root = module.validate_bootstrap_environment()
 
+assert sys.dont_write_bytecode is True
 assert root.is_absolute()
 assert str(root) not in sys.path
 forbidden = (
