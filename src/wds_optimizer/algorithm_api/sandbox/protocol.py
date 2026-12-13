@@ -442,7 +442,15 @@ def _string(value: Any, field: str, profile: TransportProfile, *, nonempty: bool
 def _finite_number(value: Any, field: str, *, nullable: bool = False) -> None:
     if nullable and value is None:
         return
-    if type(value) not in (int, float) or not math.isfinite(value):
+    if type(value) not in (int, float):
+        raise SandboxProtocolError(f"{field} must be a finite JSON number.")
+    if type(value) is int and abs(value) > (1 << 53) - 1:
+        raise SandboxProtocolError(f"{field} exceeds the safe JSON integer range.")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite:
         raise SandboxProtocolError(f"{field} must be a finite JSON number.")
 
 
@@ -635,8 +643,12 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
     elif message_type == "source_snapshot":
         _string(data["filename"], "source filename", profile)
         source = data["source_text"]
-        _string(source, "source_text", profile, nonempty=False)
-        source_bytes = source.encode("utf-8")
+        if not isinstance(source, str):
+            raise SandboxProtocolError("source_text must be a string.")
+        try:
+            source_bytes = source.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise SandboxProtocolError("source_text must be valid UTF-8.") from exc
         _integer(data["source_size_bytes"], "source_size_bytes", profile)
         if len(source_bytes) != data["source_size_bytes"] or len(source_bytes) > profile.max_source_bytes:
             raise SandboxProtocolError("Source byte length is inconsistent or exceeds the profile.")
@@ -739,6 +751,15 @@ _MESSAGE_REGISTRY = MappingProxyType({
 })
 
 
+def _check_encoded_envelope_size(envelope: dict[str, Any], profile: TransportProfile) -> None:
+    try:
+        size = len(json.dumps(envelope, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8"))
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise SandboxProtocolError("IPC envelope is not valid bounded JSON.") from exc
+    if size > profile.max_frame_bytes:
+        raise SandboxProtocolError("IPC envelope exceeds the configured frame limit.")
+
+
 class ProtocolSession:
     """Run-scoped application protocol validator; it never imports plugin code.
 
@@ -819,7 +840,7 @@ class ProtocolSession:
         if direction not in self._send_sequence:
             self._fail("Invalid outbound direction.")
         self._check_state(direction, message_type)
-        message_id = normalize_run_id(message_id or str(uuid.uuid4()))
+        message_id = normalize_run_id(str(uuid.uuid4()) if message_id is None else message_id)
         if message_id in self._message_ids:
             self._fail("Duplicate or replayed message ID.")
         request_type = _MESSAGE_REGISTRY[message_type][1]
@@ -849,6 +870,8 @@ class ProtocolSession:
             self._context["pending_batch_count"] = self._pending_batch_count
         if message_type in {"complete", "cancelled", "failure"} and self._outstanding:
             self._fail("A terminal message cannot overtake outstanding protocol requests.")
+        if self._send_sequence[direction] > self.profile.max_integer:
+            self._fail("IPC sequence counter exhausted its safe integer range.")
         envelope = {
             "protocol_version": PROTOCOL_VERSION,
             "run_id": self.run_id,
@@ -859,12 +882,16 @@ class ProtocolSession:
             "payload": dict(payload),
         }
         _validate_envelope(envelope, expected_run_id=self.run_id, expected_direction=direction)
+        _check_encoded_envelope_size(envelope, self.profile)
         self._message_ids.add(message_id)
         self._send_sequence[direction] += 1
         if message_type in {"initialize", "source_snapshot", "evaluate_batch"}:
             expected_response = {"initialize": "initialized", "source_snapshot": "source_verified", "evaluate_batch": "evaluation_result"}[message_type]
             self._outstanding[message_id] = (expected_response, message_type)
         if message_type == "evaluation_result":
+            expected_status = "cancelled" if self.state is ProtocolState.CANCELLING else "ok"
+            if payload["status"] != expected_status:
+                self._fail("Evaluation result status conflicts with cancellation state.")
             self._pending_batch_count = None
             self._context.pop("pending_batch_count", None)
         self._transition(message_type)
@@ -882,6 +909,7 @@ class ProtocolSession:
         except SandboxProtocolError:
             self.state = ProtocolState.FAILED
             raise
+        _check_encoded_envelope_size(validated, self.profile)
         if validated["sequence"] != self._receive_sequence[direction]:
             self._fail("IPC sequence gap, duplicate, or replay detected.")
         message_id = validated["message_id"]
@@ -914,6 +942,9 @@ class ProtocolSession:
             self._context["pending_batch_count"] = self._pending_batch_count
             self._outstanding[message_id] = ("evaluation_result", "evaluate_batch")
         elif message_type == "evaluation_result":
+            expected_status = "cancelled" if self.state is ProtocolState.CANCELLING else "ok"
+            if validated["payload"]["status"] != expected_status:
+                self._fail("Evaluation result status conflicts with cancellation state.")
             self._pending_batch_count = None
             self._context.pop("pending_batch_count", None)
         elif message_type in {"initialize", "source_snapshot"}:
