@@ -485,7 +485,8 @@ This evidence supports the following limited status:
 - A2.2 protocol registry, session sequencing/correlation/state validation, DTO validation, provisional profile validation, and tested trusted-bootstrap subprocess control exchange: **VERIFIED for the test cases and environment recorded above**.
 - Transport profile values: **PROVISIONAL — NOT APPROVED** pending representative payload measurement and product-level approval.
 - Additional adversarial broken-pipe/replay coverage and integration with the full Host Supervisor/RPC adapter: **OUTSTANDING**.
-- Host Evaluator ownership/RPC, actual Worker Remote Evaluator use, plugin import/dispatch, end-to-end algorithm run, and A4 lifecycle: **NOT IMPLEMENTED / OUTSTANDING**.
+- A3.1 Host Evaluator RPC adapter and Worker Remote Evaluator façade: **IMPLEMENTED — NOT YET VERIFIED**; see the IPC contract section 8. Full Supervisor integration and real Windows subprocess RPC remain outstanding.
+- Plugin import/dispatch, end-to-end algorithm run, and A4 lifecycle: **NOT IMPLEMENTED / OUTSTANDING**.
 
 The results do not prove AppContainer, Job Object resource enforcement, ACL, network denial, filesystem isolation, hard per-run or aggregate disk limits, or arbitrary user-code isolation. Do not enable plugin dispatch.
 
@@ -493,8 +494,22 @@ The results do not prove AppContainer, Job Object resource enforcement, ACL, net
 
 1. Review the exact API v2 DTO mapping and transport-profile limits against representative real network payloads; do not freeze caps based only on passing unit tests.
 2. Add further negative subprocess coverage for broken pipes and failures after initialization/source verification, including Supervisor-observed transport failure and cleanup behavior.
-3. Implement A3: Host Evaluator RPC adapter and Worker Remote Evaluator façade, preserving Host ownership, candidate-major wire vectors, one in-flight batch, ordering, and authoritative Host counters.
+3. Verify A3.1 on Windows, then complete A3.2: real trusted-bootstrap subprocess RPC, Supervisor/evaluator-factory integration, cancellation during evaluation, and deterministic ownership/cleanup.
 4. Keep source import and algorithm dispatch disabled until A4 and all applicable security release gates are complete.
 5. Keep all work on `work/p2-windows-sandbox`; do not create a per-change branch or merge to `main`.
 
 **Definition of done for the overall sandbox:** all applicable Stage A, B, and C acceptance gates have evidence; arbitrary user-plugin execution remains disabled until the required gates are actually verified.
+
+
+### 7.5 A3.1 implementation slice
+
+The initial Host Evaluator RPC layer has been added on `work/p2-windows-sandbox`:
+
+- `sandbox/evaluator_rpc.py`: Host-owned Evaluator adapter and Worker Remote Evaluator façade.
+- `evaluation_result` now carries Host-authoritative cumulative `nfe` and `n_sim`; the protocol enforces safe integer bounds, `n_sim <= nfe`, and monotonic counters.
+- Candidate-major wire DTOs are converted to/from the API v2 population orientation `[NVar, NPopulation]`; results preserve candidate order.
+- Hydraulic data is returned only for a single candidate; pressure arrays are checked against junction count and velocity arrays against pipe count.
+- The Worker runtime allowlist and manifest fixtures include the façade module.
+- New tests cover in-memory request/response flow, ordering/orientation, hydraulics, counters, DTO conversion, and adapter ownership.
+
+**Status: IMPLEMENTED — NOT YET VERIFIED locally.** No real Windows subprocess RPC or full Supervisor integration is claimed. User plugin import and dispatch remain disabled.
