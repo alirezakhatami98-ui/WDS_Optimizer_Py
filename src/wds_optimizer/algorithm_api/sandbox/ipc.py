@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 import struct
 import sys
+import math
+import time
 from dataclasses import dataclass
 from typing import BinaryIO
 
@@ -140,20 +142,98 @@ def worker_handshake(
 
 
 
+def _read_frame_with_timeout(
+    reader: BinaryIO,
+    *,
+    max_frame_bytes: int,
+    timeout_seconds: float,
+) -> dict:
+    """Wait for a complete Windows anonymous-pipe frame before blocking to read it."""
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0
+    ):
+        raise ValueError("timeout_seconds must be a finite positive number.")
+
+    # Portable in-memory streams remain useful for protocol unit tests.
+    # Production Host endpoints are Windows CRT descriptors.
+    if sys.platform != "win32":
+        return read_frame(reader, max_frame_bytes=max_frame_bytes)
+
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    try:
+        handle = wintypes.HANDLE(msvcrt.get_osfhandle(reader.fileno()))
+    except (AttributeError, OSError, ValueError) as exc:
+        raise SandboxProtocolError("Host IPC reader is not a valid Windows pipe stream.") from exc
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    peek = kernel32.PeekNamedPipe
+    peek.argtypes = (
+        wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    peek.restype = wintypes.BOOL
+
+    deadline = time.monotonic() + float(timeout_seconds)
+    while True:
+        available = wintypes.DWORD()
+        if not peek(handle, None, 0, None, None, ctypes.byref(available)):
+            error = ctypes.get_last_error()
+            raise SandboxProtocolError(
+                f"Worker IPC pipe closed or PeekNamedPipe failed (Win32 error {error})."
+            )
+        if available.value >= 4:
+            header = ctypes.create_string_buffer(4)
+            read_count = wintypes.DWORD()
+            total_available = wintypes.DWORD()
+            if not peek(
+                handle, header, 4, ctypes.byref(read_count),
+                ctypes.byref(total_available), None,
+            ):
+                error = ctypes.get_last_error()
+                raise SandboxProtocolError(
+                    f"Worker IPC pipe peek failed (Win32 error {error})."
+                )
+            if read_count.value == 4:
+                (frame_size,) = struct.unpack("!I", header.raw)
+                if frame_size == 0 or frame_size > max_frame_bytes:
+                    raise SandboxProtocolError(
+                        f"IPC frame size {frame_size} is outside the allowed range 1..{max_frame_bytes}."
+                    )
+                if total_available.value >= 4 + frame_size:
+                    return read_frame(reader, max_frame_bytes=max_frame_bytes)
+        if time.monotonic() >= deadline:
+            raise SandboxProtocolError(
+                f"Worker IPC handshake timed out after {timeout_seconds:g} seconds."
+            )
+        time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
+
+
 def host_handshake(
     reader: BinaryIO,
     writer: BinaryIO,
     *,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
+    timeout_seconds: float = 10.0,
 ) -> None:
-    """Send the fixed Host hello and validate the Worker ready response."""
+    """Send Host hello and await a complete Worker ready frame within a deadline."""
     write_frame(
         writer,
         "hello",
         {"protocol_version": 1, "role": "host"},
         max_frame_bytes=max_frame_bytes,
     )
-    message = read_frame(reader, max_frame_bytes=max_frame_bytes)
+    message = _read_frame_with_timeout(
+        reader,
+        max_frame_bytes=max_frame_bytes,
+        timeout_seconds=timeout_seconds,
+    )
     if message["message_type"] != "ready" or message["payload"] != {
         "protocol_version": 1,
         "role": "worker",
