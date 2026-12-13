@@ -439,17 +439,39 @@ This master plan supplements the detailed service and threat documents; it does 
 
 ---
 
-## 7. Immediate next action
+## 7. Current execution status and immediate next action
 
-Proceed with **Stage A0/A1 only**:
+### 7.1 Verified repository test results
 
-1. Inspect the current branch and worktree before editing.
-2. Audit the actual Python import graph and packaging configuration.
-3. Implement the curated Worker package boundary and fixed trusted Bootstrap.
-4. Add focused tests, including a real subprocess test with the selected interpreter when available.
-5. Record CPython/NumPy/DLL evidence and all unresolved blockers.
-6. Do not implement IPC, plugin import/execution, AppContainer, Job enforcement, ACL changes, or disk experiments in A1.
+The following results were reported by the developer after pulling the corresponding commits on the Windows development machine:
 
-After A1 review, proceed sequentially to A2. Do not skip ahead merely to make the architecture appear complete.
+| Repository state | Command group | Result |
+|---|---|---|
+| `a4783cea55bdcf537cd5fc0c39006262af633043` | Windows process, pipes, and IPC tests | 64 passed |
+| `a4783cea55bdcf537cd5fc0c39006262af633043` | Foundation, bootstrap, runtime builder, and manifest tests | 64 passed |
+
+These are developer-reported test results, not independently reproduced results in this document. They establish the stated test-suite outcomes only; they do not establish native AppContainer, Job, ACL, or production isolation.
+
+### 7.2 A2.1 implementation status
+
+The current implementation includes:
+
+- Two anonymous pipes with directional Host/Worker endpoints.
+- Explicit inheritance allowlisting for exactly the two Worker endpoints.
+- Fixed bootstrap arguments carrying canonical decimal HANDLE values.
+- Worker-side inherited-pipe validation and hello/ready handshake.
+- Host-side hello/ready validation with a bounded Windows pipe-read deadline.
+- Worker teardown that confirms process exit before releasing owned process, Job, and IPC handles.
+- A Windows-only subprocess integration test that launches the repository-authored fixed Worker bootstrap using only the explicit IPC handle list.
+
+**Status: IMPLEMENTED — NOT VERIFIED end-to-end.** The new native subprocess integration test has been added but still requires execution on the Windows development machine. The 22-byte run-ID preamble and the complete A2 message/state/schema contract remain outstanding; do not mark A2.1 or A2 as accepted until those requirements and the full acceptance evidence are complete.
+
+### 7.3 Immediate next action
+
+1. Review and run the new Windows-only fixed-bootstrap subprocess test on the supported Windows development environment.
+2. If it passes, record the exact commit, Windows build, Python version, command, exit code, and output.
+3. If it fails or is skipped, resolve the concrete blocker; do not infer success from the portable unit tests.
+4. Implement and test the agreed 22-byte run-ID preamble, then continue with the remaining A2 framing, message-schema, direction, sequence, correlation, and state-machine requirements.
+5. Keep plugin dispatch disabled. Do not claim arbitrary user-code isolation or enable plugin execution.
 
 **Definition of done for the overall sandbox:** all applicable Stage A, B, and C acceptance gates have evidence; arbitrary user-plugin execution remains disabled until the required gates are actually verified.
