@@ -198,14 +198,15 @@ def test_protocol_session_allows_only_one_outstanding_evaluation_batch():
 
 
 def test_protocol_session_rejects_invalid_candidate_dimension_and_index():
-    _, worker = _executing_pair()
+    _, worker_dimension = _executing_pair()
     with pytest.raises(SandboxProtocolError, match="dimension"):
-        worker.create_message(
+        worker_dimension.create_message(
             "worker_to_host", "evaluate_batch",
             {"candidates": [[0, 1]], "return_hydraulics": False},
         )
+    _, worker_index = _executing_pair()
     with pytest.raises(SandboxProtocolError, match="diameter catalogue"):
-        worker.create_message(
+        worker_index.create_message(
             "worker_to_host", "evaluate_batch",
             {"candidates": [[3]], "return_hydraulics": False},
         )
@@ -241,3 +242,27 @@ def test_protocol_session_rejects_reuse_of_handshake_message_id():
         host.create_message(
             "host_to_worker", "initialize", _initialize(), message_id=HELLO_ID
         )
+
+
+def test_protocol_session_cancellation_resolves_pending_batch_before_terminal():
+    host, worker = _executing_pair()
+    batch = worker.create_message(
+        "worker_to_host", "evaluate_batch",
+        {"candidates": [[0]], "return_hydraulics": False},
+    )
+    host.accept_message("worker_to_host", batch)
+    cancel = host.create_message("host_to_worker", "cancel", {})
+    worker.accept_message("host_to_worker", cancel)
+    cancelled_evaluation = host.create_message(
+        "host_to_worker", "evaluation_result",
+        {"status": "cancelled", "results": []},
+        correlation_id=batch["message_id"],
+    )
+    worker.accept_message("host_to_worker", cancelled_evaluation)
+    terminal = worker.create_message(
+        "worker_to_host", "cancelled", {"partial_result": None}
+    )
+    host.accept_message("worker_to_host", terminal)
+    assert host.state is ProtocolState.TERMINAL
+    assert worker.state is ProtocolState.TERMINAL
+    assert host.outstanding_count == worker.outstanding_count == 0
