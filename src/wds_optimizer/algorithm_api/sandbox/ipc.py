@@ -14,7 +14,10 @@ from dataclasses import dataclass
 from typing import BinaryIO
 
 from .errors import SandboxProtocolError, SandboxUnavailableError
-from .protocol import read_frame, write_frame
+from .protocol import (
+    encode_run_preamble, normalize_run_id, read_run_preamble,
+    read_message_frame, write_message_frame,
+)
 
 DEFAULT_MAX_FRAME_BYTES = 1024 * 1024
 _FILE_TYPE_PIPE = 0x0003
@@ -124,31 +127,42 @@ def open_inherited_worker_pipes(read_handle: int, write_handle: int) -> WorkerPi
 def worker_handshake(
     endpoints: WorkerPipeEndpoints,
     *,
+    run_id: str,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
 ) -> None:
-    """Perform the fixed directional hello/ready exchange; no plugin dispatch."""
-    message = read_frame(endpoints.reader, max_frame_bytes=max_frame_bytes)
-    if message["message_type"] != "hello" or message["payload"] != {
-        "protocol_version": 1,
-        "role": "host",
-    }:
-        raise SandboxProtocolError("Host-to-Worker IPC handshake was invalid.")
-    write_frame(
-        endpoints.writer,
-        "ready",
-        {"protocol_version": 1, "role": "worker"},
+    """Validate the run preamble, identify the Worker, and await Host readiness."""
+    expected_run_id = normalize_run_id(run_id)
+    if read_run_preamble(endpoints.reader) != expected_run_id:
+        raise SandboxProtocolError("Worker IPC preamble run ID mismatch.")
+
+    import uuid
+
+    hello_id = str(uuid.uuid4())
+    write_message_frame(
+        endpoints.writer, run_id=expected_run_id, sequence=1,
+        message_id=hello_id, correlation_id=None, message_type="hello",
+        payload={"role": "worker", "bootstrap_version": 1},
         max_frame_bytes=max_frame_bytes,
     )
-
+    ready = read_message_frame(
+        endpoints.reader, run_id=expected_run_id,
+        expected_direction="host_to_worker", expected_sequence=1,
+        max_frame_bytes=max_frame_bytes,
+    )
+    if ready["type"] != "ready" or ready["correlation_id"] != hello_id:
+        raise SandboxProtocolError("Host IPC ready response was invalid.")
 
 
 def _read_frame_with_timeout(
     reader: BinaryIO,
     *,
+    run_id: str,
+    expected_direction: str,
+    expected_sequence: int,
     max_frame_bytes: int,
     timeout_seconds: float,
 ) -> dict:
-    """Wait for a complete Windows anonymous-pipe frame before blocking to read it."""
+    """Wait for a complete bounded envelope on a Windows anonymous pipe."""
     if (
         isinstance(timeout_seconds, bool)
         or not isinstance(timeout_seconds, (int, float))
@@ -157,10 +171,14 @@ def _read_frame_with_timeout(
     ):
         raise ValueError("timeout_seconds must be a finite positive number.")
 
-    # Portable in-memory streams remain useful for protocol unit tests.
-    # Production Host endpoints are Windows CRT descriptors.
+    def read_validated():
+        return read_message_frame(
+            reader, run_id=run_id, expected_direction=expected_direction,
+            expected_sequence=expected_sequence, max_frame_bytes=max_frame_bytes,
+        )
+
     if sys.platform != "win32":
-        return read_frame(reader, max_frame_bytes=max_frame_bytes)
+        return read_validated()
 
     import ctypes
     import msvcrt
@@ -169,10 +187,7 @@ def _read_frame_with_timeout(
     try:
         handle = wintypes.HANDLE(msvcrt.get_osfhandle(reader.fileno()))
     except (AttributeError, OSError, ValueError):
-        # In-memory streams have no OS HANDLE; retain them for deterministic
-        # protocol tests. The production endpoint factory always supplies a
-        # Windows anonymous-pipe CRT stream.
-        return read_frame(reader, max_frame_bytes=max_frame_bytes)
+        return read_validated()
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     peek = kernel32.PeekNamedPipe
@@ -182,13 +197,9 @@ def _read_frame_with_timeout(
         ctypes.POINTER(wintypes.DWORD),
     )
     peek.restype = wintypes.BOOL
-
     deadline = time.monotonic() + float(timeout_seconds)
     while True:
         available = wintypes.DWORD()
-        # Anonymous pipes are byte-type pipes: request total bytes
-        # available (argument 5), not bytes left in the current message
-        # (argument 6, which is not meaningful for byte-type pipes).
         if not peek(handle, None, 0, None, ctypes.byref(available), None):
             error = ctypes.get_last_error()
             raise SandboxProtocolError(
@@ -213,7 +224,7 @@ def _read_frame_with_timeout(
                         f"IPC frame size {frame_size} is outside the allowed range 1..{max_frame_bytes}."
                     )
                 if total_available.value >= 4 + frame_size:
-                    return read_frame(reader, max_frame_bytes=max_frame_bytes)
+                    return read_validated()
         if time.monotonic() >= deadline:
             raise SandboxProtocolError(
                 f"Worker IPC handshake timed out after {timeout_seconds:g} seconds."
@@ -225,23 +236,33 @@ def host_handshake(
     reader: BinaryIO,
     writer: BinaryIO,
     *,
+    run_id: str,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
     timeout_seconds: float = 10.0,
 ) -> None:
-    """Send Host hello and await a complete Worker ready frame within a deadline."""
-    write_frame(
-        writer,
-        "hello",
-        {"protocol_version": 1, "role": "host"},
+    """Send the 22-byte run preamble, validate Worker hello, and send ready."""
+    normalized_run_id = normalize_run_id(run_id)
+    preamble = encode_run_preamble(normalized_run_id)
+    written = writer.write(preamble)
+    if written is None or written != len(preamble):
+        raise SandboxProtocolError("IPC stream failed to accept the complete run preamble.")
+    flush = getattr(writer, "flush", None)
+    if callable(flush):
+        flush()
+
+    hello = _read_frame_with_timeout(
+        reader, run_id=normalized_run_id,
+        expected_direction="worker_to_host", expected_sequence=1,
+        max_frame_bytes=max_frame_bytes, timeout_seconds=timeout_seconds,
+    )
+    if hello["type"] != "hello" or hello["correlation_id"] is not None:
+        raise SandboxProtocolError("Worker IPC hello message was invalid.")
+
+    import uuid
+
+    write_message_frame(
+        writer, run_id=normalized_run_id, sequence=1,
+        message_id=str(uuid.uuid4()), correlation_id=hello["message_id"],
+        message_type="ready", payload={"role": "host"},
         max_frame_bytes=max_frame_bytes,
     )
-    message = _read_frame_with_timeout(
-        reader,
-        max_frame_bytes=max_frame_bytes,
-        timeout_seconds=timeout_seconds,
-    )
-    if message["message_type"] != "ready" or message["payload"] != {
-        "protocol_version": 1,
-        "role": "worker",
-    }:
-        raise SandboxProtocolError("Worker IPC handshake response was invalid.")
