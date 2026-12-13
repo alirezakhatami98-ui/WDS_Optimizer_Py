@@ -129,7 +129,7 @@ def worker_handshake(
     *,
     run_id: str,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
- ) -> tuple[str, str]:
+) -> tuple[str, str]:
     """Validate the run preamble and return the hello/ready message IDs."""
     expected_run_id = normalize_run_id(run_id)
     if read_run_preamble(endpoints.reader) != expected_run_id:
@@ -240,7 +240,7 @@ def host_handshake(
     run_id: str,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
     timeout_seconds: float = 10.0,
- ) -> tuple[str, str]:
+) -> tuple[str, str]:
     """Send the run preamble and return the accepted hello/ready message IDs."""
     normalized_run_id = normalize_run_id(run_id)
     preamble = encode_run_preamble(normalized_run_id)
