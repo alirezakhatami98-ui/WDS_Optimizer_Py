@@ -18,6 +18,7 @@ from typing import Mapping, Protocol, Sequence
 from .config import SandboxConfig, SandboxLimits
 from .errors import SandboxSetupError, SandboxUnavailableError
 from .windows_appcontainer import WindowsAppContainerProfile
+from .protocol import ProtocolSession, ProtocolState
 
 
 _CREATE_SUSPENDED = 0x00000004
@@ -564,6 +565,7 @@ class WindowsSuspendedWorker:
     profile: WindowsAppContainerProfile = field(repr=False)
     _api: _WindowsProcessApi = field(repr=False)
     pipe_endpoints: object | None = field(default=None, repr=False)
+    protocol_session: ProtocolSession | None = field(default=None, init=False, repr=False)
     _resumed: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
@@ -621,20 +623,27 @@ class WindowsSuspendedWorker:
             )
         return self._api.get_exit_code(self.process_handle)
 
-    def perform_ipc_handshake(self) -> None:
-        """Complete the Host/Worker hello-ready exchange after the child is resumed."""
+    def perform_ipc_handshake(self) -> ProtocolSession:
+        """Complete hello/ready and attach the run-scoped application session."""
         if self._closed:
             raise SandboxSetupError("Cannot handshake with a closed Windows worker.")
         if not self._resumed:
             raise SandboxSetupError("Cannot handshake before the Windows worker is resumed.")
         if self.pipe_endpoints is None:
             raise SandboxSetupError("This Windows worker was created without IPC endpoints.")
+        if self.protocol_session is not None:
+            raise SandboxSetupError("The Windows worker IPC handshake has already completed.")
         from .ipc import host_handshake
-        host_handshake(
+        handshake_ids = host_handshake(
             self.pipe_endpoints.worker_to_host,
             self.pipe_endpoints.host_to_worker,
             run_id=self.pipe_endpoints.run_id,
         )
+        self.protocol_session = ProtocolSession(
+            self.pipe_endpoints.run_id,
+            handshake_message_ids=handshake_ids,
+        )
+        return self.protocol_session
 
     def close(self, *, timeout_ms: int = 5000) -> None:
         """Terminate if necessary, confirm process exit, then release owned handles."""
@@ -647,6 +656,16 @@ class WindowsSuspendedWorker:
         self.terminate_and_wait(timeout_ms)
 
         errors: list[str] = []
+        if self.protocol_session is not None:
+            try:
+                if self.protocol_session.state not in {
+                    ProtocolState.CLOSED, ProtocolState.TERMINAL, ProtocolState.FAILED
+                }:
+                    self.protocol_session.mark_transport_failed()
+                if self.protocol_session.state is not ProtocolState.CLOSED:
+                    self.protocol_session.close()
+            except Exception as exc:
+                errors.append(f"Protocol session cleanup failed: {exc}")
         for handle in (self.thread_handle, self.process_handle, self.job_handle):
             try:
                 self._api.close_handle(handle)
