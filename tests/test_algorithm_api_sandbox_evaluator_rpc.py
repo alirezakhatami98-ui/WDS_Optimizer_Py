@@ -14,12 +14,10 @@ from wds_optimizer.algorithm_api.models import (
     OptimizationProblem,
     PipeInfo,
 )
-from wds_optimizer.algorithm_api.sandbox.evaluator_rpc import (
-    HostEvaluatorRpcAdapter,
-    WorkerRemoteEvaluator,
-    config_from_payload,
-    config_to_payload,
-    problem_from_payload,
+from wds_optimizer.algorithm_api.sandbox.evaluator_rpc import HostEvaluatorRpcAdapter
+from wds_optimizer.algorithm_api.sandbox.remote_evaluator import WorkerRemoteEvaluator
+from wds_optimizer.algorithm_api.sandbox.evaluator_rpc_dto import (
+    config_from_payload, config_to_payload, problem_from_payload,
     problem_to_payload,
 )
 from wds_optimizer.algorithm_api.sandbox.protocol import ProtocolSession
