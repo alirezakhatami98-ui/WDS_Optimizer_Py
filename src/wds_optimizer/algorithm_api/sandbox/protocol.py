@@ -960,6 +960,55 @@ class ProtocolSession:
         self._transition(message_type)
         return validated
 
+    def write_message(
+        self,
+        stream: BinaryIO,
+        direction: str,
+        message_type: str,
+        payload: dict[str, Any],
+        *,
+        correlation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Create, validate, and write one application message to a binary pipe."""
+        try:
+            envelope = self.create_message(
+                direction, message_type, payload, correlation_id=correlation_id
+            )
+            frame = encode_message_frame(
+                run_id=self.run_id,
+                sequence=envelope["sequence"],
+                message_id=envelope["message_id"],
+                correlation_id=envelope["correlation_id"],
+                message_type=message_type,
+                payload=payload,
+                max_frame_bytes=self.profile.max_frame_bytes,
+            )
+            view = memoryview(frame)
+            written = 0
+            while written < len(view):
+                count = stream.write(view[written:])
+                if count is None or count <= 0:
+                    raise SandboxProtocolError("IPC stream failed to accept frame data.")
+                written += count
+            flush = getattr(stream, "flush", None)
+            if callable(flush):
+                flush()
+            return envelope
+        except Exception:
+            self.state = ProtocolState.FAILED
+            raise
+
+    def read_message(self, stream: BinaryIO, direction: str) -> dict[str, Any]:
+        """Read and validate one application message from a binary pipe."""
+        try:
+            message = read_frame(
+                stream, max_frame_bytes=self.profile.max_frame_bytes, _validate=False
+            )
+            return self.accept_message(direction, message)
+        except Exception:
+            self.state = ProtocolState.FAILED
+            raise
+
     def close(self) -> None:
         if self.state not in {ProtocolState.TERMINAL, ProtocolState.FAILED}:
             self._fail("Cannot close a non-terminal protocol session.")
