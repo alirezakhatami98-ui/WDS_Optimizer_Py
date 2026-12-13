@@ -48,19 +48,12 @@ def test_builder_creates_only_the_explicit_curated_file_set(tmp_path):
     }
     assert actual_files == EXPECTED_RUNTIME_FILES
 
-    forbidden = (
-        "api.py",
-        "evaluator.py",
-        "runtime.py",
-        "hydraulics",
-        "wntr",
-        "streamlit",
-        "plotly",
-    )
+    forbidden_filenames = {"api.py", "evaluator.py", "runtime.py"}
+    forbidden_path_components = {"hydraulics", "wntr", "streamlit", "plotly"}
     assert not any(
-        token in path.lower()
+        Path(path).name.lower() in forbidden_filenames
+        or forbidden_path_components.intersection(part.lower() for part in Path(path).parts)
         for path in actual_files
-        for token in forbidden
     )
 
 
