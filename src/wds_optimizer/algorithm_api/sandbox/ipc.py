@@ -137,3 +137,25 @@ def worker_handshake(
         {"protocol_version": 1, "role": "worker"},
         max_frame_bytes=max_frame_bytes,
     )
+
+
+
+def host_handshake(
+    reader: BinaryIO,
+    writer: BinaryIO,
+    *,
+    max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
+) -> None:
+    """Send the fixed Host hello and validate the Worker ready response."""
+    write_frame(
+        writer,
+        "hello",
+        {"protocol_version": 1, "role": "host"},
+        max_frame_bytes=max_frame_bytes,
+    )
+    message = read_frame(reader, max_frame_bytes=max_frame_bytes)
+    if message["message_type"] != "ready" or message["payload"] != {
+        "protocol_version": 1,
+        "role": "worker",
+    }:
+        raise SandboxProtocolError("Worker IPC handshake response was invalid.")
