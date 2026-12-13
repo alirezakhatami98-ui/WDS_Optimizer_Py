@@ -1,21 +1,30 @@
 """Fail-closed entry point for the trusted API v2 Worker bootstrap.
 
-This module deliberately imports only the Python standard library. It does
-not import the application package, load plugin source, or add paths to
-sys.path. The packaged layout places this file beside the curated
-wds_optimizer package; the source-tree layout is supported for development
-self-checks only.
+The runtime self-check verifies the complete curated package manifest before
+adding its root to sys.path or loading NumPy/native DLLs. It never dispatches
+user plugin code.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+import struct
 import sys
-from pathlib import Path
 from collections.abc import Sequence
 
 
 MINIMUM_PYTHON = (3, 11)
 MAXIMUM_PYTHON_EXCLUSIVE = (3, 14)
+_NUMPY_VERSION = "2.2.6"
+_MANIFEST_NAME = "worker-runtime-manifest.json"
+_MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+_MAX_MANIFEST_FILES = 10_000
+_MAX_RUNTIME_BYTES = 256 * 1024 * 1024
 
 EXIT_INVALID_ARGUMENTS = 64
 EXIT_UNAVAILABLE = 78
@@ -28,9 +37,26 @@ _FORBIDDEN_MODULE_PREFIXES = (
     "plotly",
 )
 
+_REQUIRED_RUNTIME_FILES = {
+    "worker_bootstrap.py",
+    "wds_optimizer/__init__.py",
+    "wds_optimizer/algorithm_api/__init__.py",
+    "wds_optimizer/algorithm_api/context.py",
+    "wds_optimizer/algorithm_api/models.py",
+    "wds_optimizer/algorithm_api/runner.py",
+}
+_REQUIRED_NUMPY_FILES = {
+    "numpy/__init__.py",
+    f"numpy-{_NUMPY_VERSION}.dist-info/metadata",
+    f"numpy-{_NUMPY_VERSION}.dist-info/record",
+}
+
 
 class WorkerBootstrapError(RuntimeError):
     """Raised when trusted Worker startup prerequisites are not satisfied."""
+
+
+_DLL_DIRECTORY_HANDLES: list[object] = []
 
 
 def _module_is_loaded(prefix: str) -> bool:
@@ -40,8 +66,223 @@ def _module_is_loaded(prefix: str) -> bool:
     )
 
 
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise WorkerBootstrapError(
+                f"Runtime manifest contains duplicate JSON key: {key!r}."
+            )
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str):
+    raise WorkerBootstrapError(
+        f"Runtime manifest contains unsupported JSON constant: {value}."
+    )
+
+
+def _is_reparse_point(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise WorkerBootstrapError(
+            f"Cannot inspect runtime path: {path.name!r}."
+        ) from exc
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    attributes = getattr(info, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return bool(attributes & reparse_flag)
+
+
+def _require_plain_directory(path: Path, *, root: Path) -> None:
+    if _is_reparse_point(path) or not path.is_dir():
+        raise WorkerBootstrapError(
+            f"Runtime directory is missing or is a reparse point: "
+            f"{path.relative_to(root)}."
+        )
+
+
+def _safe_manifest_path(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise WorkerBootstrapError("Manifest file path must be a non-empty string.")
+    if (
+        "\\" in value
+        or value.startswith("/")
+        or ":" in value
+        or "\x00" in value
+    ):
+        raise WorkerBootstrapError("Manifest contains an unsafe file path.")
+    path = PurePosixPath(value)
+    if path.is_absolute() or any(
+        part in ("", ".", "..") for part in path.parts
+    ):
+        raise WorkerBootstrapError("Manifest contains an unsafe file path.")
+    normalized = path.as_posix()
+    if normalized != value:
+        raise WorkerBootstrapError("Manifest file path is not normalized.")
+    return normalized
+
+
+def _verify_runtime_file(root: Path, relative: str, entry: dict) -> int:
+    parts = PurePosixPath(relative).parts
+    target = root
+    for part in parts:
+        target = target / part
+        if _is_reparse_point(target):
+            raise WorkerBootstrapError(
+                f"Runtime path contains a symlink/reparse point: {relative!r}."
+            )
+    if not target.is_file():
+        raise WorkerBootstrapError(
+            f"Manifest-listed runtime file is missing: {relative!r}."
+        )
+    info = target.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise WorkerBootstrapError(
+            f"Manifest-listed runtime path is not a regular file: {relative!r}."
+        )
+    expected_size = entry["size"]
+    if info.st_size != expected_size:
+        raise WorkerBootstrapError(
+            f"Runtime file size mismatch: {relative!r}."
+        )
+    digest = hashlib.sha256()
+    try:
+        with target.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError as exc:
+        raise WorkerBootstrapError(
+            f"Cannot read manifest-listed runtime file: {relative!r}."
+        ) from exc
+    if digest.hexdigest() != entry["sha256"]:
+        raise WorkerBootstrapError(
+            f"Runtime file SHA-256 mismatch: {relative!r}."
+        )
+    return info.st_size
+
+
+def verify_runtime_manifest(runtime_root: str | os.PathLike[str]) -> dict:
+    """Validate manifest schema, runtime identity, paths, sizes and hashes."""
+    root = Path(runtime_root).resolve(strict=True)
+    if _is_reparse_point(root) or not root.is_dir():
+        raise WorkerBootstrapError("Runtime root must be a plain directory.")
+
+    manifest_path = root / _MANIFEST_NAME
+    if _is_reparse_point(manifest_path) or not manifest_path.is_file():
+        raise WorkerBootstrapError("Runtime manifest is missing or unsafe.")
+    if manifest_path.stat().st_size > _MAX_MANIFEST_BYTES:
+        raise WorkerBootstrapError("Runtime manifest exceeds the size limit.")
+
+    try:
+        raw = manifest_path.read_bytes()
+        manifest = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=_reject_json_constant,
+        )
+    except WorkerBootstrapError:
+        raise
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerBootstrapError("Runtime manifest is not valid UTF-8 JSON.") from exc
+
+    if not isinstance(manifest, dict) or set(manifest) != {
+        "format", "format_version", "api_version", "python",
+        "numpy", "plugin_execution_enabled", "files",
+    }:
+        raise WorkerBootstrapError("Runtime manifest has an invalid top-level schema.")
+    if (
+        manifest["format"] != "wds-worker-runtime-manifest"
+        or type(manifest["format_version"]) is not int
+        or manifest["format_version"] != 1
+        or type(manifest["api_version"]) is not int
+        or manifest["api_version"] != 2
+        or manifest["plugin_execution_enabled"] is not False
+    ):
+        raise WorkerBootstrapError("Runtime manifest identity or policy is invalid.")
+
+    python_info = manifest["python"]
+    if not isinstance(python_info, dict) or set(python_info) != {
+        "minimum", "maximum_exclusive", "target", "implementation", "platform",
+    }:
+        raise WorkerBootstrapError("Runtime Python metadata has an invalid schema.")
+    expected_target = f"{sys.version_info.major}.{sys.version_info.minor}"
+    if (
+        python_info["minimum"] != "3.11"
+        or python_info["maximum_exclusive"] != "3.14"
+        or python_info["target"] != expected_target
+        or python_info["implementation"] != "CPython"
+        or python_info["platform"] != "win_amd64"
+        or sys.implementation.name != "cpython"
+        or sys.platform != "win32"
+        or struct.calcsize("P") != 8
+    ):
+        raise WorkerBootstrapError(
+            "Runtime manifest does not match this CPython Windows x64 interpreter."
+        )
+
+    numpy_info = manifest["numpy"]
+    if not isinstance(numpy_info, dict) or set(numpy_info) != {
+        "required", "bundled", "version", "wheel", "wheel_sha256",
+    }:
+        raise WorkerBootstrapError("Runtime NumPy metadata has an invalid schema.")
+    if (
+        numpy_info["required"] is not True
+        or numpy_info["bundled"] is not True
+        or numpy_info["version"] != _NUMPY_VERSION
+        or not isinstance(numpy_info["wheel"], str)
+        or not re.fullmatch(r"numpy-2\.2\.6-cp3(11|12|13)-cp3(11|12|13)-win_amd64\.whl", numpy_info["wheel"])
+        or not isinstance(numpy_info["wheel_sha256"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", numpy_info["wheel_sha256"])
+    ):
+        raise WorkerBootstrapError("Runtime does not contain the pinned NumPy package.")
+
+    entries = manifest["files"]
+    if not isinstance(entries, list) or not 1 <= len(entries) <= _MAX_MANIFEST_FILES:
+        raise WorkerBootstrapError("Runtime manifest file list is invalid.")
+
+    seen: set[str] = set()
+    total_size = 0
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {
+            "path", "size", "sha256", "origin",
+        }:
+            raise WorkerBootstrapError("Runtime file entry has an invalid schema.")
+        relative = _safe_manifest_path(entry["path"])
+        key = relative.casefold()
+        if key in seen:
+            raise WorkerBootstrapError("Runtime manifest has duplicate/case-colliding paths.")
+        seen.add(key)
+        if (
+            type(entry["size"]) is not int
+            or entry["size"] < 0
+            or not isinstance(entry["sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])
+            or not isinstance(entry["origin"], str)
+        ):
+            raise WorkerBootstrapError(f"Runtime file metadata is invalid: {relative!r}.")
+        total_size += entry["size"]
+        if total_size > _MAX_RUNTIME_BYTES:
+            raise WorkerBootstrapError("Runtime files exceed the aggregate size limit.")
+        _verify_runtime_file(root, relative, entry)
+
+    if not _REQUIRED_RUNTIME_FILES.issubset(seen):
+        raise WorkerBootstrapError("Runtime manifest omits required Worker package files.")
+    if not {path.casefold() for path in _REQUIRED_NUMPY_FILES}.issubset(seen):
+        raise WorkerBootstrapError("Runtime manifest omits required NumPy package metadata.")
+    if not any(path.startswith("numpy.libs/") for path in seen):
+        raise WorkerBootstrapError("Runtime manifest omits NumPy native libraries.")
+
+    _require_plain_directory(root / "numpy", root=root)
+    _require_plain_directory(root / "numpy.libs", root=root)
+    return manifest
+
+
 def _locate_worker_package_root() -> Path:
-    """Locate either a packaged curated runtime or the development source."""
+    """Locate a packaged runtime or the development source for basic checks."""
     bootstrap_dir = Path(__file__).resolve().parent
     packaged_root = bootstrap_dir / "wds_optimizer"
     if (
@@ -50,9 +291,6 @@ def _locate_worker_package_root() -> Path:
     ):
         return bootstrap_dir
 
-    # Development-only fallback. The runtime builder copies this bootstrap
-    # beside a curated package, so production startup should take the branch
-    # above and never expose the complete Host source tree.
     source_root = Path(__file__).resolve().parents[3]
     source_package = source_root / "wds_optimizer"
     if (
@@ -68,12 +306,7 @@ def _locate_worker_package_root() -> Path:
 
 
 def validate_bootstrap_environment() -> Path:
-    """Validate interpreter isolation and locate the Worker package root.
-
-    The returned path is informational and is deliberately not inserted into
-    sys.path. Runtime path activation will be implemented as a separate,
-    explicit step after the packaged runtime has been verified.
-    """
+    """Validate interpreter isolation and locate the Worker package root."""
     flags = sys.flags
     required_flags = (
         ("isolated", getattr(flags, "isolated", 0)),
@@ -88,23 +321,18 @@ def validate_bootstrap_environment() -> Path:
             "Interpreter must be started with isolated, no-site flags; "
             f"missing: {', '.join(missing)}."
         )
-
     version = sys.version_info[:2]
     if not (MINIMUM_PYTHON <= version < MAXIMUM_PYTHON_EXCLUSIVE):
         raise WorkerBootstrapError(
-            "Unsupported Worker Python version "
-            f"{version[0]}.{version[1]}; expected >=3.11 and <3.14."
+            f"Unsupported Worker Python version {version[0]}.{version[1]}."
         )
-
     executable = Path(sys.executable)
     if not executable.is_absolute() or not executable.is_file():
         raise WorkerBootstrapError(
             "Worker interpreter path must identify an existing absolute file."
         )
-
     loaded = [
-        prefix
-        for prefix in _FORBIDDEN_MODULE_PREFIXES
+        prefix for prefix in _FORBIDDEN_MODULE_PREFIXES
         if _module_is_loaded(prefix)
     ]
     if loaded:
@@ -112,22 +340,82 @@ def validate_bootstrap_environment() -> Path:
             "Host-only or GUI modules were loaded before Worker bootstrap: "
             + ", ".join(loaded)
         )
-
     return _locate_worker_package_root()
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the bootstrap self-check; never dispatch plugin code in A1."""
-    arguments = list(sys.argv[1:] if argv is None else argv)
+def activate_verified_runtime(runtime_root: str | os.PathLike[str]) -> None:
+    """Verify all packaged bytes, then activate only the curated import root."""
+    root = Path(runtime_root).resolve(strict=True)
+    verify_runtime_manifest(root)
 
+    if _module_is_loaded("numpy") or _module_is_loaded("wds_optimizer"):
+        raise WorkerBootstrapError(
+            "NumPy or WDS modules were imported before runtime verification."
+        )
+
+    numpy_libs = root / "numpy.libs"
+    _require_plain_directory(numpy_libs, root=root)
+    if not hasattr(os, "add_dll_directory"):
+        raise WorkerBootstrapError("This interpreter lacks Windows DLL directory controls.")
     try:
-        validate_bootstrap_environment()
+        _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(numpy_libs)))
+    except OSError as exc:
+        raise WorkerBootstrapError("Cannot activate the curated NumPy DLL directory.") from exc
+
+    sys.path.insert(0, str(root))
+    try:
+        import numpy
+        import wds_optimizer.algorithm_api.runner as worker_runner
+    except Exception as exc:
+        sys.path.pop(0)
+        _DLL_DIRECTORY_HANDLES.clear()
+        raise WorkerBootstrapError(
+            "Curated NumPy/Worker imports failed after manifest verification."
+        ) from exc
+
+    numpy_file = Path(numpy.__file__).resolve()
+    runner_file = Path(worker_runner.__file__).resolve()
+    if (
+        not numpy_file.is_relative_to(root)
+        or not runner_file.is_relative_to(root)
+        or numpy.__version__ != _NUMPY_VERSION
+    ):
+        raise WorkerBootstrapError(
+            "NumPy or Worker runner resolved outside the verified runtime."
+        )
+    loaded = [
+        prefix for prefix in _FORBIDDEN_MODULE_PREFIXES
+        if _module_is_loaded(prefix)
+    ]
+    if loaded:
+        raise WorkerBootstrapError(
+            "Host-only or GUI modules loaded during Worker runtime activation: "
+            + ", ".join(loaded)
+        )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run self-checks only; user plugin dispatch remains unavailable."""
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    try:
+        package_root = validate_bootstrap_environment()
+        if arguments == ["--self-check"]:
+            return 0
+        if arguments == ["--runtime-self-check"]:
+            if package_root != Path(__file__).resolve().parent:
+                raise WorkerBootstrapError(
+                    "Runtime self-check requires the packaged runtime layout."
+                )
+            activate_verified_runtime(package_root)
+            print(
+                "WDS_WORKER_RUNTIME_OK "
+                f"python={sys.version_info.major}.{sys.version_info.minor} "
+                f"numpy={_NUMPY_VERSION}"
+            )
+            return 0
     except WorkerBootstrapError as exc:
         print(f"WDS_WORKER_BOOTSTRAP_ERROR: {exc}", file=sys.stderr)
         return EXIT_UNAVAILABLE
-
-    if arguments == ["--self-check"]:
-        return 0
 
     if arguments:
         print(
@@ -135,7 +423,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return EXIT_INVALID_ARGUMENTS
-
     print(
         "WDS_WORKER_BOOTSTRAP_ERROR: Worker runtime dispatch is not "
         "implemented; plugin execution is unavailable.",
