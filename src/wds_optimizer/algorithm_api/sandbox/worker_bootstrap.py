@@ -457,6 +457,8 @@ def _run_ipc_self_check(package_root: Path, arguments: list[str]) -> int:
     if len(arguments) != 4 or arguments[0] != "--ipc-self-check":
         raise WorkerBootstrapError("IPC self-check arguments are malformed.")
 
+    if (package_root / _MANIFEST_NAME).is_file():
+        verify_runtime_manifest(package_root)
     sys.path.insert(0, str(package_root))
     try:
         from wds_optimizer.algorithm_api.sandbox.ipc import (
@@ -484,6 +486,8 @@ def _run_protocol_self_check(package_root: Path, arguments: list[str]) -> int:
     if len(arguments) != 4 or arguments[0] != "--protocol-self-check":
         raise WorkerBootstrapError("Protocol self-check arguments are malformed.")
 
+    if (package_root / _MANIFEST_NAME).is_file():
+        verify_runtime_manifest(package_root)
     sys.path.insert(0, str(package_root))
     try:
         from wds_optimizer.algorithm_api.sandbox.ipc import (
