@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import struct
+import hashlib
 from collections.abc import Mapping
 from typing import Any, BinaryIO
 
@@ -619,11 +620,20 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         _json_depth_and_size(metadata, profile, "metadata")
         if len(json.dumps(metadata, ensure_ascii=False).encode("utf-8")) > profile.max_metadata_bytes:
             raise SandboxProtocolError("Metadata exceeds the metadata-size limit.")
+        actual_digest = hashlib.sha256(source_bytes).hexdigest()
+        if actual_digest != digest:
+            raise SandboxProtocolError("source_sha256 does not match the source snapshot.")
         context["source_sha256"] = digest
+        context["metadata_sha256"] = hashlib.sha256(
+            json.dumps(metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
     elif message_type in {"source_verified", "execute"}:
         for field in (("source_sha256", "metadata_sha256") if message_type == "source_verified" else ("source_sha256",)):
             if not isinstance(data[field], str) or not re.fullmatch(r"[0-9a-f]{64}", data[field]):
                 raise SandboxProtocolError(f"{field} must be lowercase SHA-256 hex.")
+        if message_type == "source_verified":
+            if data["source_sha256"] != context.get("source_sha256") or data["metadata_sha256"] != context.get("metadata_sha256"):
+                raise SandboxProtocolError("Worker source verification does not match the transferred snapshot.")
         if message_type == "execute":
             if data["entrypoint"] != "run" or data["source_sha256"] != context.get("source_sha256"):
                 raise SandboxProtocolError("execute must authorize the verified fixed run entrypoint.")
@@ -784,6 +794,9 @@ class ProtocolSession:
             if any(expected == "evaluation_result" for expected, _ in self._outstanding.values()):
                 self._fail("Only one evaluation batch may be outstanding.")
             self._pending_batch_count = len(payload["candidates"])
+            self._context["pending_batch_count"] = self._pending_batch_count
+        if message_type in {"complete", "cancelled", "failure"} and self._outstanding:
+            self._fail("A terminal message cannot overtake outstanding protocol requests.")
         envelope = {
             "protocol_version": PROTOCOL_VERSION,
             "run_id": self.run_id,
@@ -799,6 +812,9 @@ class ProtocolSession:
         if message_type in {"initialize", "source_snapshot", "evaluate_batch"}:
             expected_response = {"initialize": "initialized", "source_snapshot": "source_verified", "evaluate_batch": "evaluation_result"}[message_type]
             self._outstanding[message_id] = (expected_response, message_type)
+        if message_type == "evaluation_result":
+            self._pending_batch_count = None
+            self._context.pop("pending_batch_count", None)
         self._transition(message_type)
         return envelope
 
@@ -831,12 +847,16 @@ class ProtocolSession:
             if self._pending_batch_count is not None:
                 self._fail("Only one evaluation batch may be outstanding.")
             self._pending_batch_count = len(validated["payload"]["candidates"])
+            self._context["pending_batch_count"] = self._pending_batch_count
             self._outstanding[message_id] = ("evaluation_result", "evaluate_batch")
         elif message_type == "evaluation_result":
             self._pending_batch_count = None
+            self._context.pop("pending_batch_count", None)
         elif message_type in {"initialize", "source_snapshot"}:
             expected_response = "initialized" if message_type == "initialize" else "source_verified"
             self._outstanding[message_id] = (expected_response, message_type)
+        if message_type in {"complete", "cancelled", "failure"} and self._outstanding:
+            self._fail("A terminal message cannot overtake outstanding protocol requests.")
         self._message_ids.add(message_id)
         self._receive_sequence[direction] += 1
         self._transition(message_type)
@@ -848,3 +868,24 @@ class ProtocolSession:
         if self._outstanding:
             self._fail("Cannot close with outstanding protocol requests.")
         self.state = ProtocolState.CLOSED
+
+
+# Extend the envelope's closed direction/payload tables only after the
+# application registry has been defined. The initial handshake remains fixed.
+_MESSAGE_DIRECTIONS.update({
+    name: spec[0] for name, spec in _MESSAGE_REGISTRY.items()
+})
+_MESSAGE_PAYLOAD_FIELDS.update({
+    "initialize": {"api_version", "problem", "config"},
+    "initialized": {"api_version"},
+    "source_snapshot": {"filename", "source_text", "source_size_bytes", "source_sha256", "metadata"},
+    "source_verified": {"source_sha256", "metadata_sha256"},
+    "execute": {"entrypoint", "source_sha256"},
+    "progress": {"generation", "max_generations", "metrics"},
+    "evaluate_batch": {"candidates", "return_hydraulics"},
+    "evaluation_result": {"status", "results"},
+    "cancel": set(),
+    "complete": {"result"},
+    "cancelled": {"partial_result"},
+    "failure": {"code", "phase", "message"},
+})
