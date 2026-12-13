@@ -447,8 +447,38 @@ def activate_verified_runtime(runtime_root: str | os.PathLike[str]) -> None:
         )
 
 
+def _run_ipc_self_check(package_root: Path, arguments: list[str]) -> int:
+    """Validate inherited endpoints and complete the fixed hello/ready handshake."""
+    if len(arguments) != 3 or arguments[0] != "--ipc-self-check":
+        raise WorkerBootstrapError("IPC self-check arguments are malformed.")
+    try:
+        read_handle = int(arguments[1], 10)
+        write_handle = int(arguments[2], 10)
+    except (TypeError, ValueError) as exc:
+        raise WorkerBootstrapError("IPC handles must be decimal integers.") from exc
+    if str(read_handle) != arguments[1] or str(write_handle) != arguments[2]:
+        raise WorkerBootstrapError("IPC handles must use canonical decimal notation.")
+    if read_handle <= 0 or write_handle <= 0 or read_handle == write_handle:
+        raise WorkerBootstrapError("IPC handles must be distinct and non-zero.")
+
+    sys.path.insert(0, str(package_root))
+    try:
+        from wds_optimizer.algorithm_api.sandbox.ipc import (
+            open_inherited_worker_pipes,
+            worker_handshake,
+        )
+        endpoints = open_inherited_worker_pipes(read_handle, write_handle)
+        try:
+            worker_handshake(endpoints)
+        finally:
+            endpoints.close()
+    except Exception as exc:
+        raise WorkerBootstrapError("Inherited Worker IPC handshake failed.") from exc
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run self-checks only; user plugin dispatch remains unavailable."""
+    """Run fixed bootstrap checks only; user plugin dispatch remains unavailable."""
     arguments = list(sys.argv[1:] if argv is None else argv)
     try:
         package_root = validate_bootstrap_environment()
@@ -466,6 +496,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"numpy={_NUMPY_VERSION}"
             )
             return 0
+        if arguments and arguments[0] == "--ipc-self-check":
+            return _run_ipc_self_check(package_root, arguments)
     except WorkerBootstrapError as exc:
         print(f"WDS_WORKER_BOOTSTRAP_ERROR: {exc}", file=sys.stderr)
         return EXIT_UNAVAILABLE
