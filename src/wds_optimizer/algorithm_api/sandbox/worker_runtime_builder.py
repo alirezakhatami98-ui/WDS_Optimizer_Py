@@ -73,7 +73,7 @@ def _safe_wheel_member(name: str) -> PurePosixPath:
     raw_parts = name.split("/")
     if (
         not name
-        or "\\\\" in name
+        or "\\" in name
         or name.startswith("/")
         or any(part in ("", ".", "..") for part in raw_parts)
     ):
