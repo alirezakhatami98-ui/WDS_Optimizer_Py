@@ -243,9 +243,13 @@ def host_handshake(
     """Send the 22-byte run preamble, validate Worker hello, and send ready."""
     normalized_run_id = normalize_run_id(run_id)
     preamble = encode_run_preamble(normalized_run_id)
-    written = writer.write(preamble)
-    if written is None or written != len(preamble):
-        raise SandboxProtocolError("IPC stream failed to accept the complete run preamble.")
+    view = memoryview(preamble)
+    written = 0
+    while written < len(view):
+        count = writer.write(view[written:])
+        if count is None or count <= 0:
+            raise SandboxProtocolError("IPC stream failed to accept the complete run preamble.")
+        written += count
     flush = getattr(writer, "flush", None)
     if callable(flush):
         flush()
