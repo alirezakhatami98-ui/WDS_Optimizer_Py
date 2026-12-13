@@ -193,6 +193,7 @@ def test_worker_is_created_suspended_and_assigned_before_return(tmp_path):
 
 class FakePipeEndpoints:
     inherited_handles = (0x101, 0x202)
+    run_id = "b9c9b9d1-1b4e-4e50-9a9c-9a9d8e18b7e4"
 
     def __init__(self):
         self.child_closed = False
@@ -223,6 +224,7 @@ def test_worker_creation_passes_exact_pipe_allowlist_and_closes_child_copies(tmp
     assert worker.pipe_endpoints is pipes
     assert "--ipc-self-check" in api.command_line
     assert "257" in api.command_line and "514" in api.command_line
+    assert pipes.run_id in api.command_line
 
 
 def test_resume_is_explicit_and_only_allowed_once(tmp_path):
