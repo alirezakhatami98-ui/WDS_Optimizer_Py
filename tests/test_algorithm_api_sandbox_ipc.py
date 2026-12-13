@@ -14,18 +14,22 @@ from wds_optimizer.algorithm_api.sandbox.ipc import (
 from wds_optimizer.algorithm_api.sandbox.protocol import encode_frame, read_frame
 
 
-@pytest.mark.parametrize("value", ["", "-1", "+1", " 1", "1 ", "1.0", "0", "00", "１２"])
+@pytest.mark.parametrize(
+    "value",
+    ["", "-1", "+1", " 1", "1 ", "1.0", "0", "00", "１２",
+     "9223372036854775808", "18446744073709551615"],
+)
 def test_parse_inherited_handle_rejects_noncanonical_decimal(value):
     with pytest.raises(SandboxProtocolError):
         parse_inherited_handle(value)
 
 
-@pytest.mark.parametrize("value", ["1", "42", "18446744073709551615"])
+@pytest.mark.parametrize("value", ["1", "42", "9223372036854775807"])
 def test_parse_inherited_handle_accepts_decimal_native_values(value):
     import struct
 
-    if int(value) > (1 << (8 * struct.calcsize("P"))) - 1:
-        pytest.skip("Value exceeds this interpreter's native pointer width.")
+    if int(value) > (1 << (8 * struct.calcsize("P") - 1)) - 1:
+        pytest.skip("Value exceeds this interpreter's signed native pointer range.")
     assert parse_inherited_handle(value) == int(value)
 
 
