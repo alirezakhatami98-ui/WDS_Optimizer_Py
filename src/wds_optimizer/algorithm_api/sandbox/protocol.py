@@ -933,6 +933,8 @@ class ProtocolSession:
             self.state = ProtocolState.FAILED
             raise
         _check_encoded_envelope_size(validated, self.profile)
+        if validated["sequence"] > self.profile.max_integer:
+            self._fail("IPC sequence exceeds the safe integer range.")
         if validated["sequence"] != self._receive_sequence[direction]:
             self._fail("IPC sequence gap, duplicate, or replay detected.")
         message_id = validated["message_id"]
