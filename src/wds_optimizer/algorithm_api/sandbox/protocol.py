@@ -871,8 +871,12 @@ class ProtocolSession:
                 self._fail("Only one evaluation batch may be outstanding.")
             self._pending_batch_count = len(payload["candidates"])
             self._context["pending_batch_count"] = self._pending_batch_count
-        if message_type in {"complete", "cancelled", "failure"} and self._outstanding:
-            self._fail("A terminal message cannot overtake outstanding protocol requests.")
+        if message_type in {"complete", "cancelled"} and self._outstanding:
+            self._fail("A successful terminal message cannot overtake outstanding protocol requests.")
+        if message_type == "failure":
+            self._outstanding.clear()
+            self._pending_batch_count = None
+            self._context.pop("pending_batch_count", None)
         if self._send_sequence[direction] > self.profile.max_integer:
             self._fail("IPC sequence counter exhausted its safe integer range.")
         envelope = {
@@ -953,8 +957,12 @@ class ProtocolSession:
         elif message_type in {"initialize", "source_snapshot"}:
             expected_response = "initialized" if message_type == "initialize" else "source_verified"
             self._outstanding[message_id] = (expected_response, message_type)
-        if message_type in {"complete", "cancelled", "failure"} and self._outstanding:
-            self._fail("A terminal message cannot overtake outstanding protocol requests.")
+        if message_type in {"complete", "cancelled"} and self._outstanding:
+            self._fail("A successful terminal message cannot overtake outstanding protocol requests.")
+        if message_type == "failure":
+            self._outstanding.clear()
+            self._pending_batch_count = None
+            self._context.pop("pending_batch_count", None)
         self._message_ids.add(message_id)
         self._receive_sequence[direction] += 1
         self._transition(message_type)
@@ -1029,7 +1037,13 @@ class ProtocolSession:
     def close(self) -> None:
         if self.state not in {ProtocolState.TERMINAL, ProtocolState.FAILED}:
             self._fail("Cannot close a non-terminal protocol session.")
-        if self._outstanding:
+        if self.state is ProtocolState.FAILED:
+            # Transport failure/forced termination is handled by the Supervisor;
+            # unresolved protocol requests are abandoned, never fabricated.
+            self._outstanding.clear()
+            self._pending_batch_count = None
+            self._context.pop("pending_batch_count", None)
+        elif self._outstanding:
             self._fail("Cannot close with outstanding protocol requests.")
         self.state = ProtocolState.CLOSED
 
