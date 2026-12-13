@@ -143,7 +143,7 @@ def test_builder_rejects_numpy_wheel_with_wrong_digest(tmp_path):
         "../outside.py",
         "numpy/../outside.py",
         "numpy/./module.py",
-        r"numpy\\outside.py",
+        r"numpy\outside.py",
         "other_package/module.py",
     ],
 )
