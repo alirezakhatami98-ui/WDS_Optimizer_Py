@@ -505,8 +505,12 @@ def _validate_evaluation(value: Any, profile: TransportProfile, field: str = "ev
         if array is not None:
             if not isinstance(array, list) or len(array) > profile.max_junctions:
                 raise SandboxProtocolError(f"{field}.{name} has an invalid shape.")
-            if context is not None and context.get("njunctions") is not None and len(array) != context["njunctions"]:
-                raise SandboxProtocolError(f"{field}.{name} has an invalid junction dimension.")
+            expected_dimension = (
+                context.get("njunctions") if name == "pressures"
+                else context.get("npipes")
+            ) if context is not None else None
+            if expected_dimension is not None and len(array) != expected_dimension:
+                raise SandboxProtocolError(f"{field}.{name} has an invalid network dimension.")
             for index, number in enumerate(array):
                 _finite_number(number, f"{field}.{name}[{index}]")
 
@@ -560,7 +564,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
         "execute": {"entrypoint", "source_sha256"},
         "progress": {"generation", "max_generations", "metrics"},
         "evaluate_batch": {"candidates", "return_hydraulics"},
-        "evaluation_result": {"status", "results"},
+        "evaluation_result": {"status", "results", "nfe", "n_sim"},
         "cancel": set(),
         "complete": {"result"},
         "cancelled": {"partial_result"},
@@ -640,7 +644,7 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
             else:
                 raise SandboxProtocolError("Configuration parameters must be scalar JSON values.")
         _json_depth_and_size(config["params"], profile, "config.params")
-        context.update(nvar=variable_count, nd=len(diameters), njunctions=len(junctions), max_generations=config["max_generations"])
+        context.update(nvar=variable_count, nd=len(diameters), npipes=len(pipes), njunctions=len(junctions), max_generations=config["max_generations"])
     elif message_type == "initialized":
         if data["api_version"] != 2 or type(data["api_version"]) is not int:
             raise SandboxProtocolError("initialized.api_version must equal 2.")
@@ -716,6 +720,16 @@ def _validate_payload(message_type: str, payload: Any, profile: TransportProfile
     elif message_type == "evaluation_result":
         if not isinstance(data["status"], str) or data["status"] not in {"ok", "cancelled"} or not isinstance(data["results"], list):
             raise SandboxProtocolError("evaluation_result status/results are invalid.")
+        nfe = _integer(data["nfe"], "evaluation_result.nfe", profile)
+        n_sim = _integer(data["n_sim"], "evaluation_result.n_sim", profile)
+        if n_sim > nfe:
+            raise SandboxProtocolError("Host simulation count cannot exceed evaluation count.")
+        previous_nfe = context.get("host_nfe", 0)
+        previous_n_sim = context.get("host_n_sim", 0)
+        if nfe < previous_nfe or n_sim < previous_n_sim:
+            raise SandboxProtocolError("Host Evaluator counters must be monotonic.")
+        context["host_nfe"] = nfe
+        context["host_n_sim"] = n_sim
         if data["status"] == "cancelled" and data["results"]:
             raise SandboxProtocolError("Cancelled evaluation_result must have no results.")
         if data["status"] == "ok":
