@@ -25,6 +25,7 @@ EXPECTED_RUNTIME_FILES = {
     "wds_optimizer/algorithm_api/__init__.py",
     "wds_optimizer/algorithm_api/context.py",
     "wds_optimizer/algorithm_api/models.py",
+    "wds_optimizer/algorithm_api/metadata.py",
     "wds_optimizer/algorithm_api/runner.py",
     "wds_optimizer/algorithm_api/sandbox/__init__.py",
     "wds_optimizer/algorithm_api/sandbox/errors.py",
