@@ -1,5 +1,7 @@
 import os
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -61,4 +63,62 @@ def test_windows_host_pipe_endpoints_are_directional_and_only_child_ends_inherit
         for fd in (child_writer, child_reader):
             if fd is not None:
                 os.close(fd)
+        endpoints.close()
+
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native inherited-handle subprocess test requires Windows")
+def test_trusted_worker_bootstrap_subprocess_completes_bidirectional_ipc_handshake():
+    """Launch the repository's fixed bootstrap with only the two IPC handles."""
+    endpoints = create_windows_host_pipe_endpoints()
+    process = None
+    try:
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.lpAttributeList = {
+            "handle_list": list(endpoints.inherited_handles),
+        }
+        bootstrap = (
+            Path(__file__).resolve().parents[1]
+            / "src" / "wds_optimizer" / "algorithm_api" / "sandbox"
+            / "worker_bootstrap.py"
+        )
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                str(bootstrap),
+                "--ipc-self-check",
+                str(endpoints.inherited_handles[0]),
+                str(endpoints.inherited_handles[1]),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            startupinfo=startupinfo,
+            close_fds=True,
+        )
+
+        # Close the parent's copies of child-only endpoints immediately after
+        # CreateProcess. Otherwise they would suppress EOF semantics.
+        endpoints.close_child_handles()
+
+        from wds_optimizer.algorithm_api.sandbox.ipc import host_handshake
+
+        host_handshake(
+            endpoints.worker_to_host,
+            endpoints.host_to_worker,
+            timeout_seconds=5.0,
+        )
+        stdout, stderr = process.communicate(timeout=10)
+        assert process.returncode == 0, (
+            f"Worker bootstrap failed with {process.returncode}; "
+            f"stdout={stdout!r}; stderr={stderr!r}"
+        )
+        assert stdout == b""
+        assert stderr == b""
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate(timeout=5)
         endpoints.close()
