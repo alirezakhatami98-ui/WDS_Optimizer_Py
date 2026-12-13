@@ -1068,7 +1068,8 @@ class ProtocolSession:
                 )
             return self.accept_message(direction, message)
         except Exception:
-            self.state = ProtocolState.FAILED
+            with self._lock:
+                self.state = ProtocolState.FAILED
             raise
 
     @_synchronized_session_method
