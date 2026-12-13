@@ -24,12 +24,19 @@ _RUNTIME_FILES = {
         "wds_optimizer/algorithm_api/models.py",
     "src/wds_optimizer/algorithm_api/runner.py":
         "wds_optimizer/algorithm_api/runner.py",
+    "src/wds_optimizer/algorithm_api/sandbox/errors.py":
+        "wds_optimizer/algorithm_api/sandbox/errors.py",
+    "src/wds_optimizer/algorithm_api/sandbox/protocol.py":
+        "wds_optimizer/algorithm_api/sandbox/protocol.py",
+    "src/wds_optimizer/algorithm_api/sandbox/ipc.py":
+        "wds_optimizer/algorithm_api/sandbox/ipc.py",
 }
 _PACKAGE_INIT = (
     '"""Curated API v2 package exposed to the isolated Worker."""\n'
     '__version__ = "0.2.0"\n'
 )
 _API_INIT = '"""Curated public API v2 Worker modules."""\n'
+_SANDBOX_INIT = '"""Curated Worker IPC support."""\n'
 
 # Official PyPI SHA-256 digests for the CPython 3.11-3.13 Windows x64 wheels.
 # These are build inputs, not runtime network dependencies.
@@ -292,6 +299,7 @@ def build_worker_runtime(
         generated_files = {
             "wds_optimizer/__init__.py": _PACKAGE_INIT.encode("utf-8"),
             "wds_optimizer/algorithm_api/__init__.py": _API_INIT.encode("utf-8"),
+            "wds_optimizer/algorithm_api/sandbox/__init__.py": _SANDBOX_INIT.encode("utf-8"),
         }
         for relative, content in generated_files.items():
             target = staging / relative
