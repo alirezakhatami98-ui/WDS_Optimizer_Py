@@ -95,7 +95,7 @@ A2.2 implementation now present in the repository, pending local verification:
 Still outstanding:
 
 - Developer execution and correction of the new focused tests on Windows.
-- Negative real-subprocess tests for malformed application messages, EOF at each protocol phase, and broken-pipe behavior.
+- Additional negative real-subprocess coverage for malformed/replayed messages beyond invalid `initialize`, EOF at later protocol phases, and broken-pipe behavior. The current Windows tests add invalid-initialize and EOF-before-initialize cases but have not yet been executed.
 - Final transport-profile approval after representative payload measurement/benchmarking.
 - Integration of the session with the eventual Supervisor/RPC adapter; no algorithm execution or plugin dispatch is enabled.
 
@@ -258,15 +258,17 @@ The frame limit is checked against the complete encoded envelope. Source text ha
 
 ### 6.8 A2.2 implementation and acceptance checklist
 
-Implementation must add:
+The following implementation is now present and awaits developer-side verification:
 
-1. A closed immutable message registry with exact direction, payload validator, correlation policy, and allowed states.
-2. A session implementation for per-direction sequence, run-wide message-ID uniqueness, outstanding correlations, and one in-flight evaluation batch.
-3. Explicit Host and Worker state-transition methods that fail closed.
-4. Payload validators for public API v2 DTOs and result invariants without importing Host Evaluator/hydraulics into Worker bootstrap.
-5. A versioned transport profile object with explicit caps for frame bytes, source bytes, candidate count, NVar, ND, metadata, diagnostics/metrics, strings, nesting, and integer magnitude.
-6. Tests for every legal and illegal transition, replay/duplicate IDs, stale/cross-type correlations, sequence gaps, two outstanding batches, invalid nested DTOs, caps, EOF, and broken pipes.
-7. Real-subprocess tests for a valid initialize/source-verify/execute control exchange and representative negative cases, still using repository-authored trusted code only.
+1. Closed immutable message registry with exact direction, payload fields, correlation policy, and allowed states.
+2. `ProtocolSession` with independent sequence counters, handshake-seeded run-wide message-ID uniqueness, outstanding correlations, and one in-flight evaluation batch.
+3. Fail-closed Host/Worker state transitions, serialized across session threads.
+4. API v2 problem/config/metadata/result validation without importing Host Evaluator or hydraulics into Worker bootstrap.
+5. Versioned provisional transport profile with frame, source, candidate, dimension, metadata, diagnostics/metrics, string, nesting, integer, and history caps.
+6. Unit tests for valid lifecycle, illegal phases, replay, stale/cross-type correlations, sequence gaps, batch concurrency, nested DTOs, candidate/hydraulic bounds, cancellation, failure, and profile validation.
+7. A real Windows subprocess control-exchange test for initialize/source verification/execute authorization; negative subprocess tests for malformed initialize and EOF before initialize. These tests use trusted repository code only and deliberately do not import the source snapshot.
+
+Acceptance still requires running these tests on the developer's Windows machine, correcting failures, adding further broken-pipe/replay/phase-specific negative cases, and recording exact evidence. No plugin source is imported in the protocol self-check. The `execute` message remains an authorization-only test boundary; actual dispatch remains disabled until A4 and all security release gates are complete.
 
 No plugin source is imported in the protocol self-check. The `execute` message is only a future protocol authorization point; actual dispatch remains disabled until A4 and all security release gates are complete.
 
