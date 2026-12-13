@@ -115,7 +115,7 @@ Requirements:
 - One serialized writer per direction. Frames must never interleave.
 - EOF, broken pipe, or process exit without a valid terminal message is a supervisor-level transport/forced-termination outcome, not a fabricated protocol error.
 
-The current `sandbox/protocol.py` provides bounded length-prefixed JSON framing, duplicate-key rejection, non-finite-number rejection, the run-scoped envelope, and strict initial `hello` / `ready` schemas. The general application message registry, session-wide sequencing/replay/correlation enforcement, and state machine remain outstanding.
+The current `sandbox/protocol.py` provides bounded length-prefixed JSON framing, duplicate-key rejection, non-finite-number rejection, the run-scoped envelope, the closed A2.2 application message registry, DTO validation, session-wide sequencing/replay/correlation enforcement, and fail-closed state transitions. The developer reported successful Windows verification of the A2.2 focused test groups at commit `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2`; the evidence is recorded in section 7.3.
 
 ### 2.6 Evaluator RPC semantics
 
@@ -449,37 +449,52 @@ The following results were reported by the developer after pulling the correspon
 |---|---|---|
 | `a4783cea55bdcf537cd5fc0c39006262af633043` | Windows process, pipes, and IPC tests | 64 passed |
 | `a4783cea55bdcf537cd5fc0c39006262af633043` | Foundation, bootstrap, runtime builder, and manifest tests | 64 passed |
-| `8ae05911231e65b9494a7296d44dc0b14c355c9a` | `pytest tests/test_algorithm_api_sandbox_windows_pipes.py -q` | 2 passed in 0.56s |
-| `8ae05911231e65b9494a7296d44dc0b14c355c9a` | IPC, Windows process, foundation, bootstrap, runtime builder, and manifest regression group | 131 passed in 5.25s |
+| `8ae05911231e65b9494a7296d44dc0b14c355c9a` | Windows run-scoped subprocess handshake and regression group | 2 + 131 passed |
+| `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2` | Protocol session, IPC, and Windows process tests | 90 passed in 3.31s |
+| `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2` | Windows pipes and real-subprocess protocol tests | 5 passed in 2.15s |
+| `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2` | API v2 metadata/models, plugin metadata, sandbox foundation, bootstrap, runtime builder, and manifest regression group | 231 passed in 11.83s |
 
-The latest two results were reported by the developer after pulling commit `8ae05911231e65b9494a7296d44dc0b14c355c9a` on the Windows development machine. The Windows-only pipe test includes the fixed-bootstrap real-subprocess bidirectional run-scoped handshake. Total reported result for these two commands: **133 passed, 0 failed**. These results establish the tested transport and regression behavior only; they do not establish native AppContainer, Job, ACL, hard-storage, network, or production isolation.
+At commit `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2`, the developer reported **326 passed, 0 failed** across the three A2.2 command groups (90 + 5 + 231). The Windows pipe group includes the actual fixed-bootstrap subprocess control exchange and its negative cases. These results establish the tested protocol, DTO validation, runtime regression, and Windows subprocess behavior only; they do not establish native AppContainer, Job Object enforcement, ACL, hard-storage, network, or production isolation. The results are developer-reported; this repository document does not imply an independent rerun by CI.
 
 ### 7.2 A2.1 run-scoped handshake implementation status
 
-The current implementation includes:
+**Initial handshake status: VERIFIED for the tested Windows development environment** at commit `8ae05911231e65b9494a7296d44dc0b14c355c9a`. The developer ran the Windows-only fixed-bootstrap subprocess test (2 passed) and the stated regression group (131 passed). The native subprocess case exercises actual inherited anonymous-pipe endpoints, the 22-byte run preamble, and the correlated run-scoped hello/ready handshake. This verifies the tested Stage A transport path, not Windows security isolation.
 
-- Two anonymous pipes with directional Host/Worker endpoints.
-- Explicit inheritance allowlisting for exactly the two Worker endpoints.
-- Fixed bootstrap arguments carrying canonical decimal HANDLE values and a canonical UUIDv4 run ID.
-- The exact 22-byte `WDSW` / big-endian bootstrap-version / raw UUIDv4 preamble.
-- Run-scoped JSON envelopes with exact fields, per-direction sequence values, UUIDv4 message IDs, nullable correlation IDs, and exact `hello` / `ready` payload schemas.
-- Worker-first hello after the Host preamble, followed by a Host ready response correlated to the Worker hello message ID.
-- Strict direction, run-ID, sequence, payload, duplicate-JSON-key, UTF-8, non-finite-number, and frame-size validation for the initial handshake.
-- Host-side bounded wait for the complete Worker hello frame.
-- Worker teardown that confirms process exit before releasing owned process, Job, and IPC handles.
-- A Windows-only subprocess integration test updated to exercise the run-scoped preamble and handshake through the fixed bootstrap.
+### 7.3 A2.2 session, schema, and subprocess control exchange
 
-**Initial handshake status: VERIFIED for the tested Windows development environment at commit `8ae05911231e65b9494a7296d44dc0b14c355c9a`.** The developer ran the Windows-only fixed-bootstrap subprocess test (2 passed) and the stated regression group (131 passed). The native subprocess case exercises actual inherited anonymous-pipe endpoints, the 22-byte run preamble, and the correlated run-scoped hello/ready handshake. This is verification of the tested Stage A transport path, not of Windows security isolation. The A2.2 application message registry and state contract are specified in `p2-ipc-protocol-contract.md`. The repository now contains the closed registry, `ProtocolSession`, DTO/source/metadata validation, per-batch cancellation arbitration, provisional transport caps, and a trusted-bootstrap real-subprocess control-exchange test. These additions are **not yet locally verified**. The transport caps remain provisional pending benchmark and product approval. Negative Windows subprocess tests for malformed initialize and premature EOF have been added but are not yet executed; broader broken-pipe/replay coverage and higher-level Supervisor/RPC adapter integration remain outstanding. The Windows Worker lifecycle now retains the session returned by the handshake and marks it transport-failed during confirmed teardown if no terminal message was received. Do not mark A2 complete or enable plugin dispatch.
+**A2.2 focused verification: PASS on the developer's Windows 10 Pro x64 environment** at commit `29fe3701a0bd6db42ca30f76f7dcf65129b3b2e2`.
 
-### 7.3 Immediate next action
+The developer reported the following exact commands and results:
 
-1. Pull the latest commits on `work/p2-windows-sandbox`.
-2. Run the focused IPC, protocol, bootstrap, runtime-builder/manifest, Windows pipe, and Windows process regression tests.
-3. Run the Windows-only fixed-bootstrap subprocess test and report its exact result separately from portable tests.
-4. Record the reported 133-pass result as evidence for the initial A2.1 run-scoped handshake.
-5. Pull the latest A2.2 implementation and run the focused protocol-session, IPC, bootstrap, runtime-builder/manifest, and Windows subprocess tests; correct any failures before recording evidence.
-6. Add negative real-subprocess cases for malformed application messages, EOF/broken pipes at protocol phases, and confirm the Supervisor's transport-failure path.
-7. Benchmark representative payload sizes and approve/freeze the transport profile; integrate the session into the Host Supervisor/RPC adapter only after those checks.
-8. Keep plugin dispatch disabled. Do not claim arbitrary user-code isolation or enable plugin execution.
+```powershell
+pytest tests/test_algorithm_api_sandbox_protocol_session.py tests/test_algorithm_api_sandbox_ipc.py tests/test_algorithm_api_sandbox_windows_process.py -q
+# 90 passed in 3.31s
+
+pytest tests/test_algorithm_api_sandbox_windows_pipes.py -q
+# 5 passed in 2.15s
+
+pytest tests/test_algorithm_api_metadata.py tests/test_algorithm_api_models.py tests/test_algorithm_api_plugin_metadata.py tests/test_algorithm_api_sandbox_foundation.py tests/test_algorithm_api_worker_bootstrap.py tests/test_algorithm_api_worker_runtime_builder.py tests/test_algorithm_api_worker_runtime_manifest.py -q
+# 231 passed in 11.83s
+```
+
+Total: **326 passed, 0 failed**. The second group includes real Windows pipe/subprocess protocol tests, including the initialize → source verification → execute-authorization control exchange and negative cases present in the suite. No supplied plugin source is imported or executed by this self-check.
+
+This evidence supports the following limited status:
+
+- A2.1 run-scoped pipe handshake: **VERIFIED for the tested Windows environment**.
+- A2.2 protocol registry, session sequencing/correlation/state validation, DTO validation, provisional profile validation, and tested trusted-bootstrap subprocess control exchange: **VERIFIED for the test cases and environment recorded above**.
+- Transport profile values: **PROVISIONAL — NOT APPROVED** pending representative payload measurement and product-level approval.
+- Additional adversarial broken-pipe/replay coverage and integration with the full Host Supervisor/RPC adapter: **OUTSTANDING**.
+- Host Evaluator ownership/RPC, actual Worker Remote Evaluator use, plugin import/dispatch, end-to-end algorithm run, and A4 lifecycle: **NOT IMPLEMENTED / OUTSTANDING**.
+
+The results do not prove AppContainer, Job Object resource enforcement, ACL, network denial, filesystem isolation, hard per-run or aggregate disk limits, or arbitrary user-code isolation. Do not enable plugin dispatch.
+
+### 7.4 Immediate next action
+
+1. Review the exact API v2 DTO mapping and transport-profile limits against representative real network payloads; do not freeze caps based only on passing unit tests.
+2. Add further negative subprocess coverage for broken pipes and failures after initialization/source verification, including Supervisor-observed transport failure and cleanup behavior.
+3. Implement A3: Host Evaluator RPC adapter and Worker Remote Evaluator façade, preserving Host ownership, candidate-major wire vectors, one in-flight batch, ordering, and authoritative Host counters.
+4. Keep source import and algorithm dispatch disabled until A4 and all applicable security release gates are complete.
+5. Keep all work on `work/p2-windows-sandbox`; do not create a per-change branch or merge to `main`.
 
 **Definition of done for the overall sandbox:** all applicable Stage A, B, and C acceptance gates have evidence; arbitrary user-plugin execution remains disabled until the required gates are actually verified.
