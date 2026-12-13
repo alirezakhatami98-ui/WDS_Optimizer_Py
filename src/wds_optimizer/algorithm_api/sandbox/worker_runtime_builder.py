@@ -70,7 +70,13 @@ def _file_sha256(path: Path) -> str:
 
 
 def _safe_wheel_member(name: str) -> PurePosixPath:
-    if not name or "\\\\" in name or name.startswith("/"):
+    raw_parts = name.split("/")
+    if (
+        not name
+        or "\\\\" in name
+        or name.startswith("/")
+        or any(part in ("", ".", "..") for part in raw_parts)
+    ):
         raise WorkerRuntimeBuildError("Wheel contains an unsafe member path.")
     path = PurePosixPath(name)
     if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
