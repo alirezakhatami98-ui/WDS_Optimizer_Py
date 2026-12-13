@@ -998,12 +998,29 @@ class ProtocolSession:
             self.state = ProtocolState.FAILED
             raise
 
-    def read_message(self, stream: BinaryIO, direction: str) -> dict[str, Any]:
+    def read_message(
+        self,
+        stream: BinaryIO,
+        direction: str,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
         """Read and validate one application message from a binary pipe."""
         try:
-            message = read_frame(
-                stream, max_frame_bytes=self.profile.max_frame_bytes, _validate=False
-            )
+            if timeout_seconds is None:
+                message = read_frame(
+                    stream, max_frame_bytes=self.profile.max_frame_bytes, _validate=False
+                )
+            else:
+                from .ipc import _read_frame_with_timeout
+                message = _read_frame_with_timeout(
+                    stream,
+                    run_id=self.run_id,
+                    expected_direction=direction,
+                    expected_sequence=self._receive_sequence[direction],
+                    max_frame_bytes=self.profile.max_frame_bytes,
+                    timeout_seconds=timeout_seconds,
+                )
             return self.accept_message(direction, message)
         except Exception:
             self.state = ProtocolState.FAILED
