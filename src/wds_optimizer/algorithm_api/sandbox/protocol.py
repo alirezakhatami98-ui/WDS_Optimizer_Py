@@ -7,6 +7,7 @@ import math
 import re
 import struct
 import hashlib
+import threading
 from collections.abc import Mapping
 from typing import Any, BinaryIO
 
@@ -984,3 +985,53 @@ _MESSAGE_PAYLOAD_FIELDS.update({
     "cancelled": {"partial_result"},
     "failure": {"code", "phase", "message"},
 })
+
+
+class EvaluationCancellationArbiter:
+    """Atomic per-batch arbitration between response reservation and cancel.
+
+    If response reservation wins, the caller must finish writing that response
+    before sending a later cancel. If cancellation wins first, response
+    reservation returns False and the caller sends cancel followed by the
+    correlated cancelled evaluation_result.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._response_reserved = False
+        self._response_written = False
+        self._cancel_requested = False
+
+    def reserve_response(self) -> bool:
+        with self._lock:
+            if self._cancel_requested:
+                return False
+            if self._response_reserved or self._response_written:
+                raise SandboxProtocolError("Evaluation response was already reserved or written.")
+            self._response_reserved = True
+            return True
+
+    def request_cancel(self) -> bool:
+        with self._lock:
+            if self._cancel_requested:
+                return False
+            self._cancel_requested = True
+            return not self._response_reserved
+
+    def mark_response_written(self) -> bool:
+        with self._lock:
+            if not self._response_reserved or self._response_written:
+                raise SandboxProtocolError("No reserved evaluation response is awaiting completion.")
+            self._response_reserved = False
+            self._response_written = True
+            return self._cancel_requested
+
+    @property
+    def cancellation_won(self) -> bool:
+        with self._lock:
+            return self._cancel_requested and not self._response_reserved and not self._response_written
+
+    @property
+    def response_reserved(self) -> bool:
+        with self._lock:
+            return self._response_reserved
