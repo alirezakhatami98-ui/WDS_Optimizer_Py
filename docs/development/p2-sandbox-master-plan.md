@@ -888,3 +888,16 @@ ambiguous partial process creation and cleanup retry/recovery semantics. Do not
 start end-to-end trusted prototype wiring before these orchestration failure
 paths are reviewed and every mandatory native gate has independently verified
 evidence.
+
+
+### 7.23 Partial native Worker setup ownership recovery
+
+A review of the native Worker setup rollback path found that a failed Job assignment or post-assignment verification could trigger termination and then close native handles without first confirming process exit. This violated the accepted rule that process-owned handles remain retained until exit is proven.
+
+The native Worker creation paths now use `WindowsPartialProcessOwner` to retain partially acquired process/thread/Job/IPC resources. It requests Job termination when assignment succeeded, direct process termination otherwise, waits for an affirmative process-exit signal, and only then closes owned handles. If exit or handle cleanup cannot be confirmed, the setup exception exposes the owner as `recovery_owner`; the caller must retain it and retry recovery. Nested recovery ownership returned by the low-level CreateProcess wrapper is adopted by the outer factory rather than discarded. An incomplete CreateProcess result without a process HANDLE is treated as ambiguous and its remaining handles are retained, not closed.
+
+**Verification before this change:** the user ran the focused eight-file Coordinator/Supervisor/Dispatcher/IPC/Windows regression suite with **158 passed in 46.50s**. This predates the partial-process recovery changes below.
+
+**Current status:** partial-process recovery code and deterministic tests are committed; focused target-Windows execution is pending. No native security gate is thereby verified. Production Worker activation, arbitrary plugin source execution, ACL enforcement, hard per-run/aggregate quota, token isolation, and storage coverage remain disabled or NOT VERIFIED.
+
+**Next:** run the focused Windows suite, then inspect recovery-owner handoff at the future ResourceFactory boundary. A factory must explicitly retain and retry any `recovery_owner` attached to setup exceptions; it must never convert that exception into a clean rollback or discard the owner.
