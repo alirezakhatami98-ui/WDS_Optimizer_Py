@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
-from .service_state_store import NativeObservation, ResourceOperationRecord, ServiceStateStoreError
+from .service_state_store import NativeObservation, ResourceOperationRecord, ServiceStateStoreError, resource_type_value_for_kind
 
 
 EVIDENCE_SCHEMA_VERSION = 1
@@ -127,27 +127,17 @@ def _parse_utc(value: str) -> datetime:
 
 
 def resource_type_for_operation(operation: ResourceOperationRecord) -> RecoveryResourceType:
-    """Map the closed operation registry to a conservative resource category."""
-    from .service_state_store import ResourceOperationKind
-
-    mapping = {
-        ResourceOperationKind.CREATE_WORKSPACE: RecoveryResourceType.WORKSPACE,
-        ResourceOperationKind.RELEASE_WORKSPACE: RecoveryResourceType.WORKSPACE,
-        ResourceOperationKind.CREATE_PROFILE: RecoveryResourceType.APPCONTAINER_PROFILE,
-        ResourceOperationKind.DELETE_PROFILE: RecoveryResourceType.APPCONTAINER_PROFILE,
-        ResourceOperationKind.CREATE_IPC: RecoveryResourceType.IPC_ENDPOINT,
-        ResourceOperationKind.CLOSE_IPC: RecoveryResourceType.IPC_ENDPOINT,
-        ResourceOperationKind.CREATE_WORKER: RecoveryResourceType.WORKER_PROCESS,
-        ResourceOperationKind.TERMINATE_WORKER: RecoveryResourceType.WORKER_PROCESS,
-        ResourceOperationKind.ASSIGN_JOB: RecoveryResourceType.JOB_OBJECT,
-        ResourceOperationKind.APPLY_STORAGE_POLICY: RecoveryResourceType.STORAGE_POLICY,
-        ResourceOperationKind.RESUME_WORKER: RecoveryResourceType.WORKER_PROCESS,
-        ResourceOperationKind.RELEASE_IDENTITY: RecoveryResourceType.SERVICE_IDENTITY,
-    }
+    """Return the resource type persisted and constrained by the state store."""
+    if not isinstance(operation, ResourceOperationRecord):
+        raise ServiceStateStoreError("A durable ResourceOperationRecord is required.")
+    expected = resource_type_value_for_kind(operation.kind)
     try:
-        return mapping[operation.kind]
-    except (KeyError, AttributeError) as exc:
-        raise ServiceStateStoreError("Resource operation kind has no registered recovery resource type.") from exc
+        persisted = RecoveryResourceType(operation.resource_type)
+    except (TypeError, ValueError) as exc:
+        raise ServiceStateStoreError("Durable resource type is not registered.") from exc
+    if persisted.value != expected:
+        raise ServiceStateStoreError("Durable resource type conflicts with its operation kind.")
+    return persisted
 
 
 def validate_recovery_evidence_binding(
