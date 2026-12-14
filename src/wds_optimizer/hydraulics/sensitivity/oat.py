@@ -6,7 +6,8 @@ import math
 from dataclasses import dataclass
 
 from .estimation import FiniteDifferenceEstimate, estimate_finite_difference
-from .response import HydraulicResponseError
+from .response import HydraulicResponseError, HydraulicSensitivityResponse
+from .scenario import ScenarioProvenance
 from .runner import run_wntr_scenario
 
 
@@ -18,7 +19,8 @@ class HydraulicSensitivityExecutionError(RuntimeError):
 class OATScenarioResult:
     role: str
     parameter_value: float
-    response: object
+    provenance: ScenarioProvenance
+    response: HydraulicSensitivityResponse
 
 
 @dataclass(frozen=True)
@@ -185,7 +187,12 @@ def run_oat_sensitivity(
                 "the failure is not treated as a physical bound, so no "
                 "one-sided fallback is permitted."
             ) from exc
-        return OATScenarioResult(role=role, parameter_value=value, response=response)
+        return OATScenarioResult(
+            role=role,
+            parameter_value=value,
+            provenance=scenario.provenance,
+            response=response,
+        )
 
     baseline = execute("baseline", x0)
 
@@ -211,6 +218,14 @@ def run_oat_sensitivity(
     baseline_values, response_units = _response_values(baseline.response)
     minus_values = _response_values(minus.response)[0] if minus else {}
     plus_values = _response_values(plus.response)[0] if plus else {}
+
+    scenarios = tuple(item for item in (minus, plus) if item is not None)
+    for item in scenarios:
+        if (item.response.backend != baseline.response.backend or
+                item.response.simulation_mode != baseline.response.simulation_mode):
+            raise HydraulicSensitivityExecutionError(
+                "OAT scenarios returned inconsistent backend or simulation-mode metadata."
+            )
 
     estimates = []
     for response_key, y0 in baseline_values.items():
@@ -242,4 +257,6 @@ def run_oat_sensitivity(
         minus=minus,
         plus=plus,
         estimates=tuple(estimates),
+        backend=baseline.response.backend,
+        simulation_mode=baseline.response.simulation_mode,
     )
