@@ -1,6 +1,6 @@
 # P2 — Sandbox Run Coordinator Contract
 
-**Status:** DESIGN BASELINE — WATCHDOG AND RESUME-BOUNDARY FOCUSED WINDOWS TESTS VERIFIED; production verifier and launch remain disabled  
+**Status:** INJECTED COORDINATOR IMPLEMENTED — focused orchestration tests added; Windows verification pending; production verifier and launch remain disabled  
 **Branch:** `work/p2-windows-sandbox`
 
 ## Purpose
@@ -105,7 +105,7 @@ Injected tests establish orchestration only, not native token/Job/ACL/quota/netw
 
 ## Watchdog hardening status
 
-The initial watchdog weaknesses were addressed in the A3.4 bounded-polling slice (implementation is awaiting target-Windows verification):
+The initial watchdog weaknesses were addressed in the A3.4 bounded-polling slice (focused target-Windows regression tests passed):
 
 - Windows IPC reads now use bounded `PeekNamedPipe` polling. A poll timeout is represented by `SandboxIpcReadTimeout` and does not mark the ProtocolSession failed.
 - The dispatcher checks watchdog progress between polls. A stalled watchdog action triggers bounded Worker termination and exit confirmation.
@@ -121,7 +121,7 @@ The initial watchdog weaknesses were addressed in the A3.4 bounded-polling slice
 1. Record this contract and findings in the Master Plan.
 2. Fix watchdog failure and join semantics with deterministic injected tests.
 3. Add opaque resume authorization and enforce it at the Worker resume boundary; retain a separately explicit narrow mechanism for repository-authored native probes only. **API boundary and focused Windows regression tests verified (147 passed); a real trusted gate verifier remains pending.**
-4. Implement Coordinator and injected tests while production verifier remains unavailable.
+4. Implement Coordinator and injected tests while production verifier remains unavailable. **Coordinator code and initial injected tests are now committed; target-Windows test execution is pending.**
 5. Perform native feasibility work only through separately reviewed and explicitly approved experiments.
 6. Do not wire public API/plugin dispatch until every required native gate passes and a separate activation decision is recorded.
 
@@ -142,3 +142,34 @@ The `WindowsSuspendedWorker.resume(authorization)` boundary now rejects missing 
 **Critical limitation:** `_issue_resume_authorization()` is an internal issuance seam, not a security verifier. It merely packages the supplied evidence references and current Worker identity. It does not inspect ACLs, storage quotas, aggregate storage coverage, token restrictions, Job configuration evidence, or recovery controls. Its use in unit tests is synthetic only. No production caller may use it until a separately implemented trusted verifier has established every mandatory gate. The authorization seal protects the API against accidental construction and ordinary misuse; it is not a boundary against hostile code already executing inside the Host process.
 
 The existing fixed-code probe path remains separate and is not granted a general bypass. No production Worker has been resumed by this change. The focused Windows API/regression tests passed on 2026-12-14; this is test verification only, not native security-gate verification.
+
+
+## Injected Coordinator implementation — initial slice
+
+Added `sandbox/run_coordinator.py` and `tests/test_algorithm_api_sandbox_run_coordinator.py`.
+
+The one-shot Coordinator now expresses the following ordered lifecycle through injected collaborators:
+
+1. Validate the request before acquiring resources.
+2. Prepare per-run resources and IPC endpoints.
+3. Create a suspended Worker.
+4. Create the Host RPC owner.
+5. Require a SecurityGate result; absence or denial cannot reach resume.
+6. Construct RunSupervisor and transfer Worker/RPC ownership exactly once.
+7. Resume only by passing the gate result to the Worker's own `resume(authorization)` boundary.
+8. Mark the run active, perform the post-resume handshake, and install the single Host dispatcher.
+9. Let the dispatcher/Supervisor own terminal processing and Worker/RPC cleanup.
+10. Release remaining provisioning resources only after transferred owners close successfully.
+
+The default Supervisor and Dispatcher factories compose the existing implementations. API-specific result translation remains injected; absent a translator, the Coordinator returns a small `SandboxRunResult` containing the terminal event and final Supervisor snapshot.
+
+Failure handling is deliberately asymmetric:
+- Before ownership transfer, Coordinator rolls back RPC, Worker, and provisioning resources.
+- After transfer, only RunSupervisor may close Worker/RPC owners.
+- A `SandboxWatchdogError` retains all transferred ownership and does not race a possibly active watchdog action.
+- Any incomplete rollback/cleanup retains references for recovery and prevents a success result.
+- A Worker factory that can create a process and then fail before returning its owner must retain that partial/ambiguous ownership itself.
+
+**Scope limitation:** this is an injected orchestration component, not production activation. There is no production SecurityGate implementation, no trusted verifier, and no default Worker/Resource/RPC factory. Tests must use fakes and must not resume a native production Worker or execute arbitrary plugin source. Native ACL, hard per-run/aggregate quota, token, storage-coverage, and recovery gates remain NOT VERIFIED.
+
+**Verification status:** implementation and initial deterministic tests are committed; the user has not yet run the new Coordinator tests on Windows.
