@@ -111,7 +111,7 @@ class WorkerRemoteEvaluator:
                     raise SandboxProtocolError(
                         f"Unexpected Host control message during execution: {message_type!r}."
                     )
-        except BaseException as exc:
+        except Exception as exc:
             if not self._closed:
                 self._reader_failure = exc
                 self._inbound.put(self._READER_STOPPED)
@@ -199,6 +199,11 @@ class WorkerRemoteEvaluator:
         if self._closed:
             return
         self._closed = True
-        # The bootstrap owns and closes the inherited endpoint after the run.
-        # The daemon reader cannot outlive the Worker process and must not close
-        # a shared endpoint behind the bootstrap's back.
+        # Close only the Worker-side inbound endpoint to unblock the sole reader.
+        # Bootstrap still owns the endpoint bundle and may safely close it again.
+        close_reader = getattr(self._reader, "close", None)
+        if callable(close_reader):
+            close_reader()
+        thread = self._reader_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
