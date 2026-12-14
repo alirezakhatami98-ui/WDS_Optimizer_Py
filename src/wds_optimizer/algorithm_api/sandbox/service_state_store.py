@@ -25,7 +25,7 @@ from .service_ipc import (
 )
 
 
-STORE_SCHEMA_VERSION = 1
+STORE_SCHEMA_VERSION = 2
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _OPAQUE_REF_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
@@ -68,6 +68,30 @@ class ResourceOperationPhase(str, Enum):
     RELEASE_INTENT_RECORDED = "RELEASE_INTENT_RECORDED"
     RELEASED_CONFIRMED = "RELEASED_CONFIRMED"
     AMBIGUOUS = "AMBIGUOUS"
+
+
+_RESOURCE_TYPE_BY_OPERATION_KIND = {
+    ResourceOperationKind.CREATE_WORKSPACE: "WORKSPACE",
+    ResourceOperationKind.RELEASE_WORKSPACE: "WORKSPACE",
+    ResourceOperationKind.CREATE_PROFILE: "APPCONTAINER_PROFILE",
+    ResourceOperationKind.DELETE_PROFILE: "APPCONTAINER_PROFILE",
+    ResourceOperationKind.CREATE_IPC: "IPC_ENDPOINT",
+    ResourceOperationKind.CLOSE_IPC: "IPC_ENDPOINT",
+    ResourceOperationKind.CREATE_WORKER: "WORKER_PROCESS",
+    ResourceOperationKind.TERMINATE_WORKER: "WORKER_PROCESS",
+    ResourceOperationKind.ASSIGN_JOB: "JOB_OBJECT",
+    ResourceOperationKind.APPLY_STORAGE_POLICY: "STORAGE_POLICY",
+    ResourceOperationKind.RESUME_WORKER: "WORKER_PROCESS",
+    ResourceOperationKind.RELEASE_IDENTITY: "SERVICE_IDENTITY",
+}
+
+
+def resource_type_value_for_kind(kind: ResourceOperationKind | str) -> str:
+    try:
+        operation_kind = kind if isinstance(kind, ResourceOperationKind) else ResourceOperationKind(kind)
+        return _RESOURCE_TYPE_BY_OPERATION_KIND[operation_kind]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ServiceStateStoreError("Resource operation kind has no registered recovery resource type.") from exc
 
 
 class TransitionReason(str, Enum):
@@ -125,6 +149,8 @@ class ResourceOperationRecord:
     created_at_utc: str
     updated_at_utc: str
     result_code: str | None
+    resource_type: str
+    correlation_id: str
 
 
 @dataclass(frozen=True)
@@ -218,7 +244,10 @@ def _run_from_row(row: sqlite3.Row) -> RunRecord:
 class SQLiteServiceStateStore:
     """Explicit-path SQLite store; no production path or ACL policy is chosen."""
 
-    def __init__(self, database_path: str | Path, *, busy_timeout_ms: int = 5000):
+    def __init__(
+        self, database_path: str | Path, *, busy_timeout_ms: int = 5000,
+        service_instance_id: str | None = None,
+    ):
         if isinstance(database_path, Path):
             path = database_path
         elif isinstance(database_path, str) and database_path.strip():
@@ -233,6 +262,10 @@ class SQLiteServiceStateStore:
             raise ValueError("database_path must identify a file, not a directory.")
         if not path.parent.exists():
             raise ValueError("database parent directory must already exist.")
+        if service_instance_id is not None:
+            service_instance_id = _validate_opaque_ref(service_instance_id, "service_instance_id")
+        self._requested_service_instance_id = service_instance_id
+        self._service_instance_id: str | None = None
         self._path = path
         self._busy_timeout_ms = busy_timeout_ms
         self._initialize()
@@ -240,6 +273,12 @@ class SQLiteServiceStateStore:
     @property
     def database_path(self) -> Path:
         return self._path
+
+    @property
+    def service_instance_id(self) -> str:
+        """Stable identity persisted in this database across store reopen."""
+        assert self._service_instance_id is not None
+        return self._service_instance_id
 
     def _connect(self) -> sqlite3.Connection:
         try:
@@ -260,68 +299,22 @@ class SQLiteServiceStateStore:
         try:
             connection.execute("PRAGMA journal_mode = DELETE")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, STORE_SCHEMA_VERSION):
+            if version not in (0, 1, STORE_SCHEMA_VERSION):
                 raise ServiceStateStoreSchemaError("Unsupported Service state database schema.")
-            if version == STORE_SCHEMA_VERSION:
-                self._verify_schema(connection)
-                return
-            try:
-                connection.executescript("""
-                    BEGIN IMMEDIATE;
-                    CREATE TABLE runs (
-                        run_id TEXT PRIMARY KEY,
-                        owner_ref TEXT NOT NULL,
-                        requested_profile TEXT NOT NULL CHECK (requested_profile = 'standard-v1'),
-                        plugin_snapshot_sha256 TEXT NOT NULL,
-                        state TEXT NOT NULL,
-                        failure_code TEXT,
-                        state_version INTEGER NOT NULL CHECK (state_version >= 0),
-                        created_at_utc TEXT NOT NULL,
-                        updated_at_utc TEXT NOT NULL,
-                        expires_at_utc TEXT,
-                        recovery_required INTEGER NOT NULL CHECK (recovery_required IN (0, 1))
-                    );
-                    CREATE TABLE idempotency (
-                        idempotency_key TEXT PRIMARY KEY,
-                        request_digest TEXT NOT NULL,
-                        owner_ref TEXT NOT NULL,
-                        run_id TEXT NOT NULL UNIQUE REFERENCES runs(run_id),
-                        created_at_utc TEXT NOT NULL
-                    );
-                    CREATE TABLE transition_journal (
-                        journal_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        run_id TEXT NOT NULL REFERENCES runs(run_id),
-                        from_state TEXT,
-                        to_state TEXT NOT NULL,
-                        from_version INTEGER,
-                        to_version INTEGER NOT NULL,
-                        reason TEXT NOT NULL,
-                        timestamp_utc TEXT NOT NULL,
-                        failure_code TEXT
-                    );
-                    CREATE TABLE resource_operations (
-                        operation_id TEXT PRIMARY KEY,
-                        run_id TEXT NOT NULL REFERENCES runs(run_id),
-                        kind TEXT NOT NULL,
-                        resource_key TEXT NOT NULL,
-                        phase TEXT NOT NULL,
-                        attempt_count INTEGER NOT NULL CHECK (attempt_count >= 1),
-                        created_at_utc TEXT NOT NULL,
-                        updated_at_utc TEXT NOT NULL,
-                        result_code TEXT
-                    );
-                    CREATE INDEX idx_runs_recovery ON runs(state, recovery_required);
-                    CREATE INDEX idx_resource_ops_run ON resource_operations(run_id, phase);
-                    PRAGMA user_version = 1;
-                    COMMIT;
-                """)
-            except Exception:
-                try:
-                    connection.rollback()
-                except sqlite3.Error:
-                    pass
-                raise
+            if version == 0:
+                self._create_schema_v2(connection)
+            elif version == 1:
+                self._migrate_v1_to_v2(connection)
             self._verify_schema(connection)
+            row = connection.execute(
+                "SELECT service_instance_id FROM store_metadata WHERE singleton_id=1"
+            ).fetchone()
+            if row is None:
+                raise ServiceStateStoreSchemaError("Service state database has no instance identity.")
+            persisted_id = row["service_instance_id"]
+            if self._requested_service_instance_id is not None and persisted_id != self._requested_service_instance_id:
+                raise ServiceStateStoreSchemaError("Configured Service instance ID does not match the database identity.")
+            self._service_instance_id = persisted_id
         except ServiceStateStoreError:
             raise
         except sqlite3.Error as exc:
@@ -329,11 +322,158 @@ class SQLiteServiceStateStore:
         finally:
             connection.close()
 
+    def _create_schema_v2(self, connection: sqlite3.Connection) -> None:
+        service_instance_id = self._requested_service_instance_id or str(uuid.uuid4())
+        timestamp = _utc_now()
+        try:
+            connection.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE runs (
+                    run_id TEXT PRIMARY KEY,
+                    owner_ref TEXT NOT NULL,
+                    requested_profile TEXT NOT NULL CHECK (requested_profile = 'standard-v1'),
+                    plugin_snapshot_sha256 TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    failure_code TEXT,
+                    state_version INTEGER NOT NULL CHECK (state_version >= 0),
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL,
+                    expires_at_utc TEXT,
+                    recovery_required INTEGER NOT NULL CHECK (recovery_required IN (0, 1))
+                );
+                CREATE TABLE idempotency (
+                    idempotency_key TEXT PRIMARY KEY,
+                    request_digest TEXT NOT NULL,
+                    owner_ref TEXT NOT NULL,
+                    run_id TEXT NOT NULL UNIQUE REFERENCES runs(run_id),
+                    created_at_utc TEXT NOT NULL
+                );
+                CREATE TABLE transition_journal (
+                    journal_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL REFERENCES runs(run_id),
+                    from_state TEXT,
+                    to_state TEXT NOT NULL,
+                    from_version INTEGER,
+                    to_version INTEGER NOT NULL,
+                    reason TEXT NOT NULL,
+                    timestamp_utc TEXT NOT NULL,
+                    failure_code TEXT
+                );
+                CREATE TABLE resource_operations (
+                    operation_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(run_id),
+                    kind TEXT NOT NULL,
+                    resource_key TEXT NOT NULL,
+                    resource_type TEXT NOT NULL CHECK (resource_type IN (
+                        'WORKER_PROCESS', 'JOB_OBJECT', 'IPC_ENDPOINT',
+                        'APPCONTAINER_PROFILE', 'APPCONTAINER_SID',
+                        'WORKSPACE', 'STORAGE_POLICY', 'SERVICE_IDENTITY'
+                    )),
+                    correlation_id TEXT NOT NULL CHECK (length(correlation_id) BETWEEN 1 AND 128),
+                    phase TEXT NOT NULL,
+                    attempt_count INTEGER NOT NULL CHECK (attempt_count >= 1),
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL,
+                    result_code TEXT
+                );
+                CREATE TABLE store_metadata (
+                    singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+                    service_instance_id TEXT NOT NULL UNIQUE,
+                    created_at_utc TEXT NOT NULL
+                );
+                CREATE INDEX idx_runs_recovery ON runs(state, recovery_required);
+                CREATE INDEX idx_resource_ops_run ON resource_operations(run_id, phase);
+                PRAGMA user_version = 2;
+                COMMIT;
+            """)
+            connection.execute(
+                "INSERT INTO store_metadata(singleton_id, service_instance_id, created_at_utc) VALUES (1, ?, ?)",
+                (service_instance_id, timestamp),
+            )
+        except Exception:
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
+            raise
+
+    def _migrate_v1_to_v2(self, connection: sqlite3.Connection) -> None:
+        """Atomically add durable Service identity and typed operation correlation."""
+        service_instance_id = self._requested_service_instance_id or str(uuid.uuid4())
+        timestamp = _utc_now()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("""
+                CREATE TABLE store_metadata (
+                    singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+                    service_instance_id TEXT NOT NULL UNIQUE,
+                    created_at_utc TEXT NOT NULL
+                )
+            """)
+            connection.execute(
+                "INSERT INTO store_metadata(singleton_id, service_instance_id, created_at_utc) VALUES (1, ?, ?)",
+                (service_instance_id, timestamp),
+            )
+            connection.execute("""
+                CREATE TABLE resource_operations_v2 (
+                    operation_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(run_id),
+                    kind TEXT NOT NULL,
+                    resource_key TEXT NOT NULL,
+                    resource_type TEXT NOT NULL CHECK (resource_type IN (
+                        'WORKER_PROCESS', 'JOB_OBJECT', 'IPC_ENDPOINT',
+                        'APPCONTAINER_PROFILE', 'APPCONTAINER_SID',
+                        'WORKSPACE', 'STORAGE_POLICY', 'SERVICE_IDENTITY'
+                    )),
+                    correlation_id TEXT NOT NULL CHECK (length(correlation_id) BETWEEN 1 AND 128),
+                    phase TEXT NOT NULL,
+                    attempt_count INTEGER NOT NULL CHECK (attempt_count >= 1),
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL,
+                    result_code TEXT
+                )
+            """)
+            connection.execute("""
+                INSERT INTO resource_operations_v2 (
+                    operation_id, run_id, kind, resource_key, resource_type,
+                    correlation_id, phase, attempt_count, created_at_utc,
+                    updated_at_utc, result_code
+                )
+                SELECT operation_id, run_id, kind, resource_key,
+                    CASE kind
+                        WHEN 'CREATE_WORKSPACE' THEN 'WORKSPACE'
+                        WHEN 'RELEASE_WORKSPACE' THEN 'WORKSPACE'
+                        WHEN 'CREATE_PROFILE' THEN 'APPCONTAINER_PROFILE'
+                        WHEN 'DELETE_PROFILE' THEN 'APPCONTAINER_PROFILE'
+                        WHEN 'CREATE_IPC' THEN 'IPC_ENDPOINT'
+                        WHEN 'CLOSE_IPC' THEN 'IPC_ENDPOINT'
+                        WHEN 'CREATE_WORKER' THEN 'WORKER_PROCESS'
+                        WHEN 'TERMINATE_WORKER' THEN 'WORKER_PROCESS'
+                        WHEN 'ASSIGN_JOB' THEN 'JOB_OBJECT'
+                        WHEN 'APPLY_STORAGE_POLICY' THEN 'STORAGE_POLICY'
+                        WHEN 'RESUME_WORKER' THEN 'WORKER_PROCESS'
+                        WHEN 'RELEASE_IDENTITY' THEN 'SERVICE_IDENTITY'
+                        ELSE 'UNREGISTERED'
+                    END,
+                    operation_id, phase, attempt_count, created_at_utc,
+                    updated_at_utc, result_code
+                FROM resource_operations
+            """)
+            connection.execute("DROP TABLE resource_operations")
+            connection.execute("ALTER TABLE resource_operations_v2 RENAME TO resource_operations")
+            connection.execute("CREATE INDEX idx_resource_ops_run ON resource_operations(run_id, phase)")
+            connection.execute("PRAGMA user_version = 2")
+            connection.commit()
+        except Exception:
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
+            raise
+
     @staticmethod
     def _verify_schema(connection: sqlite3.Connection) -> None:
-        required = {
-            "runs", "idempotency", "transition_journal", "resource_operations",
-        }
+        required = {"runs", "idempotency", "transition_journal", "resource_operations", "store_metadata"}
         try:
             present = {
                 row[0] for row in connection.execute(
@@ -342,6 +482,15 @@ class SQLiteServiceStateStore:
             }
             if not required.issubset(present):
                 raise ServiceStateStoreSchemaError("Service state database is missing required tables.")
+            metadata_columns = {row["name"] for row in connection.execute("PRAGMA table_info(store_metadata)")}
+            operation_columns = {row["name"] for row in connection.execute("PRAGMA table_info(resource_operations)")}
+            if not {"singleton_id", "service_instance_id", "created_at_utc"}.issubset(metadata_columns):
+                raise ServiceStateStoreSchemaError("Service metadata schema is incomplete.")
+            if not {"resource_type", "correlation_id"}.issubset(operation_columns):
+                raise ServiceStateStoreSchemaError("Resource operation schema is incomplete.")
+            metadata_count = connection.execute("SELECT COUNT(*) FROM store_metadata").fetchone()[0]
+            if metadata_count != 1:
+                raise ServiceStateStoreSchemaError("Service metadata must contain exactly one instance identity.")
             violations = connection.execute("PRAGMA foreign_key_check").fetchall()
             if violations:
                 raise ServiceStateStoreSchemaError("Service state database has foreign-key violations.")
@@ -520,13 +669,15 @@ class SQLiteServiceStateStore:
 
     def begin_resource_operation(
         self, run_id: str, kind: ResourceOperationKind | str, resource_key: str,
-        *, now_utc: str | None = None,
+        *, now_utc: str | None = None, correlation_id: str | None = None,
     ) -> ResourceOperationRecord:
         try:
             operation_kind = kind if isinstance(kind, ResourceOperationKind) else ResourceOperationKind(kind)
         except (ValueError, TypeError) as exc:
             raise ServiceStateStoreError("Resource operation kind is not registered.") from exc
         resource_key = _validate_opaque_ref(resource_key, "resource_key")
+        resource_type = resource_type_value_for_kind(operation_kind)
+        correlation_id = _validate_opaque_ref(correlation_id or str(uuid.uuid4()), "correlation_id")
         timestamp = _validate_timestamp(now_utc or _utc_now())
         operation_id = str(uuid.uuid4())
         with self._transaction() as connection:
@@ -541,18 +692,19 @@ class SQLiteServiceStateStore:
                 raise ServiceStateStoreError("Failed-run cleanup is already complete.")
             connection.execute(
                 """INSERT INTO resource_operations
-                   (operation_id, run_id, kind, resource_key, phase, attempt_count,
-                    created_at_utc, updated_at_utc, result_code)
-                   VALUES (?, ?, ?, ?, ?, 1, ?, ?, NULL)""",
+                   (operation_id, run_id, kind, resource_key, resource_type, correlation_id,
+                    phase, attempt_count, created_at_utc, updated_at_utc, result_code)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)""",
                 (
                     operation_id, run_id, operation_kind.value,
-                    resource_key, ResourceOperationPhase.INTENT_RECORDED.value,
-                    timestamp, timestamp,
+                    resource_key, resource_type, correlation_id,
+                    ResourceOperationPhase.INTENT_RECORDED.value, timestamp, timestamp,
                 ),
             )
             return ResourceOperationRecord(
                 operation_id, run_id, operation_kind, resource_key,
                 ResourceOperationPhase.INTENT_RECORDED, 1, timestamp, timestamp, None,
+                resource_type, correlation_id,
             )
 
     def advance_resource_operation(
@@ -647,6 +799,8 @@ def _operation_from_row(row: sqlite3.Row) -> ResourceOperationRecord:
         created_at_utc=row["created_at_utc"],
         updated_at_utc=row["updated_at_utc"],
         result_code=row["result_code"],
+        resource_type=row["resource_type"],
+        correlation_id=row["correlation_id"],
     )
 
 
