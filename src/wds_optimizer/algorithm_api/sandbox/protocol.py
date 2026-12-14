@@ -1090,7 +1090,7 @@ class ProtocolSession:
 
     @_synchronized_session_method
     def mark_transport_failed(self) -> None:
-        """Record EOF, broken pipe, timeout, or forced process termination."""
+        """Record EOF, broken pipe, or forced process termination."""
         if self.state not in {ProtocolState.CLOSED, ProtocolState.TERMINAL}:
             self.state = ProtocolState.FAILED
 
