@@ -28,14 +28,19 @@ class FakeReader:
 
 
 class FakeWorker:
+    def __init__(self):
+        self.closed = 0
+        self.terminated = 0
+
     def wait_for_exit(self, timeout_ms):
         return 0
 
     def terminate_and_wait(self, timeout_ms):
+        self.terminated += 1
         return 0
 
     def close(self, *, timeout_ms=5000):
-        pass
+        self.closed += 1
 
 
 class FakeRpc:
@@ -57,9 +62,10 @@ def make_dispatcher(messages):
     state = RunSupervisorState(30)
     state.mark_prepared()
     state.mark_running()
-    supervisor = RunSupervisor(state, worker=FakeWorker(), rpc=FakeRpc())
-    session = FakeSession(messages)
+    worker = FakeWorker()
     rpc = FakeRpc()
+    supervisor = RunSupervisor(state, worker=worker, rpc=rpc)
+    session = FakeSession(messages)
     dispatcher = HostMessageDispatcher(
         session, reader=FakeReader(), rpc_handler=rpc, supervisor=supervisor
     )
@@ -197,3 +203,16 @@ def test_deadline_watchdog_forces_exit_and_preserves_timeout_outcome():
     assert snapshot.process_exit_code == 31
     assert snapshot.outcome.value == "timed_out"
     assert snapshot.terminal_message is None
+
+
+def test_run_and_cleanup_closes_rpc_and_worker_after_dispatch_returns():
+    terminal = {"type": "complete", "message_id": "done-1", "payload": {}}
+    dispatcher, _, rpc, supervisor = make_dispatcher([terminal])
+    worker = supervisor._worker
+
+    event = dispatcher.run_and_cleanup()
+
+    assert event.message_type == "complete"
+    assert supervisor.snapshot().process_exit_confirmed
+    assert supervisor.snapshot().resources_released
+    assert worker.closed == 1
