@@ -192,3 +192,95 @@ def test_fast_epanet_matches_wntr_for_baseline_steady_state(benchmark):
     np.testing.assert_allclose(
         fast.flows, reference.flows, atol=1e-8, rtol=1e-6
     )
+
+
+
+@pytest.mark.parametrize("benchmark", ["hanoi", "twoloop"])
+@pytest.mark.parametrize(
+    ("parameter", "step"),
+    [
+        ("demand_multiplier", 0.01),
+        ("pipe_roughness", 1.3),
+        ("reservoir_head_delta", 0.1),
+    ],
+)
+def test_fast_oat_matches_wntr_for_physical_parameter_scenarios(
+    benchmark, parameter, step
+):
+    """Cross-validate baseline/minus/plus responses and derivatives per family."""
+    wntr = pytest.importorskip("wntr")
+    root = Path(__file__).resolve().parents[1]
+    inp_path = root / "benchmarks" / benchmark / f"{benchmark}.inp"
+    if not inp_path.is_file():
+        pytest.skip(f"benchmark fixture not found: {inp_path}")
+
+    baseline = wntr.network.WaterNetworkModel(str(inp_path))
+    junction_ids = tuple(baseline.junction_name_list)
+    pipe_ids = tuple(baseline.pipe_name_list)
+    if parameter == "demand_multiplier":
+        target_ids = junction_ids
+    elif parameter == "pipe_roughness":
+        target_ids = pipe_ids
+    else:
+        target_ids = tuple(baseline.reservoir_name_list)
+
+    reference = run_oat_sensitivity(
+        baseline,
+        parameter=parameter,
+        target_ids=target_ids,
+        junction_ids=junction_ids,
+        pipe_ids=pipe_ids,
+        step=step,
+        backend="wntr_epanet",
+    )
+    fast = run_oat_sensitivity(
+        baseline,
+        parameter=parameter,
+        target_ids=target_ids,
+        junction_ids=junction_ids,
+        pipe_ids=pipe_ids,
+        step=step,
+        backend="fast_epanet",
+    )
+
+    assert fast.backend == "fast_epanet"
+    assert reference.backend == "wntr_epanet"
+    for role in ("baseline", "minus", "plus"):
+        reference_response = getattr(reference, role).response
+        fast_response = getattr(fast, role).response
+        np.testing.assert_allclose(
+            fast_response.pressures_m,
+            reference_response.pressures_m,
+            atol=1e-3,
+            rtol=0,
+        )
+        np.testing.assert_allclose(
+            fast_response.flows_m3_s,
+            reference_response.flows_m3_s,
+            atol=1e-8,
+            rtol=1e-6,
+        )
+        np.testing.assert_allclose(
+            fast_response.velocities_m_s,
+            reference_response.velocities_m_s,
+            atol=1e-4,
+            rtol=0,
+        )
+
+    assert fast.estimate_by_response.keys() == reference.estimate_by_response.keys()
+    for response_key, reference_estimate in reference.estimate_by_response.items():
+        fast_estimate = fast.estimate_by_response[response_key]
+        # Compare derivatives at a tolerance scaled to the corresponding
+        # response family; raw scenario parity above remains the stricter
+        # primary gate for the backend contract.
+        if response_key.startswith("pressure[") or response_key == "minimum_pressure":
+            absolute_tolerance = 2e-2 / step
+        elif response_key.startswith("flow["):
+            absolute_tolerance = 2e-8 / step
+        else:
+            absolute_tolerance = 2e-4 / step
+        assert fast_estimate.derivative == pytest.approx(
+            reference_estimate.derivative,
+            rel=1e-3,
+            abs=absolute_tolerance,
+        )
