@@ -736,6 +736,21 @@ The 37 Supervisor state/coordinator tests also pass. This verifies the tested st
 The next engineering slice should integrate the dispatcher with the per-run orchestration boundary and define the production run-loop/watchdog/cleanup contract. Before that integration, inspect the current Supervisor and dispatcher APIs together for ownership gaps, especially: who owns and closes the RPC adapter and evaluator; how the sole-reader dispatcher stops on cancellation/terminal state; how deadline checks are scheduled without blocking reads; how process exit and transport EOF are reconciled with terminal state; and how cleanup failure retains the Worker lease. Continue to keep production Worker resume, AppContainer, ACL, hard-storage provisioning, and arbitrary plugin source execution disabled pending their independent native evidence.
 
 
+
+
+### 7.17 A3.4 Windows focused verification after watchdog integration
+
+Developer-reported Windows 10 Pro x64 verification on 2026-12-14, after pulling commit `320a717`:
+
+```powershell
+pytest tests/test_algorithm_api_sandbox_host_dispatcher.py tests/test_algorithm_api_sandbox_run_supervisor.py tests/test_algorithm_api_sandbox_supervisor.py tests/test_algorithm_api_sandbox_evaluator_rpc.py tests/test_algorithm_api_sandbox_protocol_session.py tests/test_algorithm_api_sandbox_windows_rpc.py -q
+```
+
+Result: **86 passed in 44.31s; 0 failed.**
+
+This focused run covers the dispatcher, RunSupervisor, lifecycle state, Evaluator RPC, protocol session, and Windows subprocess RPC test modules. The result is developer-reported local Windows evidence, not a CI result and not an independent execution by the assistant.
+
+The watchdog/cleanup integration has now passed the focused test suite on the target Windows environment. This does not establish native AppContainer isolation, production ACL enforcement, hard workspace quota enforcement, or arbitrary-source containment. Those remain separate open security gates.
 ### 7.16 A3.4 independent watchdog integration and cancellation grace
 
 The Host dispatcher now runs an independent watchdog thread while the dispatching thread remains the sole Worker-to-Host IPC reader. The watchdog does not read, peek, or consume pipe data. It periodically calls the Host Supervisor deadline check and observes the shared run state, so the deadline remains serviceable while the sole reader is blocked waiting for a Worker message or while the dispatcher is serving a Host Evaluator RPC request.
