@@ -10,6 +10,7 @@ import re
 import struct
 import hashlib
 import threading
+import copy
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -542,9 +543,9 @@ class CreateRunIdempotencyRegistry:
                 previous_digest, previous_outcome = existing
                 if previous_digest != digest:
                     _fail("IDEMPOTENCY_CONFLICT: key was reused with a different request.")
-                return False, dict(previous_outcome)
-            self._records[key] = (digest, dict(normalized_outcome))
-            return True, dict(normalized_outcome)
+                return False, copy.deepcopy(previous_outcome)
+            self._records[key] = (digest, normalized_outcome)
+            return True, copy.deepcopy(normalized_outcome)
 
     @property
     def record_count(self) -> int:
