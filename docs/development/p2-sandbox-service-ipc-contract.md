@@ -294,8 +294,41 @@ These tests establish protocol behavior only. They do not establish Named Pipe D
 - Worker creation, resume, plugin source import, or arbitrary code execution.
 - Real consent-ledger changes or production private-state access.
 
-## 13. Acceptance and next work
+## 13. Acceptance and implementation status
 
-This document is a proposed protocol contract. It must be reviewed against the parent Service contract and threat checklist before implementation.
+The pure-Python first implementation slice is now present:
 
-The next safe implementation slice, after protocol acceptance, is a pure-Python codec/schema/state-machine module with deterministic unit tests and no Windows API calls. The authentication model remains a separate blocking design gate and must not be hidden behind a mock.
+- `src/wds_optimizer/algorithm_api/sandbox/service_ipc.py` contains bounded
+  length-prefixed UTF-8 JSON framing, duplicate-key and non-finite rejection,
+  structural JSON limits, closed request/response schemas for all six
+  operations, response correlation, per-connection sequence/replay checks,
+  and the run lifecycle transition guard.
+- `CreateRunIdempotencyRegistry` models same-key/same-request retry and
+  same-key/different-request conflict behavior under a process-local lock.
+- `tests/test_algorithm_api_sandbox_service_ipc.py` covers the codec,
+  schemas, session sequencing, lifecycle transitions, and idempotency rules.
+
+**Important implementation limits:**
+
+- The idempotency registry is in-memory only. It does not survive process
+  restart and is not acceptable as the production Service persistence layer.
+  Production must atomically persist idempotency records with authoritative
+  run/resource records and reconcile those records against actual OS state.
+- The session object assumes authentication has already succeeded. It does
+  not authenticate the Host, protect a Named Pipe, prevent pipe squatting,
+  or establish same-user process isolation.
+- The lifecycle model is an in-memory transition guard only. It does not own
+  processes/resources, verify process exit, perform cleanup, or establish
+  that a native security gate has passed.
+- The frame codec validates JSON structure and framing. Callers must invoke
+  the operation-specific schema validators; successful decoding alone is not
+  an authorized request.
+
+**Verification status:** code and deterministic tests are committed; target
+Windows execution is pending. No test result is claimed yet. This pure-Python
+slice makes no Windows API calls and does not authorize Service installation,
+privileged operations, quota experiments, Workspace provisioning, Worker
+resume, or arbitrary user-source execution.
+
+The same-user Host authentication model remains a separate blocking design
+gate and must not be hidden behind a mock.
