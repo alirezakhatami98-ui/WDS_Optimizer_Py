@@ -16,11 +16,11 @@ from .service_recovery_review import (
     review_recovery_candidates_with_evidence,
 )
 from .service_state_store import (
-    NativeObservation, RecoveryDecision, ResourceOperationPhase, SQLiteServiceStateStore,
+    NativeObservation, RecoveryDecision, ResourceOperationPhase, ResourceOperationRecord, SQLiteServiceStateStore,
 )
 
 ObservationProvider = Callable[[str, str], NativeObservation | str]
-TypedEvidenceProvider = Callable[[object], RecoveryEvidence]
+TypedEvidenceProvider = Callable[[ResourceOperationRecord], RecoveryEvidence]
 
 
 @dataclass(frozen=True)
