@@ -6,7 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from wds_optimizer.algorithm_api.sandbox.config import SandboxLimits
-from wds_optimizer.algorithm_api.sandbox.errors import SandboxSetupError
+from wds_optimizer.algorithm_api.sandbox.errors import (
+    SandboxSetupError,
+    SandboxWatchdogError,
+)
 from wds_optimizer.algorithm_api.sandbox.host_dispatcher import (
     HostDispatchEvent,
     HostMessageDispatcher,
@@ -159,13 +162,20 @@ class TestDispatcher(HostMessageDispatcher):
         return HostDispatchEvent("complete", {"type": "complete"})
 
 
+class StuckDispatcher(TestDispatcher):
+    def run_and_cleanup(self, **kwargs):
+        raise SandboxWatchdogError("watchdog action is still active")
+
+
 class DispatcherFactory:
-    def __init__(self, events):
+    def __init__(self, events, *, stuck=False):
         self.events = events
+        self.stuck = stuck
 
     def create(self, worker, rpc, supervisor):
         self.events.append("dispatcher.create")
-        return TestDispatcher(
+        dispatcher_type = StuckDispatcher if self.stuck else TestDispatcher
+        return dispatcher_type(
             Session(),
             reader=worker.pipe_endpoints.worker_to_host,
             rpc_handler=rpc,
@@ -173,7 +183,9 @@ class DispatcherFactory:
         )
 
 
-def make_coordinator(events, *, gate_error=None, rpc_error=None, resume_error=None):
+def make_coordinator(
+    events, *, gate_error=None, rpc_error=None, resume_error=None, dispatcher_stuck=False
+):
     worker_factory = WorkerFactory(events, resume_error=resume_error)
     coordinator = SandboxRunCoordinator(
         validator=Validator(events),
@@ -181,7 +193,7 @@ def make_coordinator(events, *, gate_error=None, rpc_error=None, resume_error=No
         worker_factory=worker_factory,
         rpc_factory=RpcFactory(events, error=rpc_error),
         security_gate=Gate(events, error=gate_error),
-        dispatcher_factory=DispatcherFactory(events),
+        dispatcher_factory=DispatcherFactory(events, stuck=dispatcher_stuck),
     )
     return coordinator, worker_factory
 
@@ -274,3 +286,19 @@ def test_coordinator_is_one_shot():
 
     with pytest.raises(RuntimeError, match="one-shot"):
         coordinator.run("second")
+
+
+def test_watchdog_failure_retains_all_transferred_owners_without_closing_them():
+    events = []
+    coordinator, worker_factory = make_coordinator(events, dispatcher_stuck=True)
+
+    with pytest.raises(SandboxWatchdogError, match="still active"):
+        coordinator.run("request")
+
+    snapshot = coordinator.snapshot()
+    assert snapshot.ownership_transferred is True
+    assert snapshot.retained_for_recovery is True
+    assert "rpc.close" not in events
+    assert "worker.close" not in events
+    assert "resources.close" not in events
+    assert worker_factory.worker.closed is False
