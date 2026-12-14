@@ -7,6 +7,9 @@ its standalone serve_once compatibility method must not run concurrently.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
+import threading
+import time
 from typing import Any, BinaryIO, Protocol
 
 from .run_supervisor import RunSupervisor
@@ -104,10 +107,90 @@ class HostMessageDispatcher:
         self._supervisor.record_transport_failure()
         raise RuntimeError(f"Unsupported Worker message type: {message_type!r}.")
 
-    def dispatch_until_terminal(self) -> HostDispatchEvent:
-        """Dispatch sequentially until one validated terminal message arrives."""
-        while not self._terminal_seen:
-            event = self.dispatch_once()
-            if event.message_type in self._TERMINAL:
-                return event
-        raise RuntimeError("Dispatcher is already terminal.")
+    def dispatch_until_terminal(
+        self,
+        *,
+        watchdog_interval_seconds: float = 0.05,
+        cancel_grace_seconds: float = 2.0,
+        clock=time.monotonic,
+    ) -> HostDispatchEvent:
+        """Dispatch until terminal while a separate watchdog services deadlines.
+
+        The watchdog never reads IPC. The dispatching thread remains the only
+        Worker-to-Host reader, including while Host Evaluator RPC is active.
+        If cancellation is not followed by a terminal message within the grace
+        period, the watchdog terminates the Worker Job and confirms process exit.
+        Resource cleanup remains the caller's responsibility after this method
+        returns, so an active Host evaluation is never closed concurrently by
+        this method.
+        """
+        for name, value in (
+            ("watchdog_interval_seconds", watchdog_interval_seconds),
+            ("cancel_grace_seconds", cancel_grace_seconds),
+        ):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value <= 0
+            ):
+                raise ValueError(f"{name} must be a finite positive number.")
+        if not callable(clock):
+            raise TypeError("clock must be callable.")
+        if self._terminal_seen:
+            raise RuntimeError("Dispatcher is already terminal.")
+
+        stop_watchdog = threading.Event()
+        forced_termination = threading.Event()
+        watchdog_errors: list[BaseException] = []
+
+        def watch_run() -> None:
+            cancel_started_at = None
+            while not stop_watchdog.wait(watchdog_interval_seconds):
+                try:
+                    self._supervisor.check_deadline()
+                    snapshot = self._supervisor.snapshot()
+                    if snapshot.process_exit_confirmed or snapshot.phase.value in {
+                        "terminal", "cleanup", "closed", "failed"
+                    }:
+                        return
+                    if snapshot.cancel_requested:
+                        if cancel_started_at is None:
+                            cancel_started_at = clock()
+                        elif clock() - cancel_started_at >= cancel_grace_seconds:
+                            self._supervisor.terminate_and_confirm_exit()
+                            forced_termination.set()
+                            return
+                except BaseException as exc:
+                    watchdog_errors.append(exc)
+                    return
+
+        watchdog = threading.Thread(
+            target=watch_run, name="wds-worker-watchdog", daemon=True
+        )
+        watchdog.start()
+        try:
+            while not self._terminal_seen:
+                try:
+                    event = self.dispatch_once()
+                except Exception as exc:
+                    if forced_termination.is_set():
+                        snapshot = self._supervisor.snapshot()
+                        if snapshot.outcome is not None and snapshot.outcome.value == "timed_out":
+                            from .errors import SandboxTimeoutError
+                            raise SandboxTimeoutError(
+                                "Worker did not terminate cooperatively before the deadline grace expired."
+                            ) from exc
+                        from .errors import SandboxProcessError
+                        raise SandboxProcessError(
+                            "Worker required forced termination after cancellation."
+                        ) from exc
+                    raise
+                if event.message_type in self._TERMINAL:
+                    return event
+            raise RuntimeError("Dispatcher is already terminal.")
+        finally:
+            stop_watchdog.set()
+            watchdog.join(timeout=max(1.0, watchdog_interval_seconds * 4))
+            if watchdog_errors:
+                raise RuntimeError("Worker watchdog failed.") from watchdog_errors[0]
