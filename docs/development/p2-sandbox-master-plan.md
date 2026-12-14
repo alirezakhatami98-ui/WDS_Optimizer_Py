@@ -898,7 +898,7 @@ The native Worker creation paths now use `WindowsPartialProcessOwner` to retain 
 
 **Verification before this change:** the user ran the focused eight-file Coordinator/Supervisor/Dispatcher/IPC/Windows regression suite with **158 passed in 46.50s**. This predates the partial-process recovery changes below.
 
-**Current status:** partial-process recovery code and deterministic tests are committed; focused target-Windows execution is pending. No native security gate is thereby verified. Production Worker activation, arbitrary plugin source execution, ACL enforcement, hard per-run/aggregate quota, token isolation, and storage coverage remain disabled or NOT VERIFIED.
+**Verification:** the user subsequently ran the focused Windows process suite (39 passed) and the focused eight-file regression suite (160 passed in 42.51s, 2026-12-14). This verifies the exercised partial-process cleanup paths only; no native security gate is thereby verified. Production Worker activation, arbitrary plugin source execution, ACL enforcement, hard per-run/aggregate quota, token isolation, and storage coverage remain disabled or NOT VERIFIED.
 
 **Next:** run the focused Windows suite, then inspect recovery-owner handoff at the future ResourceFactory boundary. A factory must explicitly retain and retry any `recovery_owner` attached to setup exceptions; it must never convert that exception into a clean rollback or discard the owner.
 
