@@ -62,7 +62,13 @@ def review_recovery_candidates(
             if operation.phase is not ResourceOperationPhase.RELEASED_CONFIRMED
         )
 
-        if record.state.value == "FAILED" and record.recovery_required and not pending:
+        if record.state.value == "RELEASED" and pending:
+            decision = RecoveryDecision.QUARANTINE
+            reasons = ("RELEASED run has pending resource-operation journal entries",)
+        elif pending and not record.recovery_required:
+            decision = RecoveryDecision.QUARANTINE
+            reasons = ("pending resource operations conflict with a cleared recovery flag",)
+        elif record.state.value == "FAILED" and record.recovery_required and not pending:
             decision = RecoveryDecision.QUARANTINE
             reasons = (
                 "FAILED run retains a recovery flag but has no pending resource-operation evidence",
