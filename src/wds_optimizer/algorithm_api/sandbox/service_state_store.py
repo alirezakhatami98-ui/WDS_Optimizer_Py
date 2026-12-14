@@ -384,12 +384,12 @@ class SQLiteServiceStateStore:
                 CREATE INDEX idx_runs_recovery ON runs(state, recovery_required);
                 CREATE INDEX idx_resource_ops_run ON resource_operations(run_id, phase);
                 PRAGMA user_version = 2;
-                COMMIT;
             """)
             connection.execute(
                 "INSERT INTO store_metadata(singleton_id, service_instance_id, created_at_utc) VALUES (1, ?, ?)",
                 (service_instance_id, timestamp),
             )
+            connection.commit()
         except Exception:
             try:
                 connection.rollback()
