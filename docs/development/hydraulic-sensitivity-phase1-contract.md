@@ -152,12 +152,12 @@ The current `HydraulicResult` contains pressures and velocities but no flow-rate
 Requirements:
 - Existing callers that only need pressure and velocity continue to work unchanged.
 - New sensitivity response extraction requires `flows` to be present and shape-aligned with the pipe ID ordering; it must not reconstruct flow from velocity and diameter.
-- WNTR result extraction must read the corresponding link flow-rate output and normalize it to m³/s.
+- WNTR result extraction must read the corresponding link flow-rate output. For the installed WNTR 1.5.0 reference path, extracted flowrate values are already SI m³/s; do not divide by 1000 based on an INP LPS declaration. Preserve signed flow direction.
 - Add finite-value, dimensionality, immutability, and length-alignment tests.
 - Fast Solver flow extraction is a separate follow-up; do not claim Fast sensitivity support until it is implemented and validated.
 - Audit all `HydraulicResult` construction sites and serialization/reporting consumers before adding the field.
 
-Before implementation, verify WNTR's actual flow-rate units for the installed version and both benchmark INP unit declarations. Do not infer units from the INP display-unit label alone.
+Unit evidence obtained before implementation: with WNTR 1.5.0, both Hanoi and Two-loop report inpfile_units=LPS, while returned results.link[flowrate] values are SI m³/s. This was checked against the independent continuity identity Q = V·πD²/4 on sample pipes. Pressure and velocity outputs are likewise in metres and metres/second, respectively, for these cases. Reservoir base_head was observed in metres on both inspected fixtures. Do not infer WNTR result units from the INP display-unit label alone.
 
 ## 7. Finite-difference policy
 
@@ -250,3 +250,10 @@ Do not mark Phase 1 complete until:
 5. Confirm how reservoir base-head is represented and converted for the detected network unit system.
 
 These are code-audit/test questions, not reasons to expand the approved scientific scope.
+
+
+### 6.2 Implemented WNTR flow extraction (Phase 1 foundation)
+
+The structured WNTR simulation path now captures results.link[flowrate] in pipe-ID order and stores the signed values in HydraulicResult.flows. The field is appended after warnings with a default of None so existing positional and keyword constructors remain compatible. A successful legacy/Fast result is not required to contain flows; the sensitivity response layer must explicitly reject a missing flow array when flow is requested.
+
+Non-finite flow values classify the structured hydraulic run as unsuccessful, consistently with pressure and velocity. The legacy tuple-returning run_hydraulic_simulation contract is unchanged. The Fast Solver does not yet populate flows and is not enabled for flow-dependent sensitivity execution.
