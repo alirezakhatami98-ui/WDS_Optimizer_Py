@@ -218,14 +218,28 @@ class RunSupervisorState:
                 if self._outcome is None:
                     self._outcome = RunOutcome.WORKER_CRASHED
             self._transport_usable = False
+            self._phase = (
+                SupervisorPhase.TERMINAL
+                if self._terminal_message is not None
+                else SupervisorPhase.FAILED
+            )
 
-    def record_setup_failure(self) -> None:
+    def record_setup_failure(self, *, process_created: bool = False) -> None:
+        """Record setup failure; declare no-process only when that is known.
+
+        If process creation may have succeeded, the caller must later confirm
+        its exit before cleanup can release process-related resources.
+        """
+        if not isinstance(process_created, bool):
+            raise TypeError("process_created must be a bool.")
         with self._lock:
             if self._phase is not SupervisorPhase.NEW:
                 raise RuntimeError("Setup failure can only be recorded before preparation.")
             self._outcome = RunOutcome.SETUP_FAILED
             self._phase = SupervisorPhase.FAILED
             self._transport_usable = False
+            if not process_created:
+                self._process_exit_confirmed = True
 
     def begin_cleanup(self) -> None:
         """Cleanup of process-owned resources requires confirmed process exit."""
@@ -240,6 +254,8 @@ class RunSupervisorState:
 
     def mark_resources_released(self) -> None:
         with self._lock:
+            if self._phase is SupervisorPhase.CLOSED and self._resources_released:
+                return
             if self._phase is not SupervisorPhase.CLEANUP:
                 raise RuntimeError("Resources can only be released during cleanup.")
             if not self._process_exit_confirmed:
