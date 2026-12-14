@@ -508,10 +508,13 @@ class SQLiteServiceStateStore:
                 raise ServiceStateStoreError(
                     "Failed-run cleanup cannot complete while resource operations remain unconfirmed."
                 )
-            connection.execute(
-                "UPDATE runs SET recovery_required=0, updated_at_utc=? WHERE run_id=? AND state=?",
+            changed = connection.execute(
+                """UPDATE runs SET recovery_required=0, updated_at_utc=?
+                   WHERE run_id=? AND state=? AND recovery_required=1""",
                 (timestamp, run_id, RunState.FAILED.value),
             )
+            if changed.rowcount != 1:
+                raise ConcurrentStateChange("Failed-run cleanup state changed before commit.")
             updated = connection.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
             return _run_from_row(updated)
 
@@ -527,11 +530,15 @@ class SQLiteServiceStateStore:
         timestamp = _validate_timestamp(now_utc or _utc_now())
         operation_id = str(uuid.uuid4())
         with self._transaction() as connection:
-            run = connection.execute("SELECT state FROM runs WHERE run_id=?", (run_id,)).fetchone()
+            run = connection.execute(
+                "SELECT state, recovery_required FROM runs WHERE run_id=?", (run_id,)
+            ).fetchone()
             if run is None:
                 raise ServiceStateStoreError("Run record was not found.")
-            if run["state"] in {RunState.RELEASED.value}:
+            if run["state"] == RunState.RELEASED.value:
                 raise ServiceStateStoreError("Cannot add a resource operation to a released run.")
+            if run["state"] == RunState.FAILED.value and not run["recovery_required"]:
+                raise ServiceStateStoreError("Failed-run cleanup is already complete.")
             connection.execute(
                 """INSERT INTO resource_operations
                    (operation_id, run_id, kind, resource_key, phase, attempt_count,
