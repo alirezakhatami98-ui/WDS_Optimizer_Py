@@ -106,7 +106,6 @@ def run_oat_sensitivity(
     junction_ids,
     pipe_ids,
     step: float,
-    baseline_parameter: float | None = None,
     minimum_parameter: float | None = None,
     maximum_parameter: float | None = None,
     parameter_zero_tolerance: float = 0.0,
@@ -139,9 +138,7 @@ def run_oat_sensitivity(
         raise ValueError("step must be strictly positive.")
 
     inferred = _baseline_value(baseline_network, parameter, targets)
-    x0 = inferred if baseline_parameter is None else _finite(
-        baseline_parameter, "baseline_parameter"
-    )
+    x0 = inferred
     lower = None if minimum_parameter is None else _finite(
         minimum_parameter, "minimum_parameter"
     )
@@ -152,12 +149,14 @@ def run_oat_sensitivity(
         lower = 0.0 if lower is None else lower
     elif parameter == "pipe_roughness":
         lower = 0.0 if lower is None else lower
+    if parameter in {"demand_multiplier", "pipe_roughness"} and lower is not None and lower < 0:
+        raise ValueError("minimum_parameter must be non-negative for this parameter.")
     if lower is not None and upper is not None and lower >= upper:
         raise ValueError("minimum_parameter must be below maximum_parameter.")
     if lower is not None and x0 < lower:
-        raise ValueError("baseline_parameter is below minimum_parameter.")
+        raise ValueError("baseline parameter is below minimum_parameter.")
     if upper is not None and x0 > upper:
-        raise ValueError("baseline_parameter is above maximum_parameter.")
+        raise ValueError("baseline parameter is above maximum_parameter.")
     if parameter == "demand_multiplier" and x0 < 0:
         raise ValueError("demand multiplier baseline must be non-negative.")
     if parameter == "pipe_roughness" and x0 <= 0:
