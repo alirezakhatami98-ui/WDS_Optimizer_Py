@@ -280,9 +280,19 @@ owners remain retained.
 
 The workspace provider is deliberately mandatory and injected. This factory
 does not create directories, apply ACLs, configure quotas, or assert storage
-isolation. A provider that fails after creating an unreturned partial resource
-must retain that partial ownership itself. This is resource assembly, not
-production sandbox activation or a trusted ResourceFactory policy.
+isolation.
+
+If any provider raises with a `recovery_owner` attribute, the factory takes
+responsibility for that retryable owner. It attempts recovery before closing
+any previously acquired dependency. If recovery remains incomplete, both the
+recovery owner and all prior dependencies are retained. The retry method
+continues to prioritize recovery and only releases dependencies after the
+partial resource has been confirmed closed. If the provider cannot expose a
+retryable owner, it remains responsible for preserving any unreturned partial
+ownership itself.
+
+This is resource assembly, not production sandbox activation or a trusted
+ResourceFactory policy.
 
 
 ### AppContainer partial-creation recovery
@@ -298,3 +308,15 @@ profile deletion and SID release independently, so retry closes only the
 unfinished part. Coordinator's existing pre-transfer recovery path retains
 this owner rather than treating factory preparation as cleanly rolled back.
 Focused tests cover both SID-release and profile-deletion failure.
+
+
+### Provider partial-creation recovery ordering
+
+The ResourceFactory's retained-preparation record can carry a distinct
+`recovery_owner` plus dependencies acquired before the provider failed.
+Those dependencies are stored in acquisition order. Cleanup closes the
+recovery owner first; while it remains open, no dependency is released. Once
+recovery succeeds, dependencies are closed in reverse acquisition order, and
+only owners whose close failed remain for another retry. This prevents a
+partially created native profile or other resource from outliving resources
+that its cleanup may still depend on.
