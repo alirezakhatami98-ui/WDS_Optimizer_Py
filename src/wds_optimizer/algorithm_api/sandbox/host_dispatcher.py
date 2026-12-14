@@ -13,6 +13,7 @@ import time
 from typing import Any, BinaryIO, Protocol
 
 from .run_supervisor import RunSupervisor
+from .errors import SandboxIpcReadTimeout, SandboxWatchdogError
 
 
 @dataclass(frozen=True)
@@ -26,7 +27,7 @@ class HostDispatchEvent:
 
 class _MessageSession(Protocol):
     def read_message(
-        self, reader: BinaryIO, direction: str
+        self, reader: BinaryIO, direction: str, *, timeout_seconds: float | None = None
     ) -> dict[str, Any]: ...
 
 
@@ -80,12 +81,18 @@ class HostMessageDispatcher:
         """Apply the Host monotonic deadline; caller must invoke periodically."""
         return self._supervisor.check_deadline()
 
-    def dispatch_once(self) -> HostDispatchEvent:
+    def dispatch_once(
+        self, *, timeout_seconds: float | None = None
+    ) -> HostDispatchEvent:
         """Read and route exactly one Worker message."""
         if self._terminal_seen:
             raise RuntimeError("Worker terminal message has already been dispatched.")
         try:
-            message = self._session.read_message(self._reader, "worker_to_host")
+            message = self._session.read_message(
+                self._reader, "worker_to_host", timeout_seconds=timeout_seconds
+            )
+        except SandboxIpcReadTimeout:
+            raise
         except Exception:
             self._supervisor.record_transport_failure()
             raise
@@ -111,6 +118,7 @@ class HostMessageDispatcher:
         *,
         watchdog_interval_seconds: float = 0.05,
         cancel_grace_seconds: float = 2.0,
+        watchdog_join_timeout_seconds: float = 1.0,
         clock=time.monotonic,
     ) -> HostDispatchEvent:
         """Own the post-execute dispatch-to-cleanup boundary for one run.
@@ -158,6 +166,7 @@ class HostMessageDispatcher:
         for name, value in (
             ("watchdog_interval_seconds", watchdog_interval_seconds),
             ("cancel_grace_seconds", cancel_grace_seconds),
+            ("watchdog_join_timeout_seconds", watchdog_join_timeout_seconds),
         ):
             if (
                 isinstance(value, bool)
@@ -174,10 +183,19 @@ class HostMessageDispatcher:
         stop_watchdog = threading.Event()
         forced_termination = threading.Event()
         watchdog_errors: list[BaseException] = []
+        heartbeat_lock = threading.Lock()
+        heartbeat = [time.monotonic()]
+        watchdog_stalled = threading.Event()
+        stall_limit = max(float(watchdog_join_timeout_seconds), 3.0 * float(watchdog_interval_seconds))
+
+        def mark_watchdog_progress() -> None:
+            with heartbeat_lock:
+                heartbeat[0] = time.monotonic()
 
         def watch_run() -> None:
             cancel_started_at = None
             while not stop_watchdog.wait(watchdog_interval_seconds):
+                mark_watchdog_progress()
                 try:
                     self._supervisor.check_deadline()
                     snapshot = self._supervisor.snapshot()
@@ -191,7 +209,9 @@ class HostMessageDispatcher:
                         elif clock() - cancel_started_at >= cancel_grace_seconds:
                             forced_termination.set()
                             self._supervisor.terminate_and_confirm_exit()
+                            mark_watchdog_progress()
                             return
+                    mark_watchdog_progress()
                 except BaseException as exc:
                     watchdog_errors.append(exc)
                     return
@@ -203,7 +223,24 @@ class HostMessageDispatcher:
         try:
             while not self._terminal_seen:
                 try:
-                    event = self.dispatch_once()
+                    event = self.dispatch_once(timeout_seconds=watchdog_interval_seconds)
+                except SandboxIpcReadTimeout:
+                    if watchdog_errors:
+                        raise RuntimeError("Worker watchdog failed.") from watchdog_errors[0]
+                    with heartbeat_lock:
+                        stalled_for = time.monotonic() - heartbeat[0]
+                    if stalled_for > stall_limit:
+                        watchdog_stalled.set()
+                        try:
+                            self._supervisor.terminate_and_confirm_exit()
+                        except BaseException as termination_error:
+                            raise SandboxWatchdogError(
+                                "Watchdog stalled and Worker termination could not be confirmed; ownership is retained."
+                            ) from termination_error
+                        raise SandboxWatchdogError(
+                            "Watchdog stalled during a cancellation/deadline action; Worker was terminated and ownership is retained until the action unwinds."
+                        )
+                    continue
                 except Exception as exc:
                     snapshot = self._supervisor.snapshot()
                     termination_observed = forced_termination.is_set() or (
@@ -228,7 +265,22 @@ class HostMessageDispatcher:
             raise RuntimeError("Dispatcher is already terminal.")
         finally:
             stop_watchdog.set()
-            # Do not let cleanup race a watchdog still inside a cancellation/termination action.
-            watchdog.join()
+            # Never wait indefinitely for a watchdog action. If it has stopped
+            # making progress, force Worker exit and retain owners if the action
+            # thread still has not unwound; run_and_cleanup must not close RPC.
+            watchdog.join(timeout=float(watchdog_join_timeout_seconds))
+            if watchdog.is_alive():
+                watchdog_stalled.set()
+                try:
+                    self._supervisor.terminate_and_confirm_exit()
+                except BaseException as termination_error:
+                    raise SandboxWatchdogError(
+                        "Watchdog did not stop and Worker termination was not confirmed; ownership is retained."
+                    ) from termination_error
+                watchdog.join(timeout=float(watchdog_join_timeout_seconds))
+                if watchdog.is_alive():
+                    raise SandboxWatchdogError(
+                        "Watchdog action remains active after Worker termination; ownership is retained."
+                    )
             if watchdog_errors:
                 raise RuntimeError("Worker watchdog failed.") from watchdog_errors[0]
