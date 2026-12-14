@@ -552,3 +552,15 @@ No existing public API contract is to be changed as part of this work.
 - **Validation:** Not yet run locally. The previous confirmed result remains 61 passed before these response/runner changes.
 - **Open issues:** Run the new response tests and the focused hydraulic regression set. Then implement the finite-difference estimator independently of network execution and validate it with analytic functions before OAT benchmark runs.
 - **Next step:** Pull the branch and execute the focused commands from the session report.
+
+
+### Session update — 2026-12-15 (finite-difference estimator)
+
+- **Phase / task:** Phase 1, pure scalar finite-difference estimator.
+- **Changes:** Added `FiniteDifferenceEstimate` and `estimate_finite_difference`, independent of hydraulic execution. The central stencil supports unequal actual positive/negative steps; forward/backward stencils require an explicit reason for the unavailable opposite side.
+- **Metadata:** Derivative units, stencil, baseline values, actual side steps and perturbed values, unavailable-side reasons, and relative-sensitivity omission reason are retained.
+- **Normalization:** Relative sensitivity is `(x0/y0) * dy/dx`; caller-configured absolute zero tolerances determine when normalization is omitted. The absolute derivative is always retained when a valid stencil exists.
+- **Tests added:** Linear analytic derivative, non-uniform central quadratic derivative, forward/backward stencils, relative normalization and zero/near-zero omission, invalid inputs, and prevention of silent one-sided fallback.
+- **Validation:** Not yet run locally. The last confirmed result is 70 passed before estimator implementation.
+- **Open issues:** Run estimator tests and focused regression tests. After passing, integrate parameter perturbation orchestration with baseline and OAT hydraulic runs on Hanoi and Two-loop.
+- **Next step:** Validate the pure estimator locally before connecting it to the hydraulic runner.
