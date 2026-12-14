@@ -86,15 +86,25 @@ def _run_hydraulic_simulation_result(
         .to_numpy(dtype=float)
     )
 
+    # WNTR exposes EPANET link flowrate in SI units (m^3/s). Keep
+    # the sign: it carries the actual simulated flow direction.
+    flows = (
+        results.link["flowrate"]
+        .iloc[0][pipe_names]
+        .to_numpy(dtype=float)
+    )
+
     if not (
         np.all(np.isfinite(pressures))
         and np.all(np.isfinite(velocities))
+        and np.all(np.isfinite(flows))
     ):
         return HydraulicResult(
             pressures=pressures,
             velocities=velocities,
             converged=False,
             warnings=warnings,
+            flows=flows,
         )
 
     return HydraulicResult(
@@ -102,6 +112,7 @@ def _run_hydraulic_simulation_result(
         velocities=velocities,
         converged=True,
         warnings=warnings,
+        flows=flows,
     )
 
 
