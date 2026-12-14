@@ -76,13 +76,13 @@ def _run_hydraulic_simulation_result(
 
     pressures = (
         results.node["pressure"]
-        .iloc[0][junction_names]
+        .iloc[0].loc[list(junction_names)]
         .to_numpy(dtype=float)
     )
 
     velocities = np.abs(
         results.link["velocity"]
-        .iloc[0][pipe_names]
+        .iloc[0].loc[list(pipe_names)]
         .to_numpy(dtype=float)
     )
 
