@@ -427,3 +427,91 @@ At the end of each development session, update this document with:
 - **Next step:** one concrete next action.
 
 Never mark a task complete solely because code was written. Mark it complete only after its acceptance criteria and relevant tests/evidence have been reviewed.
+
+
+## 13. Approved Phase 1 scope (2026-12-15)
+
+The reviewer approved the following first-release scope. This section resolves the Phase 0 decisions needed to begin the Phase 1 technical contract.
+
+### 13.1 Simulation semantics
+
+- First release is **steady-state only**.
+- Do not imply EPS, time-series, tank trajectory, control-event, or simulation-horizon extrema support.
+- Every response must be traceable to the steady-state evaluation semantics of the selected backend.
+- WNTR's current result extraction reads the first result row; this behavior must be treated as an explicit steady-state contract and verified for the benchmark fixtures rather than generalized to EPS.
+
+### 13.2 Initial physical parameter families
+
+The first adapter set is limited to:
+
+1. **Demand multiplier** — dimensionless multiplier applied to the explicitly selected junction demand base values. The initial default selector may cover all eligible junctions, but the selector must be explicit in the scenario metadata. Preserve each junction's original demand structure and avoid silently multiplying patterns twice.
+2. **Pipe roughness** — applied only to explicitly selected pipes. The adapter must inspect and honor the network head-loss formula. Roughness semantics and units differ by formula (for example, Hazen–Williams versus Darcy–Weisbach); unsupported or ambiguous formula/roughness combinations must be rejected rather than guessed.
+3. **Reservoir head** — applied to explicitly selected reservoirs. Expose a canonical unit in the analysis contract and convert to/from the network's native units at the adapter boundary.
+
+Parameter adapters must:
+- declare parameter identity, target selector, canonical/native unit semantics, baseline value(s), allowed bounds, and application behavior;
+- validate finite values and physical/model bounds before running a scenario;
+- operate on a fresh isolated network for each scenario;
+- preserve all non-target attributes;
+- avoid arbitrary attribute-path mutation;
+- record the effective values actually applied.
+
+Exact default bounds and perturbation magnitudes are not globally hard-coded in this approval. They must be selected from each network's baseline values and model semantics, with explicit per-parameter overrides available to the caller.
+
+### 13.3 Response metrics
+
+Primary responses:
+
+- pressure at explicitly selected junctions;
+- flow and velocity at explicitly selected pipes.
+
+Network-level derived responses:
+
+- minimum pressure over the selected eligible junction set, with the node identifier that attained it;
+- maximum velocity over the selected eligible pipe set, with the pipe identifier that attained it.
+
+Response metadata must state the selected IDs, units, aggregation set, and whether a value is a direct hydraulic output or a derived aggregate. Empty selections, missing IDs, and non-finite outputs are validation/failure conditions, not silently ignored data.
+
+### 13.4 Numerical method
+
+- Use local OAT perturbations around a fixed baseline design.
+- Use central finite differences when both perturbations are valid.
+- Use a one-sided estimate only when a bound or explicitly classified scenario limitation prevents a central estimate; label the stencil and actual step.
+- Store raw baseline/perturbed results and effective perturbation sizes.
+- Treat absolute derivatives as the reliable base quantity. Emit dimensionless/relative sensitivities only when the normalization is mathematically and numerically valid; otherwise report the absolute derivative with a reason that relative normalization was omitted.
+- Step-size stability is a required Phase 2 validation item, not an assumed property of a single Phase 1 estimate.
+
+### 13.5 Backend policy
+
+The repository's current HydraulicBackend selects Fast EPANET by default (WDS_FAST_SOLVER defaults to "1"), validates it against the WNTR/EPANET simulation path at startup, and falls back to WNTR only for the classified FastSolverUnavailable condition. Setting WDS_FAST_SOLVER=0 forces the WNTR path.
+
+Approved policy:
+
+- Do not change the optimization backend default.
+- Do not force the sensitivity-analysis feature to use WNTR permanently.
+- Initially use WNTR as the reference implementation for validating physical parameter adapters and scenario behavior.
+- The existing Fast Solver is currently specialized around changing pipe diameters; do not assume it supports demand, roughness, or reservoir-head perturbations.
+- Add or enable a fast sensitivity execution path only after the relevant physical mutations are implemented and cross-validated against WNTR on Hanoi and Two-loop.
+- Backend selection and backend identity must be explicit in result provenance. A fallback must be visible, not silent in the analysis report.
+
+### 13.6 Phase 1 entry criteria
+
+Phase 1 may begin with an internal, opt-in implementation after the detailed technical contract defines:
+- parameter selector semantics and adapter contracts;
+- units and head-loss-formula handling;
+- steady-state backend protocol and scenario isolation;
+- response identifiers and aggregation rules;
+- perturbation generation, bounds, and failure semantics;
+- result schema and provenance.
+
+No existing public API contract is to be changed as part of this work.
+
+## 14. Decision log additions
+
+| Date | Decision | Rationale / status |
+|---|---|---|
+| 2026-12-15 | Phase 1 is steady-state only. | Keeps time semantics precise; current extraction is not a validated EPS interface. |
+| 2026-12-15 | Initial physical inputs are demand multiplier, pipe roughness, and reservoir head. | Small explicit adapter set with useful hydraulic coverage. |
+| 2026-12-15 | Primary responses are selected-node pressure and selected-pipe flow/velocity; network summaries are min pressure and max velocity with source IDs. | Preserves both local and network-level interpretability. |
+| 2026-12-15 | Keep Fast Solver as the optimization default; use WNTR as initial reference for sensitivity adapter validation. | Preserves current performance while separating scientific reference validation from optimization defaults. |
+| 2026-12-15 | Fast sensitivity execution is conditional on validated support for each physical parameter adapter. | Existing Fast Solver is diameter-focused and must not be assumed to support new physical mutations. |
