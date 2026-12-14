@@ -35,7 +35,12 @@ def build_isolated_scenario(
     maximum_head_m: float | None = None,
 ) -> IsolatedHydraulicScenario:
     """Deep-copy the baseline and apply exactly one typed perturbation."""
-    targets = tuple(target_ids)
+    if isinstance(target_ids, str):
+        raise TypeError("target_ids must be an iterable of IDs, not a string.")
+    try:
+        targets = tuple(target_ids)
+    except TypeError as exc:
+        raise TypeError("target_ids must be iterable.") from exc
     scenario_network = copy.deepcopy(baseline_network)
 
     if parameter == "demand_multiplier":
