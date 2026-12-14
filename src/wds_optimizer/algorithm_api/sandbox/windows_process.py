@@ -11,6 +11,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Protocol, Sequence
@@ -554,6 +555,76 @@ class _CtypesWindowsProcessApi:
             _raise_last_error("CloseHandle")
 
 
+@dataclass(frozen=True)
+class ResumeAuthorization:
+    """Opaque, immutable, one-run capability issued by the trusted gate verifier.
+
+    The seal is an in-process construction guard, not a security boundary
+    against hostile code already executing in the Host process.
+    """
+
+    run_id: str
+    process_id: int
+    appcontainer_name: str
+    workspace_root: str
+    limits_fingerprint: tuple[object, ...]
+    evidence_references: tuple[str, ...]
+    verifier_version: str
+    _seal: object = field(repr=False, compare=False)
+
+
+_RESUME_AUTHORIZATION_SEAL = object()
+
+
+def _limits_fingerprint(limits: SandboxLimits) -> tuple[object, ...]:
+    return (
+        limits.wall_clock_timeout_seconds,
+        limits.cpu_time_seconds,
+        limits.cpu_quota_us,
+        limits.cpu_period_us,
+        limits.memory_bytes,
+        limits.max_processes,
+        limits.max_frame_bytes,
+        limits.max_stderr_bytes,
+        limits.workspace_bytes,
+    )
+
+
+def _issue_resume_authorization(
+    worker: "WindowsSuspendedWorker",
+    *,
+    evidence_references: Sequence[str],
+    verifier_version: str,
+) -> ResumeAuthorization:
+    """Internal issuance seam for the future trusted gate verifier.
+
+    This helper does not verify ACLs, quotas, tokens, or storage. Production
+    code must not call it until a real verifier has independently established
+    every mandatory gate. Tests use it only to exercise the resume boundary.
+    """
+    if not isinstance(worker, WindowsSuspendedWorker):
+        raise TypeError("worker must be a WindowsSuspendedWorker.")
+    if worker.is_closed or worker.is_resumed:
+        raise SandboxSetupError("Resume authorization requires a live suspended worker.")
+    references = tuple(evidence_references)
+    if not references or any(not isinstance(item, str) or not item.strip() for item in references):
+        raise ValueError("Resume authorization requires non-empty evidence references.")
+    if not isinstance(verifier_version, str) or not verifier_version.strip():
+        raise ValueError("verifier_version must be a non-empty string.")
+    if worker.workspace_root is None or worker.limits is None:
+        raise SandboxSetupError("Worker identity is incomplete for resume authorization.")
+    return ResumeAuthorization(
+        run_id=worker.run_id,
+        process_id=worker.process_id,
+        appcontainer_name=worker.profile.name,
+        workspace_root=worker.workspace_root,
+        limits_fingerprint=_limits_fingerprint(worker.limits),
+        evidence_references=references,
+        verifier_version=verifier_version,
+        _seal=_RESUME_AUTHORIZATION_SEAL,
+    )
+
+
 @dataclass
 class WindowsSuspendedWorker:
     """Owns a suspended AppContainer process and its configured Job Object."""
@@ -565,7 +636,11 @@ class WindowsSuspendedWorker:
     profile: WindowsAppContainerProfile = field(repr=False)
     _api: _WindowsProcessApi = field(repr=False)
     pipe_endpoints: object | None = field(default=None, repr=False)
+    run_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    workspace_root: str | None = field(default=None, repr=False)
+    limits: SandboxLimits | None = field(default=None, repr=False)
     protocol_session: ProtocolSession | None = field(default=None, init=False, repr=False)
+    _resume_authorization_consumed: bool = field(default=False, init=False, repr=False)
     _resumed: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
@@ -577,11 +652,32 @@ class WindowsSuspendedWorker:
     def is_closed(self) -> bool:
         return self._closed
 
-    def resume(self) -> None:
+    def resume(self, authorization: ResumeAuthorization | None = None) -> None:
         if self._closed:
             raise SandboxSetupError("Cannot resume a closed Windows worker.")
         if self._resumed:
             raise SandboxSetupError("The Windows worker has already been resumed.")
+        if self._resume_authorization_consumed:
+            raise SandboxSetupError("The Windows worker resume authorization has already been consumed.")
+        if not isinstance(authorization, ResumeAuthorization):
+            raise SandboxSetupError("A trusted run-bound resume authorization is required.")
+        if authorization._seal is not _RESUME_AUTHORIZATION_SEAL:
+            raise SandboxSetupError("Resume authorization was not issued by the trusted verifier.")
+        if (
+            authorization.run_id != self.run_id
+            or authorization.process_id != self.process_id
+            or authorization.appcontainer_name != self.profile.name
+            or self.workspace_root is None
+            or authorization.workspace_root != self.workspace_root
+            or self.limits is None
+            or authorization.limits_fingerprint != _limits_fingerprint(self.limits)
+            or not authorization.evidence_references
+            or not authorization.verifier_version
+        ):
+            raise SandboxSetupError("Resume authorization does not match this Worker run and security evidence.")
+        # Consume before the native call: even a failed ResumeThread attempt
+        # cannot make the same authorization replayable.
+        self._resume_authorization_consumed = True
         previous_count = self._api.resume_thread(self.thread_handle)
         if previous_count != 1:
             try:
@@ -766,6 +862,9 @@ def create_suspended_windows_worker(
             job_handle=job, process_handle=process, thread_handle=thread,
             process_id=process_id, profile=profile, _api=api,
             pipe_endpoints=ipc_endpoints,
+            run_id=str(ipc_endpoints.run_id) if ipc_endpoints is not None else str(uuid.uuid4()),
+            workspace_root=str(config.workspace_root.resolve()),
+            limits=config.limits,
         )
     except Exception as exc:
         cleanup_errors: list[str] = []
