@@ -73,6 +73,27 @@ def test_wntr_oat_parameter_families_on_benchmark_networks(
         for estimate in result.estimate_by_response.values()
     )
 
+    # Repeat at half the perturbation size. This is a numerical stability
+    # check, not a claim that every response derivative is globally converged.
+    half_step_result = run_oat_sensitivity(
+        baseline,
+        parameter=parameter,
+        target_ids=target_ids,
+        junction_ids=junction_ids,
+        pipe_ids=pipe_ids,
+        step=step / 2.0,
+    )
+    assert half_step_result.minus is not None
+    assert half_step_result.plus is not None
+    half_step_slope = half_step_result.estimate_by_response[
+        "minimum_pressure"
+    ].derivative
+    assert half_step_slope == pytest.approx(
+        result.estimate_by_response["minimum_pressure"].derivative,
+        rel=0.05,
+        abs=1e-6,
+    )
+
     minimum_pressure_slope = result.estimate_by_response["minimum_pressure"].derivative
     if expected_pressure_slope == "negative":
         assert minimum_pressure_slope < 0.0
