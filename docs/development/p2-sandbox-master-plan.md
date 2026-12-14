@@ -636,3 +636,31 @@ The developer has now reported successful Windows execution of the cooperative R
 - The Supervisor must not resume a native suspended AppContainer Worker until independent ACL and hard-storage gates are verified. A3.4 orchestration tests may use injected/fake process backends and existing fixed trusted test modes; they must not bypass those release gates.
 
 A3.4 acceptance tests should cover state transitions, duplicate cancel, cancellation/deadline races, response-in-flight races, process exit before/after terminal message, EOF/broken pipe, timeout escalation, Job termination confirmation, idempotent cleanup, and cleanup failure retention. Native Job Object enforcement evidence remains separate from mocked orchestration tests.
+
+
+### 7.11 A3.4 Supervisor state/ownership model — first implementation slice
+
+Added `sandbox/supervisor.py` with a pure, thread-safe `RunSupervisorState` model and focused tests in `tests/test_algorithm_api_sandbox_supervisor.py`.
+
+This slice establishes:
+
+- Explicit phases: new, prepared, running, cancelling, terminal, cleanup, closed, and failed.
+- Distinct outcomes for completed, cancelled, timed out, Worker-declared failure, Worker crash, transport failure, setup failure, and cleanup failure.
+- A deadline computed from a Host-supplied monotonic clock. Worker timestamps are not accepted.
+- Idempotent cancellation requests and deadline arbitration. A deadline reached after a cooperative cancel becomes the authoritative timeout outcome.
+- Exactly one accepted Worker terminal message (`complete`, `cancelled`, or `failure`). EOF/broken pipe is recorded without fabricating a terminal message.
+- Process exit is separately confirmed. Exit without a terminal message is never treated as successful completion; a non-zero exit without a terminal message is classified as a Worker crash.
+- Resource release is forbidden until process exit is confirmed. Cleanup failure preserves the prior outcome and records that resources remain unreleased.
+- Setup failure distinguishes a known no-process case from a setup path where process creation may have succeeded.
+
+**Status: IMPLEMENTED — NOT YET VERIFIED.** This is deliberately a state/ownership ledger only. It does not yet own or call `WindowsSuspendedWorker`, `WindowsJob`, pipe endpoints, `HostEvaluatorRpcAdapter`, or `WorkerRemoteEvaluator`; it does not start an RPC service loop, send cancellation frames, terminate a Job, or close native handles. No native worker is resumed by this module. The ACL and hard-storage release gates remain unchanged, and plugin source import/dispatch remains disabled.
+
+Run locally after pulling:
+
+```powershell
+pytest tests/test_algorithm_api_sandbox_supervisor.py -q
+pytest tests/test_algorithm_api_sandbox_evaluator_rpc.py tests/test_algorithm_api_sandbox_protocol_session.py -q
+pytest tests/test_algorithm_api_sandbox_windows_rpc.py -q
+```
+
+The next A3.4 slice will integrate this state model with injected process/pipe/evaluator ownership interfaces and a single Host-side message dispatcher. Native Windows process/Job integration and real timeout/EOF/forced-termination tests remain separate follow-up work behind the security release gates.
