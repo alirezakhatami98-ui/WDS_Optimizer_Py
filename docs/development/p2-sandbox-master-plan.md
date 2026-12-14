@@ -1321,3 +1321,40 @@ design remain subsequent work.
 
 **Verification:** implementation and tests are committed; target-Windows
 execution is pending. No result is claimed for this integration slice.
+
+
+### 7.39 — SQLite Service state schema v2 and durable recovery identity
+
+Upgraded the explicit-path SQLite state store from schema v1 to v2.
+
+- New databases are created directly at schema v2.
+- Existing v1 databases are upgraded through a single explicit transaction.
+  The migration creates the singleton Service metadata record, rebuilds the
+  resource-operation table with a closed resource-type constraint and
+  correlation ID, copies all existing operation rows, recreates the index,
+  and updates user_version only inside the transaction.
+- Legacy operation types are mapped through a closed CASE registry. Their
+  initial correlation ID is set to the existing operation_id, preserving
+  uniqueness without inventing historical cross-operation relationships.
+- A stable Service instance ID is persisted once per database. Callers may
+  supply an expected ID at first creation; subsequent opens must match it.
+  The typed Recovery Orchestrator defaults to this persisted ID and rejects
+  a conflicting caller-supplied ID.
+- New resource-operation intents persist their closed resource type and a
+  caller-supplied or generated correlation ID. Reopen validation checks that
+  persisted resource types still agree with their registered operation kinds.
+
+The migration is fail-closed: an unregistered legacy operation kind violates
+the v2 resource-type constraint and rolls back the complete migration, leaving
+the v1 schema and rows intact.
+
+This remains an explicit-path, unprotected SQLite model. The persisted
+Service instance ID is not a cryptographic identity, the database directory
+is not protected by this change, and the typed provider is not authenticated.
+No native discovery, cleanup, capacity release, or Worker activation was
+added.
+
+**Verification status:** migration and regression tests are committed;
+target-Windows execution is pending. The user's preceding verified result
+was **78 focused tests passed** and **334 tests passed in 40.65s** before
+this schema-v2 implementation.
