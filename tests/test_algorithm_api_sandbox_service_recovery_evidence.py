@@ -150,8 +150,11 @@ def test_every_registered_operation_kind_has_a_closed_resource_type(kind, expect
 
 
 def test_native_identity_requires_matching_resource_type():
+    wrong_identity = NativeIdentityEvidence(
+        RecoveryResourceType.WORKSPACE, "native-object-01", "generation-01",
+    )
     with pytest.raises(ServiceStateStoreError, match="does not match"):
-        evidence(resource_type=RecoveryResourceType.IPC_ENDPOINT)
+        evidence(resource_type=RecoveryResourceType.IPC_ENDPOINT, identity=wrong_identity)
 
 
 def test_native_identity_rejects_duplicate_attribute_keys():
@@ -217,3 +220,31 @@ def test_provider_identity_is_not_part_of_evidence_claim():
     item = evidence()
     assert not hasattr(item, "authority")
     assert not hasattr(item, "provider_authenticated")
+
+
+def test_incomplete_evidence_is_rejected_by_durable_binding_validator():
+    op = operation()
+    item = evidence(
+        op,
+        observation=NativeObservation.AMBIGUOUS,
+        status=RecoveryEvidenceStatus.INCOMPLETE,
+    )
+    with pytest.raises(ServiceStateStoreError, match="incomplete or conflicting"):
+        validate(item, op)
+
+
+def test_conflicting_evidence_is_rejected_by_durable_binding_validator():
+    op = operation()
+    item = evidence(
+        op,
+        observation=NativeObservation.AMBIGUOUS,
+        status=RecoveryEvidenceStatus.CONFLICT,
+    )
+    with pytest.raises(ServiceStateStoreError, match="incomplete or conflicting"):
+        validate(item, op)
+
+
+def test_absence_claim_still_requires_complete_identity_bound_evidence():
+    op = operation()
+    item = evidence(op, observation=NativeObservation.ABSENT_CONFIRMED)
+    assert validate(item, op).observation is NativeObservation.ABSENT_CONFIRMED
