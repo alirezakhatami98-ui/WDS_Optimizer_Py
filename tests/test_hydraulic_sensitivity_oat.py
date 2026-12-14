@@ -182,7 +182,7 @@ def test_oat_rejects_invalid_step_and_bounds(monkeypatch):
     )
     with pytest.raises(ValueError, match="strictly positive"):
         run_oat_sensitivity(baseline, step=0.0, **kwargs)
-    with pytest.raises(ValueError, match="below maximum_parameter"):
+    with pytest.raises(ValueError, match="above maximum_parameter"):
         run_oat_sensitivity(
             baseline, step=0.1,
             maximum_parameter=0.5, **kwargs
