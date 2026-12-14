@@ -645,16 +645,26 @@ class _Transaction:
 
 def plan_restart_recovery(
     run_state: RunState | str,
-    operation_phases: Sequence[ResourceOperationPhase | str],
+    resource_operations: Sequence[ResourceOperationRecord | tuple[str, ResourceOperationPhase | str]],
     observations: Mapping[str, NativeObservation | str],
 ) -> RecoveryPlan:
-    """Classify synthetic native observations; never authorizes deletion/release."""
+    """Classify injected observations keyed by opaque resource key.
+
+    This pure function never authorizes deletion, release, or process control.
+    """
     try:
         state = run_state if isinstance(run_state, RunState) else RunState(run_state)
-        phases = tuple(
-            item if isinstance(item, ResourceOperationPhase) else ResourceOperationPhase(item)
-            for item in operation_phases
-        )
+        normalized: list[tuple[str, ResourceOperationPhase]] = []
+        for item in resource_operations:
+            if isinstance(item, ResourceOperationRecord):
+                key, phase = item.resource_key, item.phase
+            else:
+                key, phase_value = item
+                phase = (
+                    phase_value if isinstance(phase_value, ResourceOperationPhase)
+                    else ResourceOperationPhase(phase_value)
+                )
+            normalized.append((_validate_opaque_ref(key, "resource_key"), phase))
         observed = {
             _validate_opaque_ref(key, "resource_key"):
             (value if isinstance(value, NativeObservation) else NativeObservation(value))
@@ -663,17 +673,20 @@ def plan_restart_recovery(
     except (ValueError, TypeError) as exc:
         raise ServiceStateStoreError("Recovery input contains an unregistered state or observation.") from exc
 
-    if state is RunState.RELEASED and all(
-        phase is ResourceOperationPhase.RELEASED_CONFIRMED for phase in phases
-    ):
+    pending = [
+        (key, phase) for key, phase in normalized
+        if phase is not ResourceOperationPhase.RELEASED_CONFIRMED
+    ]
+    if state is RunState.RELEASED and not pending:
         return RecoveryPlan(RecoveryDecision.NO_PENDING_JOURNAL_WORK, ())
-
+    if state is not RunState.RELEASED and not pending:
+        return RecoveryPlan(
+            RecoveryDecision.QUARANTINE,
+            ("run is nonterminal but has no pending resource-operation evidence",),
+        )
     reasons: list[str] = []
     decisions: list[RecoveryDecision] = []
-    for index, phase in enumerate(phases):
-        if phase is ResourceOperationPhase.RELEASED_CONFIRMED:
-            continue
-        key = f"resource-{index}"
+    for key, _phase in pending:
         observation = observed.get(key)
         if observation is None:
             decisions.append(RecoveryDecision.QUARANTINE)
@@ -691,25 +704,14 @@ def plan_restart_recovery(
             decisions.append(RecoveryDecision.REQUIRES_RECONCILIATION)
             reasons.append(f"{key}: absence requires dependent-resource reconciliation")
 
-    if state is not RunState.RELEASED and not phases:
-        return RecoveryPlan(
-            RecoveryDecision.QUARANTINE,
-            ("run is nonterminal and has no resource-operation evidence",),
-        )
     priority = (
         RecoveryDecision.QUARANTINE,
         RecoveryDecision.PRESERVE_ACTIVE,
         RecoveryDecision.PRESERVE_FOR_CLEANUP,
         RecoveryDecision.REQUIRES_RECONCILIATION,
     )
-    decision = next((candidate for candidate in priority if candidate in decisions), RecoveryDecision.QUARANTINE)
-    if not decisions:
-        return RecoveryPlan(
-            RecoveryDecision.QUARANTINE,
-            ("run state is not terminally released",),
-        )
+    decision = next(candidate for candidate in priority if candidate in decisions)
     return RecoveryPlan(decision, tuple(reasons))
-
 
 __all__ = [
     "ConcurrentStateChange", "IdempotencyConflict", "NativeObservation",
