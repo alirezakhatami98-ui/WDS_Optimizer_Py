@@ -17,6 +17,14 @@ class SandboxProtocolError(SandboxError):
     """Raised when worker communication violates the IPC contract."""
 
 
+class SandboxIpcReadTimeout(SandboxProtocolError):
+    """Raised when a bounded IPC poll expires without receiving a complete frame."""
+
+
+class SandboxWatchdogError(SandboxError):
+    """Raised when watchdog progress is lost and resource ownership must be retained."""
+
+
 class SandboxTimeoutError(SandboxError):
     """Raised when a worker exceeds its wall-clock deadline."""
 
