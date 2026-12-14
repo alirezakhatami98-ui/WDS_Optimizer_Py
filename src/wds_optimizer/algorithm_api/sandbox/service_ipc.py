@@ -251,7 +251,7 @@ def _validate_response_payload(request_operation: str, payload: Any) -> dict[str
     if request_operation == "CancelRun":
         obj = _object(payload, "CancelRun response payload", frozenset({"run_id", "state"}))
         _uuid4(obj["run_id"], "run_id")
-        if obj["state"] not in {RunState.TERMINATING.value, RunState.CLEANUP_PENDING.value}:
+        if not isinstance(obj["state"], str) or obj["state"] not in {RunState.TERMINATING.value, RunState.CLEANUP_PENDING.value}:
             _fail("CancelRun success response must report a terminating state.")
         return obj
     if request_operation == "ReleaseRun":
@@ -461,7 +461,7 @@ class RunLifecycle:
         if not isinstance(self.state, RunState):
             try:
                 self.state = RunState(self.state)
-            except ValueError as exc:
+            except (ValueError, TypeError) as exc:
                 raise ServiceProtocolError("Initial run state is not registered.") from exc
         if self.failure_code is not None and (not isinstance(self.failure_code, str) or self.failure_code not in ERROR_CODES):
             _fail("failure_code is not registered.")
@@ -473,7 +473,7 @@ class RunLifecycle:
     def transition(self, target: RunState | str, *, failure_code: str | None = None) -> RunState:
         try:
             next_state = target if isinstance(target, RunState) else RunState(target)
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             raise ServiceProtocolError("Target run state is not registered.") from exc
         if next_state not in _ALLOWED_TRANSITIONS[self.state]:
             _fail(f"Run transition {self.state.value} -> {next_state.value} is forbidden.")
