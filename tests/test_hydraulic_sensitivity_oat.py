@@ -119,12 +119,11 @@ def test_oat_uses_explicit_forward_stencil_at_demand_lower_bound(monkeypatch):
         target_ids=("J1",),
         junction_ids=("J1",),
         pipe_ids=("P1",),
-        baseline_parameter=0.05,
-        step=0.1,
+        step=1.1,
     )
 
     estimate = result.estimate_by_response["pressure[J1]"]
-    assert calls == pytest.approx([0.05, 0.15])
+    assert calls == pytest.approx([1.0, 2.1])
     assert result.minus is None
     assert estimate.stencil == "forward"
     assert estimate.minus_unavailable_reason
@@ -185,6 +184,6 @@ def test_oat_rejects_invalid_step_and_bounds(monkeypatch):
         run_oat_sensitivity(baseline, step=0.0, **kwargs)
     with pytest.raises(ValueError, match="below maximum_parameter"):
         run_oat_sensitivity(
-            baseline, step=0.1, baseline_parameter=1.1,
-            maximum_parameter=1.0, **kwargs
+            baseline, step=0.1,
+            maximum_parameter=0.5, **kwargs
         )
