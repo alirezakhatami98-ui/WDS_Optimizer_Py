@@ -970,3 +970,33 @@ pipe test to reflect explicit per-handle ownership tracking.
 **Verification status:** code and tests are committed; target-Windows test
 execution is pending. This change improves cleanup retry semantics only and
 does not establish any sandbox isolation or native security gate.
+
+
+### 7.27 — Injected Windows ResourceFactory assembly
+
+Added `windows_resource_factory.py` with `WindowsRunResourceFactory`.
+The factory requires an explicit workspace provider and assembles it with
+per-run AppContainer profile and anonymous-pipe endpoint owners. It returns
+the existing `WindowsPreparedRunResources` aggregate, which also owns the
+partial-process recovery registry used by Coordinator recovery-owner handoff.
+
+The factory acquires workspace, profile, then IPC. On any later preparation
+failure it closes acquired owners in reverse order. If rollback is incomplete,
+it keeps strong references in an internal retained-preparation registry and
+exposes an explicit retry method. No owner is silently discarded.
+
+The workspace provider remains injected by design: there is no verified
+production workspace provisioner or hard quota/ACL implementation to wire.
+This factory does not create workspace directories, apply ACLs, configure
+quotas, verify native gates, create a Worker, or authorize resume.
+
+Added focused tests for successful assembly, reverse-order rollback,
+retention after rollback failure, retry of retained owners, and constructor
+validation.
+
+**Verification status:** implementation and tests are committed; target-Windows
+execution is pending. The previously completed 175-test run applies to the
+preceding commit, not this new ResourceFactory slice. Production Worker
+activation and arbitrary user-source execution remain disabled; ACL, hard
+per-run/aggregate quota, token, storage-coverage, and trusted-verifier gates
+remain NOT VERIFIED.
