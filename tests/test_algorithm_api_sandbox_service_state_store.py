@@ -297,11 +297,7 @@ def test_run_cannot_be_marked_released_while_resource_journal_is_pending(tmp_pat
         failure_code="PROVISIONING_FAILED", now_utc=NOW,
     )
     with pytest.raises(ServiceStateStoreError, match="resource operations"):
-        store.transition_run(
-            run.run_id, expected_state=RunState.FAILED, expected_version=2,
-            target_state=RunState.RELEASED,
-            reason=TransitionReason.CLEANUP_CONFIRMED, now_utc=NOW,
-        )
+        store.mark_failed_cleanup_complete(run.run_id, now_utc=NOW)
     assert store.get_run(run.run_id).state is RunState.FAILED
     assert operation.phase is ResourceOperationPhase.INTENT_RECORDED
 
@@ -334,12 +330,9 @@ def test_released_run_is_not_recovery_candidate_after_all_resources_confirmed(tm
         reason=TransitionReason.FAILURE_RECORDED,
         failure_code="PROVISIONING_FAILED", now_utc=NOW,
     )
-    released = store.transition_run(
-        run.run_id, expected_state=RunState.FAILED, expected_version=2,
-        target_state=RunState.RELEASED,
-        reason=TransitionReason.CLEANUP_CONFIRMED, now_utc=NOW,
-    )
-    assert released.recovery_required is False
+    failed_cleanup = store.mark_failed_cleanup_complete(run.run_id, now_utc=NOW)
+    assert failed_cleanup.state is RunState.FAILED
+    assert failed_cleanup.recovery_required is False
     assert store.list_recovery_candidates() == ()
 
 
