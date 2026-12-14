@@ -34,7 +34,7 @@ def create_request():
 
 
 def setup_store(tmp_path, kinds=(ResourceOperationKind.CREATE_WORKSPACE,)):
-    store = SQLiteServiceStateStore(tmp_path / "state.sqlite3")
+    store = SQLiteServiceStateStore(tmp_path / "state.sqlite3", service_instance_id=SERVICE_ID)
     run = store.reserve_create_run(create_request(), "host-install-01", now_utc=NOW)[1]
     operations = tuple(
         store.begin_resource_operation(run.run_id, kind, f"resource-{index}", now_utc=NOW)
@@ -202,7 +202,17 @@ def test_typed_and_legacy_providers_cannot_be_combined(tmp_path):
         )
 
 
-def test_typed_provider_requires_service_instance_id(tmp_path):
+def test_typed_provider_defaults_to_persisted_service_instance_id(tmp_path):
     store, _run, _operations = setup_store(tmp_path)
-    with pytest.raises(ValueError, match="service_instance_id"):
-        ServiceRecoveryOrchestrator(store, evidence_provider=lambda _op: None)
+    orchestrator = ServiceRecoveryOrchestrator(store, evidence_provider=lambda _op: None)
+    assert store.service_instance_id == SERVICE_ID
+    assert orchestrator._service_instance_id == SERVICE_ID
+
+
+def test_typed_provider_rejects_service_instance_id_not_owned_by_store(tmp_path):
+    store, _run, _operations = setup_store(tmp_path)
+    with pytest.raises(ValueError, match="match the durable store identity"):
+        ServiceRecoveryOrchestrator(
+            store, evidence_provider=lambda _op: None,
+            service_instance_id="other-service",
+        )
