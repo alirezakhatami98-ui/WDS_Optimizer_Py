@@ -1264,3 +1264,33 @@ contract. The user's latest test evidence is **30 focused Recovery/Review
 tests passed** and **286 tests passed in the 16-file regression suite in
 40.06s**. Those results verify the code paths exercised by those tests, not
 native resource discovery or enforcement.
+
+
+### 7.37 — Immutable typed Recovery Evidence model
+
+Added `sandbox/service_recovery_evidence.py` and
+`tests/test_algorithm_api_sandbox_service_recovery_evidence.py`.
+
+The new pure-Python model defines immutable, schema-versioned
+`RecoveryEvidence`, a closed `RecoveryResourceType` registry, typed and
+bounded `NativeIdentityEvidence`, and explicit COMPLETE / INCOMPLETE /
+CONFLICT status. A strict validator binds evidence to the exact Service
+instance, run, operation, opaque resource key, and resource type from the
+durable operation record. It also validates UTC timestamps, bounded future
+skew, and configurable freshness.
+
+Only COMPLETE evidence with typed identity can pass the binding validator.
+Incomplete/conflicting evidence must remain AMBIGUOUS and cannot support a
+favorable recovery classification. Provider authority is deliberately not
+represented as a self-asserted field: this model validates structure and
+binding, not provider authenticity or native truth.
+
+This slice does not yet integrate typed evidence into
+`ServiceRecoveryOrchestrator` / `service_recovery_review`, does not modify
+SQLite schema, and does not implement a native provider. The legacy enum
+callback remains a synthetic test seam during this staged migration.
+
+**Verification:** implementation and tests are committed. The user has not
+yet run the new focused evidence tests or regression suite. No test result is
+claimed for this slice. Native discovery, Host authentication, cleanup,
+quota, and all OS enforcement gates remain NOT VERIFIED.
