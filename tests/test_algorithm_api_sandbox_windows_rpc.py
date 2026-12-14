@@ -324,6 +324,11 @@ def test_real_windows_worker_subprocess_serves_host_evaluator_rpc(tmp_path):
         assert evaluator.single_inputs[0][1] is True
         assert session.state.value == "TERMINAL"
 
+        # The Worker control-reader owns the inbound endpoint until the Host
+        # closes its write side. A terminal Worker must not wait for the full
+        # process teardown to learn that no further control messages can arrive.
+        endpoints.host_to_worker.close()
+
         stdout, stderr = process.communicate(timeout=10)
         assert process.returncode == 0, (
             f"Worker RPC bootstrap failed ({process.returncode}); "
