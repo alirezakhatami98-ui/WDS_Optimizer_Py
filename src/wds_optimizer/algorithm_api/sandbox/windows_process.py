@@ -505,13 +505,25 @@ class _CtypesWindowsProcessApi:
             ):
                 _raise_last_error("CreateProcessW(AppContainer, suspended)")
             if not info.hProcess or not info.hThread:
-                if info.hProcess:
-                    self._terminate_process(info.hProcess, 0xE0000001)
-                if info.hThread:
-                    self._close(info.hThread)
-                if info.hProcess:
-                    self._close(info.hProcess)
-                raise SandboxSetupError("CreateProcessW returned incomplete process handles.")
+                owner = WindowsPartialProcessOwner(
+                    api=self,
+                    process_handle=info.hProcess or None,
+                    thread_handle=info.hThread or None,
+                    process_creation_uncertain=True,
+                )
+                try:
+                    owner.close(timeout_ms=5000)
+                except Exception as cleanup_exc:
+                    _raise_setup_error_with_recovery(
+                        "CreateProcessW returned incomplete process handles and "
+                        "safe cleanup could not be completed: " + str(cleanup_exc),
+                        cleanup_exc,
+                        owner,
+                    )
+                raise SandboxSetupError(
+                    "CreateProcessW returned incomplete process handles; "
+                    "available handles were safely released."
+                )
             return info.hProcess, info.hThread, int(info.dwProcessId)
         finally:
             self._delete_attributes(attributes)
@@ -645,7 +657,7 @@ class WindowsPartialProcessOwner:
 
     def __init__(
         self, *, api, process_handle=None, thread_handle=None, job_handle=None,
-        job_assigned=False, ipc_endpoints=None,
+        job_assigned=False, ipc_endpoints=None, process_creation_uncertain=False,
     ):
         self._api = api
         self._process = process_handle
@@ -653,6 +665,7 @@ class WindowsPartialProcessOwner:
         self._job = job_handle
         self._job_assigned = bool(job_assigned)
         self._ipc = ipc_endpoints
+        self._process_creation_uncertain = bool(process_creation_uncertain)
         self._closed = False
 
     @property
@@ -677,6 +690,11 @@ class WindowsPartialProcessOwner:
         ):
             raise ValueError("timeout_ms must be a Windows DWORD.")
 
+        if self._process_creation_uncertain and not self._process:
+            raise SandboxSetupError(
+                "CreateProcessW reported success without a process HANDLE; "
+                "the remaining native handles are retained for manual recovery."
+            )
         if self._process:
             exited = self._api.wait_process(self._process, 0)
             if not exited:
