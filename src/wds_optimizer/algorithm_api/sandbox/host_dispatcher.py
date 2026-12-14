@@ -132,8 +132,13 @@ class HostMessageDispatcher:
             event = self.dispatch_until_terminal(
                 watchdog_interval_seconds=watchdog_interval_seconds,
                 cancel_grace_seconds=cancel_grace_seconds,
+                watchdog_join_timeout_seconds=watchdog_join_timeout_seconds,
                 clock=clock,
             )
+        except SandboxWatchdogError:
+            # The watchdog may still be inside an RPC/cancellation action.
+            # Retain both owners; closing RPC here would race that action.
+            raise
         except BaseException as dispatch_error:
             try:
                 self._supervisor.cleanup()
@@ -151,6 +156,7 @@ class HostMessageDispatcher:
         *,
         watchdog_interval_seconds: float = 0.05,
         cancel_grace_seconds: float = 2.0,
+        watchdog_join_timeout_seconds: float = 1.0,
         clock=time.monotonic,
     ) -> HostDispatchEvent:
         """Dispatch until terminal while a separate watchdog services deadlines.
@@ -185,7 +191,6 @@ class HostMessageDispatcher:
         watchdog_errors: list[BaseException] = []
         heartbeat_lock = threading.Lock()
         heartbeat = [time.monotonic()]
-        watchdog_stalled = threading.Event()
         stall_limit = max(float(watchdog_join_timeout_seconds), 3.0 * float(watchdog_interval_seconds))
 
         def mark_watchdog_progress() -> None:
@@ -230,7 +235,6 @@ class HostMessageDispatcher:
                     with heartbeat_lock:
                         stalled_for = time.monotonic() - heartbeat[0]
                     if stalled_for > stall_limit:
-                        watchdog_stalled.set()
                         try:
                             self._supervisor.terminate_and_confirm_exit()
                         except BaseException as termination_error:
@@ -270,7 +274,6 @@ class HostMessageDispatcher:
             # thread still has not unwound; run_and_cleanup must not close RPC.
             watchdog.join(timeout=float(watchdog_join_timeout_seconds))
             if watchdog.is_alive():
-                watchdog_stalled.set()
                 try:
                     self._supervisor.terminate_and_confirm_exit()
                 except BaseException as termination_error:
