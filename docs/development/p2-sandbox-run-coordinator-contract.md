@@ -103,11 +103,16 @@ States: `NEW`, `VALIDATED`, `RESOURCES_PREPARED`, `WORKER_SUSPENDED`, `AUTHORIZE
 
 Injected tests establish orchestration only, not native token/Job/ACL/quota/network/storage enforcement.
 
-## Watchdog blockers before integration
+## Watchdog hardening status
 
-`dispatch_until_terminal()` currently catches `BaseException` in its watchdog, records the error, and exits. The dispatcher thread may remain blocked in `read_message()`; raising after `watchdog.join()` does not prove the reader was released. The watchdog failure path needs bounded fail-closed escalation, sole-reader preservation, and confirmed Worker exit.
+The initial watchdog weaknesses were addressed in the A3.4 bounded-polling slice (implementation is awaiting target-Windows verification):
 
-`watchdog.join()` is unbounded. A stuck cancellation/RPC call or faulty injected owner can block it indefinitely. Define and test bounded cancellation writes, termination deadlines, and ownership retention before Coordinator integration.
+- Windows IPC reads now use bounded `PeekNamedPipe` polling. A poll timeout is represented by `SandboxIpcReadTimeout` and does not mark the ProtocolSession failed.
+- The dispatcher checks watchdog progress between polls. A stalled watchdog action triggers bounded Worker termination and exit confirmation.
+- Watchdog joining is bounded. If the action remains active after Worker termination, `SandboxWatchdogError` is raised and `run_and_cleanup()` deliberately retains RPC and Worker ownership rather than closing resources concurrently with the active action.
+- Injected tests cover transient poll timeout, protocol-state preservation, stalled watchdog detection, and owner retention until the action unwinds.
+
+**Remaining limitation:** a cancellation write is not forcibly interrupted by Python. If it remains blocked, the run is terminated and its owners remain retained until the write unwinds; cleanup is intentionally deferred. Target-Windows tests must verify the actual anonymous-pipe polling and process-exit behavior. This is not yet a production-ready cancellation transport guarantee.
 
 ## Implementation sequence
 
