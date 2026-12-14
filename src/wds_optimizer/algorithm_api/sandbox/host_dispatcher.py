@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, BinaryIO, Protocol
 
-from .protocol import ProtocolSession
 from .run_supervisor import RunSupervisor
 
 
@@ -20,6 +19,12 @@ class HostDispatchEvent:
     message_type: str
     message: dict[str, Any]
     response: dict[str, Any] | None = None
+
+
+class _MessageSession(Protocol):
+    def read_message(
+        self, reader: BinaryIO, direction: str
+    ) -> dict[str, Any]: ...
 
 
 class _RpcRequestHandler(Protocol):
@@ -41,14 +46,14 @@ class HostMessageDispatcher:
 
     def __init__(
         self,
-        session: ProtocolSession,
+        session: _MessageSession,
         *,
         reader: BinaryIO,
         rpc_handler: _RpcRequestHandler,
         supervisor: RunSupervisor,
     ) -> None:
-        if not isinstance(session, ProtocolSession):
-            raise TypeError("session must be a ProtocolSession.")
+        if not callable(getattr(session, "read_message", None)):
+            raise TypeError("session must provide read_message().")
         if reader is None or not callable(getattr(reader, "read", None)):
             raise TypeError("reader must provide read().")
         if not callable(getattr(rpc_handler, "serve_request", None)):
