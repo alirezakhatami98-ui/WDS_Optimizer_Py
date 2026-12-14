@@ -764,3 +764,23 @@ The RunSupervisor deadline action is now idempotently dispatched once even thoug
 **Implementation status:** code and deterministic injected tests added for the independent watchdog, cancellation-grace Job termination, no fabricated terminal, single deadline dispatch, and the dispatch-to-cleanup orchestration boundary. **Windows verification is pending developer execution.** The watchdog's native Job termination and pipe-unblock behavior are not claimed VERIFIED until the focused tests pass on the target Windows environment.
 
 No production launch/resume path, AppContainer, ACL, hard-storage gate, or arbitrary user-source execution is enabled by this change.
+
+
+### 7.18 Sandbox run orchestration integration boundary inspection
+
+After the 86-test Windows verification, the current API v2 entry point was inspected before connecting the dispatcher to the public execution path.
+
+`src/wds_optimizer/algorithm_api/runner.py::run_algorithm()` remains the generic in-process runner. It creates the Evaluator through `evaluator_factory`, invokes the algorithm callable in the current process, validates the result, and closes that Evaluator in a `finally` block. It has no Worker process, HostMessageDispatcher, RunSupervisor, or RPC-owner integration.
+
+Consequently, `HostMessageDispatcher.run_and_cleanup()` is currently a lower-level post-launch orchestration primitive; it is **not** wired into `run_algorithm()` or a production sandbox launch path. It must not be represented as end-to-end sandbox execution.
+
+The next integration unit should be a dedicated, explicitly gated Sandbox Run Coordinator (or equivalent service-layer object) that composes:
+- Host-owned Evaluator and its RPC owner;
+- Worker process/Job/session/pipe owner;
+- RunSupervisorState and RunSupervisor;
+- HostMessageDispatcher and the dispatch-to-cleanup boundary;
+- validated terminal/result DTO translation back to the API caller.
+
+The coordinator must not import or invoke arbitrary user algorithm source in the Host. It must also refuse launch/resume while the required native isolation and hard-storage gates are not verified. Keep the existing in-process `run_algorithm()` behavior unchanged.
+
+**Status:** architecture boundary identified; coordinator implementation intentionally not started in this slice. First inspect the Worker owner construction/launch contract and current capability gates, then define injected coordinator tests before any production launch wiring.
