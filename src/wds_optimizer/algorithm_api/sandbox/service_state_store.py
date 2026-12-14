@@ -485,6 +485,36 @@ class SQLiteServiceStateStore:
             new_row = connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             return _run_from_row(new_row)
 
+    def mark_failed_cleanup_complete(
+        self, run_id: str, *, now_utc: str | None = None,
+    ) -> RunRecord:
+        """Clear recovery ownership for a FAILED run only after every journaled
+        resource operation has a confirmed release outcome. FAILED remains the
+        terminal execution result; this method does not rewrite it to RELEASED.
+        """
+        timestamp = _validate_timestamp(now_utc or _utc_now())
+        with self._transaction() as connection:
+            row = connection.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
+            if row is None:
+                raise ServiceStateStoreError("Run record was not found.")
+            if row["state"] != RunState.FAILED.value:
+                raise ServiceStateStoreError("Only a FAILED run can complete failed-run cleanup.")
+            pending = connection.execute(
+                """SELECT COUNT(*) FROM resource_operations
+                   WHERE run_id=? AND phase != ?""",
+                (run_id, ResourceOperationPhase.RELEASED_CONFIRMED.value),
+            ).fetchone()[0]
+            if pending:
+                raise ServiceStateStoreError(
+                    "Failed-run cleanup cannot complete while resource operations remain unconfirmed."
+                )
+            connection.execute(
+                "UPDATE runs SET recovery_required=0, updated_at_utc=? WHERE run_id=? AND state=?",
+                (timestamp, run_id, RunState.FAILED.value),
+            )
+            updated = connection.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
+            return _run_from_row(updated)
+
     def begin_resource_operation(
         self, run_id: str, kind: ResourceOperationKind | str, resource_key: str,
         *, now_utc: str | None = None,
@@ -570,12 +600,12 @@ class SQLiteServiceStateStore:
         try:
             rows = connection.execute(
                 """SELECT r.* FROM runs r
-                   WHERE r.state != ? OR EXISTS (
+                   WHERE r.recovery_required = 1 OR EXISTS (
                        SELECT 1 FROM resource_operations o
                        WHERE o.run_id=r.run_id AND o.phase != ?
                    )
                    ORDER BY r.created_at_utc, r.run_id""",
-                (RunState.RELEASED.value, ResourceOperationPhase.RELEASED_CONFIRMED.value),
+                (ResourceOperationPhase.RELEASED_CONFIRMED.value,),
             ).fetchall()
             return tuple(_run_from_row(row) for row in rows)
         except sqlite3.Error as exc:
@@ -681,7 +711,7 @@ def plan_restart_recovery(
         (key, phase) for key, phase in normalized
         if phase is not ResourceOperationPhase.RELEASED_CONFIRMED
     ]
-    if state is RunState.RELEASED and not pending:
+    if state in {RunState.RELEASED, RunState.FAILED} and not pending:
         return RecoveryPlan(RecoveryDecision.NO_PENDING_JOURNAL_WORK, ())
     if state is not RunState.RELEASED and not pending:
         return RecoveryPlan(
