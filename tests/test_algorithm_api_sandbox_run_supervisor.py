@@ -219,3 +219,14 @@ def test_concurrent_duplicate_cancel_does_not_force_termination():
     assert supervisor.request_cancel() is False
     assert worker.terminated == 0
     assert rpc.cancel_calls == 1
+
+
+def test_deadline_action_is_dispatched_only_once_across_repeated_checks():
+    clock, worker, rpc = FakeClock(), FakeWorker(), FakeRpc()
+    supervisor = make_supervisor(timeout=1, clock=clock, worker=worker, rpc=rpc)
+    clock.advance(1)
+    assert supervisor.check_deadline()
+    assert supervisor.check_deadline()
+    assert supervisor.check_deadline()
+    assert rpc.cancel_calls == 1
+    assert worker.terminated == 0
