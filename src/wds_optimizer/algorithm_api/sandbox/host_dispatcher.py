@@ -174,8 +174,14 @@ class HostMessageDispatcher:
                 try:
                     event = self.dispatch_once()
                 except Exception as exc:
-                    if forced_termination.is_set():
-                        snapshot = self._supervisor.snapshot()
+                    snapshot = self._supervisor.snapshot()
+                    termination_observed = forced_termination.is_set() or (
+                        snapshot.process_exit_confirmed
+                        and snapshot.terminal_message is None
+                        and snapshot.outcome is not None
+                        and snapshot.outcome.value in {"timed_out", "cancelled"}
+                    )
+                    if termination_observed:
                         if snapshot.outcome is not None and snapshot.outcome.value == "timed_out":
                             from .errors import SandboxTimeoutError
                             raise SandboxTimeoutError(
