@@ -41,7 +41,7 @@ def test_normal_terminal_and_exit_require_ordered_cleanup():
     state.record_process_exit(0)
     state.begin_cleanup()
     state.mark_resources_released()
-    state.mark_resources_released() if False else None
+    state.mark_resources_released()
     snap = state.snapshot()
     assert snap.phase is SupervisorPhase.CLOSED
     assert snap.resources_released is True
@@ -182,7 +182,21 @@ def test_setup_failure_is_recorded_without_claiming_worker_start():
     snap = state.snapshot()
     assert snap.phase is SupervisorPhase.FAILED
     assert snap.outcome is RunOutcome.SETUP_FAILED
-    assert snap.process_exit_confirmed is False
+    assert snap.process_exit_confirmed is True
+    state.begin_cleanup()
+    state.mark_resources_released()
+    assert state.snapshot().phase is SupervisorPhase.CLOSED
+
+
+def test_setup_failure_with_possible_process_creation_requires_exit_confirmation():
+    state = RunSupervisorState(5, clock=FakeClock())
+    state.record_setup_failure(process_created=True)
+    assert state.snapshot().process_exit_confirmed is False
+    with pytest.raises(RuntimeError, match="exit is confirmed"):
+        state.begin_cleanup()
+    state.record_process_exit(1)
+    state.begin_cleanup()
+    state.mark_resources_released()
 
 
 @pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan"), True])
