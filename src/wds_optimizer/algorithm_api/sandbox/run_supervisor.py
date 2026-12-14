@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from .supervisor import RunSupervisorState
+from .supervisor import RunSupervisorState, SupervisorPhase
 
 
 class _WorkerOwner(Protocol):
@@ -84,9 +84,21 @@ class RunSupervisor:
         confirmed process-exit wait; failures retain resource ownership.
         """
         before = self._state.snapshot()
-        if before.cancel_requested or before.process_exit_confirmed:
+        if before.process_exit_confirmed or before.phase in (
+            # A terminal result has already won the lifecycle race. Let the
+            # Worker exit normally; cleanup applies a bounded wait first.
+            SupervisorPhase.TERMINAL,
+            SupervisorPhase.CLEANUP,
+            SupervisorPhase.CLOSED,
+        ):
             return False
         can_send = self._state.request_cancel()
+        if not can_send:
+            after = self._state.snapshot()
+            # Another caller may have won the cancellation race. Do not
+            # terminate a live Worker merely because this call was a duplicate.
+            if after.cancel_requested and after.transport_usable:
+                return False
         if can_send and self._rpc is not None:
             try:
                 return bool(self._rpc.request_cancel())
