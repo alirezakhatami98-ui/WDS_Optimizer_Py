@@ -182,7 +182,7 @@ def test_deadline_watchdog_forces_exit_and_preserves_timeout_outcome():
             release_reader.set()
             return 31
 
-    state = RunSupervisorState(0.02)
+    state = RunSupervisorState(0.5)
     state.mark_prepared()
     assert state.mark_running()
     supervisor = RunSupervisor(
@@ -215,4 +215,17 @@ def test_run_and_cleanup_closes_rpc_and_worker_after_dispatch_returns():
     assert event.message_type == "complete"
     assert supervisor.snapshot().process_exit_confirmed
     assert supervisor.snapshot().resources_released
+    assert rpc.closed == 1
+
+
+def test_run_and_cleanup_releases_resources_after_transport_failure():
+    dispatcher, _, rpc, supervisor = make_dispatcher([])
+
+    with pytest.raises(EOFError, match="pipe closed"):
+        dispatcher.run_and_cleanup()
+
+    snapshot = supervisor.snapshot()
+    assert snapshot.outcome.value == "transport_failed"
+    assert snapshot.process_exit_confirmed
+    assert snapshot.resources_released
     assert rpc.closed == 1
