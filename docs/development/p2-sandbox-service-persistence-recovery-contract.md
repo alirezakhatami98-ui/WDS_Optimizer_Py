@@ -345,3 +345,31 @@ not authorize later actions using stale evidence.
 Review/Orchestrator suites and **286 passed in 40.06s** for the 16-file
 regression suite. These results validate only the Python and mocked paths
 exercised by those tests. No native provider or action executor exists.
+
+
+## 13. Typed Recovery Evidence model (first implementation slice)
+
+Added `src/wds_optimizer/algorithm_api/sandbox/service_recovery_evidence.py`
+and `tests/test_algorithm_api_sandbox_service_recovery_evidence.py`.
+
+The immutable model includes a schema version, closed resource-type enum,
+typed native-identity tuple, explicit evidence status, exact operation/run/
+resource binding, and timestamp freshness checks. Resource-operation kinds
+map through a closed registry to resource categories. Complete evidence
+requires a typed native identity and cannot claim AMBIGUOUS or STORE_CONFLICT;
+incomplete/conflicting evidence must remain AMBIGUOUS and cannot pass the
+durable-binding validator.
+
+Provider authority is intentionally absent from the evidence object. A
+caller cannot authenticate itself by setting a field in a dataclass. The
+validator checks shape, freshness, and binding only; it does not verify
+native identity or provider trust.
+
+**Current limitation:** the orchestrator/review path still consumes the
+legacy enum-based synthetic provider. The new model is not yet integrated
+with recovery classification. The SQLite schema remains version 1 and does
+not yet persist Service instance identity, resource type, or correlation
+metadata. No native provider or Windows API was added.
+
+**Verification:** the new tests are committed but have not yet been run by the
+user. No test result is claimed for this implementation slice.
