@@ -112,3 +112,47 @@ def test_dispatch_until_terminal_dispatches_in_order():
     event = dispatcher.dispatch_until_terminal()
     assert event.message_type == "complete"
     assert session.read_calls == 2
+
+
+def test_watchdog_forces_worker_exit_after_cancellation_grace():
+    release_reader = threading.Event()
+    terminated = threading.Event()
+
+    class BlockingSession(FakeSession):
+        def read_message(self, reader, direction):
+            assert direction == "worker_to_host"
+            self.read_calls += 1
+            if not release_reader.wait(2):
+                raise TimeoutError("test reader did not unblock")
+            raise EOFError("worker pipe closed after Job termination")
+
+    class TerminatingWorker(FakeWorker):
+        def terminate_and_wait(self, timeout_ms):
+            terminated.set()
+            release_reader.set()
+            return 23
+
+    state = RunSupervisorState(30)
+    state.mark_prepared()
+    state.mark_running()
+    supervisor = RunSupervisor(
+        state, worker=TerminatingWorker(), rpc=FakeRpc()
+    )
+    dispatcher = HostMessageDispatcher(
+        BlockingSession([]), reader=FakeReader(), rpc_handler=FakeRpc(),
+        supervisor=supervisor,
+    )
+    assert dispatcher.request_cancel() is True
+
+    from wds_optimizer.algorithm_api.sandbox.errors import SandboxProcessError
+    with pytest.raises(SandboxProcessError, match="forced termination"):
+        dispatcher.dispatch_until_terminal(
+            watchdog_interval_seconds=0.01, cancel_grace_seconds=0.03
+        )
+
+    assert terminated.is_set()
+    snapshot = supervisor.snapshot()
+    assert snapshot.process_exit_confirmed
+    assert snapshot.process_exit_code == 23
+    assert snapshot.outcome.value == "cancelled"
+    assert snapshot.terminal_message is None
