@@ -1,0 +1,252 @@
+# Hydraulic Sensitivity Analysis — Phase 1 Technical Contract
+
+**Status:** Proposed implementation contract, derived from the approved scope  
+**Branch:** `feature/sensitivity-analysis`  
+**Date:** 2026-12-15  
+**Parent:** `docs/development/sensitivity-analysis-roadmap.md`
+
+This document translates the approved Phase 1 scope into implementation boundaries and testable contracts. It does not introduce a public API commitment. Names below are proposed internal names and may be refined during implementation without changing the scientific semantics.
+
+## 1. Objective and exclusions
+
+Implement a fixed-design, steady-state hydraulic sensitivity vertical slice using local OAT perturbations and finite differences.
+
+Included:
+- demand multiplier on selected junction demand entries;
+- pipe roughness on selected pipes, with head-loss-formula-aware validation;
+- reservoir base head on selected reservoirs;
+- junction pressure and pipe flow/velocity responses;
+- minimum selected-junction pressure and maximum selected-pipe velocity, each retaining the attaining element ID;
+- WNTR reference execution first, with explicit backend provenance.
+
+Excluded:
+- EPS/time-series response metrics;
+- automatic optimization between perturbations;
+- optimizer-parameter sweeps (existing subsystem);
+- optimal-design sensitivity;
+- Morris/Sobol;
+- arbitrary WNTR attribute mutation;
+- automatic Fast Solver support before its parameter mutation semantics are extended and validated.
+
+## 2. Proposed internal package boundaries
+
+Prefer a new focused package, for example `wds_optimizer.hydraulics.sensitivity`, or a sibling package if repository layout review favors it. Do not overload the existing `wds_optimizer.sensitivity` package, whose current contract is optimizer-configuration sweeps.
+
+Proposed responsibilities:
+
+- `models.py`: immutable specifications and result value objects.
+- `parameters.py`: typed parameter definitions and adapter implementations.
+- `scenario.py`: baseline capture, isolated model construction, parameter application, and scenario provenance.
+- `responses.py`: response extraction, ID alignment, units, and aggregate extrema.
+- `estimation.py`: pure finite-difference calculations independent of WNTR.
+- `runner.py`: sequential orchestration of baseline and OAT scenario evaluations.
+- `backends.py` (only if needed): narrow steady-state execution protocol and WNTR implementation.
+
+These are logical boundaries, not a requirement to create one file per responsibility immediately. Keep the first implementation small and avoid speculative abstractions.
+
+## 3. Immutable request and result contracts
+
+The internal request must identify:
+
+- source network path or stable network identity;
+- explicit fixed design (full pipe diameter mapping/vector with stable pipe IDs);
+- parameter definitions and selectors;
+- response selectors (junction IDs and pipe IDs);
+- finite-difference policy / optional per-parameter step override;
+- requested backend policy;
+- unit and model metadata required to interpret values.
+
+Do not rely on array position alone at the feature boundary. Internally ordered arrays may be used for efficient solver calls, but every public-facing or serialized value must retain its node/link identifier and unit.
+
+A scenario record must contain:
+- stable scenario ID and role (baseline, plus, minus);
+- parameter ID, target IDs, requested value(s), and effective applied value(s);
+- perturbation step and direction;
+- backend requested and backend actually used;
+- success/failure, convergence status, warnings, and error classification;
+- raw response values when available.
+
+A sensitivity estimate must contain:
+- parameter ID and response ID;
+- derivative value and unit (response unit / parameter unit);
+- stencil (`central`, `forward`, or `backward`);
+- baseline value and actual positive/negative step sizes;
+- references to the scenario records used;
+- relative/dimensionless sensitivity only when valid, otherwise an explicit omission reason.
+
+Never silently discard failed scenarios or substitute a failed response with zero, infinity, or a plausible numeric value.
+
+## 4. Parameter adapter contracts
+
+Each adapter must expose typed metadata and operations equivalent to:
+
+1. identify supported network/head-loss semantics;
+2. enumerate and validate target IDs;
+3. read baseline target values;
+4. validate proposed values and bounds;
+5. apply values to a fresh network model;
+6. report effective values and units.
+
+Adapters must not accept arbitrary attribute paths from user input.
+
+### 4.1 Demand multiplier
+
+- Dimensionless scalar multiplier.
+- Apply to the base demand values of every demand-timeseries entry on the selected junctions, not to already-patterned time series samples.
+- Preserve pattern references, categories, and all other demand metadata.
+- The selector must be explicit. A convenience selector for all eligible junctions is acceptable, but the expanded target ID list must be stored in scenario provenance.
+- Reject an empty selector and unknown/non-junction IDs.
+- Do not also modify the global network demand multiplier in the same operation.
+- Define and test whether zero demand is allowed; negative multipliers are invalid.
+- Verify that multiple demand categories at one junction are each scaled exactly once.
+
+### 4.2 Pipe roughness
+
+- Apply only to selected pipe IDs; reject non-pipe links and empty/unknown selectors.
+- Inspect the network head-loss formula before interpreting roughness.
+- Do not conflate Hazen–Williams coefficients, Darcy–Weisbach absolute roughness, and Chezy–Manning roughness.
+- Store both the head-loss formula and the unit/semantic interpretation with the scenario.
+- Convert canonical user-facing values to the model's native representation only in the adapter.
+- Reject unsupported formula/value combinations until their conversion and physical bounds have dedicated tests.
+- Do not change pipe diameter, length, minor-loss coefficient, status, or any other pipe property.
+
+### 4.3 Reservoir head
+
+- Apply to selected reservoir IDs only.
+- Validate IDs against the reservoir collection, not merely all nodes.
+- Use metres as the canonical analysis unit; convert at the adapter boundary if the model representation requires it.
+- Reject non-finite values and values outside explicitly configured physical bounds.
+- Do not modify tank levels, reservoir patterns, or other boundary attributes.
+
+## 5. Hydraulic execution and backend policy
+
+The current `HydraulicBackend` in `src/wds_optimizer/hydraulics/backend.py` selects Fast EPANET by default, validates it against the WNTR/EPANET path, and falls back to WNTR only for the classified `FastSolverUnavailable` condition. `WDS_FAST_SOLVER=0` forces the WNTR path.
+
+For this feature:
+- Phase 1 reference execution uses a WNTR-backed steady-state evaluator on a fresh network per scenario.
+- Do not change the optimization default or global environment variable behavior.
+- Do not reuse a single mutable WNTR model across scenarios.
+- Keep the original baseline network immutable; each scenario is rebuilt from the same baseline source/state.
+- Backend identity and any fallback must be recorded in the scenario result.
+- A later Fast sensitivity backend must implement the same parameter mutation contract and pass WNTR cross-validation for each parameter family before it can be selected.
+
+The existing Fast Solver currently mutates pipe diameters in its hot path. That is not evidence that it can evaluate demand, roughness, or reservoir-head perturbations.
+
+## 6. Response contract and hydraulic flow gap
+
+Primary direct responses:
+- junction pressure, canonical unit metres of head;
+- pipe flow rate, canonical unit cubic metres per second;
+- pipe velocity, canonical unit metres per second.
+
+Derived responses:
+- minimum pressure over the explicit selected junction set, including the attaining junction ID;
+- maximum velocity over the explicit selected pipe set, including the attaining pipe ID.
+
+All selections must be validated before execution. Preserve deterministic ID ordering. Do not silently drop missing, NaN, or infinite values from aggregates.
+
+### 6.1 Additive HydraulicResult extension
+
+The current `HydraulicResult` contains pressures and velocities but no flow-rate array. Since pipe flow is an approved primary response, extend the result additively with an optional `flows` field defaulting to `None`, preserving existing positional/keyword construction and existing callers.
+
+Requirements:
+- Existing callers that only need pressure and velocity continue to work unchanged.
+- New sensitivity response extraction requires `flows` to be present and shape-aligned with the pipe ID ordering; it must not reconstruct flow from velocity and diameter.
+- WNTR result extraction must read the corresponding link flow-rate output and normalize it to m³/s.
+- Add finite-value, dimensionality, immutability, and length-alignment tests.
+- Fast Solver flow extraction is a separate follow-up; do not claim Fast sensitivity support until it is implemented and validated.
+- Audit all `HydraulicResult` construction sites and serialization/reporting consumers before adding the field.
+
+Before implementation, verify WNTR's actual flow-rate units for the installed version and both benchmark INP unit declarations. Do not infer units from the INP display-unit label alone.
+
+## 7. Finite-difference policy
+
+For a scalar response (f) and parameter (x_i), the central estimate is:
+
+[
+\frac{\partial f}{\partial x_i}
+\approx
+\frac{f(x_i+h_i)-f(x_i-h_i)}{2h_i}
+]
+
+The estimator module must be pure Python/NumPy and independently testable.
+
+Rules:
+- Require a finite, strictly positive effective step.
+- Use central difference only if both perturbations are valid and converged.
+- At a declared bound, use a valid one-sided stencil only if the baseline and required perturbed scenario are valid; record the stencil and actual step.
+- Do not silently switch stencils after an arbitrary solver failure. Solver failure and bound-limited stencils are distinct conditions.
+- If a perturbation exceeds a bound, either reject the request or construct a documented admissible one-sided step; record which occurred.
+- If either required scenario fails for a reason other than a known bound restriction, mark the estimate unavailable with a reason.
+- Relative sensitivity may be computed as ((x/f(x)) (\partial f/\partial x)) only when the baseline input and response are finite and sufficiently separated from zero under a documented numerical threshold. Otherwise omit it and retain the absolute derivative.
+- Step-size stability is checked in Phase 2 using at least two appropriate step scales.
+
+Initial step policy should be scale-aware and parameter-specific, with an explicit caller override. Avoid hard-coded universal percentages for all parameter types. The exact default policy and physical bounds must be finalized with unit tests before user-facing defaults are exposed.
+
+## 8. Scenario isolation and reproducibility
+
+For each baseline/perturbation evaluation:
+- construct a fresh network from the same source or immutable captured baseline;
+- apply exactly one parameter perturbation to the fixed design;
+- run the steady-state backend;
+- extract responses using explicit IDs;
+- retain warnings and failures;
+- close/release backend resources deterministically.
+
+Tests must prove:
+- baseline attributes are unchanged after all scenario runs;
+- running scenarios in a different order produces equivalent per-scenario results;
+- running the same scenario twice produces results within a declared tolerance;
+- parameter application changes only the intended attributes;
+- patterns and multiple demand entries are preserved;
+- IDs and arrays remain aligned.
+
+## 9. Test plan and acceptance gates
+
+### Pure mathematical tests
+- central, forward, and backward derivatives against analytic functions;
+- dimensional units for derivative values;
+- zero/near-zero normalization handling;
+- invalid/non-finite input and response handling;
+- failed scenario behavior and forbidden silent fallback.
+
+### Adapter tests
+- valid and invalid target IDs;
+- empty selectors;
+- finite/bounds validation;
+- exact target mutation and non-target preservation;
+- multiple demand categories and pattern preservation;
+- head-loss formula-specific roughness semantics;
+- reservoir type and unit conversion.
+
+### Hydraulic result/backend tests
+- optional flow field remains backward compatible;
+- flow values are finite, SI-normalized, and ID-aligned;
+- WNTR steady-state response extraction for Hanoi and Two-loop;
+- backend identity and warnings are preserved.
+
+### Integration tests
+- baseline plus OAT scenarios on Hanoi and Two-loop;
+- baseline immutability and scenario-order independence;
+- analytic/synthetic estimator tests remain independent from EPANET integration;
+- existing hydraulic, fast solver, algorithm sensitivity, and API tests remain green.
+
+### Phase 1 acceptance
+Do not mark Phase 1 complete until:
+- all three adapters have explicit semantics and tests;
+- pressure, flow, and velocity extraction is verified;
+- scenario isolation and repeatability pass;
+- finite-difference estimates match analytic fixtures;
+- WNTR benchmark integration tests pass for both networks;
+- existing public API behavior remains unchanged;
+- no EPS/global-sensitivity claims are made.
+
+## 10. Open implementation questions to resolve during code audit
+
+1. Confirm WNTR flow-rate output units for the installed WNTR version and the two benchmark INP files.
+2. Confirm how all demand-timeseries entries are represented and copied by the installed WNTR version.
+3. Confirm head-loss enum values and roughness native-unit conversion paths for supported benchmark networks.
+4. Audit every HydraulicResult constructor and consumer before adding the optional flow field.
+5. Confirm how reservoir base-head is represented and converted for the detected network unit system.
+
+These are code-audit/test questions, not reasons to expand the approved scientific scope.
