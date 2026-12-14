@@ -1,6 +1,6 @@
 # P2 — Service Durable Run Records and Restart-Recovery Contract
 
-**Status:** SQLite model verified on target Windows; read-only recovery review and orchestrator committed; latest orchestrator tests pending; native recovery unverified  
+**Status:** SQLite model and read-only Recovery Review/Orchestrator verified on target Windows; native recovery unverified  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent:** `p2-sandbox-service-contract.md`  
 **Related:** `p2-sandbox-service-ipc-contract.md`
@@ -245,7 +245,7 @@ It must not:
 - Reattachment/termination of an active Worker after Service restart remains undefined.
 - Hard per-run/aggregate quota, complete storage coverage, and all other native security gates remain NOT VERIFIED.
 
-The next safe code slice is the isolated SQLite record store and synthetic recovery decision model. It is not a production Service persistence layer until the database location, access control, native resource adapter, and restart behavior are independently designed and verified.
+The SQLite store and synthetic recovery decision model are implemented and tested. They are not a production Service persistence layer until the database location, access control, native resource adapter, and restart behavior are independently designed and verified.
 
 
 ## 10. Current pure-Python implementation
@@ -318,3 +318,30 @@ authentication and native storage/security gates remain independent.
 **Verification:** state-store suite: 27 passed in 3.07s; 14-file regression
 suite: 256 passed in 46.91s, as reported by the user. The new recovery-review
 and startup-orchestrator suites have not yet been run on target Windows.
+
+
+## 12. Native resource discovery and authenticated observation boundary
+
+The next design boundary is specified in
+`p2-sandbox-native-resource-discovery-contract.md`.
+
+The current `ObservationProvider` callable and enum values remain a synthetic
+test seam. They are not an authenticated provider and must not be used to
+claim that a Windows resource is owned, active, inactive, or absent.
+
+The future provider contract requires immutable, versioned evidence bound to
+the exact Service instance, run ID, resource-operation ID, opaque resource
+key, and closed resource type. Provider authority must be established by the
+Service's controlled construction/execution boundary; a result object cannot
+self-assert trust. Missing, stale, incomplete, mismatched, unsupported, or
+conflicting evidence is ambiguous or quarantined, never proof of absence.
+
+The contract separately addresses Process/Job, anonymous/named IPC,
+AppContainer profile/SID, and Workspace/storage discovery. It also requires
+resource dependency ordering and states that point-in-time observations do
+not authorize later actions using stale evidence.
+
+**Verification:** the user reported **30 passed** for the focused Recovery
+Review/Orchestrator suites and **286 passed in 40.06s** for the 16-file
+regression suite. These results validate only the Python and mocked paths
+exercised by those tests. No native provider or action executor exists.
