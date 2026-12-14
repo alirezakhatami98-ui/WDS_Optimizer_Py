@@ -1,6 +1,6 @@
 # P2 — Service Durable Run Records and Restart-Recovery Contract
 
-**Status:** SQLite model verified on target Windows; read-only recovery review added; native recovery unverified  
+**Status:** SQLite model verified on target Windows; read-only recovery review and orchestrator committed; latest orchestrator tests pending; native recovery unverified  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent:** `p2-sandbox-service-contract.md`  
 **Related:** `p2-sandbox-service-ipc-contract.md`
@@ -297,3 +297,24 @@ separately designed and verified native provider supplies them.
 on the user's Windows 10 Pro environment. The 14-file regression suite passed
 **256 tests in 46.91s**. These results predate the new recovery-review module;
 its focused and regression tests remain pending.
+
+
+## 11. Read-only startup orchestration
+
+`src/wds_optimizer/algorithm_api/sandbox/service_recovery.py` adds
+`ServiceRecoveryOrchestrator`. It enumerates durable recovery candidates,
+requests one injected observation per unique pending resource key, and
+delegates the decision to `service_recovery_review.review_recovery_candidates`.
+
+The observation provider is an interface boundary only. No production
+provider is supplied. If the provider is missing, throws, or returns an
+unregistered value, the resource is treated as ambiguous. The orchestrator
+does not mutate the SQLite store or invoke any cleanup operation.
+
+The resulting report keeps capacity `UNKNOWN` and mutating Service operations
+blocked even if the recovery journal is clear. The unresolved same-user Host
+authentication and native storage/security gates remain independent.
+
+**Verification:** state-store suite: 27 passed in 3.07s; 14-file regression
+suite: 256 passed in 46.91s, as reported by the user. The new recovery-review
+and startup-orchestrator suites have not yet been run on target Windows.
