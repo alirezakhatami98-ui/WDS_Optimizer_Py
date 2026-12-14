@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from wds_optimizer.algorithm_api.sandbox.host_dispatcher import HostMessageDispatcher
@@ -155,4 +157,43 @@ def test_watchdog_forces_worker_exit_after_cancellation_grace():
     assert snapshot.process_exit_confirmed
     assert snapshot.process_exit_code == 23
     assert snapshot.outcome.value == "cancelled"
+    assert snapshot.terminal_message is None
+
+
+def test_deadline_watchdog_forces_exit_and_preserves_timeout_outcome():
+    release_reader = threading.Event()
+
+    class BlockingSession(FakeSession):
+        def read_message(self, reader, direction):
+            self.read_calls += 1
+            if not release_reader.wait(2):
+                raise TimeoutError("test reader did not unblock")
+            raise EOFError("pipe closed after deadline termination")
+
+    class TerminatingWorker(FakeWorker):
+        def terminate_and_wait(self, timeout_ms):
+            release_reader.set()
+            return 31
+
+    state = RunSupervisorState(0.02)
+    state.mark_prepared()
+    assert state.mark_running()
+    supervisor = RunSupervisor(
+        state, worker=TerminatingWorker(), rpc=FakeRpc()
+    )
+    dispatcher = HostMessageDispatcher(
+        BlockingSession([]), reader=FakeReader(), rpc_handler=FakeRpc(),
+        supervisor=supervisor,
+    )
+
+    from wds_optimizer.algorithm_api.sandbox.errors import SandboxTimeoutError
+    with pytest.raises(SandboxTimeoutError, match="deadline grace"):
+        dispatcher.dispatch_until_terminal(
+            watchdog_interval_seconds=0.005, cancel_grace_seconds=0.03
+        )
+
+    snapshot = supervisor.snapshot()
+    assert snapshot.process_exit_confirmed
+    assert snapshot.process_exit_code == 31
+    assert snapshot.outcome.value == "timed_out"
     assert snapshot.terminal_message is None
