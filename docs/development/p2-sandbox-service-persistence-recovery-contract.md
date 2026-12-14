@@ -1,6 +1,6 @@
 # P2 — Service Durable Run Records and Restart-Recovery Contract
 
-**Status:** Pure-Python SQLite model committed; target-Windows tests pending; native recovery unverified  
+**Status:** SQLite model verified on target Windows; read-only recovery review added; native recovery unverified  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent:** `p2-sandbox-service-contract.md`  
 **Related:** `p2-sandbox-service-ipc-contract.md`
@@ -277,3 +277,23 @@ observations are test inputs, not native evidence.
 
 **Verification status:** code and tests are committed; the user's Windows
 test execution is pending.
+
+
+## 11. Read-only recovery candidate review
+
+The module `sandbox/service_recovery_review.py` provides
+`review_recovery_candidates(store, observations_by_run)`. It enumerates
+durable candidates, reads each run's resource-operation journal, rejects
+observations attributed to unknown run/resource keys, and returns immutable
+assessments. Missing evidence and inconsistent recovery flags are
+quarantined; active resources are preserved; inactive resources remain
+pending separately authorized cleanup.
+
+The review function performs no native observation itself and has no
+cleanup/action interface. Its inputs are not evidence unless a future,
+separately designed and verified native provider supplies them.
+
+**Verification:** the SQLite state-store suite passed **27 tests in 3.07s**
+on the user's Windows 10 Pro environment. The 14-file regression suite passed
+**256 tests in 46.91s**. These results predate the new recovery-review module;
+its focused and regression tests remain pending.
