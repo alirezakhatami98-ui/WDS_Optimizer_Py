@@ -228,6 +228,7 @@ class HostMessageDispatcher:
             raise RuntimeError("Dispatcher is already terminal.")
         finally:
             stop_watchdog.set()
-            watchdog.join(timeout=max(1.0, watchdog_interval_seconds * 4))
+            # Do not let cleanup race a watchdog still inside a cancellation/termination action.
+            watchdog.join()
             if watchdog_errors:
                 raise RuntimeError("Worker watchdog failed.") from watchdog_errors[0]
