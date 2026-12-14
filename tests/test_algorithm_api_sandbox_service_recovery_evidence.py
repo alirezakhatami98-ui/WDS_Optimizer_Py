@@ -24,6 +24,7 @@ from wds_optimizer.algorithm_api.sandbox.service_state_store import (
 
 NOW = "2026-12-14T20:30:00Z"
 SERVICE_ID = "service-install-01"
+_DEFAULT_IDENTITY = object()
 
 
 def operation(
@@ -56,18 +57,19 @@ def evidence(
     resource_type=None,
     observation=NativeObservation.OWNED_ACTIVE,
     observed_at_utc=NOW,
-    identity=None,
+    identity=_DEFAULT_IDENTITY,
     status=RecoveryEvidenceStatus.COMPLETE,
     schema_version=EVIDENCE_SCHEMA_VERSION,
 ):
     op = op or operation()
     resource_type = resource_type or resource_type_for_operation(op)
-    identity = identity or NativeIdentityEvidence(
-        resource_type=resource_type,
-        stable_id="native-object-01",
-        generation="generation-01",
-        attributes=(("source", "synthetic-test"),),
-    )
+    if identity is _DEFAULT_IDENTITY:
+        identity = NativeIdentityEvidence(
+            resource_type=resource_type,
+            stable_id="native-object-01",
+            generation="generation-01",
+            attributes=(("source", "synthetic-test"),),
+        )
     return RecoveryEvidence(
         schema_version=schema_version,
         service_instance_id=service_instance_id,
