@@ -1,6 +1,6 @@
 # P2 — Sandbox Run Coordinator Contract
 
-**Status:** INJECTED COORDINATOR IMPLEMENTED — partial-process recovery verified on target Windows (39 process tests; 160 focused regression tests); recovery-owner handoff slice committed and awaiting Windows execution; production verifier and launch remain disabled  
+**Status:** INJECTED COORDINATOR IMPLEMENTED — 165 focused regression tests passed on target Windows before the prepared-resource bundle; bundle and retry-safe pipe cleanup committed, target-Windows verification pending; production verifier and launch remain disabled  
 **Branch:** `work/p2-windows-sandbox`
 
 ## Purpose
@@ -250,3 +250,14 @@ This is an ownership primitive, **not** a production ResourceFactory. It does
 not provision a workspace, create IPC, configure ACLs, enforce quotas, verify
 native gates, or authorize Worker resume. The new focused tests are committed
 but target-Windows execution is pending.
+
+
+### Retry-safe IPC endpoint cleanup
+
+The prepared-resource bundle exposed a retry requirement in the underlying
+`WindowsHostPipeEndpoints.close()` implementation. Cleanup now tracks each
+Host stream and each child HANDLE independently, marks ownership released only
+after the corresponding close operation succeeds, and retries only unfinished
+resources. A failed close no longer sets the whole endpoint owner to closed.
+The focused retry test uses a deterministic fake Win32 API; target-Windows
+regression execution remains pending.
