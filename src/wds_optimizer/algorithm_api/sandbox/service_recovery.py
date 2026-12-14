@@ -1,38 +1,27 @@
-"""Read-only orchestration for conservative Service restart assessment.
+"""Read-only orchestration for conservative Service startup recovery.
 
-The orchestrator reads durable records and accepts observations from an
-injected provider. It never performs OS operations or mutates the store.
+This layer gathers observations from an injected provider and delegates
+classification to service_recovery_review. It never mutates the store or OS.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable
 
+from .service_recovery_review import RecoveryAssessment, review_recovery_candidates
 from .service_state_store import (
     NativeObservation,
-    RecoveryDecision,
-    RecoveryPlan,
     ResourceOperationPhase,
-    ResourceOperationRecord,
-    RunRecord,
     SQLiteServiceStateStore,
-    plan_restart_recovery,
 )
 
 
-ObservationProvider = Callable[[str, str], NativeObservation]
-
-
-@dataclass(frozen=True)
-class RunRecoveryAssessment:
-    run: RunRecord
-    plan: RecoveryPlan
-    journal_flag_clear: bool
+ObservationProvider = Callable[[str, str], NativeObservation | str]
 
 
 @dataclass(frozen=True)
 class StartupRecoveryReport:
-    assessments: tuple[RunRecoveryAssessment, ...]
+    assessments: tuple[RecoveryAssessment, ...]
     journal_clear: bool
     unresolved_run_ids: tuple[str, ...]
     capacity_state: str
@@ -40,11 +29,11 @@ class StartupRecoveryReport:
 
 
 class ServiceRecoveryOrchestrator:
-    """Build startup assessments without releasing or changing any resource.
+    """Build a read-only startup report from durable rows and injected evidence.
 
     observation_provider(run_id, resource_key) must be a read-only,
-    independently authorized source of native observations. If absent, raises,
-    or returns an unknown value, the resource is treated as AMBIGUOUS.
+    independently authorized source of native observations. Provider failures
+    and unknown values become AMBIGUOUS; they never imply resource absence.
     """
 
     def __init__(
@@ -60,74 +49,46 @@ class ServiceRecoveryOrchestrator:
         self._observation_provider = observation_provider
 
     def assess_startup(self) -> StartupRecoveryReport:
-        assessments: list[RunRecoveryAssessment] = []
-        unresolved: list[str] = []
-
+        observations_by_run: dict[str, dict[str, NativeObservation]] = {}
         for run in self._store.list_recovery_candidates():
             operations = self._store.list_resource_operations(run.run_id)
-            observations = self._collect_observations(run.run_id, operations)
-            plan = plan_restart_recovery(run.state, operations, observations)
+            pending_keys = {
+                operation.resource_key
+                for operation in operations
+                if operation.phase is not ResourceOperationPhase.RELEASED_CONFIRMED
+            }
+            observations: dict[str, NativeObservation] = {}
+            for resource_key in sorted(pending_keys):
+                if self._observation_provider is None:
+                    continue
+                try:
+                    value = self._observation_provider(run.run_id, resource_key)
+                    observations[resource_key] = (
+                        value if isinstance(value, NativeObservation)
+                        else NativeObservation(value)
+                    )
+                except Exception:
+                    observations[resource_key] = NativeObservation.AMBIGUOUS
+            observations_by_run[run.run_id] = observations
 
-            # A set recovery flag is durable evidence that cleanup/reconciliation
-            # has not been acknowledged. Do not clear it based only on an empty
-            # journal or synthetic absence.
-            journal_flag_clear = not run.recovery_required
-            if not journal_flag_clear and plan.decision is RecoveryDecision.NO_PENDING_JOURNAL_WORK:
-                plan = RecoveryPlan(
-                    RecoveryDecision.QUARANTINE,
-                    plan.reasons + (
-                        "durable recovery_required flag remains set; metadata is not auto-cleared",
-                    ),
-                )
-
-            assessment = RunRecoveryAssessment(
-                run=run, plan=plan, journal_flag_clear=journal_flag_clear,
-            )
-            assessments.append(assessment)
-            if plan.decision is not RecoveryDecision.NO_PENDING_JOURNAL_WORK:
-                unresolved.append(run.run_id)
-
-        journal_clear = not unresolved
+        assessments = review_recovery_candidates(self._store, observations_by_run)
+        unresolved = tuple(
+            item.run_id for item in assessments
+            if item.decision.value != "NO_PENDING_JOURNAL_WORK"
+        )
         return StartupRecoveryReport(
-            assessments=tuple(assessments),
-            journal_clear=journal_clear,
-            unresolved_run_ids=tuple(unresolved),
-            # Native storage coverage and hard quota gates are still unverified.
+            assessments=assessments,
+            journal_clear=not unresolved,
+            unresolved_run_ids=unresolved,
+            # Native storage coverage and hard quota gates remain unverified.
             capacity_state="UNKNOWN",
-            # Same-user Host authentication and other global gates are independent.
+            # Host authentication and other global security gates are independent.
             mutating_operations_blocked=True,
         )
-
-    def _collect_observations(
-        self,
-        run_id: str,
-        operations: tuple[ResourceOperationRecord, ...],
-    ) -> dict[str, NativeObservation]:
-        if self._observation_provider is None:
-            return {}
-
-        observations: dict[str, NativeObservation] = {}
-        pending_keys = {
-            operation.resource_key
-            for operation in operations
-            if operation.phase is not ResourceOperationPhase.RELEASED_CONFIRMED
-        }
-        for resource_key in sorted(pending_keys):
-            try:
-                value = self._observation_provider(run_id, resource_key)
-                observations[resource_key] = (
-                    value if isinstance(value, NativeObservation)
-                    else NativeObservation(value)
-                )
-            except Exception:
-                # Provider failure is not evidence of absence or safe release.
-                observations[resource_key] = NativeObservation.AMBIGUOUS
-        return observations
 
 
 __all__ = [
     "ObservationProvider",
-    "RunRecoveryAssessment",
     "ServiceRecoveryOrchestrator",
     "StartupRecoveryReport",
 ]
