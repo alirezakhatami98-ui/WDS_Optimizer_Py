@@ -7,6 +7,7 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.host_dispatcher import HostMessageDispatcher
 from wds_optimizer.algorithm_api.sandbox.supervisor import RunSupervisorState
 from wds_optimizer.algorithm_api.sandbox.run_supervisor import RunSupervisor
+from wds_optimizer.algorithm_api.sandbox.errors import SandboxIpcReadTimeout, SandboxWatchdogError
 
 
 class FakeSession:
@@ -128,7 +129,7 @@ def test_watchdog_forces_worker_exit_after_cancellation_grace():
     terminated = threading.Event()
 
     class BlockingSession(FakeSession):
-        def read_message(self, reader, direction):
+        def read_message(self, reader, direction, *, timeout_seconds=None):
             assert direction == "worker_to_host"
             self.read_calls += 1
             if not release_reader.wait(2):
@@ -228,4 +229,76 @@ def test_run_and_cleanup_releases_resources_after_transport_failure():
     assert snapshot.outcome.value == "transport_failed"
     assert snapshot.process_exit_confirmed
     assert snapshot.resources_released
+    assert rpc.closed == 1
+
+
+def test_dispatch_until_terminal_tolerates_nonfatal_read_poll_timeout():
+    terminal = {"type": "complete", "message_id": "done-after-poll", "payload": {}}
+
+    class PollThenTerminalSession(FakeSession):
+        def read_message(self, reader, direction, *, timeout_seconds=None):
+            self.read_calls += 1
+            if self.read_calls == 1:
+                raise SandboxIpcReadTimeout("poll expired")
+            return terminal
+
+    state = RunSupervisorState(30)
+    state.mark_prepared()
+    state.mark_running()
+    worker = FakeWorker()
+    rpc = FakeRpc()
+    supervisor = RunSupervisor(state, worker=worker, rpc=rpc)
+    dispatcher = HostMessageDispatcher(
+        PollThenTerminalSession([]), reader=FakeReader(),
+        rpc_handler=rpc, supervisor=supervisor,
+    )
+
+    event = dispatcher.dispatch_until_terminal(
+        watchdog_interval_seconds=0.01,
+        watchdog_join_timeout_seconds=0.2,
+    )
+
+    assert event.message_type == "complete"
+    assert supervisor.snapshot().terminal_message == "complete"
+
+
+def test_stuck_watchdog_terminates_worker_and_retains_owners_until_rpc_unwinds():
+    release_rpc = threading.Event()
+
+    class StuckCancelRpc(FakeRpc):
+        def request_cancel(self):
+            release_rpc.wait(2)
+            return True
+
+    class PollingSession(FakeSession):
+        def read_message(self, reader, direction, *, timeout_seconds=None):
+            self.read_calls += 1
+            raise SandboxIpcReadTimeout("no worker frame yet")
+
+    state = RunSupervisorState(0.01)
+    state.mark_prepared()
+    state.mark_running()
+    worker = FakeWorker()
+    rpc = StuckCancelRpc()
+    supervisor = RunSupervisor(state, worker=worker, rpc=rpc)
+    dispatcher = HostMessageDispatcher(
+        PollingSession([]), reader=FakeReader(), rpc_handler=rpc,
+        supervisor=supervisor,
+    )
+
+    with pytest.raises(SandboxWatchdogError, match="ownership is retained"):
+        dispatcher.run_and_cleanup(
+            watchdog_interval_seconds=0.005,
+            watchdog_join_timeout_seconds=0.02,
+        )
+
+    snapshot = supervisor.snapshot()
+    assert snapshot.process_exit_confirmed
+    assert worker.terminated == 1
+    assert worker.closed == 0
+    assert rpc.closed == 0
+
+    release_rpc.set()
+    supervisor.cleanup()
+    assert worker.closed == 1
     assert rpc.closed == 1
