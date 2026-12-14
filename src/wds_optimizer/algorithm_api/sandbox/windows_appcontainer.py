@@ -208,15 +208,22 @@ def create_run_appcontainer_profile(
         return WindowsAppContainerProfile(name=name, _sid=sid, _api=api)
     except Exception as exc:
         cleanup_errors: list[str] = []
+        profile_deleted = not created
+        sid_freed = not bool(sid)
+
         if sid:
             try:
                 api.free_sid(sid)
+                sid_freed = True
             except Exception as cleanup_exc:
                 cleanup_errors.append(f"FreeSid failed: {cleanup_exc}")
+
         if created:
             try:
                 cleanup_result = _normalize_hresult(api.delete_profile(name))
-                if cleanup_result != 0:
+                if cleanup_result == 0:
+                    profile_deleted = True
+                else:
                     cleanup_errors.append(
                         "DeleteAppContainerProfile failed with HRESULT "
                         f"0x{cleanup_result:08X}."
@@ -227,10 +234,24 @@ def create_run_appcontainer_profile(
                 )
 
         if cleanup_errors:
-            raise SandboxSetupError(
+            # Preserve a retryable owner for whichever native resource remains.
+            # The profile and SID have independent lifetimes: either may have
+            # been released successfully while the other cleanup failed.
+            recovery = WindowsAppContainerProfile(
+                name=name,
+                _sid=sid if sid else ctypes.c_void_p(),
+                _api=api,
+            )
+            recovery._profile_deleted = profile_deleted
+            recovery._sid_freed = sid_freed
+            if sid_freed:
+                recovery._sid = ctypes.c_void_p()
+            error = SandboxSetupError(
                 "AppContainer creation failed and cleanup was incomplete: "
                 + " ".join(cleanup_errors)
-            ) from exc
+            )
+            error.recovery_owner = recovery
+            raise error from exc
         if isinstance(exc, SandboxSetupError):
             raise
         raise SandboxSetupError(
