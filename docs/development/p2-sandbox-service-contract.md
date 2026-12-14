@@ -239,15 +239,23 @@ The user approved the following architectural decisions on 2026-12-07:
 
 These are architecture decisions, not implementation or verification claims.
 
-## 13. Next work item
+## 13. IPC protocol design artifact
 
-The next design artifact is the versioned IPC message protocol and authorization model. It must specify:
+The versioned protocol and authorization design is recorded in
+`p2-sandbox-service-ipc-contract.md`. It defines the provisional frame
+format, exact operation registry and payloads, response schemas, error
+taxonomy, sequencing, replay/idempotency behavior, lifecycle constraints,
+and the public status boundary.
 
-- Exact request/response schemas and maximum message sizes.
-- Client authentication and authorization, including same-user hostile-process considerations.
-- Named Pipe DACL and network-access denial.
-- Replay protection, request correlation, idempotency, and state-transition rules.
-- Error taxonomy and fail-closed behavior.
-- Which status fields are safe to expose to Host.
+**Important unresolved gate:** the protocol document does not solve
+authentication of the genuine Host against a hostile process running as the
+same interactive user. A Named Pipe DACL, PID, process path, command line,
+parent PID, or user-profile secret alone is not accepted as sufficient proof.
+The same-user authentication design and native evidence remain mandatory
+before any privileged Service implementation.
 
-After protocol design, perform isolated native feasibility experiments for identity/AppContainer/Job Object composition and NTFS quota enforcement. No production Service implementation or Worker activation should begin before these experiments and the remaining storage coverage/recovery gates are approved and passed.
+The next implementation slice, after review of the protocol contract, is a
+pure-Python codec/schema/state-machine module with deterministic tests and no
+Windows API calls. Native identity/AppContainer/Job Object and NTFS quota
+feasibility remain separate gated experiments. No production Service
+implementation or Worker activation is authorized by this design artifact.
