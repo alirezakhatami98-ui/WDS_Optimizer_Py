@@ -455,3 +455,101 @@ def test_host_evaluation_control_is_idempotent():
     assert control.request_cancel() is True
     assert control.is_cancelled() is True
     assert control.request_cancel() is False
+
+
+
+def test_worker_remote_evaluator_observes_cancel_while_algorithm_is_between_rpc_calls():
+    import time
+
+    host_session, worker_session = make_executing_sessions()
+    host_to_worker = MemoryPipe()
+    worker_to_host = MemoryPipe()
+    remote = WorkerRemoteEvaluator(
+        make_problem(), worker_session,
+        reader=host_to_worker, writer=worker_to_host,
+    )
+    remote.start_control_reader()
+    host_session.write_message(
+        host_to_worker, "host_to_worker", "cancel", {},
+    )
+
+    deadline = time.monotonic() + 2
+    while not remote.is_cancelled() and time.monotonic() < deadline:
+        time.sleep(0.001)
+
+    assert remote.is_cancelled()
+    with pytest.raises(OptimizationCancelled):
+        remote.check_cancelled()
+    remote.close()
+    host_to_worker.close()
+    worker_to_host.close()
+
+
+def test_worker_remote_evaluator_consumes_async_cancel_before_cancelled_rpc_response():
+    import time
+
+    from wds_optimizer.algorithm_api.sandbox.evaluator_rpc import HostEvaluationControl
+
+    host_session, worker_session = make_executing_sessions()
+    host_to_worker = MemoryPipe()
+    worker_to_host = MemoryPipe()
+    control = HostEvaluationControl()
+
+    class BlockingEvaluator(FakeHostEvaluator):
+        def __init__(self, problem):
+            super().__init__(problem)
+            self.started = threading.Event()
+
+        def evaluate_population(self, population):
+            self.started.set()
+            while not control.is_cancelled():
+                time.sleep(0.001)
+            raise OptimizationCancelled()
+
+    evaluator = BlockingEvaluator(make_problem())
+    adapter = HostEvaluatorRpcAdapter(
+        evaluator, host_session,
+        reader=worker_to_host, writer=host_to_worker,
+        cancellation_control=control,
+    )
+    remote = WorkerRemoteEvaluator(
+        make_problem(), worker_session,
+        reader=host_to_worker, writer=worker_to_host,
+        timeout_seconds=2,
+    )
+    host_errors = []
+    worker_outcomes = []
+
+    def serve():
+        try:
+            adapter.serve_once(timeout_seconds=2)
+        except Exception as exc:
+            host_errors.append(exc)
+
+    def evaluate():
+        try:
+            remote.evaluate_population(np.asarray([[0], [1]], dtype=np.int64))
+        except OptimizationCancelled:
+            worker_outcomes.append("cancelled")
+        except Exception as exc:
+            worker_outcomes.append(exc)
+
+    host_thread = threading.Thread(target=serve, daemon=True)
+    worker_thread = threading.Thread(target=evaluate, daemon=True)
+    host_thread.start()
+    worker_thread.start()
+    assert evaluator.started.wait(2)
+    assert adapter.request_cancel() is True
+    host_thread.join(2)
+    worker_thread.join(2)
+
+    assert not host_thread.is_alive()
+    assert not worker_thread.is_alive()
+    assert not host_errors
+    assert worker_outcomes == ["cancelled"]
+    assert remote.is_cancelled()
+    assert worker_session.state.value == "CANCELLING"
+    adapter.close()
+    remote.close()
+    host_to_worker.close()
+    worker_to_host.close()
