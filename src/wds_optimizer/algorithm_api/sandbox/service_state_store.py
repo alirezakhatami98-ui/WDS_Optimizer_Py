@@ -28,6 +28,7 @@ from .service_ipc import (
 STORE_SCHEMA_VERSION = 2
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _OPAQUE_REF_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_SERVICE_INSTANCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 class ServiceStateStoreError(RuntimeError):
@@ -212,6 +213,12 @@ def _validate_opaque_ref(value: str, field: str) -> str:
     return value
 
 
+def _validate_service_instance_id(value: str) -> str:
+    if not isinstance(value, str) or not _SERVICE_INSTANCE_RE.fullmatch(value):
+        raise ServiceStateStoreError("service_instance_id must be a bounded opaque token.")
+    return value
+
+
 def _request_digest(request: Mapping[str, Any], owner_ref: str) -> str:
     semantic = {
         "operation": request["operation"],
@@ -263,7 +270,7 @@ class SQLiteServiceStateStore:
         if not path.parent.exists():
             raise ValueError("database parent directory must already exist.")
         if service_instance_id is not None:
-            service_instance_id = _validate_opaque_ref(service_instance_id, "service_instance_id")
+            service_instance_id = _validate_service_instance_id(service_instance_id)
         self._requested_service_instance_id = service_instance_id
         self._service_instance_id: str | None = None
         self._path = path
@@ -494,7 +501,7 @@ class SQLiteServiceStateStore:
             if len(metadata_rows) != 1:
                 raise ServiceStateStoreSchemaError("Service metadata must contain exactly one instance identity.")
             try:
-                _validate_opaque_ref(metadata_rows[0]["service_instance_id"], "service_instance_id")
+                _validate_service_instance_id(metadata_rows[0]["service_instance_id"])
                 for operation in connection.execute(
                     "SELECT kind, resource_type, correlation_id FROM resource_operations"
                 ):
