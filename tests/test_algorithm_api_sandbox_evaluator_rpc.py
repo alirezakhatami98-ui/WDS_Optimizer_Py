@@ -258,6 +258,7 @@ def test_remote_evaluator_transposes_candidate_major_wire_vectors_and_preserves_
     assert remote.nfe == evaluator.nfe
     assert remote.n_sim == evaluator.n_sim
     adapter.close()
+    remote.close()
     assert evaluator.closed
 
 
@@ -286,6 +287,7 @@ def test_remote_evaluator_requests_hydraulics_for_one_candidate_only():
     assert remote.nfe == evaluator.nfe == 1
     assert remote.n_sim == evaluator.n_sim == 1
     adapter.close()
+    remote.close()
 
 
 def test_remote_evaluator_rejects_bad_population_before_ipc():
@@ -297,6 +299,7 @@ def test_remote_evaluator_rejects_bad_population_before_ipc():
     with pytest.raises(ValueError, match="two-dimensional integer"):
         remote.evaluate_population([[0.0], [1.0]])
     assert worker_session.outstanding_count == 0
+    remote.close()
 
 
 def test_host_adapter_closes_only_its_owned_evaluator_once():
