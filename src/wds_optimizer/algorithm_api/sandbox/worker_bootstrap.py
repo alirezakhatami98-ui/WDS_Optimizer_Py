@@ -646,8 +646,8 @@ def _run_rpc_cancel_self_check(package_root: Path, arguments: list[str]) -> int:
     if len(arguments) != 4 or arguments[0] != "--rpc-cancel-self-check":
         raise WorkerBootstrapError("RPC cancellation self-check arguments are malformed.")
 
-    activate_verified_runtime(package_root)
     try:
+        activate_verified_runtime(package_root)
         from wds_optimizer.algorithm_api.context import OptimizationCancelled
         from wds_optimizer.algorithm_api.sandbox.evaluator_rpc_dto import (
             problem_from_payload, config_from_payload,
