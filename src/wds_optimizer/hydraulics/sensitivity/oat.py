@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from .estimation import FiniteDifferenceEstimate, estimate_finite_difference
 from .response import HydraulicResponseError, HydraulicSensitivityResponse
 from .scenario import ScenarioProvenance
-from .runner import run_wntr_scenario
+from .runner import run_fast_scenario, run_wntr_scenario
 
 
 class HydraulicSensitivityExecutionError(RuntimeError):
@@ -110,6 +110,7 @@ def run_oat_sensitivity(
     maximum_parameter: float | None = None,
     parameter_zero_tolerance: float = 0.0,
     response_zero_tolerance: float = 0.0,
+    backend: str = "wntr_epanet",
 ) -> HydraulicOATResult:
     """Run baseline and admissible +/- scenarios from the same pristine model.
 
@@ -122,6 +123,10 @@ def run_oat_sensitivity(
     non-convergence is never reclassified as a bound.
     """
     from .scenario import build_isolated_scenario
+
+    if backend not in {"wntr_epanet", "fast_epanet"}:
+        raise ValueError("backend must be 'wntr_epanet' or 'fast_epanet'.")
+    scenario_runner = run_wntr_scenario if backend == "wntr_epanet" else run_fast_scenario
 
     if isinstance(target_ids, str):
         raise TypeError("target_ids must be an iterable of IDs, not a string.")
@@ -177,7 +182,7 @@ def run_oat_sensitivity(
             value=value,
         )
         try:
-            response = run_wntr_scenario(
+            response = scenario_runner(
                 scenario, junction_ids=junction_ids, pipe_ids=pipe_ids
             )
         except HydraulicResponseError as exc:
