@@ -248,7 +248,7 @@ The existing modules retain distinct responsibilities:
 - Future native provider: read-only native discovery and typed evidence construction; no cleanup action.
 - Future recovery action executor: separate, explicitly authorized design; not part of this phase.
 
-The current `ObservationProvider = Callable[[str, str], NativeObservation | str]` is still retained only as a synthetic test seam. The typed evidence model exists, but the orchestrator and review layer have not yet been migrated to consume it. Do not relabel the existing callable as authenticated or native.
+The legacy enum ObservationProvider remains only as a synthetic compatibility/test seam. The review and orchestrator now also expose a typed-evidence path keyed by durable operation ID. The typed path validates exact binding and freshness and treats all invalid or missing evidence as AMBIGUOUS. It still does not authenticate the provider or prove native truth. Do not relabel either injected callable as an authenticated native provider.
 
 Before introducing a provider implementation, update the state-store schema/contract as necessary to enforce unique resource-key binding and to persist the resource type, Service instance identity, operation identity, and any non-secret correlation metadata required by the selected native mechanism. Add migration and corruption/rollback tests.
 
@@ -306,3 +306,20 @@ The SQLite schema does not yet persist Service instance identity, resource
 type, or ownership correlation metadata. Until the next store migration and
 typed review integration are complete, the new validator is a standalone
 model/test boundary and the legacy enum-based orchestrator remains synthetic.
+
+
+### Typed review/orchestrator integration status
+
+The pure-Python typed integration is now implemented. The preferred
+orchestrator path requests one RecoveryEvidence result per pending durable
+resource operation. Review validates the evidence against that exact operation,
+the caller-supplied expected Service instance ID, and the assessment timestamp.
+Missing, stale, incomplete, conflicting, or mismatched results are converted
+to AMBIGUOUS. Conflicting observations for multiple operations that share a
+resource key are also AMBIGUOUS.
+
+The Service instance ID is not yet persisted in SQLite, and the injected
+provider is not authenticated. This integration is a validation/classification
+boundary only; it does not establish native truth or authorize cleanup.
+
+**Target-Windows verification pending** for this integration slice.
