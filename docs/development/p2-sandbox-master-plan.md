@@ -1228,8 +1228,39 @@ blocked because Host authentication and native security gates are independent
 of recovery-journal status. The orchestrator does not update SQLite records,
 perform cleanup, inspect/terminate processes, or release capacity.
 
-**Verification:** implementation and tests are committed; target-Windows
-execution is pending. The preceding state-store verification remains
-**27 passed** and **256 passed** for its previously exercised scope; it does
-not include this new orchestrator. Native recovery and all OS security gates
-remain unverified.
+**Verification:** included in the user's latest focused Recovery Review /
+Orchestrator result (**30 passed**) and 16-file regression result
+(**286 passed in 40.06s**). These are Python-level and mocked-path results;
+native resource discovery, Host authentication, native cleanup, and all OS
+security gates remain unverified.
+
+
+### 7.36 — Native resource discovery and authenticated observation contract
+
+Added `p2-sandbox-native-resource-discovery-contract.md` and linked the next
+recovery boundary to the durable persistence/recovery contract.
+
+The document establishes that the current enum-returning injected observation
+callable is a synthetic test seam, not an authenticated native provider. A
+future provider must return immutable, versioned evidence bound to the exact
+Service instance, run, operation, opaque resource key, and closed resource
+type. Provider authority must come from the Service's controlled construction
+and execution boundary, not from self-asserted fields in its result.
+
+The contract defines conservative observation semantics, resource-specific
+discovery requirements for Worker Process/Job, IPC endpoints, AppContainer
+profile/SID, and Workspace/storage, as well as race handling, dependency
+ordering, degraded startup, typed validation tests, and implementation gates.
+
+**Important:** this is a documentation/design slice only. No native provider,
+Windows discovery API, Service authentication, cleanup action, or capacity
+release was implemented or authorized. Same-user Host authentication,
+protected Service storage, process/Job ownership proof, IPC restart
+reconciliation, AppContainer ownership, complete storage coverage, and hard
+per-run/aggregate quota remain NOT VERIFIED.
+
+**Verification:** documentation-only change; no tests were run for this
+contract. The user's latest test evidence is **30 focused Recovery/Review
+tests passed** and **286 tests passed in the 16-file regression suite in
+40.06s**. Those results verify the code paths exercised by those tests, not
+native resource discovery or enforcement.
