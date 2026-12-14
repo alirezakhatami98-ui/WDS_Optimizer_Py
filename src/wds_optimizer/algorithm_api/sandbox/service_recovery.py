@@ -74,7 +74,7 @@ class ServiceRecoveryOrchestrator:
         assessments = review_recovery_candidates(self._store, observations_by_run)
         unresolved = tuple(
             item.run_id for item in assessments
-            if item.decision.value != "NO_PENDING_JOURNAL_WORK"
+            if item.decision is not RecoveryDecision.NO_PENDING_JOURNAL_WORK
         )
         return StartupRecoveryReport(
             assessments=assessments,
