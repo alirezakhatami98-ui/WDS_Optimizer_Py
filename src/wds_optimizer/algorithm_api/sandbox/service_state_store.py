@@ -701,7 +701,10 @@ class SQLiteServiceStateStore:
             raise ServiceStateStoreError("Resource operation kind is not registered.") from exc
         resource_key = _validate_opaque_ref(resource_key, "resource_key")
         resource_type = resource_type_value_for_kind(operation_kind)
-        correlation_id = _validate_opaque_ref(correlation_id or str(uuid.uuid4()), "correlation_id")
+        correlation_id = _validate_opaque_ref(
+            str(uuid.uuid4()) if correlation_id is None else correlation_id,
+            "correlation_id",
+        )
         timestamp = _validate_timestamp(now_utc or _utc_now())
         operation_id = str(uuid.uuid4())
         with self._transaction() as connection:
