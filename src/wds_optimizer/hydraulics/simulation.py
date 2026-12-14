@@ -90,7 +90,7 @@ def _run_hydraulic_simulation_result(
     # the sign: it carries the actual simulated flow direction.
     flows = (
         results.link["flowrate"]
-        .iloc[0][pipe_names]
+        .iloc[0].loc[list(pipe_names)]
         .to_numpy(dtype=float)
     )
 
@@ -131,7 +131,7 @@ def run_hydraulic_simulation(wn, full_diameters, pipe_names, junction_names):
             print(f"[run_hydraulic_simulation] EPANET error: {type(e).__name__}: {e}")
             return None, None, False
 
-    Pj = results.node["pressure"].iloc[0][junction_names].to_numpy(dtype=float)
+    Pj = results.node["pressure"].iloc[0].loc[list(junction_names)].to_numpy(dtype=float)
     Vpipes = np.abs(
         results.link["velocity"].iloc[0][pipe_names].to_numpy(dtype=float)
     )
