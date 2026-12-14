@@ -869,13 +869,13 @@ Key invariants:
 
 **Initial Windows verification (2026-12-14): VERIFIED —** the user ran the
 focused eight-file Coordinator/Supervisor/Dispatcher/IPC/Windows regression
-suite: **155 passed in 48.95s**. This result predates the latest three
-failure-path tests and is not evidence of native security enforcement.
+suite: **155 passed in 48.95s**. After adding post-resume handshake failure,
+dispatcher failure cleanup, and Worker-close failure retention, the user
+reran the same suite: **158 passed in 46.50s**. Both are user-reported
+target-Windows results and neither establishes native security enforcement.
 
-The Coordinator tests now additionally cover post-resume handshake failure,
-dispatcher failure cleanup, and Worker-close failure retention. These new
-cases are committed but **WINDOWS VERIFICATION PENDING**; rerun the focused
-eight-file suite after pulling.
+The subsequent partial-process recovery implementation and its new tests are
+newer than the 158-pass run and remain **WINDOWS VERIFICATION PENDING**.
 
 **Critical limitation:** this remains injected orchestration, not a production
 sandbox launch path. No production SecurityGate/verifier, resource factory,
@@ -883,11 +883,11 @@ Worker factory, or RPC factory is wired. No production Worker is activated,
 arbitrary plugin source remains disabled, and native ACL, hard per-run/aggregate
 quota, token, storage-coverage, and recovery gates remain NOT VERIFIED.
 
-Next: verify the expanded failure-path tests on target Windows, then review
-ambiguous partial process creation and cleanup retry/recovery semantics. Do not
-start end-to-end trusted prototype wiring before these orchestration failure
-paths are reviewed and every mandatory native gate has independently verified
-evidence.
+Next: verify the partial-process recovery implementation on target Windows,
+then inspect recovery-owner handoff at the future ResourceFactory boundary.
+Do not start end-to-end trusted prototype wiring before these orchestration
+failure paths are reviewed and every mandatory native gate has independently
+verified evidence.
 
 
 ### 7.23 Partial native Worker setup ownership recovery
