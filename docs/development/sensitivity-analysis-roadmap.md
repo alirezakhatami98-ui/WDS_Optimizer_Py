@@ -293,8 +293,9 @@ Acceptance:
 Tasks:
 - [x] Add a two-scale OAT check for the selected-set minimum-pressure derivative across all three parameter families and both benchmark networks (5% relative tolerance; local consistency only).
 - [ ] Add exact-repeat OAT checks comparing raw baseline/minus/plus responses and all derivatives on both benchmark networks.
-- [ ] Compare WNTR and Fast EPANET baseline pressure/velocity outputs on both benchmark networks.
-- [ ] Design and validate Fast Solver mutation support for demand, roughness, and reservoir head before claiming cross-backend physical-parameter sensitivity parity.
+- [x] Add Fast EPANET signed-flow extraction in SI m³/s and compare baseline pressure, signed flow, and velocity against WNTR on both benchmark networks (local execution pending).
+- [ ] Add a Fast scenario runner that initializes EPANET from each already-isolated, physically perturbed WNTR scenario; this avoids introducing mutable Toolkit setters for demand, roughness, and reservoir head.
+- [ ] Cross-validate Fast OAT baseline/minus/plus responses and derivatives against WNTR for each physical parameter family before enabling backend selection as a supported analysis option.
 - [ ] Add any further unit, parameter-bound, and identifier-alignment tests exposed by validation.
 - [ ] Validate selected physical checks on both benchmark networks beyond the currently tested minimum-pressure invariants.
 - [ ] Document limitations and unsupported parameter classes.
@@ -609,3 +610,13 @@ No existing public API contract is to be changed as part of this work.
 - **New tests committed, pending local execution:** Hanoi and Two-loop baseline pressure/velocity results are compared between WNTR EPANET and the existing Fast EPANET solver using the established tolerances (1e-3 m pressure; 1e-4 m/s velocity). Flow is intentionally excluded because Fast Solver currently returns no flow array.
 - **Backend limitation:** The Fast Solver currently mutates pipe diameters only. Passing baseline parity would not establish support for demand, Hazen-Williams roughness, or reservoir-head perturbations. Those require a separately designed and validated mutation contract.
 - **Next step:** Pull and run the benchmark file. Diagnose any repeatability or backend discrepancy before changing tolerances; do not broaden the Fast Solver claim beyond the outputs and scenarios actually tested.
+
+
+### Session update — 2026-12-15 (Fast EPANET flow-result foundation)
+
+- **Phase / task:** Phase 2, complete the common hydraulic response surface for Fast EPANET.
+- **Implementation committed, local validation pending:** FastEpanetSolver now reads EPANET's signed link-flow result, converts configured EPANET flow units to SI m³/s through WNTR's unit conversion utility, and includes flow in finite-result validation and HydraulicResult. Pressure remains metres; velocity remains absolute m/s.
+- **Tests updated:** Fast solver unit tests now check flow extraction, failure-state absence, and non-finite-flow classification. Hanoi and Two-loop baseline parity tests now compare pressure, signed flow, and velocity against WNTR.
+- **Flow parity gate:** Flow comparison currently uses atol=1e-8 m³/s and rtol=1e-6, tighter than the existing pressure/velocity startup gates. If it fails, inspect unit conversion, ordering, and signed direction before adjusting the criterion.
+- **Architecture decision for next step:** Rather than adding live mutation operations to the long-lived Fast Toolkit project, construct a fresh FastEpanetSolver from each already-isolated WNTR scenario. The scenario's demand/roughness/reservoir-head mutations are serialized into the EPANET input before the solve. This keeps parameter mutation in the existing typed adapters and limits Fast Solver to hydraulic execution.
+- **Next step:** Run Fast solver tests and the two-network baseline parity tests. If they pass, implement the scenario runner and cross-backend OAT checks.
