@@ -352,7 +352,7 @@ def test_assignment_failure_terminates_and_closes_suspended_worker(tmp_path):
             make_config(tmp_path), make_profile(), _api=api
         )
 
-    assert api.events[-6:] == [
+    assert api.events[-5:] == [
         "wait:0", "get_exit_code", "close:thread", "close:process", "close:job"
     ]
 
