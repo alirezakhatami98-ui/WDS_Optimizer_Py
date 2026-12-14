@@ -1,0 +1,248 @@
+# P2 — Service Durable Run Records and Restart-Recovery Contract
+
+**Status:** Design proposal; no persistence implementation or native recovery verification  
+**Branch:** `work/p2-windows-sandbox`  
+**Parent:** `p2-sandbox-service-contract.md`  
+**Related:** `p2-sandbox-service-ipc-contract.md`
+
+> This contract defines the durable control-plane record and conservative restart-recovery rules. It does not create a Windows Service, database in a protected machine location, OS resource, Worker, account, volume, quota, ACL, or native recovery mechanism. A database record is never proof that an operating-system resource exists, is owned by WDS, or is safe to release.
+
+## 1. Purpose and boundary
+
+The current `CreateRunIdempotencyRegistry` and `RunLifecycle` are process-local models. They lose all state when the process exits. A production Service needs durable records so that:
+
+- A repeated `CreateRun` cannot provision a second run after a lost response or Service restart.
+- Run state and idempotency ownership are committed atomically.
+- Every external resource operation has a durable intent before the side effect and a durable outcome after independent confirmation.
+- Restart recovery can identify incomplete work without guessing that a resource is absent or safe to delete.
+- The Service never reports `PREPARED` or `RELEASED` based only on a database row.
+
+This is a persistence/recovery contract only. The unresolved same-user Host authentication gate remains independent and blocking.
+
+## 2. Persistence technology and deployment boundary
+
+### 2.1 Candidate
+
+The first implementation candidate is SQLite through Python's standard-library `sqlite3` module. This is a local transactional store, not a network database.
+
+The production database must reside in a Service-private directory whose access control is established and natively verified for the actual Service identity. The repository implementation must accept an explicit database path from its caller; it must not choose a production path, create a privileged directory, alter ACLs, or silently fall back to a user-writable location.
+
+### 2.2 Required database behavior
+
+The production adapter must explicitly configure and verify:
+
+- Foreign-key enforcement.
+- A documented journal mode and synchronous durability setting suitable for the supported filesystem.
+- Bounded busy timeout and bounded transaction scope.
+- Schema versioning and forward-only, reviewed migrations.
+- Atomic transactions for run creation, idempotency reservation, state transitions, and resource-operation journal updates.
+- Integrity checking at controlled startup/recovery points.
+- Fail-closed handling for corruption, unsupported schema versions, I/O errors, disk-full errors, and failed commits.
+
+WAL mode is a candidate, not an unconditional requirement. Its sidecar files, backup/checkpoint behavior, antivirus interactions, and supported filesystem semantics must be evaluated before production selection. A successful SQLite commit is not a substitute for verifying the database directory's security descriptor or storage availability.
+
+No secrets, passwords, access tokens, process HANDLE values, live Python objects, or serialized security descriptors may be persisted.
+
+## 3. Durable record model
+
+The implementation should use normalized tables rather than one opaque JSON blob.
+
+### 3.1 Service metadata
+
+One metadata record contains:
+
+- Schema version.
+- Store format/protocol compatibility version.
+- Store creation timestamp.
+- Last successful integrity-check timestamp, if performed.
+
+The store must reject an unknown newer schema. It must not silently recreate an empty database when an existing store cannot be opened or validated.
+
+### 3.2 Run record
+
+Each run record contains only bounded, validated, Service-owned data:
+
+- Service-generated UUIDv4 `run_id` (primary key).
+- Fixed owner/tenant reference issued by the authenticated Service layer; never a caller-selected SID or path.
+- Requested profile enum.
+- Validated plugin snapshot SHA-256.
+- Lifecycle state from the closed protocol enum.
+- Optional registered failure code.
+- Monotonic state version.
+- Created/updated UTC timestamps.
+- Prepared-run expiry timestamp, when applicable.
+- Recovery classification and recovery-required flag.
+- A schema-versioned, allowlisted resource manifest containing stable opaque resource identifiers only.
+
+The resource manifest must not contain live HANDLE values, credentials, tokens, arbitrary paths, arbitrary commands, or caller-supplied resource identifiers. Exact native resource identifiers and ownership markers require a separate native design.
+
+### 3.3 Idempotency record
+
+The idempotency table contains:
+
+- UUIDv4 idempotency key (unique).
+- Canonical request digest (SHA-256).
+- Associated Service-generated run ID (foreign key).
+- Creation timestamp.
+- Record schema version.
+
+The idempotency row and initial run row must be inserted in the same transaction. The unique constraint is the final concurrency guard; an in-process lock alone is insufficient.
+
+The key and digest must be retained for at least as long as the corresponding run record or any resource it may own. They may be retired only after the run is durably `RELEASED`, all resource cleanup is independently confirmed, and the documented retry-retention interval has elapsed. The initial implementation should not automatically garbage-collect records.
+
+**Retry semantics:** same key + same digest resolves to the same run ID and current authoritative run record; it must never allocate another run. Same key + different digest is `IDEMPOTENCY_CONFLICT`. A retry must not replay a stale success response if the run has since entered termination, failure, or recovery. The Service constructs the response from the current durable state and the operation schema.
+
+### 3.4 State-transition journal
+
+Every lifecycle transition is recorded in the same transaction as the current run-state update:
+
+- Run ID.
+- Previous state and new state.
+- Previous and new state version.
+- Fixed transition reason/category.
+- Timestamp.
+- Optional registered failure code.
+
+The journal is append-only through the application API. Updates or deletions of historical transition rows are not exposed by the store interface.
+
+### 3.5 Resource-operation journal
+
+Every future native side effect must have a durable operation record:
+
+- Service-generated operation ID.
+- Run ID.
+- Fixed operation kind from a closed internal enum.
+- Stable opaque resource key.
+- Operation phase: `INTENT_RECORDED`, `APPLIED_UNCONFIRMED`, `CONFIRMED`, `RELEASE_INTENT_RECORDED`, `RELEASED_CONFIRMED`, or `AMBIGUOUS`.
+- Bounded attempt count and timestamps.
+- Fixed result/error category.
+
+The sequence for an external side effect is:
+
+1. Commit `INTENT_RECORDED`.
+2. Perform exactly one bounded native operation.
+3. Independently read back/verify the result.
+4. Commit `CONFIRMED` and the associated allowlisted resource-manifest update.
+
+If the process crashes between steps 1 and 4, recovery treats the operation as uncertain. It must not repeat a non-idempotent native action blindly. The native adapter must define how it discovers and verifies an already-created resource using Service-owned ownership markers before retrying.
+
+Release follows the same pattern. A resource is not marked released merely because a delete/close API returned success; the native adapter must confirm the required postcondition.
+
+## 4. Transaction and concurrency invariants
+
+1. Run creation and idempotency-key reservation are one database transaction.
+2. The database unique constraint, not only a Python lock, arbitrates concurrent idempotency-key use.
+3. State transition checks and state-version increments occur atomically.
+4. A transition update must include the expected prior state/version (compare-and-swap semantics); stale writers fail.
+5. The transition journal row and current-state update commit together.
+6. Resource-operation intent is committed before the external side effect.
+7. External OS operations are never performed while holding a long-lived SQLite write transaction.
+8. No success response is emitted until the corresponding durable state commit has succeeded.
+9. If commit outcome is uncertain due to I/O failure, the Service reopens and reconciles the record before retrying the operation; it does not assume either commit or rollback.
+10. Database errors, disk full, corruption, and schema mismatch make mutating operations unavailable. No in-memory-only fallback is permitted.
+
+## 5. Restart-recovery procedure
+
+Recovery is a gated startup phase. The Service must not accept mutating work until it completes or enters an explicit degraded/unavailable state.
+
+### 5.1 Phase A — Open and validate the store
+
+- Open only the configured Service-private database.
+- Verify schema version and required pragmas.
+- Run the selected integrity checks.
+- Enumerate incomplete runs and resource-operation journal entries.
+- If the store is missing, corrupt, inaccessible, or from an unsupported version, do not create an empty replacement and begin provisioning. Enter `DEGRADED` or `UNAVAILABLE` and preserve evidence.
+
+### 5.2 Phase B — Classify durable records
+
+The persistence layer may identify records needing recovery, but it cannot determine native process/resource truth by itself.
+
+Every nonterminal run and every operation not in a confirmed terminal phase is classified as `RECOVERY_REQUIRED` until a separate native recovery provider supplies sufficient evidence.
+
+Possible native observations, defined for a future adapter, are:
+
+- `OWNED_ACTIVE`: resource is positively identified as belonging to this run and remains active.
+- `OWNED_INACTIVE`: resource is positively identified as belonging to this run and is inactive.
+- `ABSENT_CONFIRMED`: the provider can prove the resource is absent.
+- `AMBIGUOUS`: ownership or activity cannot be established.
+- `STORE_CONFLICT`: durable record and native observation disagree.
+
+The persistence module must not fabricate these observations. Its pure-Python tests may feed synthetic observations to a recovery decision function, but those tests do not establish that Windows can produce trustworthy observations.
+
+### 5.3 Phase C — Conservative decisions
+
+- `OWNED_ACTIVE`: preserve the resource and keep the run unavailable for new allocation. Reattachment or termination is permitted only through a separately approved native recovery contract.
+- `OWNED_INACTIVE`: preserve until the native cleanup policy explicitly proves every dependent resource can be released in safe order.
+- `ABSENT_CONFIRMED`: update the record only when the observation is authoritative and all dependent resources are separately reconciled.
+- `AMBIGUOUS` or `STORE_CONFLICT`: quarantine the run and every dependent resource; do not delete, recycle, or report `RELEASED`.
+- Corrupt or unknown records: preserve the database and external resources for diagnosis; no automatic cleanup.
+
+A timeout, missing process handle after restart, PID disappearance, database state, or failure to find a resource by an untrusted name is not proof of safe release.
+
+### 5.4 Phase D — Enable service operations
+
+- Read-only health/status may be exposed only if its output remains truthful and bounded.
+- Mutating operations remain disabled while any global integrity/authentication gate is unresolved.
+- Capacity is `UNKNOWN` whenever unresolved records may own storage or other bounded resources.
+- The Service must not allocate capacity based solely on a count of rows marked terminal.
+
+## 6. State and protocol integration
+
+- `CreateRun` reserves the idempotency key and run ID durably before any provisioning side effect.
+- `PREPARED` is committed only after all required resources and native security gates are applied and independently read back.
+- `RUNNING` is committed only after the authorized Worker resume and confirmation.
+- `TERMINATING` is committed before initiating termination.
+- `CLEANUP_PENDING` remains until process-tree exit is positively confirmed and resource release is safe to begin.
+- `RELEASED` is committed only after all required cleanup postconditions are confirmed.
+- `FAILED` requires a registered failure code and retains any unresolved resource ownership.
+- If the current protocol response schema cannot truthfully represent an in-progress/recovery outcome, return a registered error and require a subsequent status query; do not broaden response schemas implicitly.
+
+The existing in-memory `CreateRunIdempotencyRegistry` remains a protocol-test model. It must not be used as the durable Service store.
+
+## 7. Pure-Python implementation scope
+
+The first persistence implementation may provide:
+
+- An explicit-path SQLite store with schema initialization and version checks.
+- Transactional run creation + idempotency reservation.
+- Canonical request-digest conflict detection.
+- Compare-and-swap lifecycle transitions and append-only transition journal.
+- Resource-operation intent/confirmation journal with fixed enums.
+- Enumeration of incomplete records.
+- A pure recovery decision function over injected synthetic observations.
+- Deterministic tests for restart, concurrent duplicate keys, conflicting keys, transaction rollback, stale state versions, interrupted resource operations, corruption/schema mismatch, and ambiguous recovery.
+
+It must not:
+
+- Choose or create the production Service data directory.
+- Change ACLs or permissions.
+- Install or start a Windows Service.
+- Create/delete accounts, profiles, directories, volumes, quotas, or Job Objects.
+- Open or terminate processes.
+- Reattach to a Worker or claim that a process is gone.
+- Perform native cleanup or mark real resources released.
+- Authenticate the Host or open a Named Pipe.
+- Enable Worker resume or arbitrary plugin source execution.
+
+## 8. Required acceptance tests
+
+- Same idempotency key and same digest across a new store instance returns the original run ID without inserting another run.
+- Same key with changed digest is rejected, including under concurrent requests.
+- A crash/exception before transaction commit leaves neither half of the run/idempotency pair.
+- A committed intent with no confirmed outcome is enumerated as recovery-required after reopening the database.
+- A confirmed operation remains confirmed after reopening.
+- State transitions reject stale expected state/version and illegal edges.
+- Run-state update and transition-journal insert are atomic.
+- Database corruption, unsupported schema, read-only path, and simulated disk-full/commit failure fail closed.
+- Ambiguous or conflicting native observations never produce a release decision.
+- No pure-Python test is described as native Windows recovery evidence.
+
+## 9. Explicit unresolved gates
+
+- Same-user Host authentication and native Named Pipe security remain blocking.
+- Service identity, protected database directory ACL, installation/upgrade/uninstall, and database backup/restore remain unverified.
+- Native resource ownership markers and restart enumeration remain undefined.
+- Reattachment/termination of an active Worker after Service restart remains undefined.
+- Hard per-run/aggregate quota, complete storage coverage, and all other native security gates remain NOT VERIFIED.
+
+The next safe code slice is the isolated SQLite record store and synthetic recovery decision model. It is not a production Service persistence layer until the database location, access control, native resource adapter, and restart behavior are independently designed and verified.
