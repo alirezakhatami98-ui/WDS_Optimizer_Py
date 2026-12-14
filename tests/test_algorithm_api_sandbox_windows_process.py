@@ -8,6 +8,7 @@ from wds_optimizer.algorithm_api.sandbox import windows_process
 from wds_optimizer.algorithm_api.sandbox.windows_process import (
     _SE_GROUP_ENABLED,
     _SID_AND_ATTRIBUTES,
+    _issue_resume_authorization,
 )
 from wds_optimizer.algorithm_api.sandbox.windows_appcontainer import WindowsAppContainerProfile
 
@@ -32,6 +33,15 @@ def make_profile():
     import ctypes
     return WindowsAppContainerProfile(
         name="wdsopt-run-test", _sid=ctypes.c_void_p(0x1234), _api=FakeProfileApi()
+    )
+
+
+def authorize_test_worker(worker):
+    # Synthetic test evidence only; this does not verify native security gates.
+    return _issue_resume_authorization(
+        worker,
+        evidence_references=("test-only://synthetic-gate-evidence",),
+        verifier_version="test-only",
     )
 
 
@@ -227,18 +237,60 @@ def test_worker_creation_passes_exact_pipe_allowlist_and_closes_child_copies(tmp
     assert pipes.run_id in api.command_line
 
 
-def test_resume_is_explicit_and_only_allowed_once(tmp_path):
+def test_resume_requires_matching_one_time_run_authorization(tmp_path):
     api = FakeApi()
     worker = windows_process.create_suspended_windows_worker(
         make_config(tmp_path), make_profile(), _api=api
     )
 
-    worker.resume()
+    with pytest.raises(SandboxSetupError, match="authorization is required"):
+        worker.resume(authorize_test_worker(worker))
+    assert "resume_thread" not in api.events
+
+    authorization = authorize_test_worker(worker)
+    worker.resume(authorization)
 
     assert worker.is_resumed is True
     assert api.events[-1] == "resume_thread"
     with pytest.raises(SandboxSetupError, match="already been resumed"):
-        worker.resume()
+        worker.resume(authorization)
+    with pytest.raises(SandboxSetupError, match="consumed"):
+        worker.resume(authorize_test_worker(worker))
+
+
+def test_resume_authorization_cannot_be_replayed_for_another_worker(tmp_path):
+    first_root, second_root = tmp_path / "first", tmp_path / "second"
+    first_root.mkdir()
+    second_root.mkdir()
+    first_api, second_api = FakeApi(), FakeApi()
+    first = windows_process.create_suspended_windows_worker(
+        make_config(first_root), make_profile(), _api=first_api
+    )
+    second = windows_process.create_suspended_windows_worker(
+        make_config(second_root), make_profile(), _api=second_api
+    )
+    authorization = authorize_test_worker(first)
+
+    with pytest.raises(SandboxSetupError, match="does not match"):
+        second.resume(authorization)
+
+    assert "resume_thread" not in second_api.events
+    assert second.is_resumed is False
+
+
+def test_resume_authorization_is_consumed_even_if_native_resume_fails(tmp_path):
+    api = FakeApi(fail_at="resume_thread")
+    worker = windows_process.create_suspended_windows_worker(
+        make_config(tmp_path), make_profile(), _api=api
+    )
+    authorization = authorize_test_worker(worker)
+
+    with pytest.raises(OSError, match="resume_thread failed"):
+        worker.resume(authorization)
+
+    assert worker.is_resumed is False
+    with pytest.raises(SandboxSetupError, match="consumed"):
+        worker.resume(authorization)
 
 
 def test_unexpected_suspend_count_terminates_instead_of_continuing(tmp_path):
@@ -248,7 +300,7 @@ def test_unexpected_suspend_count_terminates_instead_of_continuing(tmp_path):
     )
 
     with pytest.raises(SandboxSetupError, match="was terminated"):
-        worker.resume()
+        worker.resume(authorize_test_worker(worker))
 
     assert api.events[-1] == "terminate_job"
     assert worker.is_resumed is False
@@ -374,7 +426,7 @@ def test_wait_for_exit_returns_exit_code_only_after_process_signals(tmp_path):
     with pytest.raises(SandboxSetupError, match="still suspended"):
         worker.wait_for_exit(100)
 
-    worker.resume()
+    worker.resume(authorize_test_worker(worker))
     assert worker.wait_for_exit(1000) == 23
     assert api.events[-2:] == ["wait:1000", "get_exit_code"]
 
@@ -385,7 +437,7 @@ def test_wait_for_exit_reports_timeout_without_reading_exit_code(tmp_path):
     worker = windows_process.create_suspended_windows_worker(
         make_config(tmp_path), make_profile(), _api=api
     )
-    worker.resume()
+    worker.resume(authorize_test_worker(worker))
 
     assert worker.wait_for_exit(25) is None
     assert api.events[-1] == "wait:25"
@@ -397,7 +449,7 @@ def test_wait_for_exit_rejects_invalid_timeout(tmp_path, timeout):
     worker = windows_process.create_suspended_windows_worker(
         make_config(tmp_path), make_profile(), _api=api
     )
-    worker.resume()
+    worker.resume(authorize_test_worker(worker))
 
     with pytest.raises(ValueError, match="timeout_ms"):
         worker.wait_for_exit(timeout)
@@ -420,7 +472,7 @@ def test_terminate_and_wait_proves_process_exit_before_cleanup(tmp_path):
     worker = windows_process.create_suspended_windows_worker(
         make_config(tmp_path), make_profile(), _api=api
     )
-    worker.resume()
+    worker.resume(authorize_test_worker(worker))
 
     assert worker.terminate_and_wait(5000) == 0
     assert api.events[-4:] == [
@@ -435,7 +487,7 @@ def test_terminate_and_wait_fails_if_job_termination_does_not_stop_process(tmp_p
     worker = windows_process.create_suspended_windows_worker(
         make_config(tmp_path), make_profile(), _api=api
     )
-    worker.resume()
+    worker.resume(authorize_test_worker(worker))
 
     with pytest.raises(SandboxSetupError, match="did not exit"):
         worker.terminate_and_wait(25)
@@ -577,7 +629,7 @@ def test_close_retains_handles_when_process_exit_cannot_be_confirmed(tmp_path):
     worker = windows_process.create_suspended_windows_worker(
         make_config(tmp_path), make_profile(), _api=api
     )
-    worker.resume()
+    worker.resume(authorize_test_worker(worker))
 
     with pytest.raises(SandboxSetupError, match="did not exit"):
         worker.close(timeout_ms=25)
