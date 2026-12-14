@@ -159,7 +159,7 @@ def test_wntr_oat_parameter_families_on_benchmark_networks(
 
 @pytest.mark.parametrize("benchmark", ["hanoi", "twoloop"])
 def test_fast_epanet_matches_wntr_for_baseline_steady_state(benchmark):
-    """Compare common pressure/velocity outputs only; Fast has no flow output."""
+    """Compare pressure, signed flow, and velocity in canonical SI units."""
     wntr = pytest.importorskip("wntr")
     root = Path(__file__).resolve().parents[1]
     inp_path = root / "benchmarks" / benchmark / f"{benchmark}.inp"
@@ -188,4 +188,7 @@ def test_fast_epanet_matches_wntr_for_baseline_steady_state(benchmark):
     # Match the existing Fast Solver startup-validation tolerances.
     np.testing.assert_allclose(fast.pressures, reference.pressures, atol=1e-3, rtol=0)
     np.testing.assert_allclose(fast.velocities, reference.velocities, atol=1e-4, rtol=0)
-    assert fast.flows is None
+    assert fast.flows is not None
+    np.testing.assert_allclose(
+        fast.flows, reference.flows, atol=1e-8, rtol=1e-6
+    )
