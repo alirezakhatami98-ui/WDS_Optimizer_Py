@@ -84,7 +84,7 @@ def review_recovery_candidates(
         elif record.state.value == "FAILED" and record.recovery_required and not pending:
             decision = RecoveryDecision.QUARANTINE
             reasons = (
-                "FAILED run recovery metadata is not auto-cleared without explicit cleanup confirmation",
+                "FAILED run has no pending resource-operation evidence; recovery metadata is not auto-cleared without explicit cleanup confirmation",
             )
         elif record.state.value == "RELEASED" and record.recovery_required:
             decision = RecoveryDecision.QUARANTINE
