@@ -1,6 +1,7 @@
 """Internal steady-state hydraulic sensitivity primitives."""
 
-from .estimation import FiniteDifferenceEstimate, estimate_finite_difference\nfrom .parameters import (
+from .estimation import FiniteDifferenceEstimate, estimate_finite_difference
+from .parameters import (
     apply_demand_multiplier,
     apply_pipe_roughness,
     apply_reservoir_head_delta,
@@ -18,7 +19,8 @@ from .scenario import (
 )
 
 __all__ = [
-    "FiniteDifferenceEstimate",\n    "HydraulicResponseError",
+    "FiniteDifferenceEstimate",
+    "HydraulicResponseError",
     "HydraulicSensitivityResponse",
     "IsolatedHydraulicScenario",
     "ScenarioProvenance",
@@ -26,6 +28,7 @@ __all__ = [
     "apply_pipe_roughness",
     "apply_reservoir_head_delta",
     "build_isolated_scenario",
-    "estimate_finite_difference",\n    "extract_hydraulic_response",
+    "estimate_finite_difference",
+    "extract_hydraulic_response",
     "run_wntr_scenario",
 ]
