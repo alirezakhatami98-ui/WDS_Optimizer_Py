@@ -172,7 +172,7 @@ def test_deadline_watchdog_forces_exit_and_preserves_timeout_outcome():
     release_reader = threading.Event()
 
     class BlockingSession(FakeSession):
-        def read_message(self, reader, direction):
+        def read_message(self, reader, direction, *, timeout_seconds=None):
             self.read_calls += 1
             if not release_reader.wait(2):
                 raise TimeoutError("test reader did not unblock")
