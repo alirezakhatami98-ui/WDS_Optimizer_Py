@@ -465,9 +465,8 @@ def test_partial_worker_owner_remains_with_resources_when_recovery_fails():
     coordinator, worker_factory = make_coordinator(events)
     owner = PartialOwner(events, fail_close=True)
     worker_factory.create_suspended = lambda spec, resources, ipc: (
-        resources.retain_recovery_owner(owner),
-        (_ for _ in ()).throw(SandboxSetupError("partial Worker setup failed")),
-    )[1]
+        _raise_recovery(owner)
+    )
 
     with pytest.raises(SandboxSetupError, match="partial Worker setup failed") as captured:
         coordinator.run("request")
