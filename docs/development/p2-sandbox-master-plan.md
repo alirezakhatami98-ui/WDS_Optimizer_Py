@@ -554,13 +554,15 @@ The Worker Remote Evaluator now has a single-reader control channel:
 
 Focused tests were added for cancellation while algorithm code is between evaluator calls and cancellation during an outstanding RPC.
 
-**Status: IMPLEMENTED — NOT YET VERIFIED.** The developer must run the focused RPC/protocol tests and the real Windows subprocess RPC regression. The current fixed `--rpc-self-check` exercises normal RPC only; it does not yet test cancellation in a real subprocess. The production algorithm dispatch path remains disabled, so wiring `start_control_reader()` and `check_cancelled` into the eventual AlgorithmContext construction remains an A4 integration responsibility.
+**Status: VERIFIED for the reported Windows development environment** at commit `acffb117deade3bd476b5f0eb5c556ccc0660d42`. The developer reported `pytest tests/test_algorithm_api_sandbox_windows_rpc.py -q` → **2 passed in 31.58s**, and `pytest tests/test_algorithm_api_sandbox_evaluator_rpc.py tests/test_algorithm_api_sandbox_protocol_session.py -q` → **35 passed in 0.62s**. This verifies the fixed trusted-bootstrap normal RPC and cooperative cancellation test paths, plus the focused Host/Worker cancellation and protocol cases. The tests do not import or execute the supplied source snapshot. It does not verify production algorithm cancellation wiring, the per-run Supervisor, wall-clock timeout enforcement, forced Job termination, crash/EOF recovery, or native security isolation.
+
+
 
 Next sequence:
 
 1. Run the focused Worker/Host cancellation and ProtocolSession tests on Windows.
 2. Run the real Windows subprocess RPC regression.
-3. Add a real subprocess cancellation test that sends Host cancel while Worker is blocked in evaluation, then verifies cancelled response, terminal state, exit, and cleanup.
+3. Real subprocess cooperative cancellation test: VERIFIED at `acffb117deade3bd476b5f0eb5c556ccc0660d42` (2 Windows RPC tests passed, including cancellation).
 4. Integrate the Remote Evaluator cancellation callback with the per-run Supervisor and AlgorithmContext when the trusted prototype entry point is implemented.
 5. Keep plugin source import/dispatch disabled until A4 and all applicable native security release gates are complete.
 ### 7.7 A3.3 Host-side cancellation arbitration — first implementation slice
@@ -597,7 +599,9 @@ The fixed trusted bootstrap now has a dedicated --rpc-cancel-self-check mode and
 - Worker must consume both messages, raise OptimizationCancelled from the outstanding façade call, and send the protocol terminal cancelled message with no partial result.
 - The test verifies terminal protocol state, normal subprocess exit, empty stdout/stderr, and endpoint cleanup. The fixture source snapshot is never imported or executed.
 
-**Status: IMPLEMENTED — NOT YET VERIFIED.** The test is committed and awaits execution on the developer's Windows machine. A normal real-subprocess RPC/shutdown regression passed at commit 92627da26bc4498a67fa1e4fb72d33fa99d8f918 (1 passed in 20.57s), but that result does not verify cancellation.
+**Status: VERIFIED for the reported Windows development environment** at commit `acffb117deade3bd476b5f0eb5c556ccc0660d42`: `pytest tests/test_algorithm_api_sandbox_windows_rpc.py -q` → **2 passed in 31.58s**. The earlier normal RPC/shutdown path also passed independently at commit `92627da26bc4498a67fa1e4fb72d33fa99d8f918` (1 passed in 20.57s).
+
+
 
 Run after pulling the cancellation-test commits:
 
@@ -605,3 +609,30 @@ Run after pulling the cancellation-test commits:
     pytest tests/test_algorithm_api_sandbox_evaluator_rpc.py tests/test_algorithm_api_sandbox_protocol_session.py -q
 
 A passing cancellation test verifies cooperative cancellation for this fixed trusted test mode only. It does not yet verify production algorithm integration, cancellation between arbitrary algorithm instructions, Supervisor deadlines, forced process/Job termination, crash/EOF recovery, or native security isolation. Those remain A3.4/A4 work. Plugin source import and dispatch remain disabled.
+
+
+### 7.10 A3.3 verification record and A3.4 boundary
+
+The developer has now reported successful Windows execution of the cooperative RPC cancellation test path:
+
+    pytest tests/test_algorithm_api_sandbox_windows_rpc.py -q
+    # 2 passed in 31.58s
+
+    pytest tests/test_algorithm_api_sandbox_evaluator_rpc.py tests/test_algorithm_api_sandbox_protocol_session.py -q
+    # 35 passed in 0.62s
+
+**A3.3 cooperative Host/Worker RPC cancellation: VERIFIED for these tests and the reported Windows environment.** The verified scope is limited to the Host cancellation signal/response arbiter, the Worker single-reader asynchronous control channel, and the fixed trusted-bootstrap real-subprocess RPC/cancellation test. No arbitrary algorithm source is imported or executed.
+
+**A3.4 is the next implementation slice: per-run Supervisor and lifecycle ownership.** Before implementing it, define and test the Supervisor state machine and ownership contract. The Supervisor design must account for:
+
+- One run ID and one ProtocolSession for the lifetime of a Worker.
+- Ownership of process/Job handles, both Host pipe endpoints, Host Evaluator, RPC adapter, cancellation control, deadline, terminal result, and cleanup status.
+- A single authoritative run outcome; terminal protocol completion, cooperative cancellation, wall-clock timeout, process crash/EOF, and setup/cleanup failure must remain distinguishable.
+- RPC service must stop after cancellation or terminal state; no new batch may begin once cancellation has won.
+- Wall-clock deadline must be measured by trusted Host monotonic time, not Worker clocks.
+- On timeout or transport failure, request cooperative cancellation only when the transport is still usable; otherwise terminate the Job and confirm process exit before releasing handles.
+- Never synthesize complete, cancelled, or failure protocol messages after transport loss.
+- Cleanup must be idempotent and preserve ownership if process exit cannot be confirmed. A failed cleanup is an explicit run failure, not a successful close.
+- The Supervisor must not resume a native suspended AppContainer Worker until independent ACL and hard-storage gates are verified. A3.4 orchestration tests may use injected/fake process backends and existing fixed trusted test modes; they must not bypass those release gates.
+
+A3.4 acceptance tests should cover state transitions, duplicate cancel, cancellation/deadline races, response-in-flight races, process exit before/after terminal message, EOF/broken pipe, timeout escalation, Job termination confirmation, idempotent cleanup, and cleanup failure retention. Native Job Object enforcement evidence remains separate from mocked orchestration tests.
