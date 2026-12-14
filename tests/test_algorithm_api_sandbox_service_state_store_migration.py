@@ -184,3 +184,31 @@ def test_unknown_resource_type_and_invalid_correlation_are_rejected(tmp_path):
             run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
             "workspace-opaque-02", now_utc=NOW, correlation_id="../invalid",
         )
+
+
+@pytest.mark.parametrize(
+    "kind,expected_type",
+    [
+        ("CREATE_WORKSPACE", "WORKSPACE"),
+        ("RELEASE_WORKSPACE", "WORKSPACE"),
+        ("CREATE_PROFILE", "APPCONTAINER_PROFILE"),
+        ("DELETE_PROFILE", "APPCONTAINER_PROFILE"),
+        ("CREATE_IPC", "IPC_ENDPOINT"),
+        ("CLOSE_IPC", "IPC_ENDPOINT"),
+        ("CREATE_WORKER", "WORKER_PROCESS"),
+        ("TERMINATE_WORKER", "WORKER_PROCESS"),
+        ("ASSIGN_JOB", "JOB_OBJECT"),
+        ("APPLY_STORAGE_POLICY", "STORAGE_POLICY"),
+        ("RESUME_WORKER", "WORKER_PROCESS"),
+        ("RELEASE_IDENTITY", "SERVICE_IDENTITY"),
+    ],
+)
+def test_v1_migration_maps_every_registered_operation_kind(tmp_path, kind, expected_type):
+    path = tmp_path / f"legacy-{kind.lower()}.sqlite3"
+    _make_v1_database(path, kind=kind)
+    migrated = SQLiteServiceStateStore(path)
+    operations = migrated.list_resource_operations(
+        migrated.list_recovery_candidates()[0].run_id
+    )
+    assert len(operations) == 1
+    assert operations[0].resource_type == expected_type
