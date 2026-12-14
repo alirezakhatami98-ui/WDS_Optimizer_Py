@@ -5,6 +5,12 @@ from .parameters import (
     apply_pipe_roughness,
     apply_reservoir_head_delta,
 )
+from .response import (
+    HydraulicResponseError,
+    HydraulicSensitivityResponse,
+    extract_hydraulic_response,
+)
+from .runner import run_wntr_scenario
 from .scenario import (
     IsolatedHydraulicScenario,
     ScenarioProvenance,
@@ -12,10 +18,14 @@ from .scenario import (
 )
 
 __all__ = [
+    "HydraulicResponseError",
+    "HydraulicSensitivityResponse",
     "IsolatedHydraulicScenario",
     "ScenarioProvenance",
     "apply_demand_multiplier",
     "apply_pipe_roughness",
     "apply_reservoir_head_delta",
     "build_isolated_scenario",
+    "extract_hydraulic_response",
+    "run_wntr_scenario",
 ]
