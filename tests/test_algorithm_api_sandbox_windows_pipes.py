@@ -46,6 +46,8 @@ def test_windows_host_pipe_endpoints_are_directional_and_only_child_ends_inherit
         child_reader = msvcrt.open_osfhandle(child_handles[0], os.O_BINARY)
         child_writer = msvcrt.open_osfhandle(child_handles[1], os.O_BINARY)
         # Ownership of both child HANDLEs moved into their CRT descriptors.
+        endpoints._child_read_closed = True
+        endpoints._child_write_closed = True
         endpoints._child_closed = True
         child_read_stream = os.fdopen(child_reader, "rb", buffering=0)
         child_reader = None
@@ -392,3 +394,64 @@ def test_trusted_worker_bootstrap_fails_closed_on_eof_before_initialize():
             process.kill()
             process.communicate(timeout=5)
         endpoints.close()
+
+
+def test_pipe_endpoint_close_retries_only_resources_not_closed_successfully(monkeypatch):
+    import ctypes
+    from wds_optimizer.algorithm_api.sandbox.windows_pipes import (
+        WindowsHostPipeEndpoints,
+    )
+
+    class CloseHandle:
+        argtypes = None
+        restype = None
+
+        def __init__(self):
+            self.calls = {}
+
+        def __call__(self, handle):
+            value = handle.value
+            self.calls[value] = self.calls.get(value, 0) + 1
+            return not (value == 101 and self.calls[value] == 1)
+
+    class Kernel32:
+        def __init__(self):
+            self.CloseHandle = CloseHandle()
+
+    kernel = Kernel32()
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: kernel, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+
+    class Stream:
+        def __init__(self, *, fail_once=False):
+            self.calls = 0
+            self.fail_once = fail_once
+
+        def close(self):
+            self.calls += 1
+            if self.fail_once and self.calls == 1:
+                raise OSError("transient close failure")
+
+    host_to_worker = Stream()
+    worker_to_host = Stream(fail_once=True)
+    endpoints = WindowsHostPipeEndpoints(
+        host_to_worker=host_to_worker,
+        worker_to_host=worker_to_host,
+        child_read_handle=101,
+        child_write_handle=102,
+    )
+
+    with pytest.raises(Exception, match="Failed to close Host/Worker pipe endpoints"):
+        endpoints.close()
+
+    assert host_to_worker.calls == 1
+    assert worker_to_host.calls == 1
+    assert kernel.CloseHandle.calls == {101: 1, 102: 1}
+    assert not endpoints._closed
+
+    endpoints.close()
+
+    assert host_to_worker.calls == 1
+    assert worker_to_host.calls == 2
+    assert kernel.CloseHandle.calls == {101: 2, 102: 1}
+    assert endpoints._closed
