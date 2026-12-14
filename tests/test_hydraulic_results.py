@@ -126,6 +126,7 @@ def test_warnings_must_contain_only_strings():
             warnings=["valid warning", 123],
         )
 
+
 def test_flows_are_copied_and_read_only():
     flows = np.array([0.012, -0.004])
     result = HydraulicResult(
