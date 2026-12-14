@@ -158,8 +158,8 @@ class HostMessageDispatcher:
                         if cancel_started_at is None:
                             cancel_started_at = clock()
                         elif clock() - cancel_started_at >= cancel_grace_seconds:
-                            self._supervisor.terminate_and_confirm_exit()
                             forced_termination.set()
+                            self._supervisor.terminate_and_confirm_exit()
                             return
                 except BaseException as exc:
                     watchdog_errors.append(exc)
