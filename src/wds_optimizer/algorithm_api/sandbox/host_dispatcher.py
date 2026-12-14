@@ -106,6 +106,38 @@ class HostMessageDispatcher:
         self._supervisor.record_transport_failure()
         raise RuntimeError(f"Unsupported Worker message type: {message_type!r}.")
 
+    def run_and_cleanup(
+        self,
+        *,
+        watchdog_interval_seconds: float = 0.05,
+        cancel_grace_seconds: float = 2.0,
+        clock=time.monotonic,
+    ) -> HostDispatchEvent:
+        """Own the post-execute dispatch-to-cleanup boundary for one run.
+
+        Cleanup starts only after dispatch has returned or raised, which means
+        a synchronous Host Evaluator RPC call has unwound before the Evaluator
+        owner can be closed. RunSupervisor still requires confirmed Worker
+        process exit before closing process/session/pipe resources.
+        """
+        try:
+            event = self.dispatch_until_terminal(
+                watchdog_interval_seconds=watchdog_interval_seconds,
+                cancel_grace_seconds=cancel_grace_seconds,
+                clock=clock,
+            )
+        except BaseException as dispatch_error:
+            try:
+                self._supervisor.cleanup()
+            except BaseException as cleanup_error:
+                dispatch_error.add_note(
+                    f"Sandbox cleanup also failed: {cleanup_error}"
+                )
+                raise dispatch_error from cleanup_error
+            raise
+        self._supervisor.cleanup()
+        return event
+
     def dispatch_until_terminal(
         self,
         *,
