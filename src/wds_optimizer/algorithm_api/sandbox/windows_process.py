@@ -679,6 +679,20 @@ class WindowsPartialProcessOwner:
             if handle
         )
 
+    def adopt(self, *, job_handle=None, job_assigned=False, ipc_endpoints=None) -> None:
+        """Adopt outer-factory resources when native creation raised mid-flight."""
+        if self._closed:
+            raise RuntimeError("Cannot add resources to a closed partial Worker owner.")
+        if job_handle is not None:
+            if self._job is not None:
+                raise RuntimeError("Partial Worker owner already has a Job handle.")
+            self._job = job_handle
+            self._job_assigned = bool(job_assigned)
+        if ipc_endpoints is not None:
+            if self._ipc is not None:
+                raise RuntimeError("Partial Worker owner already has IPC endpoints.")
+            self._ipc = ipc_endpoints
+
     def close(self, *, timeout_ms: int = 5000) -> None:
         """Terminate if necessary, confirm exit, then close retained owners."""
         if self._closed:
@@ -995,14 +1009,22 @@ def create_suspended_windows_worker(
             limits=config.limits,
         )
     except Exception as exc:
-        owner = WindowsPartialProcessOwner(
-            api=api,
-            process_handle=process,
-            thread_handle=thread,
-            job_handle=job,
-            job_assigned=assigned,
-            ipc_endpoints=ipc_endpoints,
-        )
+        owner = getattr(exc, "recovery_owner", None)
+        if isinstance(owner, WindowsPartialProcessOwner):
+            owner.adopt(
+                job_handle=job,
+                job_assigned=assigned,
+                ipc_endpoints=ipc_endpoints,
+            )
+        else:
+            owner = WindowsPartialProcessOwner(
+                api=api,
+                process_handle=process,
+                thread_handle=thread,
+                job_handle=job,
+                job_assigned=assigned,
+                ipc_endpoints=ipc_endpoints,
+            )
         try:
             owner.close(timeout_ms=5000)
         except Exception as cleanup_exc:
@@ -1100,13 +1122,17 @@ def _create_suspended_windows_fixed_code_probe(
             _api=api,
         )
     except Exception as exc:
-        owner = WindowsPartialProcessOwner(
-            api=api,
-            process_handle=process,
-            thread_handle=thread,
-            job_handle=job,
-            job_assigned=assigned,
-        )
+        owner = getattr(exc, "recovery_owner", None)
+        if isinstance(owner, WindowsPartialProcessOwner):
+            owner.adopt(job_handle=job, job_assigned=assigned)
+        else:
+            owner = WindowsPartialProcessOwner(
+                api=api,
+                process_handle=process,
+                thread_handle=thread,
+                job_handle=job,
+                job_assigned=assigned,
+            )
         try:
             owner.close(timeout_ms=5000)
         except Exception as cleanup_exc:
