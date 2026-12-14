@@ -304,3 +304,19 @@ The internal `estimate_finite_difference` function accepts one scalar baseline p
 
 The estimator is a local numerical derivative, not a global sensitivity index. A single estimate does not establish step-size convergence; multi-scale stability remains a Phase 2 validation requirement.
 
+
+
+## 19. Sequential OAT orchestration
+
+The internal `run_oat_sensitivity` function now composes scenario construction, WNTR execution, response extraction, and scalar finite-difference estimation for one physical parameter at a time.
+
+- Each baseline/minus/plus run is built by deep-copying the same caller-supplied baseline network. No mutable scenario network is reused between runs.
+- The requested step is an absolute step in the parameter's canonical coordinate; the actual parameter values and steps are retained by each `FiniteDifferenceEstimate`.
+- Baseline coordinates default to 1.0 for demand multiplier, 0.0 for reservoir-head delta, and the common selected-pipe Hazen-Williams C for roughness. A scalar roughness analysis rejects selected pipes with heterogeneous baseline C values; those targets must be split into separate analyses.
+- Demand multiplier has a non-negative lower bound; Hazen-Williams C is strictly positive. Optional caller-supplied bounds are bounds on the analysis parameter coordinate. For reservoir-head delta, these are delta-from-original-head bounds, not absolute reservoir-head values.
+- A requested perturbation that crosses a declared bound is not run. The estimator may then use a labelled one-sided stencil. The step is not silently clipped or reduced.
+- A hydraulic non-convergence is distinct from a bound. It raises `HydraulicSensitivityExecutionError`; it must not silently trigger a one-sided estimate. Unexpected software/infrastructure exceptions continue to propagate.
+- Estimates are generated for each selected junction pressure, each selected pipe signed flow and velocity, plus selected-set minimum pressure and maximum velocity. Response keys retain element IDs (for example, `pressure[J1]` and `flow[P1]`); units remain attached to the estimate.
+- The result retains raw baseline/minus/plus response objects, scenario parameter values, bound metadata, backend, simulation mode, and the response-key-to-estimate mapping.
+
+The OAT runner is an internal Phase 1 primitive, not a public API commitment. It does not run an optimizer, does not support EPS, and does not establish global sensitivity. Benchmark integration on Hanoi and Two-loop and Windows test validation remain required before the vertical slice can be considered accepted.
