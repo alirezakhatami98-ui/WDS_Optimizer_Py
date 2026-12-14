@@ -11,6 +11,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import threading
 import uuid
 import weakref
 from dataclasses import dataclass, field
@@ -649,6 +650,7 @@ class WindowsSuspendedWorker:
     limits: SandboxLimits | None = field(default=None, repr=False)
     protocol_session: ProtocolSession | None = field(default=None, init=False, repr=False)
     _resume_authorization_consumed: bool = field(default=False, init=False, repr=False)
+    _resume_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _resumed: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
@@ -661,44 +663,46 @@ class WindowsSuspendedWorker:
         return self._closed
 
     def resume(self, authorization: ResumeAuthorization | None = None) -> None:
-        if self._closed:
-            raise SandboxSetupError("Cannot resume a closed Windows worker.")
-        if self._resumed:
-            raise SandboxSetupError("The Windows worker has already been resumed.")
-        if self._resume_authorization_consumed:
-            raise SandboxSetupError("The Windows worker resume authorization has already been consumed.")
-        if not isinstance(authorization, ResumeAuthorization):
-            raise SandboxSetupError("A trusted run-bound resume authorization is required.")
-        if (
-            authorization._seal is not _RESUME_AUTHORIZATION_SEAL
-            or _RESUME_AUTHORIZATIONS.get(authorization.nonce) is not authorization
-        ):
-            raise SandboxSetupError("Resume authorization was not issued by the trusted verifier.")
-        if (
-            authorization.run_id != self.run_id
-            or authorization.process_id != self.process_id
-            or authorization.appcontainer_name != self.profile.name
-            or self.workspace_root is None
-            or authorization.workspace_root != self.workspace_root
-            or self.limits is None
-            or authorization.limits_fingerprint != _limits_fingerprint(self.limits)
-            or not authorization.evidence_references
-            or not authorization.verifier_version
-        ):
-            raise SandboxSetupError("Resume authorization does not match this Worker run and security evidence.")
-        # Consume before the native call: even a failed ResumeThread attempt
-        # cannot make the same authorization replayable.
-        _RESUME_AUTHORIZATIONS.pop(authorization.nonce, None)
-        self._resume_authorization_consumed = True
-        previous_count = self._api.resume_thread(self.thread_handle)
-        if previous_count != 1:
-            try:
-                self._api.terminate_job(self.job_handle)
-            finally:
-                raise SandboxSetupError(
-                    f"Unexpected primary-thread suspend count {previous_count}; worker was terminated."
-                )
-        self._resumed = True
+        # Serialize the one-time capability check/consume with the native call.
+        with self._resume_lock:
+            if self._closed:
+                raise SandboxSetupError("Cannot resume a closed Windows worker.")
+            if self._resumed:
+                raise SandboxSetupError("The Windows worker has already been resumed.")
+            if self._resume_authorization_consumed:
+                raise SandboxSetupError("The Windows worker resume authorization has already been consumed.")
+            if not isinstance(authorization, ResumeAuthorization):
+                raise SandboxSetupError("A trusted run-bound resume authorization is required.")
+            if (
+                authorization._seal is not _RESUME_AUTHORIZATION_SEAL
+                or _RESUME_AUTHORIZATIONS.get(authorization.nonce) is not authorization
+            ):
+                raise SandboxSetupError("Resume authorization was not issued by the trusted verifier.")
+            if (
+                authorization.run_id != self.run_id
+                or authorization.process_id != self.process_id
+                or authorization.appcontainer_name != self.profile.name
+                or self.workspace_root is None
+                or authorization.workspace_root != self.workspace_root
+                or self.limits is None
+                or authorization.limits_fingerprint != _limits_fingerprint(self.limits)
+                or not authorization.evidence_references
+                or not authorization.verifier_version
+            ):
+                raise SandboxSetupError("Resume authorization does not match this Worker run and security evidence.")
+            # Consume before the native call: even a failed ResumeThread attempt
+            # cannot make the same authorization replayable.
+            _RESUME_AUTHORIZATIONS.pop(authorization.nonce, None)
+            self._resume_authorization_consumed = True
+            previous_count = self._api.resume_thread(self.thread_handle)
+            if previous_count != 1:
+                try:
+                    self._api.terminate_job(self.job_handle)
+                finally:
+                    raise SandboxSetupError(
+                        f"Unexpected primary-thread suspend count {previous_count}; worker was terminated."
+                    )
+            self._resumed = True
 
     def wait_for_exit(self, timeout_ms: int) -> int | None:
         """Wait for a resumed worker; return its exit code or None on timeout."""
