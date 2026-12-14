@@ -7,6 +7,7 @@ import pytest
 
 from wds_optimizer.algorithm_api.sandbox.service_state_store import (
     ResourceOperationKind,
+    ServiceStateStoreError,
     SQLiteServiceStateStore,
     ServiceStateStoreSchemaError,
 )
@@ -136,7 +137,7 @@ def test_v1_migration_rolls_back_fully_when_legacy_kind_is_unregistered(tmp_path
     path = tmp_path / "bad-v1.sqlite3"
     _old_store, run, _operation = _make_v1_database(path, kind="FUTURE_UNKNOWN_KIND")
 
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(ServiceStateStoreSchemaError):
         SQLiteServiceStateStore(path)
 
     connection = sqlite3.connect(path)
@@ -178,7 +179,7 @@ def test_resource_operation_type_and_correlation_are_persisted(tmp_path):
 def test_unknown_resource_type_and_invalid_correlation_are_rejected(tmp_path):
     store = SQLiteServiceStateStore(tmp_path / "validation.sqlite3")
     run = store.reserve_create_run(_request(), "host-install-01", now_utc=NOW)[1]
-    with pytest.raises(Exception, match="correlation_id"):
+    with pytest.raises(ServiceStateStoreError, match="correlation_id"):
         store.begin_resource_operation(
             run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
             "workspace-opaque-02", now_utc=NOW, correlation_id="../invalid",
