@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import re
 import struct
+import hashlib
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -485,3 +487,56 @@ class RunLifecycle:
             _fail("failure_code is only accepted for FAILED transition.")
         self.state = next_state
         return self.state
+
+
+class CreateRunIdempotencyRegistry:
+    """Thread-safe in-memory idempotency model for protocol tests.
+
+    This registry is intentionally not durable. A production Service must
+    persist equivalent records atomically with run ownership and reconcile
+    them against native OS state after restart.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._records: dict[str, tuple[str, dict[str, Any]]] = {}
+
+    @staticmethod
+    def _canonical_digest(request: Mapping[str, Any]) -> str:
+        semantic_request = {
+            "operation": request["operation"],
+            "payload": dict(request["payload"]),
+        }
+        encoded = json.dumps(
+            semantic_request, sort_keys=True, ensure_ascii=False,
+            allow_nan=False, separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def lookup_or_record(
+        self, request: Mapping[str, Any], outcome: Mapping[str, Any]
+    ) -> tuple[bool, dict[str, Any]]:
+        """Return (created, cached outcome); reject key reuse with new content."""
+        validated = validate_request(dict(request))
+        if validated["operation"] != ServiceOperation.CREATE_RUN.value:
+            _fail("Idempotency registry accepts CreateRun requests only.")
+        if not isinstance(outcome, Mapping):
+            _fail("Idempotency outcome must be a mapping.")
+        normalized_outcome = dict(outcome)
+        _validate_json_value(normalized_outcome)
+        key = validated["payload"]["idempotency_key"]
+        digest = self._canonical_digest(validated)
+        with self._lock:
+            existing = self._records.get(key)
+            if existing is not None:
+                previous_digest, previous_outcome = existing
+                if previous_digest != digest:
+                    _fail("IDEMPOTENCY_CONFLICT: key was reused with a different request.")
+                return False, dict(previous_outcome)
+            self._records[key] = (digest, dict(normalized_outcome))
+            return True, dict(normalized_outcome)
+
+    @property
+    def record_count(self) -> int:
+        with self._lock:
+            return len(self._records)
