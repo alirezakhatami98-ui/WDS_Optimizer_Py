@@ -1,0 +1,706 @@
+"""SQLite-backed durable records for the Windows Sandbox Service model.
+
+This module is deliberately transport- and OS-independent. It does not create
+protected directories, change ACLs, inspect or manage Windows resources, or
+authenticate a Host. The caller must supply an explicit database path.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from .service_ipc import (
+    ERROR_CODES,
+    RunState,
+    ServiceProtocolError,
+    validate_request,
+)
+
+
+STORE_SCHEMA_VERSION = 1
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_OPAQUE_REF_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+class ServiceStateStoreError(RuntimeError):
+    """The durable Service state store could not safely complete an operation."""
+
+
+class ServiceStateStoreSchemaError(ServiceStateStoreError):
+    """The database schema is unknown, corrupt, or unsupported."""
+
+
+class IdempotencyConflict(ServiceStateStoreError):
+    """An idempotency key was reused with different semantic input or owner."""
+
+
+class ConcurrentStateChange(ServiceStateStoreError):
+    """The run state/version changed since the caller read it."""
+
+
+class ResourceOperationKind(str, Enum):
+    CREATE_WORKSPACE = "CREATE_WORKSPACE"
+    CREATE_PROFILE = "CREATE_PROFILE"
+    CREATE_IPC = "CREATE_IPC"
+    CREATE_WORKER = "CREATE_WORKER"
+    ASSIGN_JOB = "ASSIGN_JOB"
+    APPLY_STORAGE_POLICY = "APPLY_STORAGE_POLICY"
+    RESUME_WORKER = "RESUME_WORKER"
+    TERMINATE_WORKER = "TERMINATE_WORKER"
+    RELEASE_WORKSPACE = "RELEASE_WORKSPACE"
+    DELETE_PROFILE = "DELETE_PROFILE"
+    CLOSE_IPC = "CLOSE_IPC"
+    RELEASE_IDENTITY = "RELEASE_IDENTITY"
+
+
+class ResourceOperationPhase(str, Enum):
+    INTENT_RECORDED = "INTENT_RECORDED"
+    APPLIED_UNCONFIRMED = "APPLIED_UNCONFIRMED"
+    CONFIRMED = "CONFIRMED"
+    RELEASE_INTENT_RECORDED = "RELEASE_INTENT_RECORDED"
+    RELEASED_CONFIRMED = "RELEASED_CONFIRMED"
+    AMBIGUOUS = "AMBIGUOUS"
+
+
+class TransitionReason(str, Enum):
+    CREATE_RESERVED = "CREATE_RESERVED"
+    PROVISIONING_STARTED = "PROVISIONING_STARTED"
+    PROVISIONING_CONFIRMED = "PROVISIONING_CONFIRMED"
+    START_CONFIRMED = "START_CONFIRMED"
+    CANCEL_REQUESTED = "CANCEL_REQUESTED"
+    TERMINATION_CONFIRMED = "TERMINATION_CONFIRMED"
+    CLEANUP_STARTED = "CLEANUP_STARTED"
+    CLEANUP_CONFIRMED = "CLEANUP_CONFIRMED"
+    FAILURE_RECORDED = "FAILURE_RECORDED"
+    RECOVERY_RECONCILIATION = "RECOVERY_RECONCILIATION"
+
+
+class NativeObservation(str, Enum):
+    OWNED_ACTIVE = "OWNED_ACTIVE"
+    OWNED_INACTIVE = "OWNED_INACTIVE"
+    ABSENT_CONFIRMED = "ABSENT_CONFIRMED"
+    AMBIGUOUS = "AMBIGUOUS"
+    STORE_CONFLICT = "STORE_CONFLICT"
+
+
+class RecoveryDecision(str, Enum):
+    NO_PENDING_JOURNAL_WORK = "NO_PENDING_JOURNAL_WORK"
+    PRESERVE_ACTIVE = "PRESERVE_ACTIVE"
+    PRESERVE_FOR_CLEANUP = "PRESERVE_FOR_CLEANUP"
+    REQUIRES_RECONCILIATION = "REQUIRES_RECONCILIATION"
+    QUARANTINE = "QUARANTINE"
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    run_id: str
+    owner_ref: str
+    requested_profile: str
+    plugin_snapshot_sha256: str
+    state: RunState
+    failure_code: str | None
+    state_version: int
+    created_at_utc: str
+    updated_at_utc: str
+    expires_at_utc: str | None
+    recovery_required: bool
+
+
+@dataclass(frozen=True)
+class ResourceOperationRecord:
+    operation_id: str
+    run_id: str
+    kind: ResourceOperationKind
+    resource_key: str
+    phase: ResourceOperationPhase
+    attempt_count: int
+    created_at_utc: str
+    updated_at_utc: str
+    result_code: str | None
+
+
+@dataclass(frozen=True)
+class RecoveryPlan:
+    decision: RecoveryDecision
+    reasons: tuple[str, ...]
+
+
+_ALLOWED_TRANSITIONS = {
+    RunState.REQUESTED: {RunState.PROVISIONING, RunState.FAILED},
+    RunState.PROVISIONING: {RunState.PREPARED, RunState.FAILED},
+    RunState.PREPARED: {RunState.RUNNING, RunState.TERMINATING, RunState.FAILED},
+    RunState.RUNNING: {RunState.TERMINATING, RunState.FAILED},
+    RunState.TERMINATING: {RunState.CLEANUP_PENDING, RunState.FAILED},
+    RunState.CLEANUP_PENDING: {RunState.RELEASED, RunState.FAILED},
+    RunState.RELEASED: set(),
+    RunState.FAILED: set(),
+}
+_ALLOWED_OPERATION_TRANSITIONS = {
+    ResourceOperationPhase.INTENT_RECORDED: {
+        ResourceOperationPhase.APPLIED_UNCONFIRMED,
+        ResourceOperationPhase.AMBIGUOUS,
+    },
+    ResourceOperationPhase.APPLIED_UNCONFIRMED: {
+        ResourceOperationPhase.CONFIRMED,
+        ResourceOperationPhase.AMBIGUOUS,
+    },
+    ResourceOperationPhase.CONFIRMED: {
+        ResourceOperationPhase.RELEASE_INTENT_RECORDED,
+    },
+    ResourceOperationPhase.RELEASE_INTENT_RECORDED: {
+        ResourceOperationPhase.RELEASED_CONFIRMED,
+        ResourceOperationPhase.AMBIGUOUS,
+    },
+    ResourceOperationPhase.RELEASED_CONFIRMED: set(),
+    ResourceOperationPhase.AMBIGUOUS: set(),
+}
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _validate_timestamp(value: str) -> str:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise ServiceStateStoreError("Timestamp must be an ISO-8601 UTC value ending in Z.")
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError as exc:
+        raise ServiceStateStoreError("Timestamp is invalid.") from exc
+    if parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+        raise ServiceStateStoreError("Timestamp must be UTC.")
+    return value
+
+
+def _validate_opaque_ref(value: str, field: str) -> str:
+    if not isinstance(value, str) or not _OPAQUE_REF_RE.fullmatch(value):
+        raise ServiceStateStoreError(f"{field} must be a bounded opaque identifier.")
+    return value
+
+
+def _request_digest(request: Mapping[str, Any], owner_ref: str) -> str:
+    semantic = {
+        "operation": request["operation"],
+        "owner_ref": owner_ref,
+        "payload": dict(request["payload"]),
+    }
+    encoded = json.dumps(
+        semantic, sort_keys=True, ensure_ascii=False, allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _run_from_row(row: sqlite3.Row) -> RunRecord:
+    return RunRecord(
+        run_id=row["run_id"],
+        owner_ref=row["owner_ref"],
+        requested_profile=row["requested_profile"],
+        plugin_snapshot_sha256=row["plugin_snapshot_sha256"],
+        state=RunState(row["state"]),
+        failure_code=row["failure_code"],
+        state_version=row["state_version"],
+        created_at_utc=row["created_at_utc"],
+        updated_at_utc=row["updated_at_utc"],
+        expires_at_utc=row["expires_at_utc"],
+        recovery_required=bool(row["recovery_required"]),
+    )
+
+
+class SQLiteServiceStateStore:
+    """Explicit-path SQLite store; no production path or ACL policy is chosen."""
+
+    def __init__(self, database_path: str | Path, *, busy_timeout_ms: int = 5000):
+        if isinstance(database_path, Path):
+            path = database_path
+        elif isinstance(database_path, str) and database_path.strip():
+            path = Path(database_path)
+        else:
+            raise ValueError("An explicit non-empty database path is required.")
+        if str(path) == ":memory:":
+            raise ValueError("A file-backed database path is required for restart tests.")
+        if type(busy_timeout_ms) is not int or not 1 <= busy_timeout_ms <= 30_000:
+            raise ValueError("busy_timeout_ms must be between 1 and 30000.")
+        if path.exists() and path.is_dir():
+            raise ValueError("database_path must identify a file, not a directory.")
+        if not path.parent.exists():
+            raise ValueError("database parent directory must already exist.")
+        self._path = path
+        self._busy_timeout_ms = busy_timeout_ms
+        self._initialize()
+
+    @property
+    def database_path(self) -> Path:
+        return self._path
+
+    def _connect(self) -> sqlite3.Connection:
+        try:
+            connection = sqlite3.connect(
+                str(self._path), timeout=self._busy_timeout_ms / 1000,
+                isolation_level=None,
+            )
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
+            connection.execute("PRAGMA synchronous = FULL")
+            return connection
+        except sqlite3.Error as exc:
+            raise ServiceStateStoreError("Could not open the Service state database.") from exc
+
+    def _initialize(self) -> None:
+        connection = self._connect()
+        try:
+            connection.execute("PRAGMA journal_mode = DELETE")
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, STORE_SCHEMA_VERSION):
+                raise ServiceStateStoreSchemaError("Unsupported Service state database schema.")
+            if version == STORE_SCHEMA_VERSION:
+                self._verify_schema(connection)
+                return
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.executescript("""
+                    CREATE TABLE runs (
+                        run_id TEXT PRIMARY KEY,
+                        owner_ref TEXT NOT NULL,
+                        requested_profile TEXT NOT NULL CHECK (requested_profile = 'standard-v1'),
+                        plugin_snapshot_sha256 TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        failure_code TEXT,
+                        state_version INTEGER NOT NULL CHECK (state_version >= 0),
+                        created_at_utc TEXT NOT NULL,
+                        updated_at_utc TEXT NOT NULL,
+                        expires_at_utc TEXT,
+                        recovery_required INTEGER NOT NULL CHECK (recovery_required IN (0, 1))
+                    );
+                    CREATE TABLE idempotency (
+                        idempotency_key TEXT PRIMARY KEY,
+                        request_digest TEXT NOT NULL,
+                        owner_ref TEXT NOT NULL,
+                        run_id TEXT NOT NULL UNIQUE REFERENCES runs(run_id),
+                        created_at_utc TEXT NOT NULL
+                    );
+                    CREATE TABLE transition_journal (
+                        journal_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        run_id TEXT NOT NULL REFERENCES runs(run_id),
+                        from_state TEXT,
+                        to_state TEXT NOT NULL,
+                        from_version INTEGER,
+                        to_version INTEGER NOT NULL,
+                        reason TEXT NOT NULL,
+                        timestamp_utc TEXT NOT NULL,
+                        failure_code TEXT
+                    );
+                    CREATE TABLE resource_operations (
+                        operation_id TEXT PRIMARY KEY,
+                        run_id TEXT NOT NULL REFERENCES runs(run_id),
+                        kind TEXT NOT NULL,
+                        resource_key TEXT NOT NULL,
+                        phase TEXT NOT NULL,
+                        attempt_count INTEGER NOT NULL CHECK (attempt_count >= 1),
+                        created_at_utc TEXT NOT NULL,
+                        updated_at_utc TEXT NOT NULL,
+                        result_code TEXT
+                    );
+                    CREATE INDEX idx_runs_recovery ON runs(state, recovery_required);
+                    CREATE INDEX idx_resource_ops_run ON resource_operations(run_id, phase);
+                """)
+                connection.execute(f"PRAGMA user_version = {STORE_SCHEMA_VERSION}")
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            self._verify_schema(connection)
+        except ServiceStateStoreError:
+            raise
+        except sqlite3.Error as exc:
+            raise ServiceStateStoreSchemaError("Could not initialize or validate the Service state schema.") from exc
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _verify_schema(connection: sqlite3.Connection) -> None:
+        required = {
+            "runs", "idempotency", "transition_journal", "resource_operations",
+        }
+        try:
+            present = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if not required.issubset(present):
+                raise ServiceStateStoreSchemaError("Service state database is missing required tables.")
+            connection.execute("PRAGMA foreign_key_check").fetchall()
+            result = connection.execute("PRAGMA quick_check").fetchone()[0]
+            if result != "ok":
+                raise ServiceStateStoreSchemaError("Service state database integrity check failed.")
+        except sqlite3.Error as exc:
+            raise ServiceStateStoreSchemaError("Service state database integrity check failed.") from exc
+
+    def _transaction(self):
+        return _Transaction(self)
+
+    def reserve_create_run(
+        self, request: Mapping[str, Any], owner_ref: str, *, now_utc: str | None = None,
+    ) -> tuple[bool, RunRecord]:
+        try:
+            validated = validate_request(dict(request))
+        except ServiceProtocolError as exc:
+            raise ServiceStateStoreError("CreateRun request failed protocol validation.") from exc
+        if validated["operation"] != "CreateRun":
+            raise ServiceStateStoreError("Only CreateRun requests can reserve a run.")
+        owner_ref = _validate_opaque_ref(owner_ref, "owner_ref")
+        timestamp = _validate_timestamp(now_utc or _utc_now())
+        key = validated["payload"]["idempotency_key"]
+        digest = _request_digest(validated, owner_ref)
+        with self._transaction() as connection:
+            existing = connection.execute(
+                "SELECT request_digest, owner_ref, run_id FROM idempotency WHERE idempotency_key = ?",
+                (key,),
+            ).fetchone()
+            if existing is not None:
+                if existing["request_digest"] != digest or existing["owner_ref"] != owner_ref:
+                    raise IdempotencyConflict("IDEMPOTENCY_CONFLICT")
+                row = connection.execute(
+                    "SELECT * FROM runs WHERE run_id = ?", (existing["run_id"],)
+                ).fetchone()
+                if row is None:
+                    raise ServiceStateStoreSchemaError("Idempotency record references a missing run.")
+                return False, _run_from_row(row)
+
+            run_id = str(uuid.uuid4())
+            connection.execute(
+                """INSERT INTO runs (
+                    run_id, owner_ref, requested_profile, plugin_snapshot_sha256,
+                    state, failure_code, state_version, created_at_utc,
+                    updated_at_utc, expires_at_utc, recovery_required
+                ) VALUES (?, ?, ?, ?, ?, NULL, 0, ?, ?, NULL, 1)""",
+                (
+                    run_id, owner_ref, validated["payload"]["requested_profile"],
+                    validated["payload"]["plugin_snapshot_sha256"],
+                    RunState.REQUESTED.value, timestamp, timestamp,
+                ),
+            )
+            connection.execute(
+                """INSERT INTO idempotency
+                   (idempotency_key, request_digest, owner_ref, run_id, created_at_utc)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (key, digest, owner_ref, run_id, timestamp),
+            )
+            connection.execute(
+                """INSERT INTO transition_journal
+                   (run_id, from_state, to_state, from_version, to_version,
+                    reason, timestamp_utc, failure_code)
+                   VALUES (?, NULL, ?, NULL, 0, ?, ?, NULL)""",
+                (run_id, RunState.REQUESTED.value, TransitionReason.CREATE_RESERVED.value, timestamp),
+            )
+            row = connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            return True, _run_from_row(row)
+
+    def get_run(self, run_id: str) -> RunRecord | None:
+        connection = self._connect()
+        try:
+            row = connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            return None if row is None else _run_from_row(row)
+        except sqlite3.Error as exc:
+            raise ServiceStateStoreError("Could not read the run record.") from exc
+        finally:
+            connection.close()
+
+    def transition_run(
+        self, run_id: str, *, expected_state: RunState | str,
+        expected_version: int, target_state: RunState | str,
+        reason: TransitionReason | str, failure_code: str | None = None,
+        now_utc: str | None = None,
+    ) -> RunRecord:
+        try:
+            expected = expected_state if isinstance(expected_state, RunState) else RunState(expected_state)
+            target = target_state if isinstance(target_state, RunState) else RunState(target_state)
+            reason_value = reason if isinstance(reason, TransitionReason) else TransitionReason(reason)
+        except (ValueError, TypeError) as exc:
+            raise ServiceStateStoreError("Run state or transition reason is not registered.") from exc
+        if type(expected_version) is not int or expected_version < 0:
+            raise ServiceStateStoreError("expected_version must be a non-negative integer.")
+        if target not in _ALLOWED_TRANSITIONS[expected]:
+            raise ServiceStateStoreError(f"Forbidden run transition: {expected.value} -> {target.value}.")
+        if target is RunState.FAILED:
+            if not isinstance(failure_code, str) or failure_code not in ERROR_CODES:
+                raise ServiceStateStoreError("FAILED transition requires a registered failure code.")
+        elif failure_code is not None:
+            raise ServiceStateStoreError("failure_code is accepted only for FAILED.")
+        timestamp = _validate_timestamp(now_utc or _utc_now())
+        with self._transaction() as connection:
+            row = connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if row is None:
+                raise ServiceStateStoreError("Run record was not found.")
+            if row["state"] != expected.value or row["state_version"] != expected_version:
+                raise ConcurrentStateChange("Run state/version changed before transition.")
+            next_version = expected_version + 1
+            recovery_required = 0 if target is RunState.RELEASED else 1
+            updated = connection.execute(
+                """UPDATE runs SET state=?, failure_code=?, state_version=?,
+                   updated_at_utc=?, recovery_required=?
+                   WHERE run_id=? AND state=? AND state_version=?""",
+                (
+                    target.value, failure_code, next_version, timestamp,
+                    recovery_required, run_id, expected.value, expected_version,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise ConcurrentStateChange("Run state/version compare-and-swap failed.")
+            connection.execute(
+                """INSERT INTO transition_journal
+                   (run_id, from_state, to_state, from_version, to_version,
+                    reason, timestamp_utc, failure_code)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    run_id, expected.value, target.value, expected_version,
+                    next_version, reason_value.value, timestamp, failure_code,
+                ),
+            )
+            new_row = connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            return _run_from_row(new_row)
+
+    def begin_resource_operation(
+        self, run_id: str, kind: ResourceOperationKind | str, resource_key: str,
+        *, now_utc: str | None = None,
+    ) -> ResourceOperationRecord:
+        try:
+            operation_kind = kind if isinstance(kind, ResourceOperationKind) else ResourceOperationKind(kind)
+        except (ValueError, TypeError) as exc:
+            raise ServiceStateStoreError("Resource operation kind is not registered.") from exc
+        resource_key = _validate_opaque_ref(resource_key, "resource_key")
+        timestamp = _validate_timestamp(now_utc or _utc_now())
+        operation_id = str(uuid.uuid4())
+        with self._transaction() as connection:
+            run = connection.execute("SELECT state FROM runs WHERE run_id=?", (run_id,)).fetchone()
+            if run is None:
+                raise ServiceStateStoreError("Run record was not found.")
+            if run["state"] in {RunState.RELEASED.value}:
+                raise ServiceStateStoreError("Cannot add a resource operation to a released run.")
+            connection.execute(
+                """INSERT INTO resource_operations
+                   (operation_id, run_id, kind, resource_key, phase, attempt_count,
+                    created_at_utc, updated_at_utc, result_code)
+                   VALUES (?, ?, ?, ?, ?, 1, ?, ?, NULL)""",
+                (
+                    operation_id, run_id, operation_kind.value,
+                    resource_key, ResourceOperationPhase.INTENT_RECORDED.value,
+                    timestamp, timestamp,
+                ),
+            )
+            return ResourceOperationRecord(
+                operation_id, run_id, operation_kind, resource_key,
+                ResourceOperationPhase.INTENT_RECORDED, 1, timestamp, timestamp, None,
+            )
+
+    def advance_resource_operation(
+        self, operation_id: str, *, expected_phase: ResourceOperationPhase | str,
+        target_phase: ResourceOperationPhase | str, result_code: str | None = None,
+        now_utc: str | None = None,
+    ) -> ResourceOperationRecord:
+        try:
+            expected = expected_phase if isinstance(expected_phase, ResourceOperationPhase) else ResourceOperationPhase(expected_phase)
+            target = target_phase if isinstance(target_phase, ResourceOperationPhase) else ResourceOperationPhase(target_phase)
+        except (ValueError, TypeError) as exc:
+            raise ServiceStateStoreError("Resource operation phase is not registered.") from exc
+        if target not in _ALLOWED_OPERATION_TRANSITIONS[expected]:
+            raise ServiceStateStoreError(f"Forbidden resource operation transition: {expected.value} -> {target.value}.")
+        if result_code is not None and (not isinstance(result_code, str) or result_code not in ERROR_CODES):
+            raise ServiceStateStoreError("Resource operation result_code is not registered.")
+        timestamp = _validate_timestamp(now_utc or _utc_now())
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM resource_operations WHERE operation_id=?", (operation_id,)
+            ).fetchone()
+            if row is None:
+                raise ServiceStateStoreError("Resource operation was not found.")
+            if row["phase"] != expected.value:
+                raise ConcurrentStateChange("Resource operation phase changed before update.")
+            connection.execute(
+                """UPDATE resource_operations SET phase=?, attempt_count=attempt_count+1,
+                   updated_at_utc=?, result_code=?
+                   WHERE operation_id=? AND phase=?""",
+                (target.value, timestamp, result_code, operation_id, expected.value),
+            )
+            updated = connection.execute(
+                "SELECT * FROM resource_operations WHERE operation_id=?", (operation_id,)
+            ).fetchone()
+            return _operation_from_row(updated)
+
+    def list_resource_operations(self, run_id: str) -> tuple[ResourceOperationRecord, ...]:
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                "SELECT * FROM resource_operations WHERE run_id=? ORDER BY created_at_utc, operation_id",
+                (run_id,),
+            ).fetchall()
+            return tuple(_operation_from_row(row) for row in rows)
+        except sqlite3.Error as exc:
+            raise ServiceStateStoreError("Could not read resource operation journal.") from exc
+        finally:
+            connection.close()
+
+    def list_recovery_candidates(self) -> tuple[RunRecord, ...]:
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                """SELECT DISTINCT r.* FROM runs r
+                   LEFT JOIN resource_operations o ON o.run_id=r.run_id
+                   WHERE r.state != ? OR o.phase IS NULL OR o.phase != ?
+                   ORDER BY r.created_at_utc, r.run_id""",
+                (RunState.RELEASED.value, ResourceOperationPhase.RELEASED_CONFIRMED.value),
+            ).fetchall()
+            return tuple(_run_from_row(row) for row in rows)
+        except sqlite3.Error as exc:
+            raise ServiceStateStoreError("Could not enumerate recovery candidates.") from exc
+        finally:
+            connection.close()
+
+    def transition_history(self, run_id: str) -> tuple[dict[str, Any], ...]:
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                """SELECT from_state, to_state, from_version, to_version,
+                          reason, timestamp_utc, failure_code
+                   FROM transition_journal WHERE run_id=? ORDER BY journal_id""",
+                (run_id,),
+            ).fetchall()
+            return tuple(dict(row) for row in rows)
+        except sqlite3.Error as exc:
+            raise ServiceStateStoreError("Could not read transition journal.") from exc
+        finally:
+            connection.close()
+
+
+def _operation_from_row(row: sqlite3.Row) -> ResourceOperationRecord:
+    return ResourceOperationRecord(
+        operation_id=row["operation_id"],
+        run_id=row["run_id"],
+        kind=ResourceOperationKind(row["kind"]),
+        resource_key=row["resource_key"],
+        phase=ResourceOperationPhase(row["phase"]),
+        attempt_count=row["attempt_count"],
+        created_at_utc=row["created_at_utc"],
+        updated_at_utc=row["updated_at_utc"],
+        result_code=row["result_code"],
+    )
+
+
+class _Transaction:
+    def __init__(self, store: SQLiteServiceStateStore):
+        self._store = store
+        self._connection: sqlite3.Connection | None = None
+
+    def __enter__(self) -> sqlite3.Connection:
+        self._connection = self._store._connect()
+        try:
+            self._connection.execute("BEGIN IMMEDIATE")
+            return self._connection
+        except sqlite3.Error as exc:
+            self._connection.close()
+            raise ServiceStateStoreError("Could not begin an atomic state-store transaction.") from exc
+
+    def __exit__(self, exc_type, exc, traceback) -> bool:
+        assert self._connection is not None
+        try:
+            if exc_type is None:
+                self._connection.commit()
+            else:
+                self._connection.rollback()
+        except sqlite3.Error as commit_error:
+            try:
+                self._connection.rollback()
+            except sqlite3.Error:
+                pass
+            raise ServiceStateStoreError("Atomic state-store transaction did not commit.") from commit_error
+        finally:
+            self._connection.close()
+        return False
+
+
+def plan_restart_recovery(
+    run_state: RunState | str,
+    operation_phases: Sequence[ResourceOperationPhase | str],
+    observations: Mapping[str, NativeObservation | str],
+) -> RecoveryPlan:
+    """Classify synthetic native observations; never authorizes deletion/release."""
+    try:
+        state = run_state if isinstance(run_state, RunState) else RunState(run_state)
+        phases = tuple(
+            item if isinstance(item, ResourceOperationPhase) else ResourceOperationPhase(item)
+            for item in operation_phases
+        )
+        observed = {
+            _validate_opaque_ref(key, "resource_key"):
+            (value if isinstance(value, NativeObservation) else NativeObservation(value))
+            for key, value in observations.items()
+        }
+    except (ValueError, TypeError) as exc:
+        raise ServiceStateStoreError("Recovery input contains an unregistered state or observation.") from exc
+
+    if state is RunState.RELEASED and all(
+        phase is ResourceOperationPhase.RELEASED_CONFIRMED for phase in phases
+    ):
+        return RecoveryPlan(RecoveryDecision.NO_PENDING_JOURNAL_WORK, ())
+
+    reasons: list[str] = []
+    decisions: list[RecoveryDecision] = []
+    for index, phase in enumerate(phases):
+        if phase is ResourceOperationPhase.RELEASED_CONFIRMED:
+            continue
+        key = f"resource-{index}"
+        observation = observed.get(key)
+        if observation is None:
+            decisions.append(RecoveryDecision.QUARANTINE)
+            reasons.append(f"{key}: no authoritative observation")
+        elif observation in {NativeObservation.AMBIGUOUS, NativeObservation.STORE_CONFLICT}:
+            decisions.append(RecoveryDecision.QUARANTINE)
+            reasons.append(f"{key}: ownership or store conflict is unresolved")
+        elif observation is NativeObservation.OWNED_ACTIVE:
+            decisions.append(RecoveryDecision.PRESERVE_ACTIVE)
+            reasons.append(f"{key}: owned resource is active")
+        elif observation is NativeObservation.OWNED_INACTIVE:
+            decisions.append(RecoveryDecision.PRESERVE_FOR_CLEANUP)
+            reasons.append(f"{key}: owned resource is inactive but not released")
+        elif observation is NativeObservation.ABSENT_CONFIRMED:
+            decisions.append(RecoveryDecision.REQUIRES_RECONCILIATION)
+            reasons.append(f"{key}: absence requires dependent-resource reconciliation")
+
+    if state is not RunState.RELEASED and not phases:
+        return RecoveryPlan(
+            RecoveryDecision.QUARANTINE,
+            ("run is nonterminal and has no resource-operation evidence",),
+        )
+    priority = (
+        RecoveryDecision.QUARANTINE,
+        RecoveryDecision.PRESERVE_ACTIVE,
+        RecoveryDecision.PRESERVE_FOR_CLEANUP,
+        RecoveryDecision.REQUIRES_RECONCILIATION,
+    )
+    decision = next((candidate for candidate in priority if candidate in decisions), RecoveryDecision.QUARANTINE)
+    if not decisions:
+        return RecoveryPlan(
+            RecoveryDecision.QUARANTINE,
+            ("run state is not terminally released",),
+        )
+    return RecoveryPlan(decision, tuple(reasons))
+
+
+__all__ = [
+    "ConcurrentStateChange", "IdempotencyConflict", "NativeObservation",
+    "RecoveryDecision", "RecoveryPlan", "ResourceOperationKind",
+    "ResourceOperationPhase", "ResourceOperationRecord", "RunRecord",
+    "SQLiteServiceStateStore", "ServiceStateStoreError",
+    "ServiceStateStoreSchemaError", "TransitionReason",
+    "plan_restart_recovery",
+]
