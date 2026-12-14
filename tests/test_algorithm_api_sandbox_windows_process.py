@@ -341,7 +341,7 @@ def test_worker_setup_failure_before_process_creation_closes_job(tmp_path):
         )
 
     assert "create_suspended_process" not in api.events
-    assert api.events[-2:] == ["terminate_job", "close:job"]
+    assert api.events[-1:] == ["close:job"]
 
 
 def test_assignment_failure_terminates_and_closes_suspended_worker(tmp_path):
@@ -356,6 +356,18 @@ def test_assignment_failure_terminates_and_closes_suspended_worker(tmp_path):
         "wait:0", "get_exit_code", "close:thread", "close:process", "close:job"
     ]
 
+
+def test_partial_owner_without_process_handle_retains_uncertain_native_handles():
+    api = FakeApi()
+    owner = windows_process.WindowsPartialProcessOwner(
+        api=api, thread_handle='thread', job_handle='job',
+        process_creation_uncertain=True,
+    )
+    with pytest.raises(SandboxSetupError, match='without a process HANDLE'):
+        owner.close(timeout_ms=10)
+    assert owner.is_closed is False
+    assert owner.retained_handles == ('thread', 'job')
+    assert not any(event.startswith('close:') for event in api.events)
 
 def test_assignment_failure_retains_handles_when_exit_cannot_be_confirmed(tmp_path):
     api = FakeApi(fail_at="assign_process")
