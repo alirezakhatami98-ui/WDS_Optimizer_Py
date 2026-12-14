@@ -823,3 +823,19 @@ Changes:
 **Verification:** no test command has yet been run for this slice. The changes require the focused Windows rerun before they can be marked VERIFIED. The earlier 86-pass result applies to commit `320a717` and does not cover these new changes.
 
 **Roadmap position:** this is still **Stage A / A3.4** (Supervisor/Dispatcher/watchdog orchestration). It advances mechanics that also appear in the Stage A5 acceptance criteria, but **A5 is not declared complete** until its full cancellation-boundary, real-subprocess, timeout, crash, pipe-failure, and cleanup evidence is recorded. A6 end-to-end trusted prototype has not started. Stage B native isolation and Stage C release gates remain open.
+
+
+### 7.21 A3.4 — run-bound one-time Worker resume authorization
+
+Implemented on `work/p2-windows-sandbox`:
+
+- `WindowsSuspendedWorker.resume()` now requires an opaque `ResumeAuthorization`; missing or invalid authorization is rejected before `ResumeThread`.
+- The immutable authorization binds the run ID, process ID, AppContainer profile name, canonical workspace path, and complete resource-limit fingerprint. It also carries evidence references and a verifier version.
+- The Worker validates every binding and consumes the authorization before the native resume call. The same authorization cannot be replayed, including after a failed native resume attempt.
+- Synthetic unit-test issuance exercises the boundary, including missing authorization, cross-Worker replay, one-time consumption, and native-call failure.
+
+**Verification:** implementation committed; target-Windows tests have not yet been run. Do not mark this slice VERIFIED until the focused Windows process tests and relevant sandbox regressions pass.
+
+**Security limitation:** the private `_issue_resume_authorization()` helper is only an internal issuance seam. It does not verify ACLs, hard per-run or aggregate quotas, writable-path coverage, token restrictions, Job evidence, or recovery controls. Test evidence references are synthetic. No production verifier exists, and production code must not call this helper. The in-process seal is not protection against hostile code already executing in the Host. The production Worker remains non-activating; native ACL and hard-storage gates remain NOT VERIFIED. The fixed-code probe path has no general-purpose authorization bypass.
+
+**Next:** run the focused Windows tests; correct any regressions; then implement the injected Sandbox Run Coordinator using this resume boundary while keeping its production verifier unavailable and launch disabled.
