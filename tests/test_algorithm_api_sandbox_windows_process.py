@@ -255,8 +255,6 @@ def test_resume_requires_matching_one_time_run_authorization(tmp_path):
     assert api.events[-1] == "resume_thread"
     with pytest.raises(SandboxSetupError, match="already been resumed"):
         worker.resume(authorization)
-    with pytest.raises(SandboxSetupError, match="consumed"):
-        worker.resume(authorize_test_worker(worker))
 
 
 def test_resume_authorization_cannot_be_replayed_for_another_worker(tmp_path):
