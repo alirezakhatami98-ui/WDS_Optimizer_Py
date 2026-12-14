@@ -8,6 +8,7 @@ hard-storage gates.
 """
 from __future__ import annotations
 
+import threading
 from typing import Protocol
 
 from .supervisor import RunSupervisorState, SupervisorPhase
@@ -63,6 +64,8 @@ class RunSupervisor:
         self._rpc = rpc
         self._cleanup_timeout_ms = cleanup_timeout_ms
         self._closed = False
+        self._deadline_action_lock = threading.Lock()
+        self._deadline_action_started = False
 
     @property
     def state(self) -> RunSupervisorState:
@@ -111,6 +114,10 @@ class RunSupervisor:
         """Apply the Host deadline and send cooperative cancellation if possible."""
         if not self._state.check_deadline():
             return False
+        with self._deadline_action_lock:
+            if self._deadline_action_started:
+                return True
+            self._deadline_action_started = True
         snapshot = self._state.snapshot()
         if snapshot.process_exit_confirmed:
             return True
