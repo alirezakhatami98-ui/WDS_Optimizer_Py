@@ -138,10 +138,10 @@ class RpcFactory:
 
 
 class Gate:
-    def __init__(self, events, *, error=None):
+    def __init__(self, events, *, error=None, authorization=...):
         self.events = events
         self.error = error
-        self.authorization = object()
+        self.authorization = object() if authorization is ... else authorization
 
     def verify(self, resources, worker, spec):
         self.events.append("gate.verify")
@@ -155,14 +155,14 @@ class Session:
         raise AssertionError("The test dispatcher does not read IPC.")
 
 
-class TestDispatcher(HostMessageDispatcher):
+class InjectedDispatcher(HostMessageDispatcher):
     def run_and_cleanup(self, **kwargs):
         self._supervisor.record_terminal("complete")
         self._supervisor.cleanup()
         return HostDispatchEvent("complete", {"type": "complete"})
 
 
-class StuckDispatcher(TestDispatcher):
+class StuckInjectedDispatcher(InjectedDispatcher):
     def run_and_cleanup(self, **kwargs):
         raise SandboxWatchdogError("watchdog action is still active")
 
@@ -174,7 +174,7 @@ class DispatcherFactory:
 
     def create(self, worker, rpc, supervisor):
         self.events.append("dispatcher.create")
-        dispatcher_type = StuckDispatcher if self.stuck else TestDispatcher
+        dispatcher_type = StuckInjectedDispatcher if self.stuck else InjectedDispatcher
         return dispatcher_type(
             Session(),
             reader=worker.pipe_endpoints.worker_to_host,
@@ -184,7 +184,7 @@ class DispatcherFactory:
 
 
 def make_coordinator(
-    events, *, gate_error=None, rpc_error=None, resume_error=None, dispatcher_stuck=False
+    events, *, gate_error=None, gate_authorization=..., rpc_error=None, resume_error=None, dispatcher_stuck=False
 ):
     worker_factory = WorkerFactory(events, resume_error=resume_error)
     coordinator = SandboxRunCoordinator(
@@ -192,7 +192,7 @@ def make_coordinator(
         resource_factory=ResourceFactory(events),
         worker_factory=worker_factory,
         rpc_factory=RpcFactory(events, error=rpc_error),
-        security_gate=Gate(events, error=gate_error),
+        security_gate=Gate(events, error=gate_error, authorization=gate_authorization),
         dispatcher_factory=DispatcherFactory(events, stuck=dispatcher_stuck),
     )
     return coordinator, worker_factory
@@ -302,3 +302,19 @@ def test_watchdog_failure_retains_all_transferred_owners_without_closing_them():
     assert "worker.close" not in events
     assert "resources.close" not in events
     assert worker_factory.worker.closed is False
+
+
+
+def test_missing_gate_authorization_never_resumes_worker():
+    events = []
+    coordinator, worker_factory = make_coordinator(events, gate_authorization=None)
+
+    with pytest.raises(SandboxSetupError, match="no resume authorization"):
+        coordinator.run("request")
+
+    assert not any(
+        isinstance(item, tuple) and item[0] == "worker.resume"
+        for item in events
+    )
+    assert worker_factory.worker.closed is True
+    assert "resources.close" in events
