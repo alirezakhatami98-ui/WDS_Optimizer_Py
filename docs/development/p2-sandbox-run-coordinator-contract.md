@@ -226,3 +226,27 @@ embed this registry (or provide equivalent semantics) and call
 `close_all()` before releasing dependent resources. Injected tests establish
 handoff and retention semantics only. They do not establish native security
 gates or production activation.
+
+
+## Prepared Windows run-resource ownership bundle
+
+Added `WindowsPreparedRunResources` as a concrete ownership bundle for the
+future ResourceFactory boundary. It owns the Host/Worker IPC endpoints,
+AppContainer profile, workspace lease, and a
+`WindowsPartialProcessRecoveryRegistry`.
+
+Its cleanup contract is strict:
+
+1. Drain partial Worker recovery owners first.
+2. If any process/handle/IPC recovery remains incomplete, stop immediately and
+   retain all dependent resources.
+3. Only after recovery is fully drained, close IPC endpoints, profile, and
+   workspace in dependency order.
+4. Clear each owned reference only after that owner's `close()` succeeds;
+   later retries therefore do not repeat already-successful closes.
+5. Reject new recovery owners after the bundle is fully closed.
+
+This is an ownership primitive, **not** a production ResourceFactory. It does
+not provision a workspace, create IPC, configure ACLs, enforce quotas, verify
+native gates, or authorize Worker resume. The new focused tests are committed
+but target-Windows execution is pending.
