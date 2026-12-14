@@ -550,7 +550,7 @@ The Worker Remote Evaluator now has a single-reader control channel:
 - `is_cancelled()` and `check_cancelled()` expose the run cancellation signal. `check_cancelled()` is suitable as the `AlgorithmContext.cancellation_check` callback.
 - If cancellation arrives during an evaluation request, the reader consumes both the `cancel` control message and the matching cancelled evaluation response. The outstanding RPC is therefore resolved before `OptimizationCancelled` is raised.
 - Unexpected inbound messages, EOF, malformed frames, and reader failures are surfaced as transport/protocol failures; they are not converted into successful cancellation or fabricated terminal messages.
-- The Worker façade does not close the inherited endpoint; bootstrap/Supervisor retains endpoint ownership.
+- `close()` closes only the Worker-side inbound endpoint to unblock the reader; bootstrap/Supervisor retains ownership of the endpoint bundle and closes it idempotently during final cleanup.
 
 Focused tests were added for cancellation while algorithm code is between evaluator calls and cancellation during an outstanding RPC.
 
