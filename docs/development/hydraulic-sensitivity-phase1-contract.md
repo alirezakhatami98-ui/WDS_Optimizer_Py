@@ -272,3 +272,19 @@ An internal package at src/wds_optimizer/hydraulics/sensitivity now provides:
 The adapter layer rejects empty, duplicate, malformed, and unknown selectors. It does not accept arbitrary WNTR attribute paths. Each scenario is independently deep-copied from the same caller-supplied baseline. The returned network remains mutable by its scenario owner; the frozen provenance object is metadata, not a claim that the network itself is immutable.
 
 The test suite includes fake-network adapter tests and a real WNTR model construction test covering multiple demand entries, scenario cloning, and baseline immutability. These tests are added but have not yet been run on the user's Windows environment.
+
+
+## 17. Identifier-aligned hydraulic response and reference execution
+
+The response extraction layer consumes a converged `HydraulicResult` plus explicit, ordered junction and pipe ID selections. It binds pressure, signed flow, and velocity arrays to those IDs without relying on an implicit project-wide order.
+
+- Junction pressure: metres (`m`).
+- Pipe flow: signed cubic metres per second (`m^3/s`); the sign is preserved as the simulated direction.
+- Pipe velocity: speed in metres per second (`m/s`); the structured simulation result currently reports absolute velocity.
+- Minimum pressure and maximum velocity are calculated only over the respective selected sets. The attaining element ID is retained.
+- Ties are resolved deterministically in favor of the first ID in the caller's selection order.
+- Empty selections, duplicate IDs, array/ID length mismatches, missing flow arrays, non-finite values, and non-converged runs are rejected. No partial response is emitted.
+- The initial execution adapter is explicitly identified as `wntr_epanet` and `steady_state`. It executes the supplied isolated scenario network and uses the selected ID order for the raw result arrays.
+
+The response object is an internal Phase 1 value object. It does not change public APIs or imply EPS support. The WNTR runner currently delegates to the existing structured simulation helper; the Fast Solver is not used for physical-parameter sensitivity execution.
+
