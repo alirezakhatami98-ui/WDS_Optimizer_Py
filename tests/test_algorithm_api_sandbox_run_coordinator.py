@@ -50,10 +50,6 @@ class Resources:
     def __init__(self, events):
         self.events = events
         self.ipc_endpoints = object()
-
-    def __init__(self, events):
-        self.events = events
-        self.ipc_endpoints = object()
         self.recovery_owners = []
 
     def retain_recovery_owner(self, owner):
@@ -452,9 +448,8 @@ def test_partial_worker_recovery_owner_is_handed_to_prepared_resources():
     coordinator, worker_factory = make_coordinator(events)
     owner = PartialOwner(events)
     worker_factory.create_suspended = lambda spec, resources, ipc: (
-        resources.retain_recovery_owner(owner),
-        (_ for _ in ()).throw(SandboxSetupError("partial Worker setup failed")),
-    )[1]
+        _raise_recovery(owner)
+    )
 
     with pytest.raises(SandboxSetupError, match="partial Worker setup failed"):
         coordinator.run("request")
@@ -488,8 +483,6 @@ def test_coordinator_retains_partial_owner_when_resource_bundle_has_no_handoff_a
     coordinator, worker_factory = make_coordinator(events)
     owner = PartialOwner(events)
     resources_factory = coordinator._resources_factory
-    original_prepare = resources_factory.prepare
-
     class LegacyResources:
         ipc_endpoints = object()
         def close(self):
@@ -497,9 +490,7 @@ def test_coordinator_retains_partial_owner_when_resource_bundle_has_no_handoff_a
 
     resources_factory.prepare = lambda spec: LegacyResources()
     worker_factory.create_suspended = lambda spec, resources, ipc: (
-        (_ for _ in ()).throw(
-            _recovery_error(owner)
-        )
+        _raise_recovery(owner)
     )
 
     with pytest.raises(SandboxSetupError, match="partial Worker setup failed") as captured:
@@ -511,7 +502,7 @@ def test_coordinator_retains_partial_owner_when_resource_bundle_has_no_handoff_a
     assert any("retain_recovery_owner" in note for note in getattr(captured.value, "__notes__", []))
 
 
-def _recovery_error(owner):
+def _raise_recovery(owner):
     error = SandboxSetupError("partial Worker setup failed")
     error.recovery_owner = owner
-    return error
+    raise error
