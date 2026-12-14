@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -80,6 +79,8 @@ class Worker:
 
     def wait_for_exit(self, timeout_ms):
         self.events.append("worker.wait")
+        if self.resume_error:
+            raise RuntimeError("suspended Worker has not been resumed")
         return 0
 
     def terminate_and_wait(self, timeout_ms):
