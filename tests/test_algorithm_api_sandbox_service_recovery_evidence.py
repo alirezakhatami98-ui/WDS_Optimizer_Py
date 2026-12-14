@@ -19,6 +19,7 @@ from wds_optimizer.algorithm_api.sandbox.service_state_store import (
     ResourceOperationPhase,
     ResourceOperationRecord,
     ServiceStateStoreError,
+    resource_type_value_for_kind,
 )
 
 
@@ -44,6 +45,8 @@ def operation(
         created_at_utc="2026-12-14T20:00:00Z",
         updated_at_utc="2026-12-14T20:00:00Z",
         result_code=None,
+        resource_type=resource_type_value_for_kind(kind),
+        correlation_id=operation_id,
     )
 
 
