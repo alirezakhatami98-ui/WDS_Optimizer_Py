@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 
 from .estimation import FiniteDifferenceEstimate, estimate_finite_difference
+from .response import HydraulicResponseError
 from .runner import run_wntr_scenario
 
 
@@ -178,7 +179,7 @@ def run_oat_sensitivity(
             response = run_wntr_scenario(
                 scenario, junction_ids=junction_ids, pipe_ids=pipe_ids
             )
-        except Exception as exc:
+        except HydraulicResponseError as exc:
             raise HydraulicSensitivityExecutionError(
                 f"Required {role} scenario at {value:g} failed; "
                 "the failure is not treated as a physical bound, so no "
