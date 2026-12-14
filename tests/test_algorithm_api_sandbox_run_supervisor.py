@@ -191,3 +191,13 @@ def test_cancel_after_process_exit_is_ignored():
     supervisor = make_supervisor(worker=worker)
     supervisor.terminate_and_confirm_exit()
     assert supervisor.request_cancel() is False
+
+def test_cleanup_waits_for_graceful_exit_before_terminating():
+    worker, rpc = FakeWorker(), FakeRpc()
+    worker.wait_for_exit = lambda timeout_ms: 0
+    supervisor = make_supervisor(worker=worker, rpc=rpc)
+    supervisor.record_terminal("complete")
+    supervisor.cleanup()
+    assert worker.terminated == 0
+    assert worker.closed == 1
+    assert supervisor.snapshot().process_exit_code == 0

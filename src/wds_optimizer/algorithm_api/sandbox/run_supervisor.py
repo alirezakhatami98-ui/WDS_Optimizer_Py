@@ -142,7 +142,14 @@ class RunSupervisor:
         if self._closed:
             return
         if not self._state.snapshot().process_exit_confirmed:
-            self.terminate_and_confirm_exit()
+            # A terminal message normally means the Worker is about to exit.
+            # Give it the bounded graceful-exit window before forcing Job teardown.
+            try:
+                exit_code = self.wait_for_exit(self._cleanup_timeout_ms)
+            except Exception:
+                exit_code = None
+            if exit_code is None:
+                self.terminate_and_confirm_exit()
         self._state.begin_cleanup()
         errors: list[str] = []
         if self._rpc is not None:
