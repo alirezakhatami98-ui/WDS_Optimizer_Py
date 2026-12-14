@@ -15,6 +15,7 @@ from wds_optimizer.algorithm_api.sandbox.host_dispatcher import (
     HostMessageDispatcher,
 )
 from wds_optimizer.algorithm_api.sandbox.run_coordinator import (
+    DefaultDispatcherFactory,
     SandboxRunCoordinator,
 )
 from wds_optimizer.algorithm_api.sandbox.run_supervisor import RunSupervisor
@@ -64,9 +65,12 @@ class ResourceFactory:
 
 
 class Worker:
-    def __init__(self, events, *, resume_error=None, close_error=None):
+    def __init__(
+        self, events, *, resume_error=None, handshake_error=None, close_error=None
+    ):
         self.events = events
         self.resume_error = resume_error
+        self.handshake_error = handshake_error
         self.close_error = close_error
         self.pipe_endpoints = SimpleNamespace(worker_to_host=BytesIO())
         self.closed = False
@@ -78,6 +82,8 @@ class Worker:
 
     def perform_ipc_handshake(self):
         self.events.append("worker.handshake")
+        if self.handshake_error:
+            raise self.handshake_error
         return Session()
 
     def wait_for_exit(self, timeout_ms):
@@ -98,14 +104,23 @@ class Worker:
 
 
 class WorkerFactory:
-    def __init__(self, events, *, resume_error=None):
+    def __init__(
+        self, events, *, resume_error=None, handshake_error=None, close_error=None
+    ):
         self.events = events
         self.resume_error = resume_error
+        self.handshake_error = handshake_error
+        self.close_error = close_error
         self.worker = None
 
     def create_suspended(self, spec, resources, ipc_endpoints):
         self.events.append("worker.create")
-        self.worker = Worker(self.events, resume_error=self.resume_error)
+        self.worker = Worker(
+            self.events,
+            resume_error=self.resume_error,
+            handshake_error=self.handshake_error,
+            close_error=self.close_error,
+        )
         return self.worker
 
 
@@ -167,14 +182,25 @@ class StuckInjectedDispatcher(InjectedDispatcher):
         raise SandboxWatchdogError("watchdog action is still active")
 
 
+class FailingInjectedDispatcher(InjectedDispatcher):
+    def run_and_cleanup(self, **kwargs):
+        raise RuntimeError("dispatcher failed")
+
+
 class DispatcherFactory:
-    def __init__(self, events, *, stuck=False):
+    def __init__(self, events, *, stuck=False, fail=False):
         self.events = events
         self.stuck = stuck
+        self.fail = fail
 
     def create(self, worker, rpc, supervisor):
         self.events.append("dispatcher.create")
-        dispatcher_type = StuckInjectedDispatcher if self.stuck else InjectedDispatcher
+        if self.stuck:
+            dispatcher_type = StuckInjectedDispatcher
+        elif self.fail:
+            dispatcher_type = FailingInjectedDispatcher
+        else:
+            dispatcher_type = InjectedDispatcher
         return dispatcher_type(
             Session(),
             reader=worker.pipe_endpoints.worker_to_host,
@@ -184,16 +210,28 @@ class DispatcherFactory:
 
 
 def make_coordinator(
-    events, *, gate_error=None, gate_authorization=..., rpc_error=None, resume_error=None, dispatcher_stuck=False
+    events, *, gate_error=None, gate_authorization=..., rpc_error=None,
+    resume_error=None, handshake_error=None, worker_close_error=None,
+    dispatcher_stuck=False, dispatcher_fail=False, default_dispatcher=False
 ):
-    worker_factory = WorkerFactory(events, resume_error=resume_error)
+    worker_factory = WorkerFactory(
+        events,
+        resume_error=resume_error,
+        handshake_error=handshake_error,
+        close_error=worker_close_error,
+    )
     coordinator = SandboxRunCoordinator(
         validator=Validator(events),
         resource_factory=ResourceFactory(events),
         worker_factory=worker_factory,
         rpc_factory=RpcFactory(events, error=rpc_error),
         security_gate=Gate(events, error=gate_error, authorization=gate_authorization),
-        dispatcher_factory=DispatcherFactory(events, stuck=dispatcher_stuck),
+        dispatcher_factory=(
+            None if default_dispatcher
+            else DispatcherFactory(
+                events, stuck=dispatcher_stuck, fail=dispatcher_fail
+            )
+        ),
     )
     return coordinator, worker_factory
 
@@ -318,3 +356,59 @@ def test_missing_gate_authorization_never_resumes_worker():
     )
     assert worker_factory.worker.closed is True
     assert "resources.close" in events
+
+
+
+def test_default_dispatcher_performs_handshake_only_after_worker_resume():
+    events = []
+    coordinator, worker_factory = make_coordinator(
+        events,
+        handshake_error=RuntimeError("handshake failed"),
+        default_dispatcher=True,
+    )
+
+    with pytest.raises(RuntimeError, match="handshake failed"):
+        coordinator.run("request")
+
+    resume_index = next(
+        i for i, item in enumerate(events)
+        if isinstance(item, tuple) and item[0] == "worker.resume"
+    )
+    assert resume_index < events.index("worker.handshake")
+    assert "dispatcher.create" not in events
+    assert "rpc.close" in events
+    assert "worker.close" in events
+    assert "resources.close" in events
+    assert worker_factory.worker.closed is True
+    assert coordinator.snapshot().retained_for_recovery is False
+
+
+def test_dispatch_failure_triggers_supervisor_cleanup_before_resource_release():
+    events = []
+    coordinator, worker_factory = make_coordinator(events, dispatcher_fail=True)
+
+    with pytest.raises(RuntimeError, match="dispatcher failed"):
+        coordinator.run("request")
+
+    assert "dispatcher.create" in events
+    assert events.index("rpc.close") < events.index("worker.close")
+    assert events.index("worker.close") < events.index("resources.close")
+    assert worker_factory.worker.closed is True
+    assert coordinator.snapshot().retained_for_recovery is False
+
+
+def test_worker_cleanup_failure_retains_provisioning_resources_for_recovery():
+    events = []
+    coordinator, worker_factory = make_coordinator(
+        events, worker_close_error=OSError("worker close failed")
+    )
+
+    with pytest.raises(RuntimeError, match="cleanup was incomplete"):
+        coordinator.run("request")
+
+    assert coordinator.snapshot().ownership_transferred is True
+    assert coordinator.snapshot().retained_for_recovery is True
+    assert "rpc.close" in events
+    assert "worker.close" in events
+    assert "resources.close" not in events
+    assert worker_factory.worker.closed is False
