@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -273,6 +274,18 @@ def test_resume_authorization_cannot_be_replayed_for_another_worker(tmp_path):
 
     with pytest.raises(SandboxSetupError, match="does not match"):
         second.resume(authorization)
+
+    # Copying/tampering with the frozen value cannot preserve issuance identity,
+    # even if the copied fields are rewritten to match the second Worker.
+    copied = replace(
+        authorization,
+        run_id=second.run_id,
+        process_id=second.process_id,
+        appcontainer_name=second.profile.name,
+        workspace_root=second.workspace_root,
+    )
+    with pytest.raises(SandboxSetupError, match="not issued"):
+        second.resume(copied)
 
     assert "resume_thread" not in second_api.events
     assert second.is_resumed is False
