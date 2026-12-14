@@ -320,3 +320,30 @@ def test_create_run_idempotency_rejects_non_create_operation():
     registry = CreateRunIdempotencyRegistry()
     with pytest.raises(ServiceProtocolError):
         registry.lookup_or_record(request("StartRun"), {})
+
+
+
+def test_response_run_id_must_match_the_requested_run():
+    req = request("GetRunStatus")
+    payload = {
+        "run_id": str(uuid.uuid4()),
+        "state": "RUNNING",
+        "failure_code": None,
+        "created_at_utc": NOW,
+        "updated_at_utc": NOW,
+    }
+    with pytest.raises(ServiceProtocolError, match="run_id"):
+        validate_response(response(req, payload), request=req)
+
+
+def test_idempotency_registry_returns_an_isolated_copy_of_cached_outcome():
+    registry = CreateRunIdempotencyRegistry()
+    req = request("CreateRun")
+    created, cached = registry.lookup_or_record(req, {"metadata": {"state": "PREPARED"}})
+    assert created is True
+    cached["metadata"]["state"] = "MUTATED"
+    retried = request("CreateRun", sequence=2)
+    retried["payload"] = dict(req["payload"])
+    created, cached_again = registry.lookup_or_record(retried, {})
+    assert created is False
+    assert cached_again == {"metadata": {"state": "PREPARED"}}
