@@ -225,6 +225,33 @@ def test_resource_operation_intent_survives_reopen_as_recovery_candidate(tmp_pat
     assert [item.run_id for item in reopened.list_recovery_candidates()] == [run.run_id]
 
 
+
+@pytest.mark.parametrize("correlation_id", ["", 0, False, "contains space"])
+def test_explicit_invalid_correlation_id_is_rejected_not_replaced(tmp_path, correlation_id):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+
+    with pytest.raises(ServiceStateStoreError, match="correlation_id"):
+        store.begin_resource_operation(
+            run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
+            "workspace-correlation-invalid", now_utc=NOW,
+            correlation_id=correlation_id,
+        )
+
+
+def test_omitted_correlation_id_is_generated_and_persisted(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+
+    operation = store.begin_resource_operation(
+        run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
+        "workspace-correlation-generated", now_utc=NOW,
+    )
+
+    assert operation.correlation_id
+    assert store.list_resource_operations(run.run_id)[0].correlation_id == operation.correlation_id
+
+
 def test_resource_operation_phase_guard_rejects_skipped_confirmation(tmp_path):
     store = make_store(tmp_path)
     _, run = reserve(store)
