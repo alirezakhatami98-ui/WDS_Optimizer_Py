@@ -293,7 +293,10 @@ def validate_response(message: Any, *, request: Mapping[str, Any]) -> dict[str, 
     if obj["status"] == "ok":
         if obj["error"] is not None:
             _fail("Successful response must have a null error.")
-        _validate_response_payload(req["operation"], obj["payload"])
+        validated_payload = _validate_response_payload(req["operation"], obj["payload"])
+        if req["operation"] not in {"CreateRun", "GetServiceStatus"}:
+            if validated_payload["run_id"] != req["run_id"]:
+                _fail("Response run_id does not match the requested run.")
     elif obj["status"] == "error":
         if obj["payload"] != {}:
             _fail("Error response payload must be an empty object.")
@@ -524,6 +527,13 @@ class CreateRunIdempotencyRegistry:
             _fail("Idempotency outcome must be a mapping.")
         normalized_outcome = dict(outcome)
         _validate_json_value(normalized_outcome)
+        try:
+            normalized_outcome = json.loads(json.dumps(
+                normalized_outcome, ensure_ascii=False, allow_nan=False,
+                separators=(",", ":"),
+            ))
+        except (TypeError, ValueError) as exc:
+            raise ServiceProtocolError("Idempotency outcome is not JSON serializable.") from exc
         key = validated["payload"]["idempotency_key"]
         digest = self._canonical_digest(validated)
         with self._lock:
