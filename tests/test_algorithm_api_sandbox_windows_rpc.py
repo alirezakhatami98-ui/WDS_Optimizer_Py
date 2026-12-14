@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 import numpy as np
 import pytest
@@ -449,7 +450,7 @@ def test_real_windows_worker_subprocess_observes_host_cancel_during_rpc(tmp_path
         class BlockingHostEvaluator(FakeHostEvaluator):
             def __init__(self, value):
                 super().__init__(value)
-                self.started = __import__("threading").Event()
+                self.started = threading.Event()
 
             def evaluate_population(self, population):
                 self.started.set()
@@ -476,7 +477,6 @@ def test_real_windows_worker_subprocess_observes_host_cancel_during_rpc(tmp_path
             except Exception as exc:
                 serve_errors.append(exc)
 
-        import threading
         serve_thread = threading.Thread(target=serve_request, daemon=True)
         serve_thread.start()
         assert evaluator.started.wait(10.0), "Worker did not start its evaluation RPC."
