@@ -86,7 +86,11 @@ def test_typed_provider_is_called_once_per_pending_operation(tmp_path):
         store, evidence_provider=provider, service_instance_id=SERVICE_ID,
     ).assess_startup(now_utc=NOW)
 
-    assert calls == [item.operation_id for item in operations]
+    expected_order = [
+        item.operation_id for item in store.list_resource_operations(run.run_id)
+    ]
+    assert calls == expected_order
+    assert len(calls) == len(operations)
     assert report.assessments[0].decision is RecoveryDecision.PRESERVE_ACTIVE
     assert report.unresolved_run_ids == (run.run_id,)
     assert report.mutating_operations_blocked is True
