@@ -901,3 +901,28 @@ The native Worker creation paths now use `WindowsPartialProcessOwner` to retain 
 **Current status:** partial-process recovery code and deterministic tests are committed; focused target-Windows execution is pending. No native security gate is thereby verified. Production Worker activation, arbitrary plugin source execution, ACL enforcement, hard per-run/aggregate quota, token isolation, and storage coverage remain disabled or NOT VERIFIED.
 
 **Next:** run the focused Windows suite, then inspect recovery-owner handoff at the future ResourceFactory boundary. A factory must explicitly retain and retry any `recovery_owner` attached to setup exceptions; it must never convert that exception into a clean rollback or discard the owner.
+
+
+### 7.24 — Partial Worker recovery-owner handoff
+
+The user verified the preceding partial-process recovery slice on target
+Windows: `tests/test_algorithm_api_sandbox_windows_process.py` passed **39
+tests**, and the focused eight-file Coordinator/Supervisor/Dispatcher/IPC/
+Windows regression suite passed **160 tests in 42.51s** (2026-12-14).
+
+The Coordinator now hands an exception-attached `recovery_owner` to prepared
+resources through `retain_recovery_owner(owner)`. The prepared bundle must
+drain these owners before releasing dependent IPC/workspace/profile resources.
+If the bundle lacks the handoff API or rejects the owner, the Coordinator
+retains the owner and resources itself and does not close them.
+
+Added `WindowsPartialProcessRecoveryRegistry` as a reusable Windows-specific
+retention primitive. It deduplicates by identity, retries close, and removes
+an owner only after its `is_closed` property confirms full cleanup. A failed
+drain leaves the owner retained.
+
+**Important integration boundary:** no concrete production ResourceFactory is
+currently wired. It must own this registry (or an equivalent implementation)
+and drain it first in its own `close()`. These changes do not activate a
+Worker, execute arbitrary user source, or verify ACL, hard quota, token,
+aggregate-storage, or other native security gates.
