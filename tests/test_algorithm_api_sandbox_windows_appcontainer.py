@@ -173,3 +173,52 @@ def test_partial_profile_cleanup_failure_is_reported(monkeypatch):
         windows_appcontainer.create_run_appcontainer_profile(_api=api)
 
     assert len(api.deleted) == 1
+
+
+def test_creation_cleanup_failure_attaches_retryable_sid_owner(monkeypatch):
+    class TransientFreeApi(FakeApi):
+        def __init__(self):
+            super().__init__(result=0x80070005)
+            self.fail_free = True
+
+        def free_sid(self, sid):
+            if self.fail_free:
+                raise OSError("transient FreeSid failure")
+            self.freed.append(sid)
+
+    api = TransientFreeApi()
+    monkeypatch.setattr(windows_appcontainer.sys, "platform", "win32")
+
+    with pytest.raises(SandboxSetupError, match="cleanup was incomplete") as caught:
+        windows_appcontainer.create_run_appcontainer_profile(_api=api)
+
+    recovery = caught.value.recovery_owner
+    assert recovery.name == api.created[0][0]
+    assert recovery._profile_deleted
+    assert not recovery._sid_freed
+
+    api.fail_free = False
+    recovery.close()
+
+    assert recovery.is_closed
+    assert api.freed == [api.sid]
+    assert api.deleted == []
+
+
+def test_creation_cleanup_failure_attaches_retryable_profile_owner(monkeypatch):
+    api = FakeApi(sid=None, delete_results=[0x80070020, 0])
+    api.sid = ctypes.c_void_p()
+    monkeypatch.setattr(windows_appcontainer.sys, "platform", "win32")
+
+    with pytest.raises(SandboxSetupError, match="cleanup was incomplete") as caught:
+        windows_appcontainer.create_run_appcontainer_profile(_api=api)
+
+    recovery = caught.value.recovery_owner
+    assert not recovery._profile_deleted
+    assert recovery._sid_freed
+
+    recovery.close()
+
+    assert recovery.is_closed
+    assert len(api.deleted) == 2
+    assert api.freed == []
