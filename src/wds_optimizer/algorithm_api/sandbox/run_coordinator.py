@@ -251,6 +251,10 @@ class SandboxRunCoordinator:
             worker.resume(authorization)
             state.mark_prepared()
             if not state.mark_running():
+                # Deadline arbitration has already won in the state ledger.
+                # Give the RPC owner one cooperative cancellation opportunity;
+                # cleanup still requires confirmed process exit.
+                supervisor.check_deadline()
                 raise SandboxTimeoutError(
                     "The Host wall-clock deadline elapsed before Worker activation."
                 )
