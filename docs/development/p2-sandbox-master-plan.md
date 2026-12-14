@@ -539,6 +539,30 @@ pytest tests/test_algorithm_api_sandbox_windows_rpc.py -q
 This verifies the fixed trusted-bootstrap real-subprocess RPC path, including runtime/NumPy preflight, inherited-pipe handshake, population and single-candidate evaluation, Host counter/result checks, terminal completion, and Worker exit. It is not an end-to-end user algorithm execution and not a native AppContainer/ACL/storage-isolation test. Full Supervisor integration and cancellation remained outstanding at that commit. Plugin source import and dispatch remain disabled.
 
 
+
+
+### 7.8 A3.3 Worker-side asynchronous cancellation reception — initial slice
+
+The Worker Remote Evaluator now has a single-reader control channel:
+
+- `start_control_reader()` starts one dedicated daemon reader for the Host-to-Worker endpoint. The first evaluation call also starts it automatically.
+- The reader is the sole consumer of Host-to-Worker messages after it starts. It validates each frame through the existing `ProtocolSession`, records an asynchronous `cancel` signal, and queues correlated `evaluation_result` messages for the synchronous Evaluator façade.
+- `is_cancelled()` and `check_cancelled()` expose the run cancellation signal. `check_cancelled()` is suitable as the `AlgorithmContext.cancellation_check` callback.
+- If cancellation arrives during an evaluation request, the reader consumes both the `cancel` control message and the matching cancelled evaluation response. The outstanding RPC is therefore resolved before `OptimizationCancelled` is raised.
+- Unexpected inbound messages, EOF, malformed frames, and reader failures are surfaced as transport/protocol failures; they are not converted into successful cancellation or fabricated terminal messages.
+- The Worker façade does not close the inherited endpoint; bootstrap/Supervisor retains endpoint ownership.
+
+Focused tests were added for cancellation while algorithm code is between evaluator calls and cancellation during an outstanding RPC.
+
+**Status: IMPLEMENTED — NOT YET VERIFIED.** The developer must run the focused RPC/protocol tests and the real Windows subprocess RPC regression. The current fixed `--rpc-self-check` exercises normal RPC only; it does not yet test cancellation in a real subprocess. The production algorithm dispatch path remains disabled, so wiring `start_control_reader()` and `check_cancelled` into the eventual AlgorithmContext construction remains an A4 integration responsibility.
+
+Next sequence:
+
+1. Run the focused Worker/Host cancellation and ProtocolSession tests on Windows.
+2. Run the real Windows subprocess RPC regression.
+3. Add a real subprocess cancellation test that sends Host cancel while Worker is blocked in evaluation, then verifies cancelled response, terminal state, exit, and cleanup.
+4. Integrate the Remote Evaluator cancellation callback with the per-run Supervisor and AlgorithmContext when the trusted prototype entry point is implemented.
+5. Keep plugin source import/dispatch disabled until A4 and all applicable native security release gates are complete.
 ### 7.7 A3.3 Host-side cancellation arbitration — first implementation slice
 
 The Host Evaluator RPC adapter now has a run-scoped cancellation signal and per-batch response/cancellation arbitration:
