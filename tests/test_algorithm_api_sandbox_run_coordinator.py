@@ -474,7 +474,12 @@ def test_partial_worker_owner_remains_with_resources_when_recovery_fails():
     assert "resources.close" in events
     assert owner in coordinator._retained[0].recovery_owners
     assert coordinator.snapshot().retained_for_recovery is True
-    assert any("Provisioning resources remain retained" in note for note in getattr(captured.value, "__notes__", []))
+    notes = getattr(captured.value, "__notes__", [])
+    assert any(
+        "Pre-transfer rollback was incomplete; ownership is retained" in note
+        and "partial owner still active" in note
+        for note in notes
+    )
 
 
 def test_coordinator_retains_partial_owner_when_resource_bundle_has_no_handoff_api():
