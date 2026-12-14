@@ -217,4 +217,25 @@ def test_released_resources_with_pending_journal_entry_are_still_reviewed(tmp_pa
         {run.run_id: {"workspace-opaque-01": NativeObservation.OWNED_INACTIVE}},
     )[0]
     assert item.run_state == RunState.RELEASED.value
-    assert item.decision is RecoveryDecision.PRESERVE_FOR_CLEANUP
+    assert item.decision is RecoveryDecision.QUARANTINE
+    assert "pending resource-operation" in item.reasons[0]
+
+
+
+def test_pending_resource_operation_with_cleared_recovery_flag_is_quarantined(tmp_path):
+    store = make_store(tmp_path)
+    run = reserve(store)
+    add_workspace_intent(store, run.run_id)
+    import sqlite3
+    connection = sqlite3.connect(store.database_path)
+    try:
+        connection.execute(
+            "UPDATE runs SET recovery_required=0 WHERE run_id=?", (run.run_id,)
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    item = review_recovery_candidates(store, {})[0]
+    assert item.decision is RecoveryDecision.QUARANTINE
+    assert "cleared recovery flag" in item.reasons[0]
