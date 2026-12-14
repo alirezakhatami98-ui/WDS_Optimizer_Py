@@ -25,6 +25,7 @@ def make_results(
     error_code=ResultsStatus.converged,
     pressures=(30.0, 25.0),
     velocities=(1.2,),
+    flows=(0.0035,),
 ):
     return SimpleNamespace(
         error_code=error_code,
@@ -38,7 +39,11 @@ def make_results(
             "velocity": pd.DataFrame(
                 [velocities],
                 columns=["P1"],
-            )
+            ),
+            "flowrate": pd.DataFrame(
+                [flows],
+                columns=["P1"],
+            ),
         },
     )
 
@@ -111,6 +116,7 @@ def test_success_preserves_arrays_and_warnings(setup_simulator):
     assert result.converged is True
     np.testing.assert_array_equal(result.pressures, [30.0, 25.0])
     np.testing.assert_array_equal(result.velocities, [1.2])
+    np.testing.assert_array_equal(result.flows, [0.0035])
     assert result.warnings == ("Example EPANET warning",)
 
 
@@ -125,6 +131,7 @@ def test_incomplete_results_are_hydraulic_failure(setup_simulator):
     assert result.converged is False
     assert result.pressures is None
     assert result.velocities is None
+    assert result.flows is None
     assert result.warnings == ("Incomplete simulation",)
 
 
@@ -219,3 +226,16 @@ def test_legacy_function_returns_three_values():
 
     assert isinstance(result, tuple)
     assert len(result) == 3
+
+def test_signed_flow_is_preserved(setup_simulator):
+    setup_simulator(result=make_results(flows=(-0.0025,)))
+    result = run_new(FakeNetwork())
+    assert result.converged is True
+    np.testing.assert_array_equal(result.flows, [-0.0025])
+
+
+def test_non_finite_flow_is_hydraulic_failure(setup_simulator):
+    setup_simulator(result=make_results(flows=(np.inf,)))
+    result = run_new(FakeNetwork())
+    assert result.converged is False
+    assert np.isinf(result.flows[0])
