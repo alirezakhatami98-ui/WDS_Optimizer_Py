@@ -401,3 +401,54 @@ activation has been added.
 **Verification:** the user reported 34 focused evidence tests passed and
 320 tests passed in 43.53s across the 17-file regression suite before this
 integration change. Tests for this new integration are pending.
+
+
+## 15. SQLite schema v2 — durable Service and operation metadata
+
+The state store is now implemented at schema version 2.
+
+### 15.1 Durable Service instance identity
+
+A singleton `store_metadata` row persists one opaque `service_instance_id`
+for the lifetime of the database. A new database may receive a caller-supplied
+expected ID or a generated UUID. Reopening the database reuses the stored ID;
+if a caller supplies a different expected ID, opening fails closed.
+
+The typed `ServiceRecoveryOrchestrator` now defaults to the store's persisted
+identity. A conflicting explicit identity is rejected before evidence is
+requested. This establishes durable correlation with the database instance,
+not cryptographic proof of the Windows Service process or its authority.
+
+### 15.2 Resource type and correlation metadata
+
+Each `resource_operations` row now persists:
+- `resource_type`: a closed, constrained category mapped from the registered
+  `ResourceOperationKind`.
+- `correlation_id`: a bounded opaque identifier. New operations receive a
+  generated ID unless the caller supplies one to group related operations.
+  For migrated v1 rows, the original `operation_id` is used as the
+  correlation ID; no historical relationship is inferred.
+
+Store-open validation checks that the persisted resource type agrees with
+the registered operation kind and that metadata identifiers remain valid.
+
+### 15.3 Atomic v1 → v2 migration
+
+The migration runs under `BEGIN IMMEDIATE` and commits the metadata row,
+rebuilt resource-operation table, copied legacy rows, recreated index, and
+`user_version=2` as one transaction. Unknown legacy operation kinds fail the
+new closed resource-type constraint and roll back the entire migration.
+New databases are created directly at v2 with the Service metadata row inside
+the same initial schema transaction.
+
+### 15.4 Boundaries
+
+The database path remains explicit and its parent directory must already
+exist. This change does not establish protected storage ACLs, Service process
+authenticity, provider authentication, native resource truth, or cleanup
+authority. The Service instance ID is an opaque persisted identifier, not a
+secret or authentication credential. Native discovery, mutation, capacity
+release, and Worker activation remain outside scope.
+
+**Verification:** target-Windows migration tests and the complete relevant
+regression suite are pending.
