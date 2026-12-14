@@ -710,3 +710,27 @@ The developer-reported results preceding this correction were:
 The cancellation self-check had one startup-path inconsistency compared with the normal RPC self-check: `activate_verified_runtime(package_root)` ran outside its local exception-wrapping block, and its Windows test did not run the separate `--runtime-self-check` preflight. The activation call is now inside the cancellation function's guarded block, and the test now performs the same isolated runtime preflight before creating inherited pipe endpoints. These changes improve failure classification; **they do not yet establish the root cause of the previously observed exit code 1**.
 
 **Verification status: IMPLEMENTED — AWAITING DEVELOPER WINDOWS RERUN.** Do not mark the Dispatcher correction or cancellation startup path verified until the focused tests pass on the target Windows environment. If cancellation still exits before handshake, preserve the new preflight output and continue diagnosis from the first failing boundary. No native security gate is changed; plugin source import/dispatch remains disabled.
+
+
+### 7.15 A3.4 focused Windows verification after dispatcher and cancellation-startup corrections
+
+After the changes recorded in 7.14 were pulled by the developer, all three focused test groups passed on the reported Windows 10 x64 development environment:
+
+    pytest tests/test_algorithm_api_sandbox_host_dispatcher.py tests/test_algorithm_api_sandbox_evaluator_rpc.py tests/test_algorithm_api_sandbox_protocol_session.py -q
+    # 42 passed in 3.17s
+
+    pytest tests/test_algorithm_api_sandbox_run_supervisor.py tests/test_algorithm_api_sandbox_supervisor.py -q
+    # 37 passed in 1.53s
+
+    pytest tests/test_algorithm_api_sandbox_windows_rpc.py -q
+    # 2 passed in 40.19s
+
+**A3.4 dispatcher focused tests: VERIFIED for the reported environment.** The structural session contract correction passes the dispatcher, RPC, and protocol-session test group.
+
+**A3.3 fixed trusted-bootstrap cooperative RPC cancellation regression: RE-VERIFIED for the reported environment.** Both real Windows subprocess RPC tests pass, including cancellation through inherited anonymous pipes. The previously observed pre-handshake child exit was not reproduced after moving runtime activation into the guarded bootstrap path and adding the cancellation runtime preflight. This is evidence that the corrected test path now passes; it does not independently prove the original exit-code-1 root cause.
+
+The 37 Supervisor state/coordinator tests also pass. This verifies the tested state transitions and injected lifecycle coordination only; it does not establish native process/Job ownership or enforcement.
+
+**Combined focused result: 81 passed, 0 failed.** These results are developer-reported; they were not executed by CI or independently run by the repository assistant.
+
+The next engineering slice should integrate the dispatcher with the per-run orchestration boundary and define the production run-loop/watchdog/cleanup contract. Before that integration, inspect the current Supervisor and dispatcher APIs together for ownership gaps, especially: who owns and closes the RPC adapter and evaluator; how the sole-reader dispatcher stops on cancellation/terminal state; how deadline checks are scheduled without blocking reads; how process exit and transport EOF are reconciled with terminal state; and how cleanup failure retains the Worker lease. Continue to keep production Worker resume, AppContainer, ACL, hard-storage provisioning, and arbitrary plugin source execution disabled pending their independent native evidence.
