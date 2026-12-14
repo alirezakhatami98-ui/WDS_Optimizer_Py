@@ -734,3 +734,18 @@ The 37 Supervisor state/coordinator tests also pass. This verifies the tested st
 **Combined focused result: 81 passed, 0 failed.** These results are developer-reported; they were not executed by CI or independently run by the repository assistant.
 
 The next engineering slice should integrate the dispatcher with the per-run orchestration boundary and define the production run-loop/watchdog/cleanup contract. Before that integration, inspect the current Supervisor and dispatcher APIs together for ownership gaps, especially: who owns and closes the RPC adapter and evaluator; how the sole-reader dispatcher stops on cancellation/terminal state; how deadline checks are scheduled without blocking reads; how process exit and transport EOF are reconciled with terminal state; and how cleanup failure retains the Worker lease. Continue to keep production Worker resume, AppContainer, ACL, hard-storage provisioning, and arbitrary plugin source execution disabled pending their independent native evidence.
+
+
+### 7.16 A3.4 independent watchdog integration and cancellation grace
+
+The Host dispatcher now runs an independent watchdog thread while the dispatching thread remains the sole Worker-to-Host IPC reader. The watchdog does not read, peek, or consume pipe data. It periodically calls the Host Supervisor deadline check and observes the shared run state, so the deadline remains serviceable while the sole reader is blocked waiting for a Worker message or while the dispatcher is serving a Host Evaluator RPC request.
+
+When the Host deadline expires, the Supervisor sends the cooperative cancellation request through the existing RPC owner. Repeated watchdog ticks do not resend the deadline action. Explicit cancellation is observed through the same lifecycle state. If the Worker does not produce a terminal message before the configured cancellation grace (default 2 seconds), the watchdog requests Job termination and requires affirmative process-exit confirmation. A forced termination does not synthesize a Worker terminal message: timeout remains TIMED_OUT and user cancellation remains CANCELLED. The dispatcher raises a bounded sandbox timeout/process error after the transport read unwinds.
+
+The watchdog is not a second IPC reader. The existing one-reader rule and the Host batch-response/cancellation arbitration remain unchanged. The caller remains responsible for invoking Supervisor cleanup only after dispatch returns. In particular, a Host hydraulic solve already in progress is not interrupted by terminating the Worker; if the Host evaluation call does not return, cleanup must not close the Evaluator concurrently. The run lease/resources must remain retained until that call unwinds and cleanup is confirmed.
+
+The RunSupervisor deadline action is now idempotently dispatched once even though the lifecycle ledger continues to report that the deadline is expired on later checks.
+
+**Implementation status:** code and deterministic injected tests added for the independent watchdog, cancellation-grace Job termination, no fabricated terminal, and single deadline dispatch. **Windows verification is pending developer execution.** The watchdog's native Job termination and pipe-unblock behavior are not claimed VERIFIED until the focused tests pass on the target Windows environment.
+
+No production launch/resume path, AppContainer, ACL, hard-storage gate, or arbitrary user-source execution is enabled by this change.
