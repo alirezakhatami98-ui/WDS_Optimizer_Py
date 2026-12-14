@@ -1044,3 +1044,41 @@ retry ordering.
 execution is pending. This change establishes retryable ownership behavior in
 the injected factory only. It does not configure ACLs, enforce quotas, verify
 token restrictions, create a production workspace, or authorize Worker resume.
+
+
+### 7.30 — Windows Sandbox Service IPC protocol design
+
+Added `docs/development/p2-sandbox-service-ipc-contract.md` as the
+versioned Host-to-Service protocol design artifact and linked it from the
+parent Service contract.
+
+The proposal defines:
+- A bounded length-prefixed UTF-8 JSON frame (64 KiB provisional ceiling).
+- Exact request/response envelopes and a closed six-operation registry:
+  CreateRun, StartRun, GetRunStatus, CancelRun, ReleaseRun, and
+  GetServiceStatus.
+- Per-operation payload allowlists; no caller-selected paths, commands,
+  executables, PIDs, SIDs, ACLs, volumes, or quota values.
+- Fixed error codes, strict connection sequencing, request correlation,
+  idempotency, lifecycle authorization, and conservative restart/recovery
+  behavior.
+- A minimal Host-visible status surface that excludes privileged identifiers
+  and internal resource details.
+
+**Critical unresolved gate:** the document explicitly does not claim that the
+genuine Host can yet be authenticated against a hostile process running as
+the same interactive user. A Named Pipe DACL, PID, process path, command
+line, parent PID, or user-profile secret alone is insufficient. The
+same-user authentication design and native proof remain blocking requirements
+for privileged Service implementation.
+
+**Next safe implementation slice:** after protocol review, implement only a
+pure-Python frame codec, exact schema validation, and state-machine model
+with deterministic tests. No Windows API calls, Service installation,
+privileged operations, quota experiments, Workspace provisioning, Worker
+resume, or arbitrary user-source execution are included or authorized.
+
+**Verification:** documentation-only change; no tests were run for this
+commit. The user's 21-test and 196-test results apply to commit
+`95e9dbe` and precede this documentation commit. Those test results remain
+valid for the code they exercised.
