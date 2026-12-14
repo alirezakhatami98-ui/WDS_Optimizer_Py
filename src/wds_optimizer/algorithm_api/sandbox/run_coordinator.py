@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
-from .errors import SandboxSetupError, SandboxTimeoutError
+from .errors import SandboxSetupError, SandboxTimeoutError, SandboxWatchdogError
 from .host_dispatcher import HostDispatchEvent, HostMessageDispatcher
 from .run_supervisor import RunSupervisor
 from .supervisor import RunSupervisorState, SupervisorPhase
@@ -265,6 +265,11 @@ class SandboxRunCoordinator:
             self._failure = f"{type(exc).__name__}: {exc}"
             self._phase = CoordinatorPhase.FAILED
             if self._ownership_transferred and supervisor is not None:
+                if isinstance(exc, SandboxWatchdogError):
+                    # Dispatcher explicitly signals that its watchdog action may
+                    # still be active. Never close RPC/Worker owners concurrently.
+                    self._retain(resources=resources, worker=supervisor, rpc=None)
+                    raise
                 self._cleanup_transferred(
                     exc, supervisor=supervisor, state=state, resources=resources
                 )
