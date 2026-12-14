@@ -421,3 +421,58 @@ def test_invalid_owner_and_resource_keys_are_rejected(tmp_path):
             run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
             "../outside", now_utc=NOW,
         )
+
+
+
+def test_failed_cleanup_completion_prevents_new_resource_operations(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    failed = store.transition_run(
+        run.run_id, expected_state=RunState.REQUESTED, expected_version=0,
+        target_state=RunState.FAILED,
+        reason=TransitionReason.FAILURE_RECORDED,
+        failure_code="PROVISIONING_FAILED", now_utc=NOW,
+    )
+    assert failed.recovery_required is True
+    completed = store.mark_failed_cleanup_complete(run.run_id, now_utc=NOW)
+    assert completed.recovery_required is False
+    with pytest.raises(ServiceStateStoreError, match="already complete"):
+        store.begin_resource_operation(
+            run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
+            "workspace-after-cleanup", now_utc=NOW,
+        )
+
+
+def test_released_transition_requires_all_resource_operations_confirmed(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    store.begin_resource_operation(
+        run.run_id, ResourceOperationKind.CREATE_IPC,
+        "ipc-unreleased", now_utc=NOW,
+    )
+    store.transition_run(
+        run.run_id, expected_state=RunState.REQUESTED, expected_version=0,
+        target_state=RunState.PROVISIONING,
+        reason=TransitionReason.PROVISIONING_STARTED, now_utc=NOW,
+    )
+    store.transition_run(
+        run.run_id, expected_state=RunState.PROVISIONING, expected_version=1,
+        target_state=RunState.PREPARED,
+        reason=TransitionReason.PROVISIONING_CONFIRMED, now_utc=NOW,
+    )
+    store.transition_run(
+        run.run_id, expected_state=RunState.PREPARED, expected_version=2,
+        target_state=RunState.TERMINATING,
+        reason=TransitionReason.CANCEL_REQUESTED, now_utc=NOW,
+    )
+    store.transition_run(
+        run.run_id, expected_state=RunState.TERMINATING, expected_version=3,
+        target_state=RunState.CLEANUP_PENDING,
+        reason=TransitionReason.TERMINATION_CONFIRMED, now_utc=NOW,
+    )
+    with pytest.raises(ServiceStateStoreError, match="resource operations"):
+        store.transition_run(
+            run.run_id, expected_state=RunState.CLEANUP_PENDING, expected_version=4,
+            target_state=RunState.RELEASED,
+            reason=TransitionReason.CLEANUP_CONFIRMED, now_utc=NOW,
+        )
