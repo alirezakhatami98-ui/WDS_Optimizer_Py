@@ -291,7 +291,40 @@ class SandboxRunCoordinator:
                 )
                 resources = None if not self._retained_for_recovery else resources
             else:
-                self._rollback_untransferred(exc, rpc=rpc, worker=worker, resources=resources)
+                recovery_owner = getattr(exc, "recovery_owner", None)
+                if recovery_owner is not None:
+                    retain_owner = getattr(resources, "retain_recovery_owner", None)
+                    if callable(retain_owner):
+                        try:
+                            retain_owner(recovery_owner)
+                        except BaseException as handoff_error:
+                            exc.add_note(
+                                "ResourceFactory rejected partial Worker recovery ownership; "
+                                f"owner remains retained by Coordinator: {handoff_error}"
+                            )
+                            self._retain(
+                                resources=resources, worker=recovery_owner, rpc=rpc
+                            )
+                        else:
+                            # The prepared-resource bundle now owns this partial
+                            # Worker. Its close() must drain recovery owners before
+                            # releasing IPC/workspace/profile dependencies.
+                            self._rollback_untransferred(
+                                exc, rpc=rpc, worker=worker, resources=resources
+                            )
+                    else:
+                        exc.add_note(
+                            "Prepared resources do not implement "
+                            "retain_recovery_owner(owner); partial Worker ownership "
+                            "is retained by Coordinator and resources are not released."
+                        )
+                        self._retain(
+                            resources=resources, worker=recovery_owner, rpc=rpc
+                        )
+                else:
+                    self._rollback_untransferred(
+                        exc, rpc=rpc, worker=worker, resources=resources
+                    )
                 resources = None if not self._retained_for_recovery else resources
             raise
 
