@@ -163,6 +163,8 @@ The one-shot Coordinator now expresses the following ordered lifecycle through i
 
 The default Supervisor and Dispatcher factories compose the existing implementations. API-specific result translation remains injected; absent a translator, the Coordinator returns a small `SandboxRunResult` containing the terminal event and final Supervisor snapshot.
 
+Initial injected tests cover successful lifecycle ordering, invalid-request short circuit, gate denial and missing authorization, RPC construction failure, resume failure after ownership transfer, one-shot use, and watchdog ownership retention. Target-Windows execution is still pending.
+
 Failure handling is deliberately asymmetric:
 - Before ownership transfer, Coordinator rolls back RPC, Worker, and provisioning resources.
 - After transfer, only RunSupervisor may close Worker/RPC owners.
@@ -172,4 +174,4 @@ Failure handling is deliberately asymmetric:
 
 **Scope limitation:** this is an injected orchestration component, not production activation. There is no production SecurityGate implementation, no trusted verifier, and no default Worker/Resource/RPC factory. Tests must use fakes and must not resume a native production Worker or execute arbitrary plugin source. Native ACL, hard per-run/aggregate quota, token, storage-coverage, and recovery gates remain NOT VERIFIED.
 
-**Verification status:** implementation and initial deterministic tests are committed; the user has not yet run the new Coordinator tests on Windows.
+**Verification status:** implementation and initial deterministic tests are committed; no Coordinator test execution has yet been reported. The previous 147-pass Windows result predates this Coordinator slice.
