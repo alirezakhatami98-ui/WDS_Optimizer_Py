@@ -259,3 +259,18 @@ pure-Python codec/schema/state-machine module with deterministic tests and no
 Windows API calls. Native identity/AppContainer/Job Object and NTFS quota
 feasibility remain separate gated experiments. No production Service
 implementation or Worker activation is authorized by this design artifact.
+
+
+## 14. Durable state and restart recovery
+
+Durable run records, atomic idempotency reservation, transition journaling,
+resource-operation intent journaling, and conservative Service restart
+reconciliation are specified separately in
+`p2-sandbox-service-persistence-recovery-contract.md`. The current
+`CreateRunIdempotencyRegistry` and `RunLifecycle` remain in-memory protocol
+models and are not production persistence.
+
+A SQLite-backed pure-Python store may be implemented only as an explicit-
+path library with deterministic tests. It must not select or secure the
+production Service database location, perform native resource discovery or
+cleanup, or claim that persisted records prove Windows resource state.
