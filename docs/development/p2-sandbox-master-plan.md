@@ -1017,3 +1017,30 @@ the built-in profile provider used by `WindowsRunResourceFactory`.
 **Verification status:** code and tests are committed; target-Windows execution
 is pending. The factory still depends on an injected workspace provider and
 does not apply ACLs, enforce hard quotas, or verify native security gates.
+
+
+
+### 7.29 — ResourceFactory recovery-owner handoff
+
+A follow-up ownership audit found that a provider could raise after partially
+creating a resource and attach a retryable `recovery_owner`, but
+`WindowsRunResourceFactory` did not consume that ownership signal. This was
+particularly relevant to the AppContainer profile provider, whose native
+cleanup can fail before the profile owner is returned.
+
+The factory now checks provider exceptions for `recovery_owner`. It attempts
+that owner's cleanup before releasing any previously acquired dependency. If
+recovery fails, the factory retains both the recovery owner and all earlier
+acquired owners. `retry_retained_cleanup()` retries the recovery owner first
+and does not release dependencies until recovery succeeds. It then retries
+only dependencies whose close operation previously failed. If the recovery
+owner closes immediately, normal reverse-order rollback proceeds.
+
+Focused tests cover failed recovery retention, dependency preservation,
+successful recovery followed by a separate dependency-close failure, and
+retry ordering.
+
+**Verification status:** implementation and tests are committed; target-Windows
+execution is pending. This change establishes retryable ownership behavior in
+the injected factory only. It does not configure ACLs, enforce quotas, verify
+token restrictions, create a production workspace, or authorize Worker resume.
