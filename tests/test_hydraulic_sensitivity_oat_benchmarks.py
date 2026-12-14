@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,6 @@ def test_wntr_oat_demand_multiplier_on_benchmark_networks(benchmark):
         for estimate in result.estimate_by_response.values()
     )
     assert all(
-        estimate.derivative == estimate.derivative
+        math.isfinite(estimate.derivative)
         for estimate in result.estimate_by_response.values()
     )
