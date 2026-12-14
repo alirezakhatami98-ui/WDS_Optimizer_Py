@@ -292,9 +292,9 @@ Acceptance:
 
 Tasks:
 - [x] Add a two-scale OAT check for the selected-set minimum-pressure derivative across all three parameter families and both benchmark networks (5% relative tolerance; local consistency only).
-- [ ] Add exact-repeat OAT checks comparing raw baseline/minus/plus responses and all derivatives on both benchmark networks.
-- [x] Add Fast EPANET signed-flow extraction in SI m³/s and compare baseline pressure, signed flow, and velocity against WNTR on both benchmark networks (local execution pending).
-- [ ] Add a Fast scenario runner that initializes EPANET from each already-isolated, physically perturbed WNTR scenario; this avoids introducing mutable Toolkit setters for demand, roughness, and reservoir head.
+- [x] Add exact-repeat OAT checks comparing raw baseline/minus/plus responses and all derivatives on both benchmark networks.
+- [x] Add Fast EPANET signed-flow extraction in SI m³/s and compare baseline pressure, signed flow, and velocity against WNTR on both benchmark networks (28 focused tests and 96 integrated tests confirmed locally).
+- [x] Add a Fast scenario runner that initializes EPANET from each already-isolated, physically perturbed WNTR scenario; this avoids introducing mutable Toolkit setters for demand, roughness, and reservoir head (cross-backend scenario validation pending).
 - [ ] Cross-validate Fast OAT baseline/minus/plus responses and derivatives against WNTR for each physical parameter family before enabling backend selection as a supported analysis option.
 - [ ] Add any further unit, parameter-bound, and identifier-alignment tests exposed by validation.
 - [ ] Validate selected physical checks on both benchmark networks beyond the currently tested minimum-pressure invariants.
@@ -620,3 +620,13 @@ No existing public API contract is to be changed as part of this work.
 - **Flow parity gate:** Flow comparison currently uses atol=1e-8 m³/s and rtol=1e-6, tighter than the existing pressure/velocity startup gates. If it fails, inspect unit conversion, ordering, and signed direction before adjusting the criterion.
 - **Architecture decision for next step:** Rather than adding live mutation operations to the long-lived Fast Toolkit project, construct a fresh FastEpanetSolver from each already-isolated WNTR scenario. The scenario's demand/roughness/reservoir-head mutations are serialized into the EPANET input before the solve. This keeps parameter mutation in the existing typed adapters and limits Fast Solver to hydraulic execution.
 - **Next step:** Run Fast solver tests and the two-network baseline parity tests. If they pass, implement the scenario runner and cross-backend OAT checks.
+
+
+### Session update — 2026-12-15 (Fast EPANET flow validation and scenario runner)
+
+- **Confirmed local validation:** The user reports `tests/test_fast_solver.py` plus `tests/test_hydraulic_sensitivity_oat_benchmarks.py` — 28 passed; the integrated focused hydraulic/sensitivity regression set — 96 passed.
+- **Fast result surface:** Fast EPANET now returns signed link flow in SI m³/s alongside pressure in metres and velocity magnitude in m/s. Baseline parity is tested on Hanoi and Two-loop.
+- **Implementation committed:** Added `run_fast_scenario`, which validates selected IDs, constructs a fresh `FastEpanetSolver` from the already-isolated physically perturbed WNTR network, solves the selected pipe/junction response, closes the Toolkit project, and returns the shared ID-aligned response type.
+- **OAT backend selection:** `run_oat_sensitivity(..., backend="wntr_epanet"|"fast_epanet")` now explicitly selects the scenario runner. WNTR remains the default/reference; Fast EPANET does not silently replace it or fall back without reporting.
+- **Cross-validation tests committed, local execution pending:** Six Hanoi/Two-loop × demand/roughness/reservoir-head cases compare Fast and WNTR baseline/minus/plus pressure, signed flow, velocity, and all finite-difference derivatives.
+- **Next step:** Run the six-case cross-backend OAT matrix and the focused integrated suite. Any mismatch should be diagnosed at raw scenario level before changing derivative tolerances.
