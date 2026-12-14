@@ -323,3 +323,20 @@ provider is not authenticated. This integration is a validation/classification
 boundary only; it does not establish native truth or authorize cleanup.
 
 **Target-Windows verification pending** for this integration slice.
+
+
+### SQLite schema v2 integration status
+
+The durable store now persists a singleton Service instance ID and typed
+resource-operation metadata. Resource-operation rows carry a closed
+`resource_type` and a bounded `correlation_id`; schema v1 migration maps
+legacy kinds conservatively and assigns each legacy row its own operation ID
+as correlation metadata. The typed orchestrator uses the persisted store
+identity by default and rejects a conflicting explicit identity.
+
+This closes the missing durable-data-model dependency for typed evidence
+binding. It does **not** authenticate the Service process or observation
+provider, protect the database directory, or prove native ownership. Provider
+trust-boundary design and resource-specific native feasibility remain open.
+The schema-v2 migration and regression tests are committed; target-Windows
+execution is pending.
