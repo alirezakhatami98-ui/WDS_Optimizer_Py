@@ -1,6 +1,12 @@
 """Internal steady-state hydraulic sensitivity primitives."""
 
 from .estimation import FiniteDifferenceEstimate, estimate_finite_difference
+from .oat import (
+    HydraulicOATResult,
+    HydraulicSensitivityExecutionError,
+    OATScenarioResult,
+    run_oat_sensitivity,
+)
 from .parameters import (
     apply_demand_multiplier,
     apply_pipe_roughness,
@@ -20,9 +26,12 @@ from .scenario import (
 
 __all__ = [
     "FiniteDifferenceEstimate",
+    "HydraulicOATResult",
     "HydraulicResponseError",
+    "HydraulicSensitivityExecutionError",
     "HydraulicSensitivityResponse",
     "IsolatedHydraulicScenario",
+    "OATScenarioResult",
     "ScenarioProvenance",
     "apply_demand_multiplier",
     "apply_pipe_roughness",
@@ -30,5 +39,6 @@ __all__ = [
     "build_isolated_scenario",
     "estimate_finite_difference",
     "extract_hydraulic_response",
+    "run_oat_sensitivity",
     "run_wntr_scenario",
 ]
