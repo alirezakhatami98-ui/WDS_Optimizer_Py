@@ -17,7 +17,7 @@ from .response import (
     HydraulicSensitivityResponse,
     extract_hydraulic_response,
 )
-from .runner import run_wntr_scenario
+from .runner import run_fast_scenario, run_wntr_scenario
 from .scenario import (
     IsolatedHydraulicScenario,
     ScenarioProvenance,
@@ -40,5 +40,6 @@ __all__ = [
     "estimate_finite_difference",
     "extract_hydraulic_response",
     "run_oat_sensitivity",
+    "run_fast_scenario",
     "run_wntr_scenario",
 ]
