@@ -391,12 +391,27 @@ def test_real_windows_worker_subprocess_observes_host_cancel_during_rpc(tmp_path
             close_fds=True,
         )
         endpoints.close_child_handles()
-        handshake_ids = host_handshake(
-            endpoints.worker_to_host,
-            endpoints.host_to_worker,
-            run_id=endpoints.run_id,
-            timeout_seconds=10.0,
-        )
+        try:
+            handshake_ids = host_handshake(
+                endpoints.worker_to_host,
+                endpoints.host_to_worker,
+                run_id=endpoints.run_id,
+                timeout_seconds=10.0,
+            )
+        except Exception as exc:
+            # Preserve the child diagnostic for startup/handshake failures.
+            # A timeout alone cannot distinguish bootstrap failure from a
+            # Worker that is still alive but never emitted its hello frame.
+            try:
+                stdout, stderr = process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                stdout, stderr = process.communicate(timeout=5)
+            raise AssertionError(
+                "Worker cancellation self-check failed before IPC handshake "
+                f"(returncode={process.returncode}); "
+                f"stdout={stdout!r}; stderr={stderr!r}"
+            ) from exc
         session = ProtocolSession(
             endpoints.run_id,
             handshake_message_ids=handshake_ids,
