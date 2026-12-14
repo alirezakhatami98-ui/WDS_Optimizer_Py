@@ -40,9 +40,8 @@ class HostMessageDispatcher:
     This initial dispatcher covers the post-execute application phase:
     evaluate_batch, progress, and terminal messages. Initialization and source
     snapshot negotiation remain an explicit setup phase before construction.
-    Deadline checks are explicit calls by the outer Host run loop; this class
-    does not use ProtocolSession's timeout read because a read timeout currently
-    marks that session failed.
+    dispatch_until_terminal runs a separate deadline/cancellation watchdog.
+    The watchdog never reads IPC; the dispatching thread remains the sole reader.
     """
 
     _TERMINAL = frozenset({"complete", "cancelled", "failure"})
