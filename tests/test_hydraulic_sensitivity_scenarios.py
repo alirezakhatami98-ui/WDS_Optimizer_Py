@@ -143,3 +143,50 @@ def test_scenario_rejects_unknown_parameter():
         build_isolated_scenario(
             FakeNetwork(), parameter="arbitrary_attribute", target_ids=["J1"], value=1.0
         )
+
+
+
+def test_real_wntr_network_clone_and_adapters_preserve_baseline():
+    wntr = pytest.importorskip("wntr")
+    baseline = wntr.network.WaterNetworkModel()
+    baseline.add_reservoir("R1", base_head=100.0)
+    baseline.add_junction("J1", base_demand=0.01, elevation=0.0)
+    baseline.get_node("J1").add_demand(
+        base=0.002, pattern_name=None, category="industrial"
+    )
+    baseline.add_pipe(
+        "P1", "R1", "J1", length=100.0, diameter=0.2,
+        roughness=130.0, minor_loss=0.0, initial_status="OPEN",
+    )
+    baseline_demands = [
+        (entry.base_value, entry.pattern_name, entry.category)
+        for entry in baseline.get_node("J1").demand_timeseries_list
+    ]
+
+    scenario = build_isolated_scenario(
+        baseline, parameter="demand_multiplier", target_ids=["J1"], value=2.0
+    )
+    assert scenario.network is not baseline
+    assert [
+        (entry.base_value, entry.pattern_name, entry.category)
+        for entry in scenario.network.get_node("J1").demand_timeseries_list
+    ] == [
+        (base * 2.0, pattern, category)
+        for base, pattern, category in baseline_demands
+    ]
+    assert [
+        (entry.base_value, entry.pattern_name, entry.category)
+        for entry in baseline.get_node("J1").demand_timeseries_list
+    ] == baseline_demands
+
+    roughness_scenario = build_isolated_scenario(
+        baseline, parameter="pipe_roughness", target_ids=["P1"], value=145.0
+    )
+    assert roughness_scenario.network.get_link("P1").roughness == 145.0
+    assert baseline.get_link("P1").roughness == 130.0
+
+    head_scenario = build_isolated_scenario(
+        baseline, parameter="reservoir_head_delta", target_ids=["R1"], value=3.0
+    )
+    assert head_scenario.network.get_node("R1").base_head == 103.0
+    assert baseline.get_node("R1").base_head == 100.0
