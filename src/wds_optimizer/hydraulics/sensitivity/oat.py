@@ -120,7 +120,9 @@ def run_oat_sensitivity(
     Bounds are bounds on that parameter coordinate (reservoir head therefore
     uses a delta-from-baseline coordinate). A side outside a declared bound
     is not run and may justify a labelled one-sided stencil. A hydraulic
-    non-convergence is never reclassified as a bound.
+    non-convergence is never reclassified as a bound. The explicit backend
+    selects either the WNTR reference runner or a fresh Fast EPANET project
+    for every isolated scenario; no implicit fallback is performed.
     """
     from .scenario import build_isolated_scenario
 
