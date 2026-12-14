@@ -60,14 +60,16 @@ class ServiceRecoveryOrchestrator:
         if observation_provider is not None and evidence_provider is not None:
             raise ValueError("Choose typed evidence_provider or legacy observation_provider, not both.")
         if evidence_provider is not None:
-            if not isinstance(service_instance_id, str) or not service_instance_id:
-                raise ValueError("service_instance_id is required with evidence_provider.")
+            if service_instance_id is None:
+                service_instance_id = store.service_instance_id
+            if service_instance_id != store.service_instance_id:
+                raise ValueError("service_instance_id must match the durable store identity.")
             if not isinstance(evidence_max_age, timedelta) or evidence_max_age <= timedelta(0):
                 raise ValueError("evidence_max_age must be a positive timedelta.")
         self._store = store
         self._observation_provider = observation_provider
         self._evidence_provider = evidence_provider
-        self._service_instance_id = service_instance_id
+        self._service_instance_id = service_instance_id or store.service_instance_id
         self._evidence_max_age = evidence_max_age
 
     def assess_startup(self, *, now_utc: str | None = None) -> StartupRecoveryReport:
