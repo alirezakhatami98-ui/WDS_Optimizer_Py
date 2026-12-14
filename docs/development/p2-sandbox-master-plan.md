@@ -584,3 +584,24 @@ Next implementation sequence:
 3. Add a per-run Supervisor that owns the Worker process, protocol session, Host Evaluator, RPC loop, wall-clock deadline, terminal result, and cleanup ordering.
 4. Add real-subprocess tests for cooperative cancellation, timeout, Worker crash/EOF, forced Job termination, and cleanup failure. Never fabricate a terminal protocol message after transport failure.
 5. Keep the production Worker suspended/inactive until the independent ACL and hard-storage gates are verified. No plugin dispatch is enabled by this work.
+
+
+### 7.9 A3.3 real Windows subprocess cancellation test path
+
+The fixed trusted bootstrap now has a dedicated --rpc-cancel-self-check mode and the Windows RPC test suite includes a real inherited-anonymous-pipe cancellation case:
+
+- Host and Worker complete the ordinary run-scoped handshake, initialize, source-snapshot verification, and fixed execute authorization.
+- Worker sends one real evaluate_batch request through WorkerRemoteEvaluator; its dedicated control-reader thread remains active while the synchronous RPC call waits for the response.
+- A repository-owned blocking Host Evaluator signals when evaluation begins. The test then calls HostEvaluatorRpcAdapter.request_cancel(), which sets the run cancellation signal and sends the asynchronous cancel message.
+- The Host Evaluator observes cancellation and raises OptimizationCancelled. The adapter sends the correlated evaluation_result(status="cancelled", results=[]) after the cancel message.
+- Worker must consume both messages, raise OptimizationCancelled from the outstanding façade call, and send the protocol terminal cancelled message with no partial result.
+- The test verifies terminal protocol state, normal subprocess exit, empty stdout/stderr, and endpoint cleanup. The fixture source snapshot is never imported or executed.
+
+**Status: IMPLEMENTED — NOT YET VERIFIED.** The test is committed and awaits execution on the developer's Windows machine. A normal real-subprocess RPC/shutdown regression passed at commit 92627da26bc4498a67fa1e4fb72d33fa99d8f918 (1 passed in 20.57s), but that result does not verify cancellation.
+
+Run after pulling the cancellation-test commits:
+
+    pytest tests/test_algorithm_api_sandbox_windows_rpc.py -q
+    pytest tests/test_algorithm_api_sandbox_evaluator_rpc.py tests/test_algorithm_api_sandbox_protocol_session.py -q
+
+A passing cancellation test verifies cooperative cancellation for this fixed trusted test mode only. It does not yet verify production algorithm integration, cancellation between arbitrary algorithm instructions, Supervisor deadlines, forced process/Job termination, crash/EOF recovery, or native security isolation. Those remain A3.4/A4 work. Plugin source import and dispatch remain disabled.
