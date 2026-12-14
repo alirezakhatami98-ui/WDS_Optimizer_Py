@@ -1081,9 +1081,11 @@ class ProtocolSession:
                     timeout_seconds=timeout_seconds,
                 )
             return self.accept_message(direction, message)
-        except Exception:
-            with self._lock:
-                self.state = ProtocolState.FAILED
+        except Exception as exc:
+            from .errors import SandboxIpcReadTimeout
+            if not isinstance(exc, SandboxIpcReadTimeout):
+                with self._lock:
+                    self.state = ProtocolState.FAILED
             raise
 
     @_synchronized_session_method
