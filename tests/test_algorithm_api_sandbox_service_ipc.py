@@ -10,6 +10,7 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.service_ipc import (
     MAX_FRAME_BYTES,
     CapacityState,
+    CreateRunIdempotencyRegistry,
     RunLifecycle,
     RunState,
     ServiceOperation,
@@ -286,3 +287,36 @@ def test_status_response_accepts_only_registered_public_values():
     payload["service_state"] = "RUN_AS_SYSTEM"
     with pytest.raises(ServiceProtocolError):
         validate_response(response(req, payload), request=req)
+
+
+
+def test_create_run_idempotency_returns_original_outcome_for_same_semantics():
+    registry = CreateRunIdempotencyRegistry()
+    first = request("CreateRun", sequence=1)
+    outcome = {"run_id": RUN_ID, "state": "PREPARED"}
+    created, stored = registry.lookup_or_record(first, outcome)
+    assert created is True
+    assert stored == outcome
+
+    retry = request("CreateRun", sequence=2)
+    retry["payload"] = dict(first["payload"])
+    created, stored = registry.lookup_or_record(retry, {"run_id": "ignored"})
+    assert created is False
+    assert stored == outcome
+    assert registry.record_count == 1
+
+
+def test_create_run_idempotency_rejects_same_key_with_changed_payload():
+    registry = CreateRunIdempotencyRegistry()
+    first = request("CreateRun")
+    registry.lookup_or_record(first, {"state": "PREPARED"})
+    changed = request("CreateRun", sequence=2)
+    changed["payload"]["plugin_snapshot_sha256"] = "b" * 64
+    with pytest.raises(ServiceProtocolError, match="IDEMPOTENCY_CONFLICT"):
+        registry.lookup_or_record(changed, {"state": "PREPARED"})
+
+
+def test_create_run_idempotency_rejects_non_create_operation():
+    registry = CreateRunIdempotencyRegistry()
+    with pytest.raises(ServiceProtocolError):
+        registry.lookup_or_record(request("StartRun"), {})
