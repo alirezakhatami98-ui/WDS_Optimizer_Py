@@ -270,7 +270,7 @@ Native tests, when separately authorized, must be designed per resource type and
 ## 13. Implementation sequence and gates
 
 1. **Contract review:** accept the resource registry, durable identity fields, typed evidence schema, and dependency graph.
-2. **Pure data model:** add immutable evidence/query models and strict validators; preserve the existing enum provider only for legacy synthetic tests during migration.
+2. **Pure data model:** IMPLEMENTED (tests pending). Immutable evidence and strict validators are committed in `service_recovery_evidence.py`; provider/query models remain future work.
 3. **Store hardening:** add schema migration and constraints for resource type, unique key binding, Service instance, operation ID, and correlation metadata.
 4. **Pure review integration:** make the review layer consume typed, journal-bound evidence; keep it independent of Windows APIs.
 5. **Provider interface:** define a Service-owned, read-only provider protocol and explicit unavailable/ambiguous behavior. Do not add a real Windows provider yet.
