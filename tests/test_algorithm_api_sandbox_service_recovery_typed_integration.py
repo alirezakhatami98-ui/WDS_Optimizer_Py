@@ -60,6 +60,13 @@ def evidence_for(operation, observation=NativeObservation.OWNED_ACTIVE, **overri
         ),
         evidence_status=RecoveryEvidenceStatus.COMPLETE,
     )
+    if observation is NativeObservation.AMBIGUOUS:
+        values["native_identity"] = None
+        values["evidence_status"] = RecoveryEvidenceStatus.INCOMPLETE
+    elif observation is NativeObservation.STORE_CONFLICT:
+        values["observation"] = NativeObservation.AMBIGUOUS
+        values["native_identity"] = None
+        values["evidence_status"] = RecoveryEvidenceStatus.CONFLICT
     values.update(overrides)
     return RecoveryEvidence(**values)
 
