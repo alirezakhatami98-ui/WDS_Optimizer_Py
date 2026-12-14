@@ -588,3 +588,12 @@ No existing public API contract is to be changed as part of this work.
 - **Physical invariants under test:** Increasing all selected demands should lower the selected minimum pressure; increasing common Hazen-Williams C should raise it; adding the same head delta to every reservoir should translate minimum pressure by approximately the same delta.
 - **Open issues:** The new six-case benchmark matrix has not yet been run. Step-size stability at two perturbation scales remains to be measured; do not infer convergence from the existing single-step tests.
 - **Next step:** Pull and run the expanded benchmark test, then inspect any numerical failures before selecting step-size stability tolerances or declaring Phase 1 accepted.
+
+
+### Session update — 2026-12-15 (two-scale OAT stability check)
+
+- **Phase / task:** Phase 1 numerical validation, first step-size stability gate.
+- **Confirmed validation:** The user reports all six one-scale WNTR benchmark cases passing (three physical parameter families × Hanoi/Two-loop) and the focused integrated suite passing (93 tests).
+- **New test committed, pending local execution:** Each benchmark case now repeats OAT at half the original step and compares the selected-set minimum-pressure derivative between scales. The acceptance tolerance is 5% relative with a small absolute floor; the reservoir-head translation invariant remains checked separately.
+- **Interpretation boundary:** This is a local two-scale consistency check for the minimum-pressure aggregate, not proof of convergence for every response derivative or a global sensitivity result.
+- **Next step:** Run the benchmark matrix and inspect observed scale differences. If a case fails, diagnose numerical/physical causes before relaxing tolerances; do not tune tolerance merely to make the test pass.
