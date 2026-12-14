@@ -488,9 +488,26 @@ class SQLiteServiceStateStore:
                 raise ServiceStateStoreSchemaError("Service metadata schema is incomplete.")
             if not {"resource_type", "correlation_id"}.issubset(operation_columns):
                 raise ServiceStateStoreSchemaError("Resource operation schema is incomplete.")
-            metadata_count = connection.execute("SELECT COUNT(*) FROM store_metadata").fetchone()[0]
-            if metadata_count != 1:
+            metadata_rows = connection.execute(
+                "SELECT service_instance_id FROM store_metadata WHERE singleton_id=1"
+            ).fetchall()
+            if len(metadata_rows) != 1:
                 raise ServiceStateStoreSchemaError("Service metadata must contain exactly one instance identity.")
+            try:
+                _validate_opaque_ref(metadata_rows[0]["service_instance_id"], "service_instance_id")
+                for operation in connection.execute(
+                    "SELECT kind, resource_type, correlation_id FROM resource_operations"
+                ):
+                    expected_type = resource_type_value_for_kind(operation["kind"])
+                    if operation["resource_type"] != expected_type:
+                        raise ServiceStateStoreSchemaError(
+                            "Resource operation type conflicts with its registered operation kind."
+                        )
+                    _validate_opaque_ref(operation["correlation_id"], "correlation_id")
+            except ServiceStateStoreError as exc:
+                if isinstance(exc, ServiceStateStoreSchemaError):
+                    raise
+                raise ServiceStateStoreSchemaError("Service state metadata contains invalid identifiers.") from exc
             violations = connection.execute("PRAGMA foreign_key_check").fetchall()
             if violations:
                 raise ServiceStateStoreSchemaError("Service state database has foreign-key violations.")
