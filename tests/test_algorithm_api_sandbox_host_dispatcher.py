@@ -46,6 +46,7 @@ class FakeWorker:
 class FakeRpc:
     def __init__(self):
         self.requests = []
+        self.closed = 0
 
     def serve_request(self, request):
         self.requests.append(request)
@@ -55,7 +56,7 @@ class FakeRpc:
         return True
 
     def close(self):
-        pass
+        self.closed += 1
 
 
 def make_dispatcher(messages):
@@ -208,11 +209,10 @@ def test_deadline_watchdog_forces_exit_and_preserves_timeout_outcome():
 def test_run_and_cleanup_closes_rpc_and_worker_after_dispatch_returns():
     terminal = {"type": "complete", "message_id": "done-1", "payload": {}}
     dispatcher, _, rpc, supervisor = make_dispatcher([terminal])
-    worker = supervisor._worker
 
     event = dispatcher.run_and_cleanup()
 
     assert event.message_type == "complete"
     assert supervisor.snapshot().process_exit_confirmed
     assert supervisor.snapshot().resources_released
-    assert worker.closed == 1
+    assert rpc.closed == 1
