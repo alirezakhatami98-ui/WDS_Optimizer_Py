@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import uuid
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Protocol, Sequence
@@ -570,10 +571,14 @@ class ResumeAuthorization:
     limits_fingerprint: tuple[object, ...]
     evidence_references: tuple[str, ...]
     verifier_version: str
+    nonce: str
     _seal: object = field(repr=False, compare=False)
 
 
 _RESUME_AUTHORIZATION_SEAL = object()
+_RESUME_AUTHORIZATIONS: weakref.WeakValueDictionary[str, ResumeAuthorization] = (
+    weakref.WeakValueDictionary()
+)
 
 
 def _limits_fingerprint(limits: SandboxLimits) -> tuple[object, ...]:
@@ -613,7 +618,7 @@ def _issue_resume_authorization(
         raise ValueError("verifier_version must be a non-empty string.")
     if worker.workspace_root is None or worker.limits is None:
         raise SandboxSetupError("Worker identity is incomplete for resume authorization.")
-    return ResumeAuthorization(
+    authorization = ResumeAuthorization(
         run_id=worker.run_id,
         process_id=worker.process_id,
         appcontainer_name=worker.profile.name,
@@ -621,8 +626,11 @@ def _issue_resume_authorization(
         limits_fingerprint=_limits_fingerprint(worker.limits),
         evidence_references=references,
         verifier_version=verifier_version,
+        nonce=uuid.uuid4().hex,
         _seal=_RESUME_AUTHORIZATION_SEAL,
     )
+    _RESUME_AUTHORIZATIONS[authorization.nonce] = authorization
+    return authorization
 
 
 @dataclass
@@ -661,7 +669,10 @@ class WindowsSuspendedWorker:
             raise SandboxSetupError("The Windows worker resume authorization has already been consumed.")
         if not isinstance(authorization, ResumeAuthorization):
             raise SandboxSetupError("A trusted run-bound resume authorization is required.")
-        if authorization._seal is not _RESUME_AUTHORIZATION_SEAL:
+        if (
+            authorization._seal is not _RESUME_AUTHORIZATION_SEAL
+            or _RESUME_AUTHORIZATIONS.get(authorization.nonce) is not authorization
+        ):
             raise SandboxSetupError("Resume authorization was not issued by the trusted verifier.")
         if (
             authorization.run_id != self.run_id
@@ -677,6 +688,7 @@ class WindowsSuspendedWorker:
             raise SandboxSetupError("Resume authorization does not match this Worker run and security evidence.")
         # Consume before the native call: even a failed ResumeThread attempt
         # cannot make the same authorization replayable.
+        _RESUME_AUTHORIZATIONS.pop(authorization.nonce, None)
         self._resume_authorization_consumed = True
         previous_count = self._api.resume_thread(self.thread_handle)
         if previous_count != 1:
