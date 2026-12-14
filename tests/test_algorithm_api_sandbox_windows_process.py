@@ -691,7 +691,7 @@ def test_close_retains_handles_when_process_exit_cannot_be_confirmed(tmp_path):
 
 
 def test_partial_process_recovery_registry_retains_and_retries_until_owner_closes(tmp_path):
-    api = FakeApi()
+    api = FakeApi(fail_at="assign_process")
     api.wait_completed = False
     api.terminate_completes = False
     with pytest.raises(SandboxSetupError) as captured:
