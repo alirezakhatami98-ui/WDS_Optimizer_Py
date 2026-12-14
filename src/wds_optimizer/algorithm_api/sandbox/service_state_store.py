@@ -342,7 +342,9 @@ class SQLiteServiceStateStore:
             }
             if not required.issubset(present):
                 raise ServiceStateStoreSchemaError("Service state database is missing required tables.")
-            connection.execute("PRAGMA foreign_key_check").fetchall()
+            violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise ServiceStateStoreSchemaError("Service state database has foreign-key violations.")
             result = connection.execute("PRAGMA quick_check").fetchone()[0]
             if result != "ok":
                 raise ServiceStateStoreSchemaError("Service state database integrity check failed.")
@@ -632,6 +634,8 @@ class _Transaction:
                 self._connection.commit()
             else:
                 self._connection.rollback()
+                if isinstance(exc, sqlite3.Error):
+                    raise ServiceStateStoreError("SQLite state-store operation failed and was rolled back.") from exc
         except sqlite3.Error as commit_error:
             try:
                 self._connection.rollback()
