@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Protocol
+from typing import Protocol
 
 from .errors import SandboxSetupError, SandboxTimeoutError, SandboxWatchdogError
 from .host_dispatcher import HostDispatchEvent, HostMessageDispatcher
@@ -159,6 +159,18 @@ class SandboxRunCoordinator:
             or not 0 <= cleanup_timeout_ms <= 0xFFFFFFFF
         ):
             raise ValueError("cleanup_timeout_ms must be a Windows DWORD.")
+        if supervisor_factory is not None and not callable(
+            getattr(supervisor_factory, "create", None)
+        ):
+            raise TypeError("supervisor_factory must provide create().")
+        if dispatcher_factory is not None and not callable(
+            getattr(dispatcher_factory, "create", None)
+        ):
+            raise TypeError("dispatcher_factory must provide create().")
+        if result_translator is not None and not callable(
+            getattr(result_translator, "translate", None)
+        ):
+            raise TypeError("result_translator must provide translate().")
         self._validator = validator
         self._resources_factory = resource_factory
         self._worker_factory = worker_factory
