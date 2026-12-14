@@ -1179,8 +1179,33 @@ and is accepted only after every journaled resource operation reaches
 already-existing parent directory. It does not choose a production Service
 path or change filesystem permissions.
 
+**Verification:** the user ran the focused Windows state-store suite:
+**27 passed in 3.07s**. The 14-file Service/Coordinator/Supervisor/IPC/
+Windows regression suite then reported **256 passed in 46.91s**. These
+results verify the exercised pure-Python and mocked Windows code paths only.
+They do not prove protected database storage, native resource ownership,
+Service restart recovery, Host authentication, hard quota enforcement,
+or Worker isolation.
+
+
+### 7.34 — Read-only durable recovery candidate review
+
+Added `sandbox/service_recovery_review.py` and
+`tests/test_algorithm_api_sandbox_service_recovery_review.py`.
+
+The review layer reads durable recovery candidates and their operation
+journals, then combines them with explicitly injected observations. Missing
+observations, unexplained recovery flags, ambiguous ownership, and conflicting
+records remain quarantined. Active resources are preserved; inactive resources
+are retained for a separately authorized cleanup decision. Unknown run or
+resource references are rejected rather than attributed to another run.
+
+This is deliberately a review/assessment layer, not a native Recovery
+Orchestrator: it performs no process discovery, attachment, termination,
+resource deletion, ACL change, or capacity release. It cannot manufacture
+native observations and has no callback that performs cleanup.
+
 **Verification:** implementation and tests are committed; target-Windows
-execution is pending. No test result is claimed for this slice. This is a
-pure-Python persistence model, not proof of protected database storage,
-native resource ownership, Service restart recovery, Host authentication,
-hard quota enforcement, or Worker isolation.
+execution is pending. No test result is claimed for this slice. The previous
+user-reported **27 state-store tests** and **256 regression tests** predate
+this review layer.
