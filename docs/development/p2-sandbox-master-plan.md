@@ -1113,13 +1113,43 @@ management, cleanup, quota enforcement, or security-gate verification.
 Successful frame decoding is not equivalent to schema validation,
 authentication, or authorization.
 
-**Verification:** implementation and tests are committed; target-Windows
-execution is pending. No test result is claimed for this slice. No Windows
-API calls, Service installation, privileged operations, quota experiments,
+**Verification:** the user executed the focused Service IPC suite on
+Windows 10 Pro build 19045: **33 passed** after the deep-copy correction.
+The 12-file sandbox regression suite then reported **196 passed**. These
+results verify the pure-Python code paths exercised by those tests only.
+No Windows Service, Named Pipe, privileged operation, quota experiment,
 Workspace provisioning, Worker resume, or arbitrary user-source execution
-were performed or authorized.
+was performed or authorized.
 
-**Next:** user runs the focused new test file first, then the existing
-12-file sandbox regression set. Fix any concrete failures before expanding
-to transport integration. The same-user Host authentication design remains
-a blocking gate and must be solved independently of protocol conformance.
+**Next:** durable run/idempotency records and a conservative restart-recovery
+model are specified in
+`p2-sandbox-service-persistence-recovery-contract.md`. Same-user Host
+authentication remains a separate blocking gate.
+
+
+### 7.32 — Durable Service records and conservative restart recovery contract
+
+Added `p2-sandbox-service-persistence-recovery-contract.md`.
+
+The contract specifies a bounded SQLite candidate for durable run records,
+idempotency reservation, lifecycle transition journal, and external
+resource-operation intent journal. It requires run creation and idempotency
+reservation to commit atomically, state-version compare-and-swap, and a
+durable intent before each future native side effect.
+
+Restart handling is deliberately conservative: database state alone never
+proves native resource ownership, process exit, or safe release. Incomplete
+operations remain recovery-required; ambiguous or conflicting observations
+are quarantined. No automatic cleanup or capacity reuse is permitted from
+uncertain records.
+
+**Implementation boundary:** the next code slice may implement an explicit-
+path SQLite store and a synthetic recovery decision model using only the
+Python standard library. It must not choose a production database path,
+change ACLs, install/start a Service, inspect/terminate processes, perform
+native cleanup, authenticate Host, or enable Worker execution.
+
+**Verification:** documentation-only change; no tests were run for this
+contract. Native restart recovery, database-directory protection, same-user
+Host authentication, hard quotas, and all other native security gates remain
+unverified.
