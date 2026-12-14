@@ -1178,6 +1178,12 @@ class EvaluationCancellationArbiter:
             return self._cancel_requested and not self._response_reserved and not self._response_written
 
     @property
+    def response_written(self) -> bool:
+        """Whether the reserved evaluation response has been fully written."""
+        with self._lock:
+            return self._response_written
+
+    @property
     def response_reserved(self) -> bool:
         with self._lock:
             return self._response_reserved
