@@ -288,3 +288,19 @@ The response extraction layer consumes a converged `HydraulicResult` plus explic
 
 The response object is an internal Phase 1 value object. It does not change public APIs or imply EPS support. The WNTR runner currently delegates to the existing structured simulation helper; the Fast Solver is not used for physical-parameter sensitivity execution.
 
+
+
+## 18. Pure finite-difference estimator
+
+The internal `estimate_finite_difference` function accepts one scalar baseline parameter/response pair and up to two valid perturbed pairs. It is independent of WNTR and the hydraulic runner.
+
+- With both sides valid, it uses a three-point central derivative. The formula supports unequal actual positive and negative step sizes; it does not assume perfectly symmetric perturbations.
+- With only the positive side, it uses a forward stencil; with only the negative side, it uses a backward stencil.
+- A one-sided estimate requires an explicit reason why the opposite side is unavailable. This prevents silent fallback after an unexplained solver failure.
+- The derivative unit is recorded as response unit / parameter unit.
+- Actual parameter values and step sizes, baseline values, stencil, and unavailable-side reason are retained.
+- Relative sensitivity is calculated as `(x0 / y0) * dy_dx` only when both baseline values exceed caller-supplied absolute zero tolerances. If omitted, the result carries an explicit reason; the absolute derivative remains available.
+- Non-finite values, invalid side ordering, incomplete parameter/response pairs, missing one-sided justification, invalid units, and negative zero tolerances are rejected.
+
+The estimator is a local numerical derivative, not a global sensitivity index. A single estimate does not establish step-size convergence; multi-scale stability remains a Phase 2 validation requirement.
+
