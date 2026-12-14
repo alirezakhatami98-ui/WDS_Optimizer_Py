@@ -100,8 +100,8 @@ def run_new(wn):
     return simulation._run_hydraulic_simulation_result(
         wn,
         full_diameters=[150.0],
-        pipe_names=["P1"],
-        junction_names=["J1", "J2"],
+        pipe_names=("P1",),
+        junction_names=("J1", "J2"),
     )
 
 
