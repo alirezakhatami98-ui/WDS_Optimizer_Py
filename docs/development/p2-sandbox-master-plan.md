@@ -951,3 +951,22 @@ provision resources or satisfy any native security gate. Production Worker
 activation and arbitrary user-source execution remain disabled; ACL, hard
 per-run/aggregate quota, token, storage-coverage, and trusted-verifier gates
 remain NOT VERIFIED.
+
+
+### 7.26 — Retry-safe Host/Worker pipe endpoint cleanup
+
+Hardened `WindowsHostPipeEndpoints.close()` after the prepared-resource owner
+made retry semantics an explicit lifecycle requirement. Host streams and child
+HANDLEs now have independent completion state. The endpoint owner is marked
+closed only after every close operation succeeds; subsequent calls retry only
+resources whose close did not complete. This avoids treating a partial close
+as successful and prevents repeating already-successful HANDLE closes.
+
+Added a deterministic fake-Win32 test covering one transient stream-close
+failure and one child-HANDLE close failure, then verifies that the retry
+attempt touches only those unfinished resources. Updated the existing native
+pipe test to reflect explicit per-handle ownership tracking.
+
+**Verification status:** code and tests are committed; target-Windows test
+execution is pending. This change improves cleanup retry semantics only and
+does not establish any sandbox isolation or native security gate.
