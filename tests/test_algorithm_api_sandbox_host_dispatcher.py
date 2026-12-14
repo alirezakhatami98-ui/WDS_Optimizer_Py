@@ -14,7 +14,7 @@ class FakeSession:
         self.messages = list(messages)
         self.read_calls = 0
 
-    def read_message(self, reader, direction):
+    def read_message(self, reader, direction, *, timeout_seconds=None):
         assert direction == "worker_to_host"
         self.read_calls += 1
         if not self.messages:
