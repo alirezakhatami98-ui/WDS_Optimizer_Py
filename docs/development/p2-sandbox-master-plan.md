@@ -867,25 +867,24 @@ Key invariants:
 - Incomplete rollback or cleanup retains references for recovery and never
   returns a successful result.
 
-**Status: IMPLEMENTED — WINDOWS VERIFICATION PENDING.** Initial deterministic
-tests cover successful ordering, invalid-request short circuit, gate denial,
-RPC construction failure, resume failure after transfer, one-shot use, and
-watchdog ownership retention. The user must run the new test file on Windows.
+**Initial Windows verification (2026-12-14): VERIFIED —** the user ran the
+focused eight-file Coordinator/Supervisor/Dispatcher/IPC/Windows regression
+suite: **155 passed in 48.95s**. This result predates the latest three
+failure-path tests and is not evidence of native security enforcement.
 
-**Critical limitation:** this is orchestration code with injected collaborators,
-not an operational production run path. No production SecurityGate/verifier,
-resource factory, Worker factory, or RPC factory is wired. Do not construct a
-production authorization using the private synthetic issuance seam. No native
-production Worker is activated, no arbitrary plugin source is executed, and
-native ACL, hard per-run/aggregate quota, token, storage-coverage, and recovery
-gates remain NOT VERIFIED.
+The Coordinator tests now additionally cover post-resume handshake failure,
+dispatcher failure cleanup, and Worker-close failure retention. These new
+cases are committed but **WINDOWS VERIFICATION PENDING**; rerun the focused
+eight-file suite after pulling.
 
-Run after pulling:
-```powershell
-pytest tests/test_algorithm_api_sandbox_run_coordinator.py tests/test_algorithm_api_sandbox_run_supervisor.py tests/test_algorithm_api_sandbox_supervisor.py tests/test_algorithm_api_sandbox_host_dispatcher.py -q
-```
+**Critical limitation:** this remains injected orchestration, not a production
+sandbox launch path. No production SecurityGate/verifier, resource factory,
+Worker factory, or RPC factory is wired. No production Worker is activated,
+arbitrary plugin source remains disabled, and native ACL, hard per-run/aggregate
+quota, token, storage-coverage, and recovery gates remain NOT VERIFIED.
 
-Next: execute this focused suite on the target Windows environment, correct any
-regressions, then extend the Coordinator matrix for cleanup failures, missing
-authorization, and handshake/dispatch failures before considering any
-end-to-end trusted prototype.
+Next: verify the expanded failure-path tests on target Windows, then review
+ambiguous partial process creation and cleanup retry/recovery semantics. Do not
+start end-to-end trusted prototype wiring before these orchestration failure
+paths are reviewed and every mandatory native gate has independently verified
+evidence.
