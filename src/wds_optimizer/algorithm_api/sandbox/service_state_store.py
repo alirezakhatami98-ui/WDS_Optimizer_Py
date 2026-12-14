@@ -265,9 +265,9 @@ class SQLiteServiceStateStore:
             if version == STORE_SCHEMA_VERSION:
                 self._verify_schema(connection)
                 return
-            connection.execute("BEGIN IMMEDIATE")
             try:
                 connection.executescript("""
+                    BEGIN IMMEDIATE;
                     CREATE TABLE runs (
                         run_id TEXT PRIMARY KEY,
                         owner_ref TEXT NOT NULL,
@@ -312,11 +312,14 @@ class SQLiteServiceStateStore:
                     );
                     CREATE INDEX idx_runs_recovery ON runs(state, recovery_required);
                     CREATE INDEX idx_resource_ops_run ON resource_operations(run_id, phase);
+                    PRAGMA user_version = 1;
+                    COMMIT;
                 """)
-                connection.execute(f"PRAGMA user_version = {STORE_SCHEMA_VERSION}")
-                connection.commit()
             except Exception:
-                connection.rollback()
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
                 raise
             self._verify_schema(connection)
         except ServiceStateStoreError:
@@ -444,6 +447,16 @@ class SQLiteServiceStateStore:
                 raise ServiceStateStoreError("Run record was not found.")
             if row["state"] != expected.value or row["state_version"] != expected_version:
                 raise ConcurrentStateChange("Run state/version changed before transition.")
+            if target is RunState.RELEASED:
+                pending = connection.execute(
+                    """SELECT COUNT(*) FROM resource_operations
+                       WHERE run_id=? AND phase != ?""",
+                    (run_id, ResourceOperationPhase.RELEASED_CONFIRMED.value),
+                ).fetchone()[0]
+                if pending:
+                    raise ServiceStateStoreError(
+                        "Cannot mark a run RELEASED while resource operations remain unconfirmed."
+                    )
             next_version = expected_version + 1
             recovery_required = 0 if target is RunState.RELEASED else 1
             updated = connection.execute(
@@ -554,9 +567,11 @@ class SQLiteServiceStateStore:
         connection = self._connect()
         try:
             rows = connection.execute(
-                """SELECT DISTINCT r.* FROM runs r
-                   LEFT JOIN resource_operations o ON o.run_id=r.run_id
-                   WHERE r.state != ? OR o.phase IS NULL OR o.phase != ?
+                """SELECT r.* FROM runs r
+                   WHERE r.state != ? OR EXISTS (
+                       SELECT 1 FROM resource_operations o
+                       WHERE o.run_id=r.run_id AND o.phase != ?
+                   )
                    ORDER BY r.created_at_utc, r.run_id""",
                 (RunState.RELEASED.value, ResourceOperationPhase.RELEASED_CONFIRMED.value),
             ).fetchall()
@@ -622,7 +637,7 @@ class _Transaction:
                 self._connection.rollback()
             except sqlite3.Error:
                 pass
-            raise ServiceStateStoreError("Atomic state-store transaction did not commit.") from commit_error
+            raise ServiceStateStoreError("Atomic state-store transaction failed.") from commit_error
         finally:
             self._connection.close()
         return False
