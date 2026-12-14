@@ -926,3 +926,28 @@ currently wired. It must own this registry (or an equivalent implementation)
 and drain it first in its own `close()`. These changes do not activate a
 Worker, execute arbitrary user source, or verify ACL, hard quota, token,
 aggregate-storage, or other native security gates.
+
+
+### 7.25 — Prepared Windows run-resource ownership bundle
+
+Added `windows_run_resources.py` with `WindowsPreparedRunResources`, a
+concrete lifecycle owner intended for the future ResourceFactory boundary.
+It composes the existing partial-process recovery registry with ownership of
+IPC endpoints, an AppContainer profile, and a workspace lease.
+
+The bundle drains partial-process owners before releasing any dependencies.
+An incomplete recovery aborts cleanup and retains every dependency. After
+recovery succeeds, it closes IPC, profile, and workspace in order, clearing
+each reference only after successful close so retries do not repeat completed
+steps. New recovery owners are rejected once the bundle is closed.
+
+Added focused tests for cleanup ordering, retained dependencies after failed
+recovery, retry behavior after partial dependency cleanup, and post-close
+rejection.
+
+**Verification status:** implementation and tests are committed; target-Windows
+test execution is pending. This bundle is not a ResourceFactory and does not
+provision resources or satisfy any native security gate. Production Worker
+activation and arbitrary user-source execution remain disabled; ACL, hard
+per-run/aggregate quota, token, storage-coverage, and trusted-verifier gates
+remain NOT VERIFIED.
