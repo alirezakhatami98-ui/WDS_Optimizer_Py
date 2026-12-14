@@ -1209,3 +1209,27 @@ native observations and has no callback that performs cleanup.
 execution is pending. No test result is claimed for this slice. The previous
 user-reported **27 state-store tests** and **256 regression tests** predate
 this review layer.
+
+
+### 7.35 — Read-only Service startup Recovery Orchestrator
+
+Added `sandbox/service_recovery.py` and
+`tests/test_algorithm_api_sandbox_service_recovery.py`.
+
+The orchestrator reads the durable recovery-candidate list, gathers one
+read-only observation per unique pending resource key through an injected
+provider, and delegates classification to
+`service_recovery_review.review_recovery_candidates`.
+
+Provider absence, exceptions, and unregistered values are treated as
+uncertainty, never as proof of absence. The report identifies unresolved run
+IDs, keeps capacity `UNKNOWN`, and unconditionally keeps mutating operations
+blocked because Host authentication and native security gates are independent
+of recovery-journal status. The orchestrator does not update SQLite records,
+perform cleanup, inspect/terminate processes, or release capacity.
+
+**Verification:** implementation and tests are committed; target-Windows
+execution is pending. The preceding state-store verification remains
+**27 passed** and **256 passed** for its previously exercised scope; it does
+not include this new orchestrator. Native recovery and all OS security gates
+remain unverified.
