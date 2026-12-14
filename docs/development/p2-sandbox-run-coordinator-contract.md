@@ -1,6 +1,6 @@
 # P2 — Sandbox Run Coordinator Contract
 
-**Status:** DESIGN BASELINE — NOT IMPLEMENTED; production launch remains disabled  
+**Status:** DESIGN BASELINE — RESUME-BOUNDARY ENFORCEMENT IMPLEMENTED; production verifier and launch remain disabled  
 **Branch:** `work/p2-windows-sandbox`
 
 ## Purpose
@@ -11,7 +11,7 @@ Define a separate Host-side composition boundary for one future sandboxed run. T
 
 1. `WindowsSuspendedWorker` owns the Job, process, primary thread, optional pipe endpoints, and ProtocolSession. `close()` confirms process exit before releasing these resources.
 2. `create_suspended_windows_worker()` configures and verifies the Job before returning a suspended Worker; it does not resume it.
-3. **Important enforcement gap:** `WindowsSuspendedWorker.resume()` currently checks only closed/already-resumed state and the primary-thread suspend count. It does not require ACL or hard-storage authorization. A docstring warning is not an executable gate.
+3. **Resume-boundary enforcement:** `WindowsSuspendedWorker.resume()` now requires an opaque `ResumeAuthorization` and validates its run ID, process ID, AppContainer profile name, canonical workspace, limits fingerprint, evidence references, and verifier version before calling `ResumeThread`. The authorization is consumed before the native call and cannot be replayed. The internal issuance seam is private and explicitly does not verify any security gate; it exists only for future trusted-verifier integration and synthetic unit tests.
 4. `WindowsHostPipeEndpoints` owns Host streams and child pipe handles. Exactly two child endpoints are intended for inheritance; Host copies are closed after process creation.
 5. `RunSupervisor` owns injected Worker and optional RPC owners. It requires confirmed process exit before cleanup and closes the RPC owner before Worker resources.
 6. `HostMessageDispatcher` is the sole Worker-to-Host reader. `run_and_cleanup()` waits for synchronous RPC handling to unwind before closing the Evaluator owner.
@@ -118,7 +118,7 @@ The initial watchdog weaknesses were addressed in the A3.4 bounded-polling slice
 
 1. Record this contract and findings in the Master Plan.
 2. Fix watchdog failure and join semantics with deterministic injected tests.
-3. Add opaque resume authorization and enforce it at the Worker resume boundary; retain a separately explicit narrow mechanism for repository-authored native probes only.
+3. Add opaque resume authorization and enforce it at the Worker resume boundary; retain a separately explicit narrow mechanism for repository-authored native probes only. **Implemented at the API boundary; target-Windows tests and a real trusted gate verifier remain pending.**
 4. Implement Coordinator and injected tests while production verifier remains unavailable.
 5. Perform native feasibility work only through separately reviewed and explicitly approved experiments.
 6. Do not wire public API/plugin dispatch until every required native gate passes and a separate activation decision is recorded.
@@ -131,3 +131,12 @@ The initial watchdog weaknesses were addressed in the A3.4 bounded-polling slice
 - No booleans/read-only diagnostics satisfy ACL or hard-storage gates.
 - Native gates remain NOT VERIFIED.
 - All failure paths preserve ownership until process exit and resource release are confirmed.
+
+
+## Resume-boundary authorization implementation
+
+The `WindowsSuspendedWorker.resume(authorization)` boundary now rejects missing or non-`ResumeAuthorization` values before any native call. The immutable authorization binds the Worker run ID, process ID, AppContainer profile name, canonical workspace path, and complete `SandboxLimits` fingerprint. It also carries non-empty evidence references and a verifier version. The Worker checks all bindings and consumes the authorization before invoking `ResumeThread`, so a failed native attempt does not permit replay.
+
+**Critical limitation:** `_issue_resume_authorization()` is an internal issuance seam, not a security verifier. It merely packages the supplied evidence references and current Worker identity. It does not inspect ACLs, storage quotas, aggregate storage coverage, token restrictions, Job configuration evidence, or recovery controls. Its use in unit tests is synthetic only. No production caller may use it until a separately implemented trusted verifier has established every mandatory gate. The authorization seal protects the API against accidental construction and ordinary misuse; it is not a boundary against hostile code already executing inside the Host process.
+
+The existing fixed-code probe path remains separate and is not granted a general bypass. No production Worker has been resumed by this change. Windows verification is pending.
