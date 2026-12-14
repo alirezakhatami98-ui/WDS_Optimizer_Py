@@ -1000,3 +1000,20 @@ preceding commit, not this new ResourceFactory slice. Production Worker
 activation and arbitrary user-source execution remain disabled; ACL, hard
 per-run/aggregate quota, token, storage-coverage, and trusted-verifier gates
 remain NOT VERIFIED.
+
+
+### 7.28 — Retryable AppContainer partial-creation cleanup
+
+Hardened `create_run_appcontainer_profile()` for failures during profile
+creation cleanup. If `FreeSid` or `DeleteAppContainerProfile` fails, the
+raised setup error now carries a `recovery_owner` that preserves the remaining
+native resource. The profile owner independently tracks profile deletion and
+SID release, allowing safe retry without double-freeing a SID or repeating a
+successful profile deletion.
+
+Added focused tests for both failure modes. This closes an ownership gap in
+the built-in profile provider used by `WindowsRunResourceFactory`.
+
+**Verification status:** code and tests are committed; target-Windows execution
+is pending. The factory still depends on an injected workspace provider and
+does not apply ACLs, enforce hard quotas, or verify native security gates.
