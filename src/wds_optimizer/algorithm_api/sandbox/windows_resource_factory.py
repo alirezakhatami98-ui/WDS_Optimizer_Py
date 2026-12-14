@@ -136,7 +136,7 @@ class WindowsRunResourceFactory:
                         "dependencies remain retained by the factory: "
                         + record.failure
                     )
-                    raise
+                    raise exc
 
             for owner in reversed(acquired):
                 try:
@@ -179,16 +179,18 @@ class WindowsRunResourceFactory:
         still_retained: list[RetainedPreparation] = []
         errors: list[str] = []
         for record in pending:
+            record_errors: list[str] = []
             recovery_owner = record.recovery_owner
             if recovery_owner is not None:
                 try:
                     recovery_owner.close()
                 except BaseException as exc:
-                    errors.append(f"{type(exc).__name__}: {exc}")
+                    message = f"{type(exc).__name__}: {exc}"
+                    errors.append(message)
                     still_retained.append(
                         RetainedPreparation(
                             owners=record.owners,
-                            failure=f"{type(exc).__name__}: {exc}",
+                            failure=message,
                             recovery_owner=recovery_owner,
                         )
                     )
@@ -201,13 +203,15 @@ class WindowsRunResourceFactory:
                 try:
                     owner.close()
                 except BaseException as exc:
+                    message = f"{type(exc).__name__}: {exc}"
                     remaining.append(owner)
-                    errors.append(f"{type(exc).__name__}: {exc}")
+                    record_errors.append(message)
+                    errors.append(message)
             if remaining:
                 still_retained.append(
                     RetainedPreparation(
                         owners=tuple(reversed(remaining)),
-                        failure="; ".join(errors) or record.failure,
+                        failure="; ".join(record_errors) or record.failure,
                     )
                 )
 
