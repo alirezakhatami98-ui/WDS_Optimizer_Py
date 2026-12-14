@@ -373,3 +373,31 @@ metadata. No native provider or Windows API was added.
 
 **Verification:** the new tests are committed but have not yet been run by the
 user. No test result is claimed for this implementation slice.
+
+
+## 14. Typed Recovery Evidence integration
+
+The read-only recovery path now has a typed-evidence entry point in
+service_recovery_review.py and a preferred evidence_provider mode in
+service_recovery.py. The provider is queried once per pending journal
+operation; evidence is keyed by operation_id and checked against the exact
+durable operation, caller-supplied Service instance ID, resource type, and
+freshness window. Missing, stale, incomplete, conflicting, or mismatched
+evidence becomes AMBIGUOUS. Operations sharing one resource key must agree.
+
+The legacy enum observation path remains solely for compatibility and
+synthetic tests. It is not the preferred evidence contract and is not
+authenticated. The typed provider itself is also not authenticated: the
+orchestrator only validates its returned data and does not establish the
+provider's trust boundary or native truth.
+
+The Service instance ID remains caller-supplied and is not persisted in the
+SQLite database. The database schema is still version 1. The next store slice
+must define and test durable Service-instance identity and resource-type /
+correlation metadata with an atomic schema migration. No Windows native
+discovery, cleanup, resource release, capacity calculation, or Worker
+activation has been added.
+
+**Verification:** the user reported 34 focused evidence tests passed and
+320 tests passed in 43.53s across the 17-file regression suite before this
+integration change. Tests for this new integration are pending.
