@@ -1,6 +1,6 @@
 # P2 — Sandbox Run Coordinator Contract
 
-**Status:** INJECTED COORDINATOR IMPLEMENTED — initial focused Windows suite passed (155); expanded failure-path tests added and awaiting Windows execution; production verifier and launch remain disabled  
+**Status:** INJECTED COORDINATOR IMPLEMENTED — focused Windows suite passed (158); partial-process recovery changes committed and awaiting Windows execution; production verifier and launch remain disabled  
 **Branch:** `work/p2-windows-sandbox`
 
 ## Purpose
@@ -172,7 +172,7 @@ The Coordinator test file has since been expanded with three additional failure-
 - a dispatcher failure triggers confirmed-exit cleanup before provisioning release;
 - a Worker resource-close failure retains provisioning resources and the Supervisor owner for recovery rather than reporting success.
 
-**Expanded failure-path tests: WINDOWS VERIFICATION PENDING.** The 155-pass result predates these three new tests. Re-run the same focused eight-file suite after pulling the latest commit.
+**Expanded failure-path verification (2026-12-14): VERIFIED —** the user reran the same focused eight-file suite after the three additional failure-path tests: **158 passed in 46.50s**. Subsequent partial-process recovery changes are newer and still require target-Windows execution.
 
 Failure handling is deliberately asymmetric:
 - Before ownership transfer, Coordinator rolls back RPC, Worker, and provisioning resources.
@@ -183,4 +183,19 @@ Failure handling is deliberately asymmetric:
 
 **Scope limitation:** this is an injected orchestration component, not production activation. There is no production SecurityGate implementation, no trusted verifier, and no default Worker/Resource/RPC factory. Tests must use fakes and must not resume a native production Worker or execute arbitrary plugin source. Native ACL, hard per-run/aggregate quota, token, storage-coverage, and recovery gates remain NOT VERIFIED.
 
-**Verification status:** the initial Coordinator implementation and its original tests passed the focused eight-file Windows suite (155 passed in 48.95s, user-reported). The three subsequently added handshake/dispatch/cleanup failure-path tests remain pending target-Windows execution.
+**Verification status:** the initial Coordinator slice passed 155 tests in 48.95s; the expanded handshake/dispatch/cleanup slice then passed 158 tests in 46.50s on the user's target Windows environment. The later partial-process recovery implementation and its new tests are committed but not yet Windows-verified.
+
+
+## Partial native Worker setup recovery
+
+A review of the native Worker factory found that setup rollback could request process termination and then close process/thread/Job handles without first confirming process exit. This is not an acceptable ownership transition.
+
+The setup paths now use `WindowsPartialProcessOwner`:
+- It waits for the process to signal exit before closing process-owned handles.
+- If the process is assigned to the Job, recovery requests Job termination; otherwise it requests direct process termination.
+- A failed termination request is followed by an authoritative process wait. If exit is still not confirmed, handles and IPC endpoints remain owned.
+- Incomplete cleanup is surfaced as a `SandboxSetupError` with a `recovery_owner` attribute. The caller must retain that owner and retry cleanup; the exception is not a successful rollback.
+- If native process creation reports success but omits a process HANDLE, the remaining handles are retained as ambiguous ownership and are not closed automatically.
+- If the lower-level native creation routine already attached a recovery owner, the outer Worker factory adopts its Job/IPC resources instead of discarding that owner.
+
+**Verification status:** implementation and deterministic recovery tests are committed; target-Windows execution is pending. These tests establish mocked ownership/ordering only, not native enforcement or OS-level recovery behavior.
