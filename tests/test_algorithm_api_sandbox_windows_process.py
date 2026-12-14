@@ -244,7 +244,7 @@ def test_resume_requires_matching_one_time_run_authorization(tmp_path):
     )
 
     with pytest.raises(SandboxSetupError, match="authorization is required"):
-        worker.resume(authorize_test_worker(worker))
+        worker.resume()
     assert "resume_thread" not in api.events
 
     authorization = authorize_test_worker(worker)
