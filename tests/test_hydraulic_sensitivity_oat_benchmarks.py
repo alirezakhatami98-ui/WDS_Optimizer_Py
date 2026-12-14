@@ -1,8 +1,11 @@
 import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from wds_optimizer.hydraulics.fast_solver import FastEpanetSolver
+from wds_optimizer.hydraulics.simulation import _run_hydraulic_simulation_result
 from wds_optimizer.hydraulics.sensitivity import run_oat_sensitivity
 
 
@@ -123,3 +126,66 @@ def test_wntr_oat_parameter_families_on_benchmark_networks(
             for reservoir_id in target_ids
         }
     assert current_state == original_state
+
+    # An identical repeat must reproduce every raw response and derivative.
+    # This checks deterministic execution at the same parameter step, distinct
+    # from the half-step numerical-stability comparison above.
+    repeated_result = run_oat_sensitivity(
+        baseline,
+        parameter=parameter,
+        target_ids=target_ids,
+        junction_ids=junction_ids,
+        pipe_ids=pipe_ids,
+        step=step,
+    )
+    for role in ("baseline", "minus", "plus"):
+        first_response = getattr(result, role).response
+        repeated_response = getattr(repeated_result, role).response
+        assert repeated_response.pressures_m == pytest.approx(
+            first_response.pressures_m, rel=1e-10, abs=1e-10
+        )
+        assert repeated_response.flows_m3_s == pytest.approx(
+            first_response.flows_m3_s, rel=1e-10, abs=1e-10
+        )
+        assert repeated_response.velocities_m_s == pytest.approx(
+            first_response.velocities_m_s, rel=1e-10, abs=1e-10
+        )
+    assert repeated_result.estimate_by_response.keys() == result.estimate_by_response.keys()
+    for response_key, estimate in result.estimate_by_response.items():
+        assert repeated_result.estimate_by_response[response_key].derivative == pytest.approx(
+            estimate.derivative, rel=1e-10, abs=1e-10
+        )
+
+
+@pytest.mark.parametrize("benchmark", ["hanoi", "twoloop"])
+def test_fast_epanet_matches_wntr_for_baseline_steady_state(benchmark):
+    """Compare common pressure/velocity outputs only; Fast has no flow output."""
+    wntr = pytest.importorskip("wntr")
+    root = Path(__file__).resolve().parents[1]
+    inp_path = root / "benchmarks" / benchmark / f"{benchmark}.inp"
+    if not inp_path.is_file():
+        pytest.skip(f"benchmark fixture not found: {inp_path}")
+
+    network = wntr.network.WaterNetworkModel(str(inp_path))
+    pipe_ids = tuple(network.pipe_name_list)
+    junction_ids = tuple(network.junction_name_list)
+    diameters = tuple(
+        float(network.get_link(pipe_id).diameter) for pipe_id in pipe_ids
+    )
+
+    reference = _run_hydraulic_simulation_result(
+        network, diameters, pipe_ids, junction_ids
+    )
+    assert reference.converged
+
+    solver = FastEpanetSolver(network, pipe_ids, junction_ids)
+    try:
+        fast = solver.solve_result(diameters)
+    finally:
+        solver.close()
+
+    assert fast.converged
+    # Match the existing Fast Solver startup-validation tolerances.
+    np.testing.assert_allclose(fast.pressures, reference.pressures, atol=1e-3, rtol=0)
+    np.testing.assert_allclose(fast.velocities, reference.velocities, atol=1e-4, rtol=0)
+    assert fast.flows is None
