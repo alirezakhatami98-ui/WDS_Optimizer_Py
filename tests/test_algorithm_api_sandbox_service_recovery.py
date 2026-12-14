@@ -189,7 +189,7 @@ def test_failed_run_after_explicit_cleanup_completion_is_not_a_candidate(tmp_pat
     assert report.mutating_operations_blocked is True
 
 
-def test_released_run_with_unconfirmed_operation_is_still_assessed(tmp_path):
+def test_failed_run_with_unconfirmed_operation_is_still_assessed(tmp_path):
     store = SQLiteServiceStateStore(tmp_path / "state.sqlite3")
     run = reserve(store)
     add_operation(store, run.run_id, "workspace-08")
