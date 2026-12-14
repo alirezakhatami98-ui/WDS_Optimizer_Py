@@ -190,15 +190,14 @@ def test_factory_retries_dependencies_after_partial_provider_recovery_succeeds()
     with pytest.raises(RuntimeError, match="AppContainer profile creation failed"):
         factory.prepare(object())
 
-    # Recovery succeeds on the first attempt; the workspace close then fails.
-    # Only the workspace remains retained for the next retry.
+    # Recovery succeeds immediately. The first workspace close fails during
+    # rollback, so the workspace alone remains retained. Its retry succeeds.
     assert events == ["partial-profile", "workspace"]
     retained = factory.retained_preparations[0]
     assert retained.recovery_owner is None
     assert retained.owners == (workspace,)
 
-    with pytest.raises(SandboxSetupError, match="rollback remains incomplete"):
-        factory.retry_retained_cleanup()
+    factory.retry_retained_cleanup()
 
     assert events == ["partial-profile", "workspace", "workspace"]
     assert workspace.close_calls == 2
