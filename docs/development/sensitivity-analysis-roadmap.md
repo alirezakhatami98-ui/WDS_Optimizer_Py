@@ -251,25 +251,25 @@ NYTP may be used earlier for read-only network-structure inspection or hydraulic
 ## 7. Work phases and acceptance criteria
 
 ### Phase 0 — Design contract and baseline audit
-**Status: In progress**
+**Status: Complete**
 
 Tasks:
 - [x] Identify existing algorithm-parameter sensitivity modules and tests.
 - [x] Inspect hydraulic backend, result abstraction, evaluator, and isolated network loader.
 - [x] Record available Hanoi, Two-loop, and NYTP INP files.
 - [x] Record the selected local baseline test result (101 passed).
-- [ ] Confirm exact hydraulic simulation mode and time semantics for the first release.
-- [ ] Confirm supported physical parameter adapters and their units.
-- [ ] Specify the first response metrics and node/link selection rules.
-- [ ] Specify perturbation bounds, step-size policy, and failure handling.
-- [ ] Review this document and approve the Phase 1 scope.
+- [x] Confirm exact hydraulic simulation mode and time semantics for the first release.
+- [x] Confirm supported physical parameter adapters and their units.
+- [x] Specify the first response metrics and node/link selection rules.
+- [x] Specify perturbation bounds, step-size policy, and failure handling.
+- [x] Review this document and approve the Phase 1 scope.
 
 Acceptance:
 - A reviewer can state exactly what is perturbed, what is held fixed, what is measured, and under which solver/simulation assumptions.
 - No ambiguity remains between algorithm sensitivity, hydraulic sensitivity, and optimal-design sensitivity.
 
 ### Phase 1 — Local hydraulic sensitivity vertical slice
-**Status: Not started**
+**Status: In progress**
 
 Tasks:
 - Implement a minimal scenario/result model.
@@ -515,3 +515,14 @@ No existing public API contract is to be changed as part of this work.
 | 2026-12-15 | Primary responses are selected-node pressure and selected-pipe flow/velocity; network summaries are min pressure and max velocity with source IDs. | Preserves both local and network-level interpretability. |
 | 2026-12-15 | Keep Fast Solver as the optimization default; use WNTR as initial reference for sensitivity adapter validation. | Preserves current performance while separating scientific reference validation from optimization defaults. |
 | 2026-12-15 | Fast sensitivity execution is conditional on validated support for each physical parameter adapter. | Existing Fast Solver is diameter-focused and must not be assumed to support new physical mutations. |
+
+
+## 15. Development session — 2026-12-15
+
+- **Phase / task:** Phase 1 foundation, structured hydraulic flow output.
+- **Changes:** Added backward-compatible optional HydraulicResult.flows after the existing warnings field; extended array normalization/copy/read-only behavior to flows; WNTR structured simulation now extracts signed flowrate in pipe order and includes it in finite-value validation. The legacy tuple API and Fast Solver behavior are unchanged.
+- **Unit evidence:** WNTR 1.5.0 returned SI flow in m³/s for Hanoi and Two-loop despite their INP LPS declaration; sample values were checked against Q = V·πD²/4. Flow direction is preserved.
+- **Tests added:** Optional-field backward compatibility, signed flow preservation, one-dimensionality, defensive copy/read-only behavior, WNTR extraction, and non-finite-flow failure classification.
+- **Validation:** Not yet run locally. The previously recorded selected baseline remains 101 passed; it predates these changes and is not evidence for this implementation.
+- **Open issues:** Run focused hydraulic result/simulation/backend regression tests; then proceed to isolated network scenarios and typed parameter adapters. Fast Solver flow extraction and cross-validation remain deferred.
+- **Next step:** Pull the branch and run the focused regression command provided in the session report.
