@@ -347,3 +347,179 @@ def test_real_windows_worker_subprocess_serves_host_evaluator_rpc(tmp_path):
         elif evaluator is not None:
             evaluator.close()
         endpoints.close()
+
+
+def test_real_windows_worker_subprocess_observes_host_cancel_during_rpc(tmp_path):
+    """Cancel an outstanding Worker RPC through real inherited Windows pipes."""
+    import time
+
+    from wds_optimizer.algorithm_api.context import OptimizationCancelled
+    from wds_optimizer.algorithm_api.sandbox.evaluator_rpc import HostEvaluationControl
+
+    if sys.version_info[:2] not in {(3, 11), (3, 12), (3, 13)}:
+        pytest.skip("The curated Worker runtime supports CPython 3.11 through 3.13.")
+    wheel = _find_pinned_numpy_wheel()
+    runtime = build_worker_runtime(
+        tmp_path / "worker-runtime-cancel",
+        numpy_wheel=wheel,
+        python_version=sys.version_info[:2],
+    )
+    bootstrap = runtime / "worker_bootstrap.py"
+    endpoints = create_windows_host_pipe_endpoints()
+    process = None
+    adapter = None
+    evaluator = None
+    try:
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.lpAttributeList = {
+            "handle_list": list(endpoints.inherited_handles),
+        }
+        process = subprocess.Popen(
+            [
+                sys.executable, "-I", "-S", str(bootstrap),
+                "--rpc-cancel-self-check",
+                str(endpoints.inherited_handles[0]),
+                str(endpoints.inherited_handles[1]),
+                endpoints.run_id,
+            ],
+            cwd=tmp_path,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            startupinfo=startupinfo,
+            close_fds=True,
+        )
+        endpoints.close_child_handles()
+        handshake_ids = host_handshake(
+            endpoints.worker_to_host,
+            endpoints.host_to_worker,
+            run_id=endpoints.run_id,
+            timeout_seconds=10.0,
+        )
+        session = ProtocolSession(
+            endpoints.run_id,
+            handshake_message_ids=handshake_ids,
+        )
+        problem = _problem()
+        config = AlgorithmConfig(
+            seed=7, population_size=2, max_generations=1, params={}
+        )
+        session.write_message(
+            endpoints.host_to_worker,
+            "host_to_worker",
+            "initialize",
+            {
+                "api_version": 2,
+                "problem": problem_to_payload(problem),
+                "config": config_to_payload(config),
+            },
+        )
+        initialized = session.read_message(
+            endpoints.worker_to_host, "worker_to_host", timeout_seconds=10.0
+        )
+        assert initialized["type"] == "initialized"
+
+        source_bytes = SOURCE_TEXT.encode("utf-8")
+        source_hash = hashlib.sha256(source_bytes).hexdigest()
+        session.write_message(
+            endpoints.host_to_worker,
+            "host_to_worker",
+            "source_snapshot",
+            {
+                "filename": "trusted-rpc-cancel-fixture.py",
+                "source_text": SOURCE_TEXT,
+                "source_size_bytes": len(source_bytes),
+                "source_sha256": source_hash,
+                "metadata": METADATA,
+            },
+        )
+        verified = session.read_message(
+            endpoints.worker_to_host, "worker_to_host", timeout_seconds=10.0
+        )
+        assert verified["type"] == "source_verified"
+        session.write_message(
+            endpoints.host_to_worker,
+            "host_to_worker",
+            "execute",
+            {"entrypoint": "run", "source_sha256": source_hash},
+        )
+
+        control = HostEvaluationControl()
+
+        class BlockingHostEvaluator(FakeHostEvaluator):
+            def __init__(self, value):
+                super().__init__(value)
+                self.started = __import__("threading").Event()
+
+            def evaluate_population(self, population):
+                self.started.set()
+                deadline = time.monotonic() + 8.0
+                while not control.is_cancelled() and time.monotonic() < deadline:
+                    time.sleep(0.002)
+                if not control.is_cancelled():
+                    raise TimeoutError("Test did not receive Host cancellation.")
+                raise OptimizationCancelled()
+
+        evaluator = BlockingHostEvaluator(problem)
+        adapter = HostEvaluatorRpcAdapter(
+            evaluator,
+            session,
+            reader=endpoints.worker_to_host,
+            writer=endpoints.host_to_worker,
+            cancellation_control=control,
+        )
+        serve_errors = []
+
+        def serve_request():
+            try:
+                adapter.serve_once(timeout_seconds=10.0)
+            except Exception as exc:
+                serve_errors.append(exc)
+
+        import threading
+        serve_thread = threading.Thread(target=serve_request, daemon=True)
+        serve_thread.start()
+        assert evaluator.started.wait(10.0), "Worker did not start its evaluation RPC."
+        assert adapter.request_cancel() is True
+        serve_thread.join(timeout=10.0)
+        assert not serve_thread.is_alive(), "Host RPC adapter did not finish cancellation."
+        assert not serve_errors, f"Host RPC adapter failed: {serve_errors!r}"
+
+        terminal = session.read_message(
+            endpoints.worker_to_host,
+            "worker_to_host",
+            timeout_seconds=10.0,
+        )
+        assert terminal["type"] == "cancelled"
+        assert terminal["payload"] == {"partial_result": None}
+        assert session.state.value == "TERMINAL"
+        assert evaluator.nfe == evaluator.n_sim == 0
+
+        # EOF ends the Worker control-reader after its terminal message.
+        endpoints.host_to_worker.close()
+        try:
+            stdout, stderr = process.communicate(timeout=10.0)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            stdout, stderr = process.communicate(timeout=5.0)
+            pytest.fail(
+                "Cancelled Worker did not exit after Host pipe shutdown; "
+                f"stdout={stdout!r}; stderr={stderr!r}"
+            )
+        assert process.returncode == 0, (
+            f"Worker cancellation bootstrap failed ({process.returncode}); "
+            f"stdout={stdout!r}; stderr={stderr!r}"
+        )
+        assert stdout == b""
+        assert stderr == b""
+        adapter.close()
+        assert evaluator.closed
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.communicate(timeout=5)
+        if adapter is not None:
+            adapter.close()
+        elif evaluator is not None:
+            evaluator.close()
+        endpoints.close()
