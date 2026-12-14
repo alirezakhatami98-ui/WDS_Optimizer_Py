@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from .errors import SandboxProtocolError, SandboxUnavailableError
+from .errors import SandboxIpcReadTimeout, SandboxProtocolError, SandboxUnavailableError
 from .protocol import (
     encode_run_preamble, normalize_run_id, read_run_preamble,
     read_message_frame, write_message_frame,
@@ -227,8 +227,8 @@ def _read_frame_with_timeout(
                 if total_available.value >= 4 + frame_size:
                     return read_validated()
         if time.monotonic() >= deadline:
-            raise SandboxProtocolError(
-                f"Worker IPC handshake timed out after {timeout_seconds:g} seconds."
+            raise SandboxIpcReadTimeout(
+                f"Worker IPC read poll expired after {timeout_seconds:g} seconds."
             )
         time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
 
