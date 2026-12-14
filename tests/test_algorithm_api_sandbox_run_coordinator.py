@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from io import BytesIO
+from types import SimpleNamespace
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox.config import SandboxLimits
+from wds_optimizer.algorithm_api.sandbox.errors import SandboxSetupError
+from wds_optimizer.algorithm_api.sandbox.host_dispatcher import (
+    HostDispatchEvent,
+    HostMessageDispatcher,
+)
+from wds_optimizer.algorithm_api.sandbox.run_coordinator import (
+    SandboxRunCoordinator,
+)
+from wds_optimizer.algorithm_api.sandbox.run_supervisor import RunSupervisor
+from wds_optimizer.algorithm_api.sandbox.supervisor import RunSupervisorState
+
+
+LIMITS = SandboxLimits(
+    wall_clock_timeout_seconds=10,
+    cpu_time_seconds=10,
+    cpu_quota_us=100_000,
+    cpu_period_us=100_000,
+    memory_bytes=64 * 1024 * 1024,
+    max_processes=1,
+    max_frame_bytes=1024 * 1024,
+    max_stderr_bytes=4096,
+    workspace_bytes=1024 * 1024,
+)
+
+
+class Validator:
+    def __init__(self, events):
+        self.events = events
+
+    def validate(self, request):
+        self.events.append("validate")
+        if request == "invalid":
+            raise ValueError("invalid request")
+        return SimpleNamespace(limits=LIMITS)
+
+
+class Resources:
+    def __init__(self, events):
+        self.events = events
+        self.ipc_endpoints = object()
+
+    def close(self):
+        self.events.append("resources.close")
+
+
+class ResourceFactory:
+    def __init__(self, events):
+        self.events = events
+
+    def prepare(self, spec):
+        self.events.append("resources.prepare")
+        return Resources(self.events)
+
+
+class Worker:
+    def __init__(self, events, *, resume_error=None, close_error=None):
+        self.events = events
+        self.resume_error = resume_error
+        self.close_error = close_error
+        self.pipe_endpoints = SimpleNamespace(worker_to_host=BytesIO())
+        self.closed = False
+
+    def resume(self, authorization):
+        self.events.append(("worker.resume", authorization))
+        if self.resume_error:
+            raise self.resume_error
+
+    def perform_ipc_handshake(self):
+        self.events.append("worker.handshake")
+        return Session()
+
+    def wait_for_exit(self, timeout_ms):
+        self.events.append("worker.wait")
+        return 0
+
+    def terminate_and_wait(self, timeout_ms):
+        self.events.append("worker.terminate")
+        return 0
+
+    def close(self, *, timeout_ms=5000):
+        self.events.append("worker.close")
+        if self.close_error:
+            raise self.close_error
+        self.closed = True
+
+
+class WorkerFactory:
+    def __init__(self, events, *, resume_error=None):
+        self.events = events
+        self.resume_error = resume_error
+        self.worker = None
+
+    def create_suspended(self, spec, resources, ipc_endpoints):
+        self.events.append("worker.create")
+        self.worker = Worker(self.events, resume_error=self.resume_error)
+        return self.worker
+
+
+class Rpc:
+    def __init__(self, events):
+        self.events = events
+
+    def serve_request(self, request):
+        self.events.append("rpc.serve")
+        return {}
+
+    def request_cancel(self):
+        self.events.append("rpc.cancel")
+        return True
+
+    def close(self):
+        self.events.append("rpc.close")
+
+
+class RpcFactory:
+    def __init__(self, events, *, error=None):
+        self.events = events
+        self.error = error
+
+    def create(self, spec, resources, ipc_endpoints):
+        self.events.append("rpc.create")
+        if self.error:
+            raise self.error
+        return Rpc(self.events)
+
+
+class Gate:
+    def __init__(self, events, *, error=None):
+        self.events = events
+        self.error = error
+        self.authorization = object()
+
+    def verify(self, resources, worker, spec):
+        self.events.append("gate.verify")
+        if self.error:
+            raise self.error
+        return self.authorization
+
+
+class Session:
+    def read_message(self, reader, direction, *, timeout_seconds=None):
+        raise AssertionError("The test dispatcher does not read IPC.")
+
+
+class TestDispatcher(HostMessageDispatcher):
+    def run_and_cleanup(self, **kwargs):
+        self._supervisor.record_terminal("complete")
+        self._supervisor.cleanup()
+        return HostDispatchEvent("complete", {"type": "complete"})
+
+
+class DispatcherFactory:
+    def __init__(self, events):
+        self.events = events
+
+    def create(self, worker, rpc, supervisor):
+        self.events.append("dispatcher.create")
+        return TestDispatcher(
+            Session(),
+            reader=worker.pipe_endpoints.worker_to_host,
+            rpc_handler=rpc,
+            supervisor=supervisor,
+        )
+
+
+def make_coordinator(events, *, gate_error=None, rpc_error=None, resume_error=None):
+    worker_factory = WorkerFactory(events, resume_error=resume_error)
+    coordinator = SandboxRunCoordinator(
+        validator=Validator(events),
+        resource_factory=ResourceFactory(events),
+        worker_factory=worker_factory,
+        rpc_factory=RpcFactory(events, error=rpc_error),
+        security_gate=Gate(events, error=gate_error),
+        dispatcher_factory=DispatcherFactory(events),
+    )
+    return coordinator, worker_factory
+
+
+def test_successful_run_obeys_prepare_authorize_transfer_resume_dispatch_cleanup_order():
+    events = []
+    coordinator, worker_factory = make_coordinator(events)
+
+    result = coordinator.run({"algorithm": "trusted-reference"})
+
+    assert result.terminal_event.message_type == "complete"
+    assert coordinator.snapshot().phase.value == "closed"
+    assert coordinator.snapshot().ownership_transferred is True
+    assert events.index("gate.verify") < next(
+        i for i, item in enumerate(events)
+        if isinstance(item, tuple) and item[0] == "worker.resume"
+    )
+    assert events.index("dispatcher.create") < events.index("rpc.close")
+    assert events.index("rpc.close") < events.index("worker.close")
+    assert events.index("worker.close") < events.index("resources.close")
+    assert worker_factory.worker.closed is True
+
+
+def test_invalid_request_has_no_side_effects():
+    events = []
+    coordinator, _ = make_coordinator(events)
+
+    with pytest.raises(ValueError, match="invalid request"):
+        coordinator.run("invalid")
+
+    assert events == ["validate"]
+    assert coordinator.snapshot().ownership_transferred is False
+
+
+def test_gate_denial_never_resumes_and_rolls_back_suspended_worker():
+    events = []
+    coordinator, worker_factory = make_coordinator(
+        events, gate_error=PermissionError("gate denied")
+    )
+
+    with pytest.raises(PermissionError, match="gate denied"):
+        coordinator.run("request")
+
+    assert not any(
+        isinstance(item, tuple) and item[0] == "worker.resume"
+        for item in events
+    )
+    assert "worker.close" in events
+    assert "resources.close" in events
+    assert coordinator.snapshot().ownership_transferred is False
+    assert worker_factory.worker.closed is True
+
+
+def test_rpc_construction_failure_closes_suspended_worker_and_resources():
+    events = []
+    coordinator, worker_factory = make_coordinator(
+        events, rpc_error=RuntimeError("rpc setup failed")
+    )
+
+    with pytest.raises(RuntimeError, match="rpc setup failed"):
+        coordinator.run("request")
+
+    assert "worker.close" in events
+    assert "resources.close" in events
+    assert worker_factory.worker.closed is True
+    assert coordinator.snapshot().ownership_transferred is False
+
+
+def test_resume_failure_after_transfer_uses_supervisor_cleanup():
+    events = []
+    coordinator, worker_factory = make_coordinator(
+        events, resume_error=SandboxSetupError("resume failed")
+    )
+
+    with pytest.raises(SandboxSetupError, match="resume failed"):
+        coordinator.run("request")
+
+    assert coordinator.snapshot().ownership_transferred is True
+    assert "worker.terminate" in events
+    assert "rpc.close" in events
+    assert "worker.close" in events
+    assert "resources.close" in events
+    assert worker_factory.worker.closed is True
+
+
+def test_coordinator_is_one_shot():
+    events = []
+    coordinator, _ = make_coordinator(events)
+    coordinator.run("request")
+
+    with pytest.raises(RuntimeError, match="one-shot"):
+        coordinator.run("second")
