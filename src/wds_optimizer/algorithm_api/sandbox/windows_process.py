@@ -634,6 +634,100 @@ def _issue_resume_authorization(
     return authorization
 
 
+class WindowsPartialProcessOwner:
+    """Retain native handles after failed setup until process exit is confirmed.
+
+    The setup exception exposes this owner as recovery_owner when immediate
+    rollback cannot prove exit or close every acquired resource. The caller
+    must retain it and retry close(); dropping the exception is not successful
+    cleanup.
+    """
+
+    def __init__(
+        self, *, api, process_handle=None, thread_handle=None, job_handle=None,
+        job_assigned=False, ipc_endpoints=None,
+    ):
+        self._api = api
+        self._process = process_handle
+        self._thread = thread_handle
+        self._job = job_handle
+        self._job_assigned = bool(job_assigned)
+        self._ipc = ipc_endpoints
+        self._closed = False
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
+    @property
+    def retained_handles(self) -> tuple[object, ...]:
+        return tuple(
+            handle for handle in (self._thread, self._process, self._job)
+            if handle
+        )
+
+    def close(self, *, timeout_ms: int = 5000) -> None:
+        """Terminate if necessary, confirm exit, then close retained owners."""
+        if self._closed:
+            return
+        if (
+            isinstance(timeout_ms, bool)
+            or not isinstance(timeout_ms, int)
+            or not 0 <= timeout_ms <= _MAX_DWORD
+        ):
+            raise ValueError("timeout_ms must be a Windows DWORD.")
+
+        if self._process:
+            exited = self._api.wait_process(self._process, 0)
+            if not exited:
+                try:
+                    if self._job and self._job_assigned:
+                        self._api.terminate_job(self._job)
+                    else:
+                        self._api.terminate_process(self._process)
+                except Exception:
+                    # A failed termination request is not proof the process
+                    # remains alive; still perform the authoritative wait.
+                    pass
+                if not self._api.wait_process(self._process, timeout_ms):
+                    raise SandboxSetupError(
+                        "Partial Windows Worker process exit is not confirmed; "
+                        "native handles remain retained for recovery."
+                    )
+            self._api.get_exit_code(self._process)
+
+        errors: list[str] = []
+        for attr in ("_thread", "_process", "_job"):
+            handle = getattr(self, attr)
+            if not handle:
+                continue
+            try:
+                self._api.close_handle(handle)
+                setattr(self, attr, None)
+            except Exception as exc:
+                errors.append(f"CloseHandle failed: {exc}")
+        if self._ipc is not None:
+            try:
+                self._ipc.close()
+                self._ipc = None
+            except Exception as exc:
+                errors.append(f"IPC pipe cleanup failed: {exc}")
+        if errors:
+            raise SandboxSetupError(
+                "Partial Windows Worker cleanup remains incomplete: "
+                + " ".join(errors)
+            )
+        self._closed = True
+
+
+def _raise_setup_error_with_recovery(
+    message: str, original: BaseException, owner: WindowsPartialProcessOwner
+) -> None:
+    error = SandboxSetupError(message)
+    error.recovery_owner = owner
+    raise error from original
+
+
 @dataclass
 class WindowsSuspendedWorker:
     """Owns a suspended AppContainer process and its configured Job Object."""
@@ -883,33 +977,23 @@ def create_suspended_windows_worker(
             limits=config.limits,
         )
     except Exception as exc:
-        cleanup_errors: list[str] = []
-        if process and not assigned:
-            try:
-                api.terminate_process(process)
-            except Exception as cleanup_exc:
-                cleanup_errors.append(f"TerminateProcess failed: {cleanup_exc}")
-        elif job:
-            try:
-                api.terminate_job(job)
-            except Exception as cleanup_exc:
-                cleanup_errors.append(f"TerminateJobObject failed: {cleanup_exc}")
-        for handle in (thread, process, job):
-            if handle:
-                try:
-                    api.close_handle(handle)
-                except Exception as cleanup_exc:
-                    cleanup_errors.append(f"CloseHandle failed: {cleanup_exc}")
-        if ipc_endpoints is not None:
-            try:
-                ipc_endpoints.close()
-            except Exception as cleanup_exc:
-                cleanup_errors.append(f"IPC pipe cleanup failed: {cleanup_exc}")
-        if cleanup_errors:
-            raise SandboxSetupError(
-                "Windows worker setup failed and cleanup was incomplete: "
-                + " ".join(cleanup_errors)
-            ) from exc
+        owner = WindowsPartialProcessOwner(
+            api=api,
+            process_handle=process,
+            thread_handle=thread,
+            job_handle=job,
+            job_assigned=assigned,
+            ipc_endpoints=ipc_endpoints,
+        )
+        try:
+            owner.close(timeout_ms=5000)
+        except Exception as cleanup_exc:
+            _raise_setup_error_with_recovery(
+                "Windows worker setup failed and cleanup remains incomplete: "
+                + str(cleanup_exc),
+                exc,
+                owner,
+            )
         if isinstance(exc, (SandboxSetupError, SandboxUnavailableError, TypeError, ValueError)):
             raise
         raise SandboxSetupError("Unable to create and assign the suspended Windows worker.") from exc
@@ -998,28 +1082,22 @@ def _create_suspended_windows_fixed_code_probe(
             _api=api,
         )
     except Exception as exc:
-        cleanup_errors: list[str] = []
-        if process and not assigned:
-            try:
-                api.terminate_process(process)
-            except Exception as cleanup_exc:
-                cleanup_errors.append(f"TerminateProcess failed: {cleanup_exc}")
-        elif job:
-            try:
-                api.terminate_job(job)
-            except Exception as cleanup_exc:
-                cleanup_errors.append(f"TerminateJobObject failed: {cleanup_exc}")
-        for handle in (thread, process, job):
-            if handle:
-                try:
-                    api.close_handle(handle)
-                except Exception as cleanup_exc:
-                    cleanup_errors.append(f"CloseHandle failed: {cleanup_exc}")
-        if cleanup_errors:
-            raise SandboxSetupError(
-                "Fixed-code probe setup failed and cleanup was incomplete: "
-                + " ".join(cleanup_errors)
-            ) from exc
+        owner = WindowsPartialProcessOwner(
+            api=api,
+            process_handle=process,
+            thread_handle=thread,
+            job_handle=job,
+            job_assigned=assigned,
+        )
+        try:
+            owner.close(timeout_ms=5000)
+        except Exception as cleanup_exc:
+            _raise_setup_error_with_recovery(
+                "Fixed-code probe setup failed and cleanup remains incomplete: "
+                + str(cleanup_exc),
+                exc,
+                owner,
+            )
         if isinstance(exc, (SandboxSetupError, SandboxUnavailableError, TypeError, ValueError)):
             raise
         raise SandboxSetupError(
