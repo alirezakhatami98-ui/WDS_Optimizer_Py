@@ -137,3 +137,69 @@ def test_factory_retry_keeps_only_owner_that_still_fails():
 def test_factory_rejects_missing_workspace_factory():
     with pytest.raises(TypeError, match="workspace_factory"):
         WindowsRunResourceFactory(workspace_factory=None)
+
+
+
+def test_factory_retains_partial_provider_recovery_before_releasing_dependencies():
+    events = []
+    workspace = Owner("workspace", events)
+    partial_profile = Owner("partial-profile", events, fail_count=1)
+    failure = RuntimeError("AppContainer profile creation failed")
+    failure.recovery_owner = partial_profile
+    factory = WindowsRunResourceFactory(
+        workspace_factory=WorkspaceFactory(workspace),
+        profile_factory=lambda: (_ for _ in ()).throw(failure),
+        ipc_factory=lambda: Owner("ipc", events),
+        require_windows=False,
+    )
+
+    with pytest.raises(RuntimeError, match="AppContainer profile creation failed") as caught:
+        factory.prepare(object())
+
+    # The partial native profile must be recovered before the workspace
+    # dependency can be released. The failed recovery retains both.
+    assert events == ["partial-profile"]
+    assert workspace.close_calls == 0
+    assert len(factory.retained_preparations) == 1
+    retained = factory.retained_preparations[0]
+    assert retained.owners == (workspace,)
+    assert retained.recovery_owner is partial_profile
+    assert any("partial recovery owner" in note for note in caught.value.__notes__)
+
+    factory.retry_retained_cleanup()
+
+    assert events == ["partial-profile", "partial-profile", "workspace"]
+    assert partial_profile.close_calls == 2
+    assert workspace.close_calls == 1
+    assert factory.retained_preparations == ()
+
+
+def test_factory_retries_dependencies_after_partial_provider_recovery_succeeds():
+    events = []
+    workspace = Owner("workspace", events, fail_count=1)
+    partial_profile = Owner("partial-profile", events)
+    failure = RuntimeError("AppContainer profile creation failed")
+    failure.recovery_owner = partial_profile
+    factory = WindowsRunResourceFactory(
+        workspace_factory=WorkspaceFactory(workspace),
+        profile_factory=lambda: (_ for _ in ()).throw(failure),
+        ipc_factory=lambda: Owner("ipc", events),
+        require_windows=False,
+    )
+
+    with pytest.raises(RuntimeError, match="AppContainer profile creation failed"):
+        factory.prepare(object())
+
+    # Recovery succeeds on the first attempt; the workspace close then fails.
+    # Only the workspace remains retained for the next retry.
+    assert events == ["partial-profile", "workspace"]
+    retained = factory.retained_preparations[0]
+    assert retained.recovery_owner is None
+    assert retained.owners == (workspace,)
+
+    with pytest.raises(SandboxSetupError, match="rollback remains incomplete"):
+        factory.retry_retained_cleanup()
+
+    assert events == ["partial-profile", "workspace", "workspace"]
+    assert workspace.close_calls == 2
+    assert factory.retained_preparations == ()
