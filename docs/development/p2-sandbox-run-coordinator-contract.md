@@ -1,6 +1,6 @@
 # P2 — Sandbox Run Coordinator Contract
 
-**Status:** DESIGN BASELINE — RESUME-BOUNDARY ENFORCEMENT IMPLEMENTED; production verifier and launch remain disabled  
+**Status:** DESIGN BASELINE — WATCHDOG AND RESUME-BOUNDARY FOCUSED WINDOWS TESTS VERIFIED; production verifier and launch remain disabled  
 **Branch:** `work/p2-windows-sandbox`
 
 ## Purpose
@@ -112,13 +112,15 @@ The initial watchdog weaknesses were addressed in the A3.4 bounded-polling slice
 - Watchdog joining is bounded. If the action remains active after Worker termination, `SandboxWatchdogError` is raised and `run_and_cleanup()` deliberately retains RPC and Worker ownership rather than closing resources concurrently with the active action.
 - Injected tests cover transient poll timeout, protocol-state preservation, stalled watchdog detection, and owner retention until the action unwinds.
 
-**Remaining limitation:** a cancellation write is not forcibly interrupted by Python. If it remains blocked, the run is terminated and its owners remain retained until the write unwinds; cleanup is intentionally deferred. Target-Windows tests must verify the actual anonymous-pipe polling and process-exit behavior. This is not yet a production-ready cancellation transport guarantee.
+**Verification (2026-12-14):** the user ran the focused Windows regression set after pulling `def31e7`; `tests/test_algorithm_api_sandbox_windows_process.py`, dispatcher, protocol session, IPC, RunSupervisor, Supervisor, and Windows RPC tests all passed: **147 passed in 48.51s**. This verifies the exercised Windows pipe-polling/process-exit paths and the resume-authorization API boundary. It does not verify native ACL restriction, hard quota enforcement, token isolation, aggregate storage coverage, or production authorization.
+
+**Remaining limitation:** a cancellation write is not forcibly interrupted by Python. If it remains blocked, the run is terminated and its owners remain retained until the write unwinds; cleanup is intentionally deferred. This is not yet a production-ready cancellation transport guarantee.
 
 ## Implementation sequence
 
 1. Record this contract and findings in the Master Plan.
 2. Fix watchdog failure and join semantics with deterministic injected tests.
-3. Add opaque resume authorization and enforce it at the Worker resume boundary; retain a separately explicit narrow mechanism for repository-authored native probes only. **Implemented at the API boundary; target-Windows tests and a real trusted gate verifier remain pending.**
+3. Add opaque resume authorization and enforce it at the Worker resume boundary; retain a separately explicit narrow mechanism for repository-authored native probes only. **API boundary and focused Windows regression tests verified (147 passed); a real trusted gate verifier remains pending.**
 4. Implement Coordinator and injected tests while production verifier remains unavailable.
 5. Perform native feasibility work only through separately reviewed and explicitly approved experiments.
 6. Do not wire public API/plugin dispatch until every required native gate passes and a separate activation decision is recorded.
@@ -139,4 +141,4 @@ The `WindowsSuspendedWorker.resume(authorization)` boundary now rejects missing 
 
 **Critical limitation:** `_issue_resume_authorization()` is an internal issuance seam, not a security verifier. It merely packages the supplied evidence references and current Worker identity. It does not inspect ACLs, storage quotas, aggregate storage coverage, token restrictions, Job configuration evidence, or recovery controls. Its use in unit tests is synthetic only. No production caller may use it until a separately implemented trusted verifier has established every mandatory gate. The authorization seal protects the API against accidental construction and ordinary misuse; it is not a boundary against hostile code already executing inside the Host process.
 
-The existing fixed-code probe path remains separate and is not granted a general bypass. No production Worker has been resumed by this change. Windows verification is pending.
+The existing fixed-code probe path remains separate and is not granted a general bypass. No production Worker has been resumed by this change. The focused Windows API/regression tests passed on 2026-12-14; this is test verification only, not native security-gate verification.
