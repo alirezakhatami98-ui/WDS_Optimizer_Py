@@ -261,3 +261,25 @@ after the corresponding close operation succeeds, and retries only unfinished
 resources. A failed close no longer sets the whole endpoint owner to closed.
 The focused retry test uses a deterministic fake Win32 API; target-Windows
 regression execution remains pending.
+
+
+## Injected Windows ResourceFactory assembly
+
+Added `WindowsRunResourceFactory` as the first concrete ResourceFactory
+assembly layer. It requires an explicit `workspace_factory.prepare(spec)`
+provider and composes it with the native per-run AppContainer profile factory
+and anonymous-pipe endpoint factory (both replaceable by test seams).
+
+Acquisition order is workspace, profile, IPC. The returned
+`WindowsPreparedRunResources` owns the three components and the partial
+process recovery registry. If a later acquisition step fails, the factory
+rolls back already-acquired owners in reverse order. If any close fails, the
+factory retains strong references in `retained_preparations`; callers can
+retry via `retry_retained_cleanup()`. It never reports rollback success while
+owners remain retained.
+
+The workspace provider is deliberately mandatory and injected. This factory
+does not create directories, apply ACLs, configure quotas, or assert storage
+isolation. A provider that fails after creating an unreturned partial resource
+must retain that partial ownership itself. This is resource assembly, not
+production sandbox activation or a trusted ResourceFactory policy.
