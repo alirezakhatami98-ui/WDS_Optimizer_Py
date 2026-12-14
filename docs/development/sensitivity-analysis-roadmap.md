@@ -564,3 +564,16 @@ No existing public API contract is to be changed as part of this work.
 - **Validation:** Not yet run locally. The last confirmed result is 70 passed before estimator implementation.
 - **Open issues:** Run estimator tests and focused regression tests. After passing, integrate parameter perturbation orchestration with baseline and OAT hydraulic runs on Hanoi and Two-loop.
 - **Next step:** Validate the pure estimator locally before connecting it to the hydraulic runner.
+
+
+### Session update — 2026-12-15 (OAT orchestration)
+
+- **Phase / task:** Phase 1, sequential fixed-design OAT orchestration.
+- **Changes:** Added `hydraulics/sensitivity/oat.py` with immutable scenario/result records and `run_oat_sensitivity`; exported the internal orchestration symbols from the sensitivity package.
+- **Execution:** Baseline, minus, and plus scenarios are independently deep-copied from the same baseline model. The runner uses the WNTR/EPANET reference path and retains raw response objects. It estimates all selected node pressures, pipe signed flows, pipe velocities, minimum selected pressure, and maximum selected velocity.
+- **Parameter coordinates:** Demand multiplier baseline defaults to 1.0; reservoir-head delta to 0.0; roughness to the common selected-pipe Hazen-Williams C. Heterogeneous selected-pipe roughness is rejected for a single scalar analysis. Step sizes are absolute and caller-specified; no universal percentage is introduced.
+- **Bounds and failures:** Declared-bound crossings produce an explicitly labelled one-sided stencil without clipping the requested step. Hydraulic non-convergence raises a dedicated execution error and cannot be mistaken for a bound. Unexpected exceptions are not swallowed.
+- **Tests added:** Synthetic OAT tests for central derivatives across all response families, baseline immutability, explicit forward stencil at the demand lower bound, solver-failure rejection, heterogeneous roughness rejection, and invalid steps/bounds.
+- **Validation:** Tests have been committed but have not yet been run locally. The last confirmed local result remains 82 passed before OAT orchestration.
+- **Open issues:** Run the new OAT tests, then focused regression tests. After they pass, add real WNTR benchmark integration checks for Hanoi and Two-loop, including repeatability and scenario-order independence.
+- **Next step:** Validate the OAT orchestration locally before adding benchmark-level acceptance tests.
