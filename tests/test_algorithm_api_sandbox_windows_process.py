@@ -352,8 +352,35 @@ def test_assignment_failure_terminates_and_closes_suspended_worker(tmp_path):
             make_config(tmp_path), make_profile(), _api=api
         )
 
-    assert api.events[-4:] == [
-        "terminate_process", "close:thread", "close:process", "close:job"
+    assert api.events[-6:] == [
+        "wait:0", "get_exit_code", "close:thread", "close:process", "close:job"
+    ]
+
+
+def test_assignment_failure_retains_handles_when_exit_cannot_be_confirmed(tmp_path):
+    api = FakeApi(fail_at="assign_process")
+    api.wait_completed = False
+    api.terminate_completes = False
+
+    with pytest.raises(SandboxSetupError, match="exit is not confirmed") as captured:
+        windows_process.create_suspended_windows_worker(
+            make_config(tmp_path), make_profile(), _api=api
+        )
+
+    owner = captured.value.recovery_owner
+    assert isinstance(owner, windows_process.WindowsPartialProcessOwner)
+    assert owner.is_closed is False
+    assert owner.retained_handles == ("thread", "process", "job")
+    assert not any(event.startswith("close:") for event in api.events)
+
+    api.wait_completed = True
+    owner.close(timeout_ms=100)
+    owner.close(timeout_ms=100)
+
+    assert owner.is_closed is True
+    assert owner.retained_handles == ()
+    assert api.events[-5:] == [
+        "wait:0", "get_exit_code", "close:thread", "close:process", "close:job"
     ]
 
 
