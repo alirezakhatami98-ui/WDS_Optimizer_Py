@@ -1,0 +1,430 @@
+from __future__ import annotations
+
+import sqlite3
+import threading
+import uuid
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox.service_state_store import (
+    ConcurrentStateChange,
+    IdempotencyConflict,
+    NativeObservation,
+    RecoveryDecision,
+    ResourceOperationKind,
+    ResourceOperationPhase,
+    RunState,
+    SQLiteServiceStateStore,
+    ServiceStateStoreError,
+    ServiceStateStoreSchemaError,
+    TransitionReason,
+    plan_restart_recovery,
+)
+
+
+CONNECTION_ID = "2b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d01"
+IDEMPOTENCY_KEY = "7b5c6d8e-0f21-4a32-9b43-5c6d7e8f9012"
+NOW = "2026-12-14T19:00:00Z"
+
+
+def create_request(*, digest="a" * 64, key=IDEMPOTENCY_KEY, sequence=1):
+    return {
+        "protocol_version": 1,
+        "connection_id": CONNECTION_ID,
+        "sequence": sequence,
+        "request_id": str(uuid.uuid4()),
+        "operation": "CreateRun",
+        "run_id": None,
+        "payload": {
+            "requested_profile": "standard-v1",
+            "plugin_snapshot_sha256": digest,
+            "idempotency_key": key,
+        },
+    }
+
+
+def make_store(tmp_path, name="service-state.sqlite3"):
+    return SQLiteServiceStateStore(tmp_path / name)
+
+
+def reserve(store, *, request=None, owner="host-install-01"):
+    return store.reserve_create_run(request or create_request(), owner, now_utc=NOW)
+
+
+def test_create_reservation_and_idempotency_survive_store_reopen(tmp_path):
+    store = make_store(tmp_path)
+    created, first = reserve(store)
+    assert created is True
+    assert first.state is RunState.REQUESTED
+    assert first.state_version == 0
+    assert first.recovery_required is True
+
+    reopened = SQLiteServiceStateStore(store.database_path)
+    created_again, second = reserve(
+        reopened, request=create_request(sequence=2)
+    )
+    assert created_again is False
+    assert second.run_id == first.run_id
+    assert second.state is RunState.REQUESTED
+
+
+def test_same_idempotency_key_with_changed_payload_is_rejected(tmp_path):
+    store = make_store(tmp_path)
+    reserve(store)
+    with pytest.raises(IdempotencyConflict):
+        reserve(store, request=create_request(digest="b" * 64, sequence=2))
+
+
+def test_idempotency_key_is_bound_to_the_owner_reference(tmp_path):
+    store = make_store(tmp_path)
+    reserve(store, owner="host-install-01")
+    with pytest.raises(IdempotencyConflict):
+        reserve(store, owner="host-install-02")
+
+
+def test_concurrent_same_key_reservation_creates_exactly_one_run(tmp_path):
+    first_store = make_store(tmp_path)
+    second_store = SQLiteServiceStateStore(first_store.database_path)
+    barrier = threading.Barrier(2)
+    results = []
+    failures = []
+
+    def worker(store):
+        try:
+            barrier.wait(timeout=5)
+            results.append(reserve(store))
+        except Exception as exc:  # captured for assertion in the main thread
+            failures.append(exc)
+
+    threads = [
+        threading.Thread(target=worker, args=(first_store,)),
+        threading.Thread(target=worker, args=(second_store,)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert not failures
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(results) == 2
+    assert sum(created for created, _ in results) == 1
+    assert len({record.run_id for _, record in results}) == 1
+
+
+def test_run_and_idempotency_insert_roll_back_as_one_transaction(tmp_path):
+    store = make_store(tmp_path)
+    connection = sqlite3.connect(store.database_path)
+    try:
+        connection.execute("""
+            CREATE TRIGGER reject_idempotency_insert
+            BEFORE INSERT ON idempotency
+            BEGIN
+                SELECT RAISE(ABORT, 'injected transaction failure');
+            END
+        """)
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(ServiceStateStoreError):
+        reserve(store)
+
+    connection = sqlite3.connect(store.database_path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM idempotency").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_state_transition_uses_compare_and_swap_and_journals_atomically(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    provisioning = store.transition_run(
+        run.run_id,
+        expected_state=RunState.REQUESTED,
+        expected_version=0,
+        target_state=RunState.PROVISIONING,
+        reason=TransitionReason.PROVISIONING_STARTED,
+        now_utc=NOW,
+    )
+    assert provisioning.state is RunState.PROVISIONING
+    assert provisioning.state_version == 1
+
+    with pytest.raises(ConcurrentStateChange):
+        store.transition_run(
+            run.run_id,
+            expected_state=RunState.REQUESTED,
+            expected_version=0,
+            target_state=RunState.PROVISIONING,
+            reason=TransitionReason.PROVISIONING_STARTED,
+            now_utc=NOW,
+        )
+
+    history = store.transition_history(run.run_id)
+    assert len(history) == 2
+    assert history[-1]["from_state"] == "REQUESTED"
+    assert history[-1]["to_state"] == "PROVISIONING"
+    assert history[-1]["from_version"] == 0
+    assert history[-1]["to_version"] == 1
+
+
+def test_forbidden_transition_and_unregistered_failure_code_are_rejected(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    with pytest.raises(ServiceStateStoreError, match="Forbidden"):
+        store.transition_run(
+            run.run_id,
+            expected_state=RunState.REQUESTED,
+            expected_version=0,
+            target_state=RunState.RUNNING,
+            reason=TransitionReason.START_CONFIRMED,
+        )
+    with pytest.raises(ServiceStateStoreError, match="registered failure"):
+        store.transition_run(
+            run.run_id,
+            expected_state=RunState.REQUESTED,
+            expected_version=0,
+            target_state=RunState.FAILED,
+            reason=TransitionReason.FAILURE_RECORDED,
+            failure_code="ARBITRARY_FAILURE",
+        )
+
+
+def test_failed_transition_requires_registered_code_and_retains_recovery_flag(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    failed = store.transition_run(
+        run.run_id,
+        expected_state=RunState.REQUESTED,
+        expected_version=0,
+        target_state=RunState.FAILED,
+        reason=TransitionReason.FAILURE_RECORDED,
+        failure_code="PROVISIONING_FAILED",
+        now_utc=NOW,
+    )
+    assert failed.state is RunState.FAILED
+    assert failed.failure_code == "PROVISIONING_FAILED"
+    assert failed.recovery_required is True
+
+
+def test_resource_operation_intent_survives_reopen_as_recovery_candidate(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    operation = store.begin_resource_operation(
+        run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
+        "workspace-opaque-01", now_utc=NOW,
+    )
+
+    reopened = SQLiteServiceStateStore(store.database_path)
+    operations = reopened.list_resource_operations(run.run_id)
+    assert len(operations) == 1
+    assert operations[0].operation_id == operation.operation_id
+    assert operations[0].phase is ResourceOperationPhase.INTENT_RECORDED
+    assert [item.run_id for item in reopened.list_recovery_candidates()] == [run.run_id]
+
+
+def test_resource_operation_phase_guard_rejects_skipped_confirmation(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    operation = store.begin_resource_operation(
+        run.run_id, ResourceOperationKind.CREATE_PROFILE,
+        "profile-opaque-01", now_utc=NOW,
+    )
+    with pytest.raises(ServiceStateStoreError, match="Forbidden"):
+        store.advance_resource_operation(
+            operation.operation_id,
+            expected_phase=ResourceOperationPhase.INTENT_RECORDED,
+            target_phase=ResourceOperationPhase.CONFIRMED,
+            now_utc=NOW,
+        )
+
+
+def test_resource_operation_requires_intent_then_confirmation_then_release(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    operation = store.begin_resource_operation(
+        run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
+        "workspace-opaque-02", now_utc=NOW,
+    )
+    applied = store.advance_resource_operation(
+        operation.operation_id,
+        expected_phase=ResourceOperationPhase.INTENT_RECORDED,
+        target_phase=ResourceOperationPhase.APPLIED_UNCONFIRMED,
+        now_utc=NOW,
+    )
+    confirmed = store.advance_resource_operation(
+        operation.operation_id,
+        expected_phase=ResourceOperationPhase.APPLIED_UNCONFIRMED,
+        target_phase=ResourceOperationPhase.CONFIRMED,
+        now_utc=NOW,
+    )
+    release_intent = store.advance_resource_operation(
+        operation.operation_id,
+        expected_phase=ResourceOperationPhase.CONFIRMED,
+        target_phase=ResourceOperationPhase.RELEASE_INTENT_RECORDED,
+        now_utc=NOW,
+    )
+    released = store.advance_resource_operation(
+        operation.operation_id,
+        expected_phase=ResourceOperationPhase.RELEASE_INTENT_RECORDED,
+        target_phase=ResourceOperationPhase.RELEASED_CONFIRMED,
+        now_utc=NOW,
+    )
+    assert applied.attempt_count == 2
+    assert confirmed.phase is ResourceOperationPhase.CONFIRMED
+    assert release_intent.phase is ResourceOperationPhase.RELEASE_INTENT_RECORDED
+    assert released.phase is ResourceOperationPhase.RELEASED_CONFIRMED
+
+
+def test_run_cannot_be_marked_released_while_resource_journal_is_pending(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    operation = store.begin_resource_operation(
+        run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
+        "workspace-opaque-03", now_utc=NOW,
+    )
+    store.transition_run(
+        run.run_id, expected_state=RunState.REQUESTED, expected_version=0,
+        target_state=RunState.PROVISIONING,
+        reason=TransitionReason.PROVISIONING_STARTED, now_utc=NOW,
+    )
+    store.transition_run(
+        run.run_id, expected_state=RunState.PROVISIONING, expected_version=1,
+        target_state=RunState.FAILED,
+        reason=TransitionReason.FAILURE_RECORDED,
+        failure_code="PROVISIONING_FAILED", now_utc=NOW,
+    )
+    with pytest.raises(ServiceStateStoreError, match="resource operations"):
+        store.transition_run(
+            run.run_id, expected_state=RunState.FAILED, expected_version=2,
+            target_state=RunState.RELEASED,
+            reason=TransitionReason.CLEANUP_CONFIRMED, now_utc=NOW,
+        )
+    assert store.get_run(run.run_id).state is RunState.FAILED
+    assert operation.phase is ResourceOperationPhase.INTENT_RECORDED
+
+
+def test_released_run_is_not_recovery_candidate_after_all_resources_confirmed(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    operation = store.begin_resource_operation(
+        run.run_id, ResourceOperationKind.CREATE_IPC,
+        "ipc-opaque-01", now_utc=NOW,
+    )
+    for expected, target in (
+        (ResourceOperationPhase.INTENT_RECORDED, ResourceOperationPhase.APPLIED_UNCONFIRMED),
+        (ResourceOperationPhase.APPLIED_UNCONFIRMED, ResourceOperationPhase.CONFIRMED),
+        (ResourceOperationPhase.CONFIRMED, ResourceOperationPhase.RELEASE_INTENT_RECORDED),
+        (ResourceOperationPhase.RELEASE_INTENT_RECORDED, ResourceOperationPhase.RELEASED_CONFIRMED),
+    ):
+        store.advance_resource_operation(
+            operation.operation_id, expected_phase=expected,
+            target_phase=target, now_utc=NOW,
+        )
+    store.transition_run(
+        run.run_id, expected_state=RunState.REQUESTED, expected_version=0,
+        target_state=RunState.PROVISIONING,
+        reason=TransitionReason.PROVISIONING_STARTED, now_utc=NOW,
+    )
+    store.transition_run(
+        run.run_id, expected_state=RunState.PROVISIONING, expected_version=1,
+        target_state=RunState.FAILED,
+        reason=TransitionReason.FAILURE_RECORDED,
+        failure_code="PROVISIONING_FAILED", now_utc=NOW,
+    )
+    released = store.transition_run(
+        run.run_id, expected_state=RunState.FAILED, expected_version=2,
+        target_state=RunState.RELEASED,
+        reason=TransitionReason.CLEANUP_CONFIRMED, now_utc=NOW,
+    )
+    assert released.recovery_required is False
+    assert store.list_recovery_candidates() == ()
+
+
+@pytest.mark.parametrize(
+    "observation,expected",
+    [
+        (NativeObservation.OWNED_ACTIVE, RecoveryDecision.PRESERVE_ACTIVE),
+        (NativeObservation.OWNED_INACTIVE, RecoveryDecision.PRESERVE_FOR_CLEANUP),
+        (NativeObservation.ABSENT_CONFIRMED, RecoveryDecision.REQUIRES_RECONCILIATION),
+        (NativeObservation.AMBIGUOUS, RecoveryDecision.QUARANTINE),
+        (NativeObservation.STORE_CONFLICT, RecoveryDecision.QUARANTINE),
+    ],
+)
+def test_restart_recovery_never_authorizes_release(observation, expected):
+    plan = plan_restart_recovery(
+        RunState.RUNNING,
+        [("workspace-opaque-04", ResourceOperationPhase.CONFIRMED)],
+        {"workspace-opaque-04": observation},
+    )
+    assert plan.decision is expected
+    assert plan.reasons
+
+
+def test_restart_recovery_quarantines_missing_observation(tmp_path):
+    plan = plan_restart_recovery(
+        RunState.PROVISIONING,
+        [("workspace-opaque-05", ResourceOperationPhase.INTENT_RECORDED)],
+        {},
+    )
+    assert plan.decision is RecoveryDecision.QUARANTINE
+
+
+def test_restart_recovery_reports_no_pending_journal_work_only_for_released_run():
+    plan = plan_restart_recovery(
+        RunState.RELEASED,
+        [("workspace-opaque-06", ResourceOperationPhase.RELEASED_CONFIRMED)],
+        {},
+    )
+    assert plan.decision is RecoveryDecision.NO_PENDING_JOURNAL_WORK
+
+
+def test_nonterminal_run_without_resource_evidence_is_quarantined():
+    plan = plan_restart_recovery(RunState.RUNNING, [], {})
+    assert plan.decision is RecoveryDecision.QUARANTINE
+
+
+def test_unknown_database_schema_is_rejected_without_reinitializing(tmp_path):
+    path = tmp_path / "future.sqlite3"
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA user_version = 999")
+        connection.commit()
+    finally:
+        connection.close()
+    with pytest.raises(ServiceStateStoreSchemaError):
+        SQLiteServiceStateStore(path)
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 999
+    finally:
+        connection.close()
+
+
+def test_corrupt_database_is_not_replaced_with_an_empty_store(tmp_path):
+    path = tmp_path / "corrupt.sqlite3"
+    path.write_bytes(b"not a sqlite database")
+    with pytest.raises(ServiceStateStoreError):
+        SQLiteServiceStateStore(path)
+    assert path.read_bytes() == b"not a sqlite database"
+
+
+def test_database_parent_must_already_exist_and_memory_database_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="parent directory"):
+        SQLiteServiceStateStore(tmp_path / "missing" / "state.sqlite3")
+    with pytest.raises(ValueError, match="file-backed"):
+        SQLiteServiceStateStore(":memory:")
+
+
+def test_invalid_owner_and_resource_keys_are_rejected(tmp_path):
+    store = make_store(tmp_path)
+    with pytest.raises(ServiceStateStoreError):
+        reserve(store, owner="C:/Users/host")
+    _, run = reserve(store, request=create_request(key=str(uuid.uuid4()), sequence=2))
+    with pytest.raises(ServiceStateStoreError):
+        store.begin_resource_operation(
+            run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
+            "../outside", now_utc=NOW,
+        )
