@@ -1,0 +1,128 @@
+# P2 — Sandbox Run Coordinator Contract
+
+**Status:** DESIGN BASELINE — NOT IMPLEMENTED; production launch remains disabled  
+**Branch:** `work/p2-windows-sandbox`
+
+## Purpose
+
+Define a separate Host-side composition boundary for one future sandboxed run. The public in-process `run_algorithm()` path remains unchanged. The Coordinator must not import or execute arbitrary algorithm source in the Host, launch production Workers, or weaken any native security gate.
+
+## Repository findings
+
+1. `WindowsSuspendedWorker` owns the Job, process, primary thread, optional pipe endpoints, and ProtocolSession. `close()` confirms process exit before releasing these resources.
+2. `create_suspended_windows_worker()` configures and verifies the Job before returning a suspended Worker; it does not resume it.
+3. **Important enforcement gap:** `WindowsSuspendedWorker.resume()` currently checks only closed/already-resumed state and the primary-thread suspend count. It does not require ACL or hard-storage authorization. A docstring warning is not an executable gate.
+4. `WindowsHostPipeEndpoints` owns Host streams and child pipe handles. Exactly two child endpoints are intended for inheritance; Host copies are closed after process creation.
+5. `RunSupervisor` owns injected Worker and optional RPC owners. It requires confirmed process exit before cleanup and closes the RPC owner before Worker resources.
+6. `HostMessageDispatcher` is the sole Worker-to-Host reader. `run_and_cleanup()` waits for synchronous RPC handling to unwind before closing the Evaluator owner.
+7. `HostEvaluatorRpcAdapter` can own the Host Evaluator (`close_evaluator=True`) and serializes cancellation through its arbiter.
+8. `inspect_windows_host()` reports API availability only. ACL inspection is read-only; quota probing is read-only. Neither proves restrictive ACLs or hard quota enforcement.
+9. Identity, token, hard quota, aggregate storage, storage coverage, IPC authentication, and recovery gates remain unverified in the service contract.
+
+Therefore API presence, read-only snapshots, a quota capability bit, or a caller-supplied boolean cannot authorize resume.
+
+## Ownership graph
+
+- **Coordinator:** ordered preparation, gate evaluation, activation orchestration, dispatch, result translation, rollback.
+- **RPC owner:** real Host Evaluator and Host-side evaluation/cancellation adapter.
+- **Worker owner:** process, primary thread, Job, ProtocolSession, and pipe endpoints; sole authority for process-exit confirmation and native resource release.
+- **RunSupervisor:** receives Worker and RPC ownership exactly once; arbitrates deadline/cancellation and performs cleanup.
+- **HostMessageDispatcher:** sole Worker-to-Host read loop; does not own or close the stream or Evaluator.
+
+Before ownership transfer, the Coordinator rolls back partial resources. After transfer, RunSupervisor owns cleanup. If process exit cannot be confirmed, handles and provisioning leases remain retained for recovery; they must not be silently discarded.
+
+## Mandatory resume authorization
+
+A future resume authorization must be opaque, immutable, run-scoped, one-time, and produced only by a trusted gate verifier. It must bind the run ID, Worker/AppContainer identity, canonical workspace and volume identity, per-run and aggregate limits, effective ACL evidence, hard-quota and storage-coverage evidence, Job/token evidence, verifier version, and evidence references.
+
+Reject missing, stale, mismatched, reused, or unverifiable attestations. A boolean, config flag, caller-created dataclass, API-presence check, read-only ACL snapshot, or quota capability bit is insufficient.
+
+**The authorization must be enforced at the Worker `resume()` boundary itself**, not merely checked by the Coordinator before calling an otherwise unguarded method. This prevents alternate callers from bypassing the gate.
+
+## Future production ordering
+
+1. Validate trusted run configuration and resource bounds.
+2. Provision per-run storage boundary and identity through a separately approved mechanism.
+3. Establish and verify restrictive ACLs plus hard per-run and aggregate storage enforcement across every writable path.
+4. Create AppContainer and IPC endpoints with explicit ownership.
+5. Create Worker suspended; configure and verify Job before resume.
+6. Obtain run-bound authorization covering every mandatory gate.
+7. Transfer Worker and RPC ownership to RunSupervisor.
+8. Consume authorization exactly once to resume Worker.
+9. Complete protocol handshake and initialization/source-snapshot negotiation.
+10. Install the single HostMessageDispatcher and use only the approved Worker-side dispatch path.
+11. On every terminal/cancel/timeout/transport path, confirm process exit before closing Evaluator, process/session/pipe resources, and provisioning leases.
+
+Any ambiguous or failed step is a hard failure. No in-process or unsandboxed fallback is allowed. **Current status:** the production provisioning/authorization flow does not exist; Coordinator must remain non-activating.
+
+## Proposed injected interfaces
+
+- `RunRequestValidator.validate(request) -> ValidatedRunSpec`
+- `RunResourceFactory.prepare(spec) -> PreparedRunResources`
+- `WorkerFactory.create_suspended(spec, resources, ipc) -> WorkerOwner`
+- `RpcFactory.create(spec, resources, ipc) -> RpcOwner`
+- `SecurityGate.verify(resources, worker_identity, limits) -> ResumeAuthorization` (test fake only; no production verifier)
+- `SupervisorFactory.create(state, worker, rpc) -> RunSupervisor`
+- `DispatcherFactory.create(session, reader, rpc_handler, supervisor) -> HostMessageDispatcher`
+- `ResultTranslator.translate(terminal_event, supervisor_snapshot) -> API result/error`
+
+Do not accept algorithm callables or source text for Host execution. Algorithm source dispatch remains disabled until release gates pass.
+
+## State and failure semantics
+
+States: `NEW`, `VALIDATED`, `RESOURCES_PREPARED`, `WORKER_SUSPENDED`, `AUTHORIZED`, `OWNERSHIP_TRANSFERRED`, `RUNNING`, `TERMINAL`, `CLEANING`, `CLOSED`, `FAILED`.
+
+- No `AUTHORIZED` without valid run-bound attestation; no `RUNNING` without one-time authorization consumption and resume confirmation.
+- Ownership transfer occurs exactly once. No double-close.
+- If process creation may have succeeded, retain ownership until exit is confirmed.
+- Cleanup is idempotent but not lossy. Failed close leaves recoverable ownership and no success result.
+- Terminal protocol message is not process-exit proof.
+- Evaluator cannot close while synchronous RPC is executing.
+- Timeout remains authoritative even if Worker later returns a cooperative cancellation terminal.
+
+## Required injected test matrix
+
+1. Invalid request invokes no resource/RPC/Worker factory.
+2. Missing/unavailable gate verifier never resumes Worker.
+3. Gate denial/exception leaves Worker suspended and safely terminates/closes it.
+4. Wrong run/workspace/identity/volume/limits attestation is rejected.
+5. Reused/consumed attestation is rejected.
+6. Pre-process Worker setup failure rolls back acquired resources.
+7. Ambiguous process creation never discards handles without exit confirmation.
+8. RPC construction failure terminates/confirms/closes Worker and rolls back RPC resources.
+9. Ownership transfers exactly once; no double-close.
+10. Resume failure starts no dispatcher or algorithm dispatch.
+11. Handshake/initialization failure confirms process exit before release.
+12. Result translation respects terminal and process-exit semantics.
+13. Worker failure, crash, EOF, timeout, and user cancellation remain distinct.
+14. Cancellation during Evaluator RPC waits for synchronous request unwind before Evaluator close.
+15. Watchdog failure cannot abandon a blocked dispatcher or falsely report cleanup success.
+16. Cleanup failure preserves recoverable ownership and returns no success.
+17. `run_algorithm()` behavior and in-process tests remain unchanged.
+18. No test activates a production Worker or arbitrary plugin dispatch.
+
+Injected tests establish orchestration only, not native token/Job/ACL/quota/network/storage enforcement.
+
+## Watchdog blockers before integration
+
+`dispatch_until_terminal()` currently catches `BaseException` in its watchdog, records the error, and exits. The dispatcher thread may remain blocked in `read_message()`; raising after `watchdog.join()` does not prove the reader was released. The watchdog failure path needs bounded fail-closed escalation, sole-reader preservation, and confirmed Worker exit.
+
+`watchdog.join()` is unbounded. A stuck cancellation/RPC call or faulty injected owner can block it indefinitely. Define and test bounded cancellation writes, termination deadlines, and ownership retention before Coordinator integration.
+
+## Implementation sequence
+
+1. Record this contract and findings in the Master Plan.
+2. Fix watchdog failure and join semantics with deterministic injected tests.
+3. Add opaque resume authorization and enforce it at the Worker resume boundary; retain a separately explicit narrow mechanism for repository-authored native probes only.
+4. Implement Coordinator and injected tests while production verifier remains unavailable.
+5. Perform native feasibility work only through separately reviewed and explicitly approved experiments.
+6. Do not wire public API/plugin dispatch until every required native gate passes and a separate activation decision is recorded.
+
+## Acceptance criteria
+
+- `run_algorithm()` remains unchanged.
+- No Host execution of arbitrary user source.
+- No production Worker resume without non-forgeable run-bound authorization.
+- No booleans/read-only diagnostics satisfy ACL or hard-storage gates.
+- Native gates remain NOT VERIFIED.
+- All failure paths preserve ownership until process exit and resource release are confirmed.
