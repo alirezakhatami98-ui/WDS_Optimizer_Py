@@ -25,8 +25,8 @@ MAX_INTEGER = (1 << 53) - 1
 _HEADER = struct.Struct("!I")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _TIMESTAMP_RE = re.compile(
-    r"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}"
-    r"(?:\\.\\d{1,6})?(?:Z|\\+00:00)$"
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
+    r"(?:\.\d{1,6})?(?:Z|\+00:00)$"
 )
 
 
@@ -180,7 +180,7 @@ def _validate_request_payload(operation: str, payload: Any) -> dict[str, Any]:
         return _empty_payload(payload)
     if operation == "CancelRun":
         obj = _object(payload, "CancelRun payload", frozenset({"reason"}))
-        if obj["reason"] not in {"user_request", "deadline", "host_shutdown"}:
+        if not isinstance(obj["reason"], str) or obj["reason"] not in {"user_request", "deadline", "host_shutdown"}:
             _fail("CancelRun reason is not registered.")
         return obj
     _fail("Unknown Service operation.")
@@ -241,9 +241,9 @@ def _validate_response_payload(request_operation: str, payload: Any) -> dict[str
             "run_id", "state", "failure_code", "created_at_utc", "updated_at_utc",
         }))
         _uuid4(obj["run_id"], "run_id")
-        if obj["state"] not in _RUN_STATES:
+        if not isinstance(obj["state"], str) or obj["state"] not in _RUN_STATES:
             _fail("GetRunStatus state is not registered.")
-        if obj["failure_code"] is not None and obj["failure_code"] not in _FAILURE_CODES:
+        if obj["failure_code"] is not None and (not isinstance(obj["failure_code"], str) or obj["failure_code"] not in _FAILURE_CODES):
             _fail("GetRunStatus failure_code is not registered.")
         _timestamp(obj["created_at_utc"])
         _timestamp(obj["updated_at_utc"])
@@ -264,9 +264,9 @@ def _validate_response_payload(request_operation: str, payload: Any) -> dict[str
         obj = _object(payload, "GetServiceStatus response payload", frozenset({
             "service_state", "capacity_state", "protocol_version",
         }))
-        if obj["service_state"] not in {item.value for item in ServiceState}:
+        if not isinstance(obj["service_state"], str) or obj["service_state"] not in {item.value for item in ServiceState}:
             _fail("service_state is not registered.")
-        if obj["capacity_state"] not in {item.value for item in CapacityState}:
+        if not isinstance(obj["capacity_state"], str) or obj["capacity_state"] not in {item.value for item in CapacityState}:
             _fail("capacity_state is not registered.")
         if type(obj["protocol_version"]) is not int or obj["protocol_version"] != PROTOCOL_VERSION:
             _fail("Service status protocol_version is invalid.")
@@ -296,7 +296,7 @@ def validate_response(message: Any, *, request: Mapping[str, Any]) -> dict[str, 
         if obj["payload"] != {}:
             _fail("Error response payload must be an empty object.")
         error = _object(obj["error"], "error", frozenset({"code", "retryable", "message"}))
-        if error["code"] not in ERROR_CODES or type(error["retryable"]) is not bool:
+        if not isinstance(error["code"], str) or error["code"] not in ERROR_CODES or type(error["retryable"]) is not bool:
             _fail("Error response code or retryable flag is invalid.")
         _bounded_string(error["message"], "error.message", maximum=512)
     else:
@@ -414,7 +414,11 @@ class ServiceProtocolSession:
     def accept_request(self, message: Any) -> dict[str, Any]:
         if self.closed:
             _fail("Service protocol session is closed.")
-        request = validate_request(message)
+        try:
+            request = validate_request(message)
+        except ServiceProtocolError:
+            self.closed = True
+            raise
         if request["connection_id"] != self.connection_id:
             self.closed = True
             _fail("Request connection_id does not match this session.")
@@ -459,7 +463,7 @@ class RunLifecycle:
                 self.state = RunState(self.state)
             except ValueError as exc:
                 raise ServiceProtocolError("Initial run state is not registered.") from exc
-        if self.failure_code is not None and self.failure_code not in ERROR_CODES:
+        if self.failure_code is not None and (not isinstance(self.failure_code, str) or self.failure_code not in ERROR_CODES):
             _fail("failure_code is not registered.")
         if self.state is RunState.FAILED and self.failure_code is None:
             _fail("FAILED state requires a registered failure_code.")
@@ -474,7 +478,7 @@ class RunLifecycle:
         if next_state not in _ALLOWED_TRANSITIONS[self.state]:
             _fail(f"Run transition {self.state.value} -> {next_state.value} is forbidden.")
         if next_state is RunState.FAILED:
-            if failure_code not in ERROR_CODES:
+            if not isinstance(failure_code, str) or failure_code not in ERROR_CODES:
                 _fail("FAILED transition requires a registered failure_code.")
             self.failure_code = failure_code
         elif failure_code is not None:
