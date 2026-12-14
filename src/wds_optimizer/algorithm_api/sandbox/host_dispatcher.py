@@ -163,11 +163,13 @@ class HostMessageDispatcher:
 
         The watchdog never reads IPC. The dispatching thread remains the only
         Worker-to-Host reader, including while Host Evaluator RPC is active.
+        Windows pipe reads use bounded PeekNamedPipe polling so the dispatcher
+        can observe watchdog failure without a second reader.
         If cancellation is not followed by a terminal message within the grace
         period, the watchdog terminates the Worker Job and confirms process exit.
         Resource cleanup remains the caller's responsibility after this method
-        returns, so an active Host evaluation is never closed concurrently by
-        this method.
+        returns. A watchdog action that remains stuck after bounded termination
+        raises SandboxWatchdogError and deliberately retains both owners.
         """
         for name, value in (
             ("watchdog_interval_seconds", watchdog_interval_seconds),
@@ -191,7 +193,10 @@ class HostMessageDispatcher:
         watchdog_errors: list[BaseException] = []
         heartbeat_lock = threading.Lock()
         heartbeat = [time.monotonic()]
-        stall_limit = max(float(watchdog_join_timeout_seconds), 3.0 * float(watchdog_interval_seconds))
+        stall_limit = max(
+            float(watchdog_join_timeout_seconds),
+            3.0 * float(watchdog_interval_seconds),
+        )
 
         def mark_watchdog_progress() -> None:
             with heartbeat_lock:
@@ -239,10 +244,13 @@ class HostMessageDispatcher:
                             self._supervisor.terminate_and_confirm_exit()
                         except BaseException as termination_error:
                             raise SandboxWatchdogError(
-                                "Watchdog stalled and Worker termination could not be confirmed; ownership is retained."
+                                "Watchdog stalled and Worker termination could not be "
+                                "confirmed; ownership is retained."
                             ) from termination_error
                         raise SandboxWatchdogError(
-                            "Watchdog stalled during a cancellation/deadline action; Worker was terminated and ownership is retained until the action unwinds."
+                            "Watchdog stalled during a cancellation/deadline action; "
+                            "Worker was terminated and ownership is retained until "
+                            "the action unwinds."
                         )
                     continue
                 except Exception as exc:
@@ -278,12 +286,14 @@ class HostMessageDispatcher:
                     self._supervisor.terminate_and_confirm_exit()
                 except BaseException as termination_error:
                     raise SandboxWatchdogError(
-                        "Watchdog did not stop and Worker termination was not confirmed; ownership is retained."
+                        "Watchdog did not stop and Worker termination was not "
+                        "confirmed; ownership is retained."
                     ) from termination_error
                 watchdog.join(timeout=float(watchdog_join_timeout_seconds))
                 if watchdog.is_alive():
                     raise SandboxWatchdogError(
-                        "Watchdog action remains active after Worker termination; ownership is retained."
+                        "Watchdog action remains active after Worker termination; "
+                        "ownership is retained."
                     )
             if watchdog_errors:
                 raise RuntimeError("Worker watchdog failed.") from watchdog_errors[0]
