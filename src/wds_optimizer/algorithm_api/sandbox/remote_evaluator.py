@@ -56,12 +56,8 @@ class WorkerRemoteEvaluator:
         self._cancel_requested = threading.Event()
         self._inbound: queue.Queue[Any] = queue.Queue()
         self._reader_failure: BaseException | None = None
-        self._reader_thread = threading.Thread(
-            target=self._read_control_messages,
-            name="wds-worker-ipc-reader",
-            daemon=True,
-        )
-        self._reader_thread.start()
+        self._reader_thread: threading.Thread | None = None
+        self._reader_start_lock = threading.Lock()
 
     @property
     def problem(self) -> OptimizationProblem:
@@ -83,6 +79,21 @@ class WorkerRemoteEvaluator:
             raise RuntimeError("Remote Evaluator is closed.")
         if self._reader_failure is not None:
             raise self._reader_failure
+
+    def start_control_reader(self) -> None:
+        """Start asynchronous control reception before invoking algorithm code.
+
+        The reader is also started automatically by the first evaluator call.
+        """
+        self._ensure_open()
+        with self._reader_start_lock:
+            if self._reader_thread is None:
+                self._reader_thread = threading.Thread(
+                    target=self._read_control_messages,
+                    name="wds-worker-ipc-reader",
+                    daemon=True,
+                )
+                self._reader_thread.start()
 
     def _read_control_messages(self) -> None:
         """Be the sole reader of Host-to-Worker traffic for this run."""
@@ -113,6 +124,7 @@ class WorkerRemoteEvaluator:
     def check_cancelled(self) -> None:
         """Cancellation callback suitable for AlgorithmContext."""
         self._ensure_open()
+        self.start_control_reader()
         if self._cancel_requested.is_set():
             raise OptimizationCancelled()
 
@@ -130,6 +142,7 @@ class WorkerRemoteEvaluator:
         self, candidates: Sequence[Sequence[int]], *, return_hydraulics: bool
     ) -> tuple[EvaluationResult, ...]:
         self._ensure_open()
+        self.start_control_reader()
         if self._cancel_requested.is_set():
             raise OptimizationCancelled()
         self._session.write_message(
