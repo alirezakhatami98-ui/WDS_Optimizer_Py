@@ -51,8 +51,22 @@ class Resources:
         self.events = events
         self.ipc_endpoints = object()
 
+    def __init__(self, events):
+        self.events = events
+        self.ipc_endpoints = object()
+        self.recovery_owners = []
+
+    def retain_recovery_owner(self, owner):
+        self.events.append("resources.retain_recovery_owner")
+        if all(existing is not owner for existing in self.recovery_owners):
+            self.recovery_owners.append(owner)
+
     def close(self):
         self.events.append("resources.close")
+        for owner in tuple(self.recovery_owners):
+            owner.close(timeout_ms=5000)
+            if getattr(owner, "is_closed", False):
+                self.recovery_owners.remove(owner)
 
 
 class ResourceFactory:
@@ -122,6 +136,11 @@ class WorkerFactory:
             close_error=self.close_error,
         )
         return self.worker
+
+    def raise_with_recovery_owner(self, owner):
+        error = SandboxSetupError("partial Worker setup failed")
+        error.recovery_owner = owner
+        raise error
 
 
 class Rpc:
@@ -412,3 +431,87 @@ def test_worker_cleanup_failure_retains_provisioning_resources_for_recovery():
     assert "worker.close" in events
     assert "resources.close" not in events
     assert worker_factory.worker.closed is False
+
+
+
+class PartialOwner:
+    def __init__(self, events, *, fail_close=False):
+        self.events = events
+        self.fail_close = fail_close
+        self.is_closed = False
+
+    def close(self, *, timeout_ms=5000):
+        self.events.append(("partial_owner.close", timeout_ms))
+        if self.fail_close:
+            raise OSError("partial owner still active")
+        self.is_closed = True
+
+
+def test_partial_worker_recovery_owner_is_handed_to_prepared_resources():
+    events = []
+    coordinator, worker_factory = make_coordinator(events)
+    owner = PartialOwner(events)
+    worker_factory.create_suspended = lambda spec, resources, ipc: (
+        resources.retain_recovery_owner(owner),
+        (_ for _ in ()).throw(SandboxSetupError("partial Worker setup failed")),
+    )[1]
+
+    with pytest.raises(SandboxSetupError, match="partial Worker setup failed"):
+        coordinator.run("request")
+
+    assert events.index("resources.retain_recovery_owner") < events.index("resources.close")
+    assert ("partial_owner.close", 5000) in events
+    assert owner.is_closed is True
+    assert coordinator.snapshot().retained_for_recovery is False
+
+
+def test_partial_worker_owner_remains_with_resources_when_recovery_fails():
+    events = []
+    coordinator, worker_factory = make_coordinator(events)
+    owner = PartialOwner(events, fail_close=True)
+    worker_factory.create_suspended = lambda spec, resources, ipc: (
+        resources.retain_recovery_owner(owner),
+        (_ for _ in ()).throw(SandboxSetupError("partial Worker setup failed")),
+    )[1]
+
+    with pytest.raises(SandboxSetupError, match="partial Worker setup failed") as captured:
+        coordinator.run("request")
+
+    assert "resources.close" in events
+    assert owner in coordinator._retained[0].recovery_owners
+    assert coordinator.snapshot().retained_for_recovery is True
+    assert any("Provisioning resources remain retained" in note for note in getattr(captured.value, "__notes__", []))
+
+
+def test_coordinator_retains_partial_owner_when_resource_bundle_has_no_handoff_api():
+    events = []
+    coordinator, worker_factory = make_coordinator(events)
+    owner = PartialOwner(events)
+    resources_factory = coordinator._resources_factory
+    original_prepare = resources_factory.prepare
+
+    class LegacyResources:
+        ipc_endpoints = object()
+        def close(self):
+            events.append("legacy_resources.close")
+
+    resources_factory.prepare = lambda spec: LegacyResources()
+    worker_factory.create_suspended = lambda spec, resources, ipc: (
+        (_ for _ in ()).throw(
+            _recovery_error(owner)
+        )
+    )
+
+    with pytest.raises(SandboxSetupError, match="partial Worker setup failed") as captured:
+        coordinator.run("request")
+
+    assert "legacy_resources.close" not in events
+    assert coordinator.snapshot().retained_for_recovery is True
+    assert coordinator._retained[1] is owner
+    assert any("retain_recovery_owner" in note for note in getattr(captured.value, "__notes__", []))
+
+
+def _recovery_error(owner):
+    error = SandboxSetupError("partial Worker setup failed")
+    error.recovery_owner = owner
+    return error
