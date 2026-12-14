@@ -12,8 +12,6 @@ from .service_state_store import (
     NativeObservation,
     RecoveryDecision,
     ResourceOperationPhase,
-    ResourceOperationRecord,
-    RunRecord,
     SQLiteServiceStateStore,
     ServiceStateStoreError,
     plan_restart_recovery,
