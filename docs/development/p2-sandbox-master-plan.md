@@ -838,4 +838,54 @@ Implemented on `work/p2-windows-sandbox`:
 
 **Security limitation:** the private `_issue_resume_authorization()` helper is only an internal issuance seam. It does not verify ACLs, hard per-run or aggregate quotas, writable-path coverage, token restrictions, Job evidence, or recovery controls. Test evidence references are synthetic. No production verifier exists, and production code must not call this helper. The in-process seal is not protection against hostile code already executing in the Host. The production Worker remains non-activating; native ACL and hard-storage gates remain NOT VERIFIED. The fixed-code probe path has no general-purpose authorization bypass.
 
-**Next:** implement the injected Sandbox Run Coordinator using this resume boundary while keeping its production verifier unavailable and launch disabled. No arbitrary user source or production Worker activation is permitted.
+**Next:** run the newly added injected Coordinator regression tests on the target Windows environment, fix any failures, and expand failure-path coverage. The production verifier remains unavailable and launch disabled. No arbitrary user source or production Worker activation is permitted.
+
+
+### 7.22 A3.4 — injected Sandbox Run Coordinator (initial implementation)
+
+Added `src/wds_optimizer/algorithm_api/sandbox/run_coordinator.py` and
+`tests/test_algorithm_api_sandbox_run_coordinator.py`.
+
+The one-shot Coordinator composes injected request validation, per-run resource
+preparation, suspended Worker creation, Host RPC construction, mandatory
+SecurityGate verification, RunSupervisor ownership transfer, Worker resume,
+post-resume IPC handshake, Host dispatcher execution, and provisioning-resource
+release. Default Supervisor/Dispatcher factories reuse the existing lifecycle
+components; result translation remains an injected API-specific concern.
+
+Key invariants:
+- Invalid requests are rejected before resource acquisition.
+- A missing or failing SecurityGate cannot reach Worker resume.
+- The Worker itself remains responsible for validating and consuming its
+  run-bound, one-time authorization at `resume(authorization)`.
+- Worker/RPC ownership transfers exactly once to RunSupervisor.
+- Before transfer, Coordinator performs rollback; after transfer, only
+  RunSupervisor may close Worker/RPC owners.
+- Provisioning resources are released only after transferred owners close.
+- Watchdog failure retains transferred ownership and does not close RPC/Worker
+  resources concurrently with a possibly active watchdog action.
+- Incomplete rollback or cleanup retains references for recovery and never
+  returns a successful result.
+
+**Status: IMPLEMENTED — WINDOWS VERIFICATION PENDING.** Initial deterministic
+tests cover successful ordering, invalid-request short circuit, gate denial,
+RPC construction failure, resume failure after transfer, one-shot use, and
+watchdog ownership retention. The user must run the new test file on Windows.
+
+**Critical limitation:** this is orchestration code with injected collaborators,
+not an operational production run path. No production SecurityGate/verifier,
+resource factory, Worker factory, or RPC factory is wired. Do not construct a
+production authorization using the private synthetic issuance seam. No native
+production Worker is activated, no arbitrary plugin source is executed, and
+native ACL, hard per-run/aggregate quota, token, storage-coverage, and recovery
+gates remain NOT VERIFIED.
+
+Run after pulling:
+```powershell
+pytest tests/test_algorithm_api_sandbox_run_coordinator.py tests/test_algorithm_api_sandbox_run_supervisor.py tests/test_algorithm_api_sandbox_supervisor.py tests/test_algorithm_api_sandbox_host_dispatcher.py -q
+```
+
+Next: execute this focused suite on the target Windows environment, correct any
+regressions, then extend the Coordinator matrix for cleanup failures, missing
+authorization, and handshake/dispatch failures before considering any
+end-to-end trusted prototype.
