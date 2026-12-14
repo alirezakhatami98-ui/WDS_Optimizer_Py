@@ -61,6 +61,7 @@ class HydraulicSensitivityResponse:
     maximum_velocity_pipe_id: str
     backend: str = "wntr_epanet"
     simulation_mode: str = "steady_state"
+    warnings: tuple = ()
 
     @property
     def pressure_by_junction(self) -> dict[str, float]:
@@ -114,4 +115,5 @@ def extract_hydraulic_response(
         maximum_velocity_m_s=velocities[max_index],
         maximum_velocity_pipe_id=pipes[max_index],
         backend=backend.strip(),
+        warnings=tuple(result.warnings or ()),
     )
