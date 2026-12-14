@@ -687,3 +687,37 @@ def test_close_retains_handles_when_process_exit_cannot_be_confirmed(tmp_path):
     assert worker.is_closed is False
     assert "close:process" not in api.events
     assert "close:job" not in api.events
+
+
+
+def test_partial_process_recovery_registry_retains_and_retries_until_owner_closes(tmp_path):
+    api = FakeApi()
+    api.wait_completed = False
+    api.terminate_completes = False
+    with pytest.raises(SandboxSetupError) as captured:
+        windows_process.create_suspended_windows_worker(
+            make_config(tmp_path), make_profile(), _api=api
+        )
+    owner = captured.value.recovery_owner
+    registry = windows_process.WindowsPartialProcessRecoveryRegistry()
+
+    registry.retain(owner)
+    registry.retain(owner)
+    assert registry.retained_owners == (owner,)
+
+    with pytest.raises(SandboxSetupError, match="remain retained"):
+        registry.close_all(timeout_ms=10)
+    assert registry.retained_owners == (owner,)
+    assert owner.is_closed is False
+
+    api.wait_completed = True
+    registry.close_all(timeout_ms=10)
+    registry.close_all(timeout_ms=10)
+    assert registry.retained_owners == ()
+    assert owner.is_closed is True
+
+
+def test_partial_process_recovery_registry_rejects_unrelated_owner():
+    registry = windows_process.WindowsPartialProcessRecoveryRegistry()
+    with pytest.raises(TypeError, match="WindowsPartialProcessOwner"):
+        registry.retain(object())
