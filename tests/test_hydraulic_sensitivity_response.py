@@ -97,7 +97,9 @@ def test_wntr_runner_uses_scenario_pipe_and_junction_order(monkeypatch):
     import wds_optimizer.hydraulics.sensitivity.runner as runner
 
     network = SimpleNamespace(
-        get_link=lambda name: SimpleNamespace(diameter={"P2": 0.2, "P1": 0.3}[name])
+        junction_name_list=["J1", "J2"],
+        pipe_name_list=["P1", "P2"],
+        get_link=lambda name: SimpleNamespace(diameter={"P2": 0.2, "P1": 0.3}[name]),
     )
     scenario = SimpleNamespace(network=network, provenance=object())
     captured = {}
