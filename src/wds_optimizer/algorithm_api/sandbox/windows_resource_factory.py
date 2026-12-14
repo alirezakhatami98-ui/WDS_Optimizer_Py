@@ -24,10 +24,16 @@ class WorkspaceFactory(Protocol):
 
 @dataclass(frozen=True)
 class RetainedPreparation:
-    """References retained after an incomplete pre-return rollback."""
+    """References retained after an incomplete pre-return rollback.
+
+    When recovery_owner is present, it must close successfully before any
+    dependent owner in owners is released. owners are stored in acquisition
+    order and are closed in reverse order.
+    """
 
     owners: tuple[object, ...]
     failure: str
+    recovery_owner: object | None = None
 
 
 class WindowsRunResourceFactory:
@@ -98,6 +104,40 @@ class WindowsRunResourceFactory:
         except BaseException as exc:
             cleanup_errors: list[str] = []
             retained: list[object] = []
+            recovery_owner = getattr(exc, "recovery_owner", None)
+
+            if recovery_owner is not None:
+                # A provider may fail after acquiring a native resource but
+                # before returning its owner (for example, AppContainer
+                # profile creation). Do not release earlier dependencies
+                # until this ambiguous partial resource has been recovered.
+                try:
+                    close = getattr(recovery_owner, "close", None)
+                    if not callable(close):
+                        raise TypeError(
+                            "Provider exception recovery_owner must expose close()."
+                        )
+                    close()
+                    recovery_owner = None
+                except BaseException as cleanup_error:
+                    cleanup_errors.append(
+                        f"{type(cleanup_error).__name__}: {cleanup_error}"
+                    )
+                    record = RetainedPreparation(
+                        owners=tuple(acquired),
+                        failure="; ".join(cleanup_errors),
+                        recovery_owner=recovery_owner,
+                    )
+                    with self._lock:
+                        self._retained.append(record)
+                    exc.add_note(
+                        "Windows resource preparation recovery is incomplete; "
+                        "the partial recovery owner and all previously acquired "
+                        "dependencies remain retained by the factory: "
+                        + record.failure
+                    )
+                    raise
+
             for owner in reversed(acquired):
                 try:
                     owner.close()
@@ -139,6 +179,23 @@ class WindowsRunResourceFactory:
         still_retained: list[RetainedPreparation] = []
         errors: list[str] = []
         for record in pending:
+            recovery_owner = record.recovery_owner
+            if recovery_owner is not None:
+                try:
+                    recovery_owner.close()
+                except BaseException as exc:
+                    errors.append(f"{type(exc).__name__}: {exc}")
+                    still_retained.append(
+                        RetainedPreparation(
+                            owners=record.owners,
+                            failure=f"{type(exc).__name__}: {exc}",
+                            recovery_owner=recovery_owner,
+                        )
+                    )
+                    # Dependent resources must remain alive until recovery
+                    # has positively completed.
+                    continue
+
             remaining: list[object] = []
             for owner in reversed(record.owners):
                 try:
