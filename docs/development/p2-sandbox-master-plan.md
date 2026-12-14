@@ -1153,3 +1153,34 @@ native cleanup, authenticate Host, or enable Worker execution.
 contract. Native restart recovery, database-directory protection, same-user
 Host authentication, hard quotas, and all other native security gates remain
 unverified.
+
+
+### 7.33 — SQLite Service state store and synthetic recovery model
+
+Added `sandbox/service_state_store.py` and
+`tests/test_algorithm_api_sandbox_service_state_store.py`.
+
+The implementation provides an explicit-path, standard-library SQLite store
+with schema version checks, foreign-key/integrity checks, FULL synchronous
+writes, and bounded busy timeout. It atomically reserves a CreateRun
+idempotency key with its Service-generated run record, uses compare-and-swap
+state/version transitions with an append-only transition journal, and records
+resource-operation intent/confirmation/release phases.
+
+The store enumerates incomplete records after reopening. A pure recovery
+planner consumes injected observations keyed by opaque resource identifiers
+and returns only conservative classifications: preserve active resources,
+preserve inactive resources for cleanup, require reconciliation, or
+quarantine. It never authorizes native deletion or process termination.
+
+A failed execution remains `FAILED`; cleanup completion is tracked separately
+and is accepted only after every journaled resource operation reaches
+`RELEASED_CONFIRMED`. The store requires an explicit database path and an
+already-existing parent directory. It does not choose a production Service
+path or change filesystem permissions.
+
+**Verification:** implementation and tests are committed; target-Windows
+execution is pending. No test result is claimed for this slice. This is a
+pure-Python persistence model, not proof of protected database storage,
+native resource ownership, Service restart recovery, Host authentication,
+hard quota enforcement, or Worker isolation.
