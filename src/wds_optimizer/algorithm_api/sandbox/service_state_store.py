@@ -931,5 +931,5 @@ __all__ = [
     "ResourceOperationPhase", "ResourceOperationRecord", "RunRecord",
     "SQLiteServiceStateStore", "ServiceStateStoreError",
     "ServiceStateStoreSchemaError", "TransitionReason",
-    "plan_restart_recovery",
+    "plan_restart_recovery", "resource_type_value_for_kind",
 ]
