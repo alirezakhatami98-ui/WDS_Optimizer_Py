@@ -1,0 +1,429 @@
+# Sensitivity Analysis — Design and Development Roadmap
+
+**Status:** Draft for review  
+**Branch:** `feature/sensitivity-analysis`  
+**Document type:** Living design / execution plan  
+**Last reviewed:** 2026-12-15
+
+> This document is the working source of truth for the Sensitivity Analysis workstream. It is intentionally revisable: decisions may be changed when code inspection, numerical experiments, benchmark evidence, or review reveals a better approach. Update the decision log and acceptance criteria when changing scope.
+
+## 1. Purpose
+
+Develop scientifically defensible analysis capabilities around the hydraulic and optimization models in WDS Optimizer, while preserving existing public APIs and keeping the work independent of the Windows sandbox unless a concrete requirement proves otherwise.
+
+The work must distinguish three questions that are related but not interchangeable:
+
+1. **Algorithm-parameter sensitivity:** How do optimizer settings (population size, generations, algorithm parameters, seeds, run count) affect optimization performance?
+2. **Hydraulic-model sensitivity:** How do physical/network input parameters affect hydraulic outputs for a specified network design?
+3. **Optimal-design sensitivity:** How do changes in physical assumptions or model inputs affect the resulting optimized design, objective value, and feasibility?
+
+The existing `wds_optimizer.sensitivity` implementation primarily addresses the first question. It must not be presented as a complete solution to the second or third.
+
+## 2. Current repository baseline
+
+The following is the observed starting point on `feature/sensitivity-analysis`. Re-check the branch before implementation if its head has moved.
+
+### 2.1 Existing sensitivity functionality
+
+Relevant modules include:
+
+- `src/wds_optimizer/sensitivity/config.py`
+- `src/wds_optimizer/sensitivity/runner.py`
+- `src/wds_optimizer/sensitivity/batch.py`
+- `src/wds_optimizer/reporting/sensitivity.py`
+
+Existing tests include:
+
+- `tests/test_sensitivity_dynamic.py`
+- `tests/test_sensitivity_batch.py`
+
+This capability sweeps optimizer configurations and aggregates optimization-run outcomes. It is useful for algorithm tuning, but its recommendations/summary statistics must not be interpreted as hydraulic sensitivity indices or formal statistical evidence unless separately justified.
+
+### 2.2 Hydraulic and optimization architecture
+
+Relevant existing components inspected:
+
+- `src/wds_optimizer/hydraulics/backend.py`
+- `src/wds_optimizer/hydraulics/simulation.py`
+- `src/wds_optimizer/hydraulics/results.py`
+- `src/wds_optimizer/hydraulics/fast_solver.py`
+- `src/wds_optimizer/algorithm_api/evaluator.py`
+- `src/wds_optimizer/algorithm_api/models.py`
+- `src/wds_optimizer/algorithm_api/runtime.py`
+- `src/wds_optimizer/optimization/problem.py`
+- `src/wds_optimizer/optimization/cost.py`
+- `src/wds_optimizer/api.py`
+
+Important architectural observations:
+
+- The hydraulic backend has WNTR and EPANET Toolkit execution paths, with a common hydraulic-result abstraction.
+- The public API provides `load_network_isolated(inp_path)`, which parses a fresh mutable network copy. This is a promising basis for scenario isolation; its use in a new analysis runner still requires explicit mutation-isolation and repeatability tests.
+- The current optimization representation selects a diameter option for each variable pipe. The cost helper calculates cost for the variable pipes using selected unit costs and pipe lengths.
+- The current hydraulic simulation helper extracts the first result row. It is therefore not, by itself, a time-series/EPS analysis interface. Any claim about daily patterns, tank evolution, controls, or worst-case values over a simulation horizon requires a separate time-aware design and validation.
+- Existing API v2 models are immutable at the public data-model boundary, but that alone does not prove that all underlying WNTR/EPANET scenario state is isolated.
+
+### 2.3 Baseline test evidence
+
+On 2026-12-14, the following command was run locally:
+
+```powershell
+pytest tests/test_sensitivity_dynamic.py tests/test_sensitivity_batch.py tests/test_sensitivity_pipeline.py tests/test_hydraulic_backend.py tests/test_fast_solver.py -q
+```
+
+Observed result: **101 passed in 22.02s**.
+
+This is a baseline for the selected test set only. It is not evidence that the full repository suite passed, nor does it validate new sensitivity-analysis mathematics.
+
+### 2.4 Benchmark inventory and scope
+
+Available INP files:
+
+- `benchmarks/hanoi/hanoi.inp`
+- `benchmarks/twoloop/twoloop.inp`
+- `benchmarks/nytp/nytp.inp`
+
+Initial validation scope:
+
+- **Hanoi:** primary reference network.
+- **Two-loop:** second reference network with a different topology and smaller scale.
+- **NYTP:** deferred until its parallel-pipe design formulation and the current optimizer's representation are reconciled.
+
+The current benchmark verification tests document Hanoi and Two-loop as the standard optimization benchmarks. Do not silently add NYTP to this validation tier before the formulation gap is resolved.
+
+## 3. Scientific scope and terminology
+
+### 3.1 Hydraulic-model sensitivity
+
+For a fixed design and baseline parameter vector (x), evaluate a response (y=f(x)), where (x) may contain physical/network inputs and (y) contains explicitly selected hydraulic responses.
+
+Candidate input parameters, subject to model support and review:
+
+- nodal demand or demand multiplier;
+- pipe roughness (with the applicable head-loss formulation made explicit);
+- reservoir head / boundary head;
+- selected pipe or node attributes supported by the network model.
+
+Candidate responses:
+
+- pressure at named junctions;
+- velocity and flow at named links;
+- minimum/maximum pressure and velocity over a clearly defined set;
+- network-level feasibility/constraint margins;
+- convergence status and warnings, reported separately from physical response values.
+
+The first implementation must use a fixed, explicit design. It must not silently optimize the network between perturbations.
+
+### 3.2 Optimal-design sensitivity
+
+For a perturbed input scenario (x_s), solve the optimization problem and compare the resulting design and objective with the baseline optimization.
+
+This is a nested computational experiment: every scenario may require multiple stochastic optimization runs. Separate:
+- variation due to the physical scenario;
+- variation due to optimizer randomness / seed;
+- numerical or solver failure.
+
+Use matched seeds and repeated runs where appropriate. A single optimization run per scenario is not sufficient evidence for a robust conclusion when the optimizer is stochastic.
+
+### 3.3 Algorithm-parameter sensitivity
+
+Keep the existing algorithm-parameter sweep capability conceptually separate. Its metrics may include objective value, feasibility, runtime, convergence, and run-to-run dispersion. Any changes to this subsystem should preserve existing behavior unless a separately reviewed migration is approved.
+
+## 4. Method selection
+
+Methods are selected according to the scientific question, not simply because they are available.
+
+### 4.1 First method: local finite differences / OAT
+
+Start with One-At-a-Time perturbations and finite-difference estimates around a declared baseline.
+
+For input (x_i), a central-difference estimate (when both sides are valid) is:
+
+[
+S_i^{mathrm{abs}} approx
+rac{f(x_i+h_i)-f(x_i-h_i)}{2h_i}
+]
+
+A dimensionless standardized form may be reported as:
+
+[
+S_i^{mathrm{rel}} approx
+rac{x_i}{f(x)} S_i^{mathrm{abs}}
+]
+
+The implementation must define behavior when (x_i=0), (f(x)=0), outputs change sign, or a perturbation violates physical/model bounds. Prefer a documented alternative normalization or report the absolute derivative rather than emitting misleading infinities.
+
+Use one-sided differences when a valid central perturbation is impossible near a bound, and identify the method in the result. Perturbation size must be parameter-specific and scale-aware. Sensitivity conclusions must be checked for step-size stability; one arbitrary step size is not sufficient.
+
+OAT is a local diagnostic. It does not quantify global sensitivity or interactions between inputs.
+
+### 4.2 Later method: Morris screening
+
+Consider Morris elementary effects when the number of uncertain inputs is large and a computationally economical global screening method is needed. Define parameter ranges and scaling before sampling. Report at least the mean absolute elementary effect and its dispersion, with interpretation limits stated.
+
+### 4.3 Later method: Sobol variance-based indices
+
+Consider Sobol first-order and total-order indices only after:
+- defensible marginal input distributions/ranges have been specified;
+- dependencies/correlations between inputs have been addressed;
+- the response is well-defined and sufficiently repeatable;
+- the sampling design and computational budget are documented.
+
+Do not assume independent inputs when physical or operational dependencies make that assumption invalid. Report estimator, sample design, convergence diagnostics, and uncertainty/confidence intervals where supported.
+
+### 4.4 Uncertainty propagation is not itself a sensitivity index
+
+Monte Carlo or other sampling may be used to propagate uncertainty through the model. The resulting output distribution describes uncertainty propagation; it does not, by itself, attribute output variance to individual inputs. Keep this distinction explicit in APIs and reports.
+
+## 5. Proposed execution architecture
+
+The following is a design direction, not yet an approved public API.
+
+1. **Baseline specification:** immutable description of the input network, design, parameter values, units, solver/backend, and requested response metrics.
+2. **Scenario specification:** named parameter perturbations with validated values and provenance.
+3. **Isolated scenario construction:** create a fresh network/model instance for each scenario from the same baseline source; never reuse a mutated model across scenarios unless isolation is proven.
+4. **Parameter application:** use explicit, typed parameter adapters rather than arbitrary attribute paths or unvalidated string mutation.
+5. **Hydraulic evaluation:** run through the existing hydraulic backend abstraction where its semantics match the requested analysis.
+6. **Response extraction:** preserve node/link identifiers and units; distinguish missing/invalid outputs from valid numerical values.
+7. **Sensitivity estimation:** calculate local derivatives or later global indices from the scenario results.
+8. **Reporting:** include baseline, perturbations, raw scenario outputs, derived metrics, solver metadata, warnings, and method assumptions.
+
+### 5.1 API compatibility
+
+- Prefer additive internal modules and new opt-in API surfaces.
+- Do not change the meaning or return contract of existing `run_hydraulic_simulation`, `HydraulicResult`, `Evaluator`, or public API v2 models without a separate compatibility review.
+- Do not couple this work to the Windows sandbox, plugin execution, or process isolation architecture without a demonstrated technical need.
+- Keep GUI/reporting integration downstream of a stable analysis result model.
+- Decide public naming, serialization, and versioning only after the first vertical slice has been validated.
+
+### 5.2 Failure semantics
+
+A scenario that fails to converge must not be silently converted into a plausible numeric response or silently dropped from a sensitivity estimate.
+
+Represent at least:
+- scenario identity and parameter values;
+- success/failure and convergence status;
+- solver warnings/errors;
+- response availability;
+- reason for exclusion from a particular estimator, if excluded.
+
+Define estimator behavior when one or more perturbation runs fail. In particular, do not calculate a central derivative from only one successful side without explicitly switching to and labelling a valid one-sided method.
+
+## 6. Benchmark and validation strategy
+
+### Phase A networks: Hanoi and Two-loop
+
+Use both networks for the first hydraulic sensitivity vertical slice. Establish baseline hydraulic results and verify that:
+- repeated baseline evaluations are stable within a declared numerical tolerance;
+- scenario runs do not mutate the baseline network or contaminate one another;
+- parameter perturbations affect only the intended network attributes;
+- node and link names remain aligned with returned arrays;
+- units are consistent and explicit;
+- WNTR and fast EPANET backends agree within a documented tolerance for supported steady-state cases;
+- expected monotonic/physical checks are selected only where theory and network conditions justify them.
+
+Do not assume every output is monotonic under every network condition. Record the physical assumptions behind each validation assertion.
+
+### NYTP deferred gate: parallel-pipe formulation
+
+NYTP is not merely another topology fixture. Its documented reference formulation includes adding a parallel pipe while retaining the existing pipe. For an existing pipe diameter (D_{mathrm{existing}}) and a new parallel pipe diameter (D_{mathrm{new}}), the documented equivalent-diameter relation is:
+
+[
+D_{mathrm{eq}} =
+left(D_{mathrm{existing}}^{2.63}
++ D_{mathrm{new}}^{2.63}ight)^{1/2.63}
+]
+
+The associated cost is assigned to the added pipe, rather than treating the decision as a simple replacement of the original pipe diameter.
+
+The current optimization representation is a diameter-option selection for each variable pipe, and the current cost helper prices selected variable pipes by their full lengths. This is not automatically equivalent to the NYTP duplication formulation.
+
+Before NYTP can become a validated optimization benchmark, a separate design task must decide and test:
+- how an existing pipe and its added parallel pipe are represented;
+- whether a decision variable means replacement, duplication, or another operation;
+- how parallel links are identified and retain stable identities;
+- how equivalent hydraulic capacity is represented in the simulator (explicit parallel links versus a validated equivalent representation);
+- how the cost of the added pipe is calculated;
+- how constraints and result reporting map back to original and added links;
+- how the implementation is checked against the published reference formulation and values.
+
+NYTP may be used earlier for read-only network-structure inspection or hydraulic characterization, but such use must not be described as validation of the parallel-pipe optimization formulation.
+
+## 7. Work phases and acceptance criteria
+
+### Phase 0 — Design contract and baseline audit
+**Status: In progress**
+
+Tasks:
+- [x] Identify existing algorithm-parameter sensitivity modules and tests.
+- [x] Inspect hydraulic backend, result abstraction, evaluator, and isolated network loader.
+- [x] Record available Hanoi, Two-loop, and NYTP INP files.
+- [x] Record the selected local baseline test result (101 passed).
+- [ ] Confirm exact hydraulic simulation mode and time semantics for the first release.
+- [ ] Confirm supported physical parameter adapters and their units.
+- [ ] Specify the first response metrics and node/link selection rules.
+- [ ] Specify perturbation bounds, step-size policy, and failure handling.
+- [ ] Review this document and approve the Phase 1 scope.
+
+Acceptance:
+- A reviewer can state exactly what is perturbed, what is held fixed, what is measured, and under which solver/simulation assumptions.
+- No ambiguity remains between algorithm sensitivity, hydraulic sensitivity, and optimal-design sensitivity.
+
+### Phase 1 — Local hydraulic sensitivity vertical slice
+**Status: Not started**
+
+Tasks:
+- Implement a minimal scenario/result model.
+- Implement isolated scenario construction and a small explicit set of parameter adapters.
+- Implement baseline + OAT perturbations and finite-difference estimates.
+- Preserve raw scenario results and method metadata.
+- Add deterministic unit tests using controlled/fake solver responses.
+- Add integration tests using Hanoi and Two-loop.
+
+Acceptance:
+- Baseline model is not mutated by scenario execution.
+- Repeated scenarios are independent and reproducible within declared tolerances.
+- Derivatives match analytic or hand-computed fixtures.
+- Boundary and solver-failure cases are explicitly tested.
+- Existing public API behavior remains unchanged.
+- Reports clearly label local OAT estimates and do not imply global sensitivity.
+
+### Phase 2 — Robustness and physical validation
+**Status: Not started**
+
+Tasks:
+- Test perturbation step-size stability.
+- Compare WNTR and fast solver outputs for supported steady-state cases.
+- Add unit, parameter-bound, and identifier-alignment tests.
+- Validate selected physical checks on both benchmark networks.
+- Document limitations and unsupported parameter classes.
+
+Acceptance:
+- Numerical tolerances and their rationale are documented.
+- Discrepancies between backends are explained or treated as blockers.
+- No sensitivity estimate is emitted without sufficient valid scenario data.
+
+### Phase 3 — Optimal-design sensitivity
+**Status: Not started**
+
+Tasks:
+- Define scenario-to-optimization orchestration separately from fixed-design hydraulic sensitivity.
+- Define matched-seed/repeated-run protocol and computational budget.
+- Compare objective, feasibility, design changes, and optimizer variability.
+- Separate physical scenario effects from stochastic algorithm effects.
+
+Acceptance:
+- Reports expose run counts, seeds, dispersion, failures, and scenario definitions.
+- Conclusions are not based on a single stochastic run where repeated runs are required.
+- Baseline and perturbed optimization configurations are comparable.
+
+### Phase 4 — Global screening and variance-based analysis
+**Status: Not started**
+
+Tasks:
+- Evaluate Morris screening for high-dimensional input sets.
+- Define probability/range assumptions and dependency handling before Sobol analysis.
+- Implement sampling, estimators, diagnostics, and uncertainty reporting only after review.
+
+Acceptance:
+- Sampling assumptions and estimator definitions are documented.
+- Convergence/precision diagnostics are included.
+- Correlated inputs are not treated as independent without explicit justification.
+
+### Phase 5 — NYTP parallel-pipe optimization support
+**Status: Deferred; separate formulation workstream**
+
+Tasks:
+- Specify a mathematical decision model for pipe duplication.
+- Design data representation and cost accounting.
+- Implement simulator mapping and result traceability.
+- Validate against the published NYTP reference formulation.
+
+Acceptance:
+- Parallel-pipe decisions are represented without conflating duplication with replacement.
+- Hydraulic equivalence and cost accounting are independently tested.
+- Published reference results are reproduced within a documented tolerance before NYTP is promoted to the standard benchmark tier.
+
+### Phase 6 — Reporting and product integration
+**Status: Not started**
+
+Tasks:
+- Stabilize result schema and serialization.
+- Add report tables/plots with units, scenario provenance, and uncertainty/failure disclosure.
+- Integrate with GUI/API only after core analysis contracts are stable.
+
+Acceptance:
+- Every reported value can be traced to its baseline, scenario, method, and solver metadata.
+- Existing reports and APIs remain compatible.
+
+## 8. Test strategy
+
+Use a layered test suite:
+
+1. **Pure mathematical unit tests:** finite-difference formulas, normalization, bounds, invalid values, estimator edge cases.
+2. **Scenario construction tests:** parameter adapters, units, model isolation, stable identifiers.
+3. **Backend contract tests:** common result semantics, convergence/failure behavior, resource cleanup.
+4. **Benchmark integration tests:** Hanoi and Two-loop with documented tolerances.
+5. **Regression tests:** existing sensitivity, hydraulic backend, fast solver, and optimization tests.
+6. **Statistical validation tests:** synthetic functions with known derivatives or known sensitivity indices before applying methods to real networks.
+
+Do not use a real stochastic optimizer as the only test of a mathematical estimator. Keep mathematical correctness independently testable.
+
+## 9. Reproducibility and reporting requirements
+
+Every analysis result should, as applicable, record:
+- network file identity (path-independent identifier or content hash);
+- baseline parameter values and units;
+- design/diameter configuration;
+- scenario definitions and perturbation sizes;
+- selected nodes/links and response definitions;
+- solver/backend and relevant version/configuration;
+- simulation mode and time horizon, if applicable;
+- optimizer, configuration, seeds, and run count for optimization studies;
+- convergence, warnings, failed scenarios, and exclusions;
+- method, estimator, normalization, and numerical tolerances.
+
+Avoid embedding machine-specific absolute paths as the only provenance.
+
+## 10. Risks and explicit non-goals
+
+Risks:
+- confusing steady-state output with extended-period behavior;
+- mutation leakage between scenarios;
+- inconsistent units or node/link ordering;
+- derivative estimates dominated by a poor perturbation step;
+- failed hydraulic scenarios biasing estimates;
+- stochastic optimizer noise being mistaken for physical sensitivity;
+- treating correlated physical inputs as independent in global analysis;
+- treating NYTP pipe duplication as simple diameter replacement.
+
+Non-goals for the first vertical slice:
+- full EPS/time-series sensitivity;
+- automatic support for arbitrary WNTR attributes;
+- Morris and Sobol implementation before the local method is validated;
+- NYTP parallel-pipe optimization support;
+- GUI/report redesign;
+- sandbox/process-isolation changes.
+
+## 11. Decision log
+
+| Date | Decision | Rationale / status |
+|---|---|---|
+| 2026-12-15 | Keep algorithm-parameter sensitivity distinct from hydraulic and optimal-design sensitivity. | Prevents conflating existing optimizer sweeps with model sensitivity. |
+| 2026-12-15 | Start with local OAT / finite differences for a fixed design. | Small, inspectable first vertical slice; global methods follow validation. |
+| 2026-12-15 | Use Hanoi and Two-loop as initial benchmark networks. | These are the currently established benchmark cases. |
+| 2026-12-15 | Defer NYTP optimization validation pending a parallel-pipe formulation. | Current diameter replacement representation is not equivalent to adding a parallel pipe. |
+| 2026-12-15 | Do not change existing public APIs or add sandbox dependencies in the first slice. | Preserve compatibility and isolate scientific feature work. |
+
+## 12. Session update template
+
+At the end of each development session, update this document with:
+
+- **Phase / task:** what was worked on.
+- **Changes:** files and contracts changed.
+- **Validation:** exact commands and results; distinguish tests actually run from planned tests.
+- **Evidence:** benchmark, numerical, or literature evidence obtained.
+- **Decisions:** new decisions and rationale.
+- **Open issues:** unresolved questions, risks, and blockers.
+- **Next step:** one concrete next action.
+
+Never mark a task complete solely because code was written. Mark it complete only after its acceptance criteria and relevant tests/evidence have been reviewed.
