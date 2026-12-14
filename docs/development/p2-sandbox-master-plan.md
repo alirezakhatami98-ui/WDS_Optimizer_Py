@@ -664,3 +664,18 @@ pytest tests/test_algorithm_api_sandbox_windows_rpc.py -q
 ```
 
 The next A3.4 slice will integrate this state model with injected process/pipe/evaluator ownership interfaces and a single Host-side message dispatcher. Native Windows process/Job integration and real timeout/EOF/forced-termination tests remain separate follow-up work behind the security release gates.
+
+
+### 7.12 A3.4 — injected resource-owner integration (first slice)
+
+Implemented on `work/p2-windows-sandbox`:
+
+- `run_supervisor.py` adds a Host-side `RunSupervisor` coordinator around the pure `RunSupervisorState` ledger.
+- The coordinator receives injected Worker and Host RPC resource owners. It does not construct native objects, launch a process, resume a suspended thread, or read IPC.
+- Cooperative cancellation is delegated to the existing `HostEvaluatorRpcAdapter`; if the transport is unavailable or cancellation dispatch raises, the coordinator falls back to the Worker owner's Job termination and waits for affirmative process-exit confirmation.
+- The Host deadline is applied through the state ledger. If transport remains usable, cancellation is requested cooperatively; otherwise Job teardown is used.
+- Terminal and transport observations are reported by the single external Host IPC dispatcher through explicit coordinator methods. This slice intentionally does not introduce a second reader or compete with the RPC adapter for the Worker-to-Host pipe.
+- Cleanup closes the Host Evaluator owner and then the Worker owner only after process exit is confirmed. Any close failure records `CLEANUP_FAILED`, preserves the prior outcome, and leaves resource release unconfirmed.
+- Unit tests use fake owners only; they do not call Windows APIs.
+
+**Not implemented / not authorized:** production dispatcher, native process creation/resume, AppContainer execution, ACL or hard-storage provisioning, arbitrary plugin-source execution, timeout escalation policy beyond explicit Job termination, or a claim that the sandbox is security-complete. The existing ACL and hard-storage gates remain mandatory.
