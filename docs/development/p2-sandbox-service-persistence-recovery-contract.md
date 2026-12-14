@@ -1,6 +1,6 @@
 # P2 — Service Durable Run Records and Restart-Recovery Contract
 
-**Status:** Design proposal; no persistence implementation or native recovery verification  
+**Status:** Pure-Python SQLite model committed; target-Windows tests pending; native recovery unverified  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent:** `p2-sandbox-service-contract.md`  
 **Related:** `p2-sandbox-service-ipc-contract.md`
@@ -246,3 +246,34 @@ It must not:
 - Hard per-run/aggregate quota, complete storage coverage, and all other native security gates remain NOT VERIFIED.
 
 The next safe code slice is the isolated SQLite record store and synthetic recovery decision model. It is not a production Service persistence layer until the database location, access control, native resource adapter, and restart behavior are independently designed and verified.
+
+
+## 10. Current pure-Python implementation
+
+The first implementation slice is present:
+
+- `src/wds_optimizer/algorithm_api/sandbox/service_state_store.py`
+  provides the explicit-path SQLite store, schema version/integrity checks,
+  atomic CreateRun/idempotency reservation, compare-and-swap lifecycle
+  transitions, transition history, resource-operation intent/confirmation
+  journaling, recovery-candidate enumeration, and a synthetic recovery
+  decision function.
+- `tests/test_algorithm_api_sandbox_service_state_store.py` covers restart
+  persistence, same-key retry/conflict, owner binding, concurrent reservation,
+  transaction rollback, stale state versions, resource-operation ordering,
+  cleanup preconditions, unsupported/corrupt stores, and conservative
+  synthetic recovery decisions.
+
+A run that reaches `FAILED` keeps that terminal execution result. Its
+resource cleanup is tracked separately; recovery ownership can be cleared
+only after every journaled resource operation is `RELEASED_CONFIRMED`.
+This does not rewrite `FAILED` to `RELEASED`.
+
+**Implementation limits:** the module does not choose a production database
+location, establish database-directory ACLs, install/start a Service, perform
+native resource discovery, inspect/terminate a process, release a Windows
+resource, authenticate Host, or enable Worker execution. Synthetic recovery
+observations are test inputs, not native evidence.
+
+**Verification status:** code and tests are committed; the user's Windows
+test execution is pending.
