@@ -640,6 +640,92 @@ def _run_rpc_self_check(package_root: Path, arguments: list[str]) -> int:
 
 
 
+
+def _run_rpc_cancel_self_check(package_root: Path, arguments: list[str]) -> int:
+    """Exercise cooperative cancellation through the real Worker RPC reader."""
+    if len(arguments) != 4 or arguments[0] != "--rpc-cancel-self-check":
+        raise WorkerBootstrapError("RPC cancellation self-check arguments are malformed.")
+
+    activate_verified_runtime(package_root)
+    try:
+        from wds_optimizer.algorithm_api.context import OptimizationCancelled
+        from wds_optimizer.algorithm_api.sandbox.evaluator_rpc_dto import (
+            problem_from_payload, config_from_payload,
+        )
+        from wds_optimizer.algorithm_api.sandbox.remote_evaluator import WorkerRemoteEvaluator
+        from wds_optimizer.algorithm_api.sandbox.ipc import (
+            open_inherited_worker_pipes, parse_inherited_handle, worker_handshake,
+        )
+        from wds_optimizer.algorithm_api.sandbox.protocol import ProtocolSession, normalize_run_id
+
+        read_handle = parse_inherited_handle(arguments[1])
+        write_handle = parse_inherited_handle(arguments[2])
+        run_id = normalize_run_id(arguments[3])
+        endpoints = open_inherited_worker_pipes(read_handle, write_handle)
+        try:
+            handshake_ids = worker_handshake(endpoints, run_id=run_id)
+            session = ProtocolSession(run_id, handshake_message_ids=handshake_ids)
+            initialize = session.read_message(endpoints.reader, "host_to_worker")
+            payload = initialize["payload"]
+            if payload["api_version"] != 2:
+                raise WorkerBootstrapError("RPC cancellation self-check requires API version 2.")
+            problem = problem_from_payload(payload["problem"])
+            config_from_payload(payload["config"])
+            session.write_message(
+                endpoints.writer, "worker_to_host", "initialized",
+                {"api_version": 2}, correlation_id=initialize["message_id"],
+            )
+
+            snapshot = session.read_message(endpoints.reader, "host_to_worker")
+            metadata_hash = hashlib.sha256(
+                json.dumps(
+                    snapshot["payload"]["metadata"], ensure_ascii=False,
+                    sort_keys=True, separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            session.write_message(
+                endpoints.writer, "worker_to_host", "source_verified",
+                {
+                    "source_sha256": snapshot["payload"]["source_sha256"],
+                    "metadata_sha256": metadata_hash,
+                }, correlation_id=snapshot["message_id"],
+            )
+            session.read_message(endpoints.reader, "host_to_worker")
+
+            remote = WorkerRemoteEvaluator(
+                problem, session, reader=endpoints.reader, writer=endpoints.writer,
+                timeout_seconds=10.0,
+            )
+            try:
+                try:
+                    remote.evaluate_population([
+                        [index for index in range(2)]
+                        for _ in range(problem.n_variable_pipes)
+                    ])
+                except OptimizationCancelled:
+                    if not remote.is_cancelled():
+                        raise WorkerBootstrapError(
+                            "RPC returned cancellation without the async cancel signal."
+                        )
+                    session.write_message(
+                        endpoints.writer, "worker_to_host", "cancelled",
+                        {"partial_result": None},
+                    )
+                else:
+                    raise WorkerBootstrapError(
+                        "Host did not cancel the outstanding Worker evaluation."
+                    )
+            finally:
+                remote.close()
+        finally:
+            endpoints.close()
+    except Exception as exc:
+        raise WorkerBootstrapError(
+            f"Worker RPC cancellation self-check failed: {type(exc).__name__}: {exc}"
+        ) from exc
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run fixed bootstrap checks only; user plugin dispatch remains unavailable."""
     arguments = list(sys.argv[1:] if argv is None else argv)
@@ -665,6 +751,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run_protocol_self_check(package_root, arguments)
         if arguments and arguments[0] == "--rpc-self-check":
             return _run_rpc_self_check(package_root, arguments)
+        if arguments and arguments[0] == "--rpc-cancel-self-check":
+            return _run_rpc_cancel_self_check(package_root, arguments)
     except WorkerBootstrapError as exc:
         print(f"WDS_WORKER_BOOTSTRAP_ERROR: {exc}", file=sys.stderr)
         return EXIT_UNAVAILABLE
