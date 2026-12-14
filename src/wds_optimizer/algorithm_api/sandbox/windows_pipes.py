@@ -36,6 +36,10 @@ class WindowsHostPipeEndpoints:
     run_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     _closed: bool = field(default=False, init=False, repr=False)
     _child_closed: bool = field(default=False, init=False, repr=False)
+    _host_to_worker_closed: bool = field(default=False, init=False, repr=False)
+    _worker_to_host_closed: bool = field(default=False, init=False, repr=False)
+    _child_read_closed: bool = field(default=False, init=False, repr=False)
+    _child_write_closed: bool = field(default=False, init=False, repr=False)
 
     @property
     def inherited_handles(self) -> tuple[int, int]:
@@ -47,32 +51,54 @@ class WindowsHostPipeEndpoints:
         """Close Host copies of child endpoints immediately after process creation."""
         if self._child_closed:
             return
-        self._child_closed = True
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         close = kernel32.CloseHandle
         close.argtypes = (ctypes.c_void_p,)
         close.restype = ctypes.c_int
         errors = []
-        for handle in (self.child_read_handle, self.child_write_handle):
-            if handle and not close(ctypes.c_void_p(handle)):
+        for attribute, handle in (
+            ("_child_read_closed", self.child_read_handle),
+            ("_child_write_closed", self.child_write_handle),
+        ):
+            if getattr(self, attribute):
+                continue
+            if not handle:
+                setattr(self, attribute, True)
+            elif close(ctypes.c_void_p(handle)):
+                setattr(self, attribute, True)
+            else:
                 errors.append(_win_error("CloseHandle(child pipe)"))
+        self._child_closed = (
+            self._child_read_closed and self._child_write_closed
+        )
         if errors:
             raise errors[0]
 
     def close(self) -> None:
         if self._closed:
             return
-        self._closed = True
         errors = []
-        for stream in (self.worker_to_host, self.host_to_worker):
+        for attribute, stream in (
+            ("_worker_to_host_closed", self.worker_to_host),
+            ("_host_to_worker_closed", self.host_to_worker),
+        ):
+            if getattr(self, attribute):
+                continue
             try:
                 stream.close()
             except OSError as exc:
                 errors.append(exc)
+            else:
+                setattr(self, attribute, True)
         try:
             self.close_child_handles()
         except Exception as exc:
             errors.append(exc)
+        self._closed = (
+            self._worker_to_host_closed
+            and self._host_to_worker_closed
+            and self._child_closed
+        )
         if errors:
             raise SandboxSetupError("Failed to close Host/Worker pipe endpoints.") from errors[0]
 
