@@ -288,14 +288,16 @@ Acceptance:
 - Reports clearly label local OAT estimates and do not imply global sensitivity.
 
 ### Phase 2 — Robustness and physical validation
-**Status: Not started**
+**Status: In progress**
 
 Tasks:
-- Test perturbation step-size stability.
-- Compare WNTR and fast solver outputs for supported steady-state cases.
-- Add unit, parameter-bound, and identifier-alignment tests.
-- Validate selected physical checks on both benchmark networks.
-- Document limitations and unsupported parameter classes.
+- [x] Add a two-scale OAT check for the selected-set minimum-pressure derivative across all three parameter families and both benchmark networks (5% relative tolerance; local consistency only).
+- [ ] Add exact-repeat OAT checks comparing raw baseline/minus/plus responses and all derivatives on both benchmark networks.
+- [ ] Compare WNTR and Fast EPANET baseline pressure/velocity outputs on both benchmark networks.
+- [ ] Design and validate Fast Solver mutation support for demand, roughness, and reservoir head before claiming cross-backend physical-parameter sensitivity parity.
+- [ ] Add any further unit, parameter-bound, and identifier-alignment tests exposed by validation.
+- [ ] Validate selected physical checks on both benchmark networks beyond the currently tested minimum-pressure invariants.
+- [ ] Document limitations and unsupported parameter classes.
 
 Acceptance:
 - Numerical tolerances and their rationale are documented.
@@ -597,3 +599,13 @@ No existing public API contract is to be changed as part of this work.
 - **New test committed, pending local execution:** Each benchmark case now repeats OAT at half the original step and compares the selected-set minimum-pressure derivative between scales. The acceptance tolerance is 5% relative with a small absolute floor; the reservoir-head translation invariant remains checked separately.
 - **Interpretation boundary:** This is a local two-scale consistency check for the minimum-pressure aggregate, not proof of convergence for every response derivative or a global sensitivity result.
 - **Next step:** Run the benchmark matrix and inspect observed scale differences. If a case fails, diagnose numerical/physical causes before relaxing tolerances; do not tune tolerance merely to make the test pass.
+
+
+### Session update — 2026-12-15 (Phase 2 repeatability and backend-parity tests)
+
+- **Phase / task:** Phase 2, repeatability and cross-backend baseline validation.
+- **Confirmed validation carried forward:** The user reports the six two-scale OAT benchmark cases passing and the integrated focused suite passing (93 tests).
+- **New tests committed, pending local execution:** The six benchmark OAT cases now repeat the exact same parameter step and compare every baseline/minus/plus pressure, signed-flow, and velocity response, plus every derivative, with tight numerical tolerances. This is an exact-repeat reproducibility check; it does not yet test arbitrary scenario execution order.
+- **New tests committed, pending local execution:** Hanoi and Two-loop baseline pressure/velocity results are compared between WNTR EPANET and the existing Fast EPANET solver using the established tolerances (1e-3 m pressure; 1e-4 m/s velocity). Flow is intentionally excluded because Fast Solver currently returns no flow array.
+- **Backend limitation:** The Fast Solver currently mutates pipe diameters only. Passing baseline parity would not establish support for demand, Hazen-Williams roughness, or reservoir-head perturbations. Those require a separately designed and validated mutation contract.
+- **Next step:** Pull and run the benchmark file. Diagnose any repeatability or backend discrepancy before changing tolerances; do not broaden the Fast Solver claim beyond the outputs and scenarios actually tested.
