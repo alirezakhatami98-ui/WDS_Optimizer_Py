@@ -541,3 +541,14 @@ No existing public API contract is to be changed as part of this work.
 - **Validation:** not yet run locally. The previous confirmed regression result is 51 passed before these scenario changes.
 - **Open issues:** run focused scenario tests; if WNTR in-memory test passes, run the focused hydraulic regression set. Then build response extraction and OAT estimator contracts.
 - **Important limitation:** this is the scenario/adapter foundation only. It does not yet execute EPANET, calculate responses, or produce sensitivity derivatives.
+
+
+### Session update — 2026-12-15 (response extraction and WNTR runner)
+
+- **Phase / task:** Phase 1, ID-aligned response extraction and reference scenario execution.
+- **Changes:** Added `HydraulicSensitivityResponse`, strict extraction/validation from `HydraulicResult`, deterministic selected-set minimum-pressure and maximum-velocity aggregates with attaining IDs, and a WNTR/EPANET runner for an isolated scenario.
+- **Semantics:** Pressure is m, signed flow is m³/s, and velocity magnitude is m/s. Response arrays are bound to explicit caller-provided junction/pipe ID order. The initial backend label is `wntr_epanet`; simulation mode is `steady_state`.
+- **Tests added:** Identifier alignment, signed flow, aggregate values and tie-breaking, empty/duplicate selections, non-convergence, missing flows, array length mismatch, non-finite values, and runner ordering.
+- **Validation:** Not yet run locally. The previous confirmed result remains 61 passed before these response/runner changes.
+- **Open issues:** Run the new response tests and the focused hydraulic regression set. Then implement the finite-difference estimator independently of network execution and validate it with analytic functions before OAT benchmark runs.
+- **Next step:** Pull the branch and execute the focused commands from the session report.
