@@ -283,3 +283,18 @@ does not create directories, apply ACLs, configure quotas, or assert storage
 isolation. A provider that fails after creating an unreturned partial resource
 must retain that partial ownership itself. This is resource assembly, not
 production sandbox activation or a trusted ResourceFactory policy.
+
+
+### AppContainer partial-creation recovery
+
+A final review of the factory's built-in profile provider found a pre-return
+rollback gap: if `CreateAppContainerProfile` succeeded but deleting the
+profile or freeing its SID failed during a later setup error, the exception
+reported incomplete cleanup without carrying a retryable owner.
+
+The profile creator now attaches a `WindowsAppContainerProfile` as
+`recovery_owner` whenever either native resource remains. The owner tracks
+profile deletion and SID release independently, so retry closes only the
+unfinished part. Coordinator's existing pre-transfer recovery path retains
+this owner rather than treating factory preparation as cleanly rolled back.
+Focused tests cover both SID-release and profile-deletion failure.
