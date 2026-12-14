@@ -1,6 +1,6 @@
 # P2 — Sandbox Run Coordinator Contract
 
-**Status:** INJECTED COORDINATOR IMPLEMENTED — focused orchestration tests added; Windows verification pending; production verifier and launch remain disabled  
+**Status:** INJECTED COORDINATOR IMPLEMENTED — initial focused Windows suite passed (155); expanded failure-path tests added and awaiting Windows execution; production verifier and launch remain disabled  
 **Branch:** `work/p2-windows-sandbox`
 
 ## Purpose
@@ -163,7 +163,16 @@ The one-shot Coordinator now expresses the following ordered lifecycle through i
 
 The default Supervisor and Dispatcher factories compose the existing implementations. API-specific result translation remains injected; absent a translator, the Coordinator returns a small `SandboxRunResult` containing the terminal event and final Supervisor snapshot.
 
-Initial injected tests cover successful lifecycle ordering, invalid-request short circuit, gate denial and missing authorization, RPC construction failure, resume failure after ownership transfer, one-shot use, and watchdog ownership retention. Target-Windows execution is still pending.
+Initial injected tests cover successful lifecycle ordering, invalid-request short circuit, gate denial and missing authorization, RPC construction failure, resume failure after ownership transfer, one-shot use, and watchdog ownership retention.
+
+**Initial Windows verification (2026-12-14): VERIFIED —** the user pulled the Coordinator implementation and ran the focused eight-file regression command covering Coordinator, RunSupervisor, Supervisor, Host dispatcher, protocol session, IPC, Windows process, and Windows RPC tests: **155 passed in 48.95s**. This is user-reported target-Windows test evidence; it does not establish native security enforcement.
+
+The Coordinator test file has since been expanded with three additional failure-path cases:
+- the default DispatcherFactory performs the post-resume handshake, and a handshake failure triggers Supervisor cleanup before provisioning release;
+- a dispatcher failure triggers confirmed-exit cleanup before provisioning release;
+- a Worker resource-close failure retains provisioning resources and the Supervisor owner for recovery rather than reporting success.
+
+**Expanded failure-path tests: WINDOWS VERIFICATION PENDING.** The 155-pass result predates these three new tests. Re-run the same focused eight-file suite after pulling the latest commit.
 
 Failure handling is deliberately asymmetric:
 - Before ownership transfer, Coordinator rolls back RPC, Worker, and provisioning resources.
@@ -174,4 +183,4 @@ Failure handling is deliberately asymmetric:
 
 **Scope limitation:** this is an injected orchestration component, not production activation. There is no production SecurityGate implementation, no trusted verifier, and no default Worker/Resource/RPC factory. Tests must use fakes and must not resume a native production Worker or execute arbitrary plugin source. Native ACL, hard per-run/aggregate quota, token, storage-coverage, and recovery gates remain NOT VERIFIED.
 
-**Verification status:** implementation and initial deterministic tests are committed; no Coordinator test execution has yet been reported. The previous 147-pass Windows result predates this Coordinator slice.
+**Verification status:** the initial Coordinator implementation and its original tests passed the focused eight-file Windows suite (155 passed in 48.95s, user-reported). The three subsequently added handshake/dispatch/cleanup failure-path tests remain pending target-Windows execution.
