@@ -110,7 +110,7 @@ Never persist raw HANDLE values, process pointers, Python object identities, acc
 
 The current enum-only callback is a test seam, not the future native provider contract.
 
-The future provider must return an immutable, versioned evidence object. The exact Python class and serialization are implementation details, but the semantic fields are mandatory:
+The pure-Python model is now implemented in `service_recovery_evidence.py`. It provides immutable, versioned `RecoveryEvidence`, closed `RecoveryResourceType`, typed `NativeIdentityEvidence`, explicit evidence status, and strict durable-operation binding/freshness validation. The model deliberately has no self-asserted provider-authority field. These validators do not authenticate a provider or prove native truth. The following semantic fields define the current model:
 
 | Field | Requirement |
 |---|---|
@@ -248,7 +248,7 @@ The existing modules retain distinct responsibilities:
 - Future native provider: read-only native discovery and typed evidence construction; no cleanup action.
 - Future recovery action executor: separate, explicitly authorized design; not part of this phase.
 
-The current `ObservationProvider = Callable[[str, str], NativeObservation | str]` is retained only as a synthetic test seam until a separately reviewed typed-evidence interface is implemented. Do not relabel the existing callable as authenticated or native.
+The current `ObservationProvider = Callable[[str, str], NativeObservation | str]` is still retained only as a synthetic test seam. The typed evidence model exists, but the orchestrator and review layer have not yet been migrated to consume it. Do not relabel the existing callable as authenticated or native.
 
 Before introducing a provider implementation, update the state-store schema/contract as necessary to enforce unique resource-key binding and to persist the resource type, Service instance identity, operation identity, and any non-secret correlation metadata required by the selected native mechanism. Add migration and corruption/rollback tests.
 
@@ -292,3 +292,17 @@ No step in this sequence authorizes production Worker activation, arbitrary plug
 - Production Service startup/recovery and Worker resume: **NOT AUTHORIZED**.
 
 The only accepted result of this design phase is a precise, testable evidence contract. A green pure-Python suite can verify validators and decision logic; it cannot mark any native gate VERIFIED.
+
+
+### Typed evidence implementation note
+
+The first pure data-model slice is committed. Its validator requires exact
+matches for Service instance, run, operation, opaque resource key, and
+resource type; rejects stale/future evidence; and permits a favorable
+observation only when evidence is COMPLETE and carries a matching typed
+native identity. It intentionally cannot authenticate the provider.
+
+The SQLite schema does not yet persist Service instance identity, resource
+type, or ownership correlation metadata. Until the next store migration and
+typed review integration are complete, the new validator is a standalone
+model/test boundary and the legacy enum-based orchestrator remains synthetic.
