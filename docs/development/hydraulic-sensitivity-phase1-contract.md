@@ -257,3 +257,18 @@ These are code-audit/test questions, not reasons to expand the approved scientif
 The structured WNTR simulation path now captures results.link[flowrate] in pipe-ID order and stores the signed values in HydraulicResult.flows. The field is appended after warnings with a default of None so existing positional and keyword constructors remain compatible. A successful legacy/Fast result is not required to contain flows; the sensitivity response layer must explicitly reject a missing flow array when flow is requested.
 
 Non-finite flow values classify the structured hydraulic run as unsuccessful, consistently with pressure and velocity. The legacy tuple-returning run_hydraulic_simulation contract is unchanged. The Fast Solver does not yet populate flows and is not enabled for flow-dependent sensitivity execution.
+
+
+### 8.1 Implemented scenario isolation and typed parameter adapters
+
+An internal package at src/wds_optimizer/hydraulics/sensitivity now provides:
+
+- build_isolated_scenario: deep-copies the supplied baseline WNTR model and applies one typed perturbation to the copy only.
+- demand_multiplier: scales every demand-timeseries base_value for selected junctions exactly once; pattern references and categories remain unchanged. A multiplier of zero is allowed; negative and non-finite multipliers are rejected. The global hydraulic demand_multiplier is not modified.
+- pipe_roughness: currently supports Hazen-Williams C only, requires a finite positive value, and rejects other head-loss formulas. Only selected pipe roughness values are changed.
+- reservoir_head_delta: adds a finite delta in metres to selected reservoir base_head values. Optional caller-supplied minimum/maximum bounds are enforced; no universal bounds are invented.
+- ScenarioProvenance records parameter identity, target IDs, requested value, effective per-target values, units, and head-loss formula where applicable.
+
+The adapter layer rejects empty, duplicate, malformed, and unknown selectors. It does not accept arbitrary WNTR attribute paths. Each scenario is independently deep-copied from the same caller-supplied baseline. The returned network remains mutable by its scenario owner; the frozen provenance object is metadata, not a claim that the network itself is immutable.
+
+The test suite includes fake-network adapter tests and a real WNTR model construction test covering multiple demand entries, scenario cloning, and baseline immutability. These tests are added but have not yet been run on the user's Windows environment.
