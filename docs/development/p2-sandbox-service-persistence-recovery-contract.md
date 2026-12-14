@@ -426,6 +426,8 @@ Each `resource_operations` row now persists:
   `ResourceOperationKind`.
 - `correlation_id`: a bounded opaque identifier. New operations receive a
   generated ID unless the caller supplies one to group related operations.
+  Only `None` requests generation; an explicitly supplied empty or malformed
+  value is rejected rather than silently replaced.
   For migrated v1 rows, the original `operation_id` is used as the
   correlation ID; no historical relationship is inferred.
 
