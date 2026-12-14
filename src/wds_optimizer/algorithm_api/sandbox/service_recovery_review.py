@@ -11,6 +11,7 @@ from typing import Mapping
 from .service_state_store import (
     NativeObservation,
     RecoveryDecision,
+    RecoveryPlan,
     ResourceOperationPhase,
     SQLiteServiceStateStore,
     ServiceStateStoreError,
@@ -28,6 +29,16 @@ class RecoveryAssessment:
     decision: RecoveryDecision
     reasons: tuple[str, ...]
 
+    @property
+    def plan(self) -> RecoveryPlan:
+        """Compatibility view matching the store's recovery-plan vocabulary."""
+        return RecoveryPlan(self.decision, self.reasons)
+
+    @property
+    def journal_flag_clear(self) -> bool:
+        """Whether the durable run-level recovery flag is cleared."""
+        return not self.recovery_required
+
 
 def review_recovery_candidates(
     store: SQLiteServiceStateStore,
@@ -38,6 +49,8 @@ def review_recovery_candidates(
     Missing observations are treated as uncertainty. Extra run/resource keys
     are rejected to prevent accidental cross-run evidence attribution.
     """
+    if not isinstance(store, SQLiteServiceStateStore):
+        raise ServiceStateStoreError("store must be a SQLiteServiceStateStore.")
     if not isinstance(observations_by_run, Mapping):
         raise ServiceStateStoreError("observations_by_run must be a mapping.")
 
@@ -71,7 +84,7 @@ def review_recovery_candidates(
         elif record.state.value == "FAILED" and record.recovery_required and not pending:
             decision = RecoveryDecision.QUARANTINE
             reasons = (
-                "FAILED run retains a recovery flag but has no pending resource-operation evidence",
+                "FAILED run recovery metadata is not auto-cleared without explicit cleanup confirmation",
             )
         elif record.state.value == "RELEASED" and record.recovery_required:
             decision = RecoveryDecision.QUARANTINE
