@@ -820,7 +820,7 @@ Changes:
 - Watchdog joining is bounded. If the action remains active after Worker termination is positively confirmed, `SandboxWatchdogError` is raised and `run_and_cleanup()` deliberately does not close the RPC or Worker owners. This avoids racing an active cancellation write; ownership remains available for cleanup after the action unwinds.
 - Added injected tests for transient poll timeout, preserving ProtocolSession state, stuck watchdog termination, and owner retention until the RPC action unwinds. Existing dispatcher test sessions were adapted to the bounded-read interface.
 
-**Verification:** no test command has yet been run for this slice. The changes require the focused Windows rerun before they can be marked VERIFIED. The earlier 86-pass result applies to commit `320a717` and does not cover these new changes.
+**Verification (2026-12-14): VERIFIED —** the user ran the focused Windows regression set after pulling `def31e7`: 147 passed in 48.51s across Windows process, dispatcher, protocol session, IPC, RunSupervisor, Supervisor, and Windows RPC tests. This covers the implemented bounded pipe polling, watchdog ownership-retention path, and resume-boundary API behavior. It does not establish native ACL, hard-quota, token, or aggregate-storage enforcement.
 
 **Roadmap position:** this is still **Stage A / A3.4** (Supervisor/Dispatcher/watchdog orchestration). It advances mechanics that also appear in the Stage A5 acceptance criteria, but **A5 is not declared complete** until its full cancellation-boundary, real-subprocess, timeout, crash, pipe-failure, and cleanup evidence is recorded. A6 end-to-end trusted prototype has not started. Stage B native isolation and Stage C release gates remain open.
 
@@ -834,8 +834,8 @@ Implemented on `work/p2-windows-sandbox`:
 - The Worker validates every binding and consumes the authorization before the native resume call. The same authorization cannot be replayed, including after a failed native resume attempt.
 - Synthetic unit-test issuance exercises the boundary, including missing authorization, cross-Worker replay, one-time consumption, and native-call failure.
 
-**Verification:** implementation committed; target-Windows tests have not yet been run. Do not mark this slice VERIFIED until the focused Windows process tests and relevant sandbox regressions pass.
+**Verification (2026-12-14): VERIFIED —** the user ran `tests/test_algorithm_api_sandbox_windows_process.py` plus the dispatcher, protocol session, IPC, RunSupervisor, Supervisor, and Windows RPC regression set after pulling `def31e7`: 147 passed in 48.51s. This verifies the tested resume-boundary behavior on the target Windows environment, not the underlying production security gates.
 
 **Security limitation:** the private `_issue_resume_authorization()` helper is only an internal issuance seam. It does not verify ACLs, hard per-run or aggregate quotas, writable-path coverage, token restrictions, Job evidence, or recovery controls. Test evidence references are synthetic. No production verifier exists, and production code must not call this helper. The in-process seal is not protection against hostile code already executing in the Host. The production Worker remains non-activating; native ACL and hard-storage gates remain NOT VERIFIED. The fixed-code probe path has no general-purpose authorization bypass.
 
-**Next:** run the focused Windows tests; correct any regressions; then implement the injected Sandbox Run Coordinator using this resume boundary while keeping its production verifier unavailable and launch disabled.
+**Next:** implement the injected Sandbox Run Coordinator using this resume boundary while keeping its production verifier unavailable and launch disabled. No arbitrary user source or production Worker activation is permitted.
