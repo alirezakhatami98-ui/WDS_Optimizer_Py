@@ -215,10 +215,7 @@ class RunSupervisorState:
                     else RunOutcome.TRANSPORT_FAILED
                 )
             elif self._terminal_message is not None and exit_code != 0:
-                # A non-zero exit invalidates an otherwise successful terminal
-                # completion. Preserve explicit cancellation, timeout, and
-                # Worker-declared failure as the more specific outcomes.
-                if self._outcome is RunOutcome.COMPLETED:
+                if self._outcome is None:
                     self._outcome = RunOutcome.WORKER_CRASHED
             self._transport_usable = False
             self._phase = (

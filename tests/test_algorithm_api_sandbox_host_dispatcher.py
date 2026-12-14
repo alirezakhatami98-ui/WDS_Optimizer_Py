@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox.host_dispatcher import HostMessageDispatcher
+from wds_optimizer.algorithm_api.sandbox.supervisor import RunSupervisorState
+from wds_optimizer.algorithm_api.sandbox.run_supervisor import RunSupervisor
+
+
+class FakeSession:
+    def __init__(self, messages):
+        self.messages = list(messages)
+        self.read_calls = 0
+
+    def read_message(self, reader, direction):
+        assert direction == "worker_to_host"
+        self.read_calls += 1
+        if not self.messages:
+            raise EOFError("pipe closed")
+        return self.messages.pop(0)
+
+
+class FakeReader:
+    def read(self, size=-1):
+        return b""
+
+
+class FakeWorker:
+    def wait_for_exit(self, timeout_ms):
+        return 0
+
+    def terminate_and_wait(self, timeout_ms):
+        return 0
+
+    def close(self, *, timeout_ms=5000):
+        pass
+
+
+class FakeRpc:
+    def __init__(self):
+        self.requests = []
+
+    def serve_request(self, request):
+        self.requests.append(request)
+        return {"type": "evaluation_result", "correlation_id": request["message_id"]}
+
+    def request_cancel(self):
+        return True
+
+    def close(self):
+        pass
+
+
+def make_dispatcher(messages):
+    state = RunSupervisorState(30)
+    state.mark_prepared()
+    state.mark_running()
+    supervisor = RunSupervisor(state, worker=FakeWorker(), rpc=FakeRpc())
+    session = FakeSession(messages)
+    rpc = FakeRpc()
+    dispatcher = HostMessageDispatcher(
+        session, reader=FakeReader(), rpc_handler=rpc, supervisor=supervisor
+    )
+    return dispatcher, session, rpc, supervisor
+
+
+def test_dispatcher_is_the_single_reader_and_routes_evaluation_request():
+    request = {"type": "evaluate_batch", "message_id": "batch-1", "payload": {}}
+    dispatcher, session, rpc, _ = make_dispatcher([request])
+    event = dispatcher.dispatch_once()
+    assert session.read_calls == 1
+    assert rpc.requests == [request]
+    assert event.message_type == "evaluate_batch"
+    assert event.response["correlation_id"] == "batch-1"
+
+
+def test_dispatcher_returns_progress_without_treating_it_as_terminal():
+    progress = {"type": "progress", "message_id": "progress-1", "payload": {}}
+    dispatcher, session, rpc, _ = make_dispatcher([progress])
+    event = dispatcher.dispatch_once()
+    assert event.message_type == "progress"
+    assert dispatcher.terminal_seen is False
+    assert rpc.requests == []
+    assert session.read_calls == 1
+
+
+@pytest.mark.parametrize("terminal", ["complete", "cancelled", "failure"])
+def test_dispatcher_records_one_terminal_message(terminal):
+    message = {"type": terminal, "message_id": "terminal-1", "payload": {}}
+    dispatcher, _, _, supervisor = make_dispatcher([message])
+    event = dispatcher.dispatch_once()
+    assert event.message_type == terminal
+    assert dispatcher.terminal_seen
+    assert supervisor.snapshot().terminal_message == terminal
+    with pytest.raises(RuntimeError, match="already been dispatched"):
+        dispatcher.dispatch_once()
+
+
+def test_dispatcher_records_eof_as_transport_failure_without_terminal():
+    dispatcher, _, _, supervisor = make_dispatcher([])
+    with pytest.raises(EOFError):
+        dispatcher.dispatch_once()
+    snapshot = supervisor.snapshot()
+    assert snapshot.terminal_message is None
+    assert snapshot.outcome.value == "transport_failed"
+
+
+def test_dispatch_until_terminal_dispatches_in_order():
+    progress = {"type": "progress", "message_id": "p1", "payload": {}}
+    terminal = {"type": "complete", "message_id": "t1", "payload": {}}
+    dispatcher, session, _, _ = make_dispatcher([progress, terminal])
+    event = dispatcher.dispatch_until_terminal()
+    assert event.message_type == "complete"
+    assert session.read_calls == 2

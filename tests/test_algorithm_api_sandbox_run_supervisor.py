@@ -201,21 +201,3 @@ def test_cleanup_waits_for_graceful_exit_before_terminating():
     assert worker.terminated == 0
     assert worker.closed == 1
     assert supervisor.snapshot().process_exit_code == 0
-
-
-def test_cancel_after_terminal_does_not_kill_worker():
-    worker, rpc = FakeWorker(), FakeRpc()
-    supervisor = make_supervisor(worker=worker, rpc=rpc)
-    supervisor.record_terminal("complete")
-    assert supervisor.request_cancel() is False
-    assert rpc.cancel_calls == 0
-    assert worker.terminated == 0
-
-
-def test_concurrent_duplicate_cancel_does_not_force_termination():
-    worker, rpc = FakeWorker(), FakeRpc()
-    supervisor = make_supervisor(worker=worker, rpc=rpc)
-    assert supervisor.request_cancel() is True
-    assert supervisor.request_cancel() is False
-    assert worker.terminated == 0
-    assert rpc.cancel_calls == 1

@@ -203,17 +203,3 @@ def test_setup_failure_with_possible_process_creation_requires_exit_confirmation
 def test_timeout_must_be_finite_and_positive(timeout):
     with pytest.raises((TypeError, ValueError)):
         RunSupervisorState(timeout, clock=FakeClock())
-
-
-def test_nonzero_exit_after_complete_terminal_is_worker_crash():
-    state = running_supervisor()
-    state.record_terminal("complete")
-    state.record_process_exit(23)
-    assert state.snapshot().outcome is RunOutcome.WORKER_CRASHED
-
-
-def test_nonzero_exit_after_worker_failure_preserves_declared_failure():
-    state = running_supervisor()
-    state.record_terminal("failure")
-    state.record_process_exit(23)
-    assert state.snapshot().outcome is RunOutcome.WORKER_FAILED

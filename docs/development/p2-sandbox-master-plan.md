@@ -679,3 +679,19 @@ Implemented on `work/p2-windows-sandbox`:
 - Unit tests use fake owners only; they do not call Windows APIs.
 
 **Not implemented / not authorized:** production dispatcher, native process creation/resume, AppContainer execution, ACL or hard-storage provisioning, arbitrary plugin-source execution, timeout escalation policy beyond explicit Job termination, or a claim that the sandbox is security-complete. The existing ACL and hard-storage gates remain mandatory.
+
+
+### 7.13 A3.4 Host Message Dispatcher — first implementation slice
+
+Added `sandbox/host_dispatcher.py`:
+
+- The dispatcher is the sole reader of the Worker-to-Host stream during the post-execute phase.
+- It routes validated `evaluate_batch` messages to `HostEvaluatorRpcAdapter.serve_request()`; that method does not read the pipe.
+- The standalone `serve_once()` adapter method remains for existing isolated tests/embedders and must not be used concurrently with a dispatcher on the same stream.
+- Validated `progress` messages are returned as events; `complete`, `cancelled`, and `failure` are recorded exactly once in the RunSupervisor.
+- EOF/read/protocol failures are reported to the Supervisor as transport failure. No terminal message is synthesized.
+- Cancellation is delegated through RunSupervisor to the existing adapter arbiter.
+- Deadline checking is exposed as an explicit outer-loop call. It is not autonomous: a future production run loop must provide periodic watchdog scheduling. Timed reads are intentionally not used because ProtocolSession currently treats read timeout as a failed session.
+- Initialization, source-snapshot negotiation, process/Job integration, graceful/forced exit orchestration, native security gates, and plugin source dispatch remain outside this slice.
+
+Tests use fake session/resource owners and verify routing, single-reader behavior, terminal handling, and EOF classification. They do not prove native Windows process or AppContainer isolation.

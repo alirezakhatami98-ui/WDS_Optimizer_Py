@@ -127,13 +127,23 @@ class HostEvaluatorRpcAdapter:
         return cancellation_won
 
     def serve_once(self, *, timeout_seconds: float | None = None) -> dict[str, Any]:
-        """Handle exactly one Worker evaluation request."""
+        """Compatibility entry point that reads one request then delegates.
+
+        When HostMessageDispatcher is used, it must be the only pipe reader and
+        call serve_request() instead of this method.
+        """
         if self._closed:
             raise RuntimeError("Host Evaluator RPC adapter is closed.")
         request = self._session.read_message(
             self._reader, "worker_to_host", timeout_seconds=timeout_seconds
         )
-        if request["type"] != "evaluate_batch":
+        return self.serve_request(request)
+
+    def serve_request(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Serve one already-validated request supplied by the sole dispatcher."""
+        if self._closed:
+            raise RuntimeError("Host Evaluator RPC adapter is closed.")
+        if not isinstance(request, dict) or request.get("type") != "evaluate_batch":
             self._session.mark_transport_failed()
             raise SandboxProtocolError(
                 "Host Evaluator RPC adapter accepts only evaluate_batch requests."
@@ -200,6 +210,7 @@ class HostEvaluatorRpcAdapter:
             if self._active_arbiter is arbiter:
                 self._active_arbiter = None
         return response
+
 
     def close(self) -> None:
         """Close the owned Host Evaluator once; safe to call repeatedly."""
