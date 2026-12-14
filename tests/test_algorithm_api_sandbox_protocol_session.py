@@ -7,7 +7,7 @@ import uuid
 
 import pytest
 
-from wds_optimizer.algorithm_api.sandbox.errors import SandboxProtocolError
+from wds_optimizer.algorithm_api.sandbox.errors import SandboxIpcReadTimeout, SandboxProtocolError
 from wds_optimizer.algorithm_api.sandbox.protocol import (
     ProtocolSession,
     ProtocolState,
@@ -491,6 +491,22 @@ def test_transport_profile_enforces_complete_encoded_frame_cap():
             {"generation": 1, "max_generations": 20, "metrics": {"large": "x" * 900}},
         )
     assert worker.state is ProtocolState.FAILED
+
+
+def test_protocol_session_read_poll_timeout_does_not_fail_session(monkeypatch):
+    from wds_optimizer.algorithm_api.sandbox import ipc
+
+    session = ProtocolSession(RUN_ID, handshake_message_ids=(HELLO_ID, READY_ID))
+
+    def poll_timeout(*args, **kwargs):
+        raise SandboxIpcReadTimeout("poll expired")
+
+    monkeypatch.setattr(ipc, "_read_frame_with_timeout", poll_timeout)
+    with pytest.raises(SandboxIpcReadTimeout, match="poll expired"):
+        session.read_message(object(), "worker_to_host", timeout_seconds=0.01)
+
+    assert session.state is ProtocolState.READY
+    assert session.outstanding_count == 0
 
 
 def test_protocol_session_transport_failure_abandons_pending_requests_without_terminal_message():
