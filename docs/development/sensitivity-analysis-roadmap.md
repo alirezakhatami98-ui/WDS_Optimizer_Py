@@ -577,3 +577,14 @@ No existing public API contract is to be changed as part of this work.
 - **Validation:** Tests have been committed but have not yet been run locally. The last confirmed local result remains 82 passed before OAT orchestration.
 - **Open issues:** Run the new OAT tests, then focused regression tests. After they pass, add real WNTR benchmark integration checks for Hanoi and Two-loop, including repeatability and scenario-order independence.
 - **Next step:** Validate the OAT orchestration locally before adding benchmark-level acceptance tests.
+
+
+### Session update — 2026-12-15 (OAT regression and benchmark validation expansion)
+
+- **Phase / task:** Phase 1, OAT integration regression and physical-direction benchmark checks.
+- **Validation reported from the Windows environment:** `tests/test_hydraulic_simulation.py` — 12 passed; `tests/test_hydraulic_sensitivity_oat.py` — 5 passed; the initial Hanoi/Two-loop OAT benchmark tests — 2 passed; integrated focused hydraulic/sensitivity regression set — 89 passed.
+- **Fix confirmed:** Pandas row selection now uses explicit `.loc[list(ids)]` for pressure, flow, and velocity selectors, including the legacy pressure/velocity selection path. This resolves tuple-selector failures.
+- **New benchmark coverage committed, pending local execution:** Parameterized real-WNTR OAT tests now exercise demand multiplier, Hazen-Williams roughness, and reservoir-head delta on both Hanoi and Two-loop. They check central stencils, finite derivatives, baseline immutability, and expected minimum-pressure derivative direction/translation.
+- **Physical invariants under test:** Increasing all selected demands should lower the selected minimum pressure; increasing common Hazen-Williams C should raise it; adding the same head delta to every reservoir should translate minimum pressure by approximately the same delta.
+- **Open issues:** The new six-case benchmark matrix has not yet been run. Step-size stability at two perturbation scales remains to be measured; do not infer convergence from the existing single-step tests.
+- **Next step:** Pull and run the expanded benchmark test, then inspect any numerical failures before selecting step-size stability tolerances or declaring Phase 1 accepted.
