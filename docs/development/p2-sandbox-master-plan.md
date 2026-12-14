@@ -1082,3 +1082,44 @@ resume, or arbitrary user-source execution are included or authorized.
 commit. The user's 21-test and 196-test results apply to commit
 `95e9dbe` and precede this documentation commit. Those test results remain
 valid for the code they exercised.
+
+
+### 7.31 — Pure-Python Service IPC codec, schemas, and lifecycle model
+
+Implemented the first non-native Service IPC slice:
+
+- Added `sandbox/service_ipc.py` with the four-byte big-endian length
+  prefix, strict UTF-8 JSON decoding, duplicate-key/non-finite rejection,
+  bounded JSON depth/string/array/object/integer values, and partial
+  stream-read/write handling.
+- Added exact request and response validation for all six registered
+  operations, including UUIDv4 identifiers, operation-specific payload
+  allowlists, UTC timestamps, registered status/error values, and response
+  correlation.
+- Added a per-connection sequence/replay guard that closes the protocol
+  session after malformed, mismatched, or out-of-sequence requests.
+- Added a run lifecycle transition guard with explicit failure codes and
+  forbidden-transition rejection.
+- Added a thread-safe in-memory CreateRun idempotency model for same-request
+  retries and conflicting reuse of an idempotency key.
+- Added `tests/test_algorithm_api_sandbox_service_ipc.py` for framing,
+  schema, sequencing, lifecycle, and idempotency behavior.
+
+**Important limits:** the idempotency registry is process-local and is not
+durable; it is a testable model, not production Service persistence. The
+session assumes authentication has already succeeded. Neither the session
+nor the lifecycle model performs native authentication, process/resource
+management, cleanup, quota enforcement, or security-gate verification.
+Successful frame decoding is not equivalent to schema validation,
+authentication, or authorization.
+
+**Verification:** implementation and tests are committed; target-Windows
+execution is pending. No test result is claimed for this slice. No Windows
+API calls, Service installation, privileged operations, quota experiments,
+Workspace provisioning, Worker resume, or arbitrary user-source execution
+were performed or authorized.
+
+**Next:** user runs the focused new test file first, then the existing
+12-file sandbox regression set. Fix any concrete failures before expanding
+to transport integration. The same-user Host authentication design remains
+a blocking gate and must be solved independently of protocol conformance.
