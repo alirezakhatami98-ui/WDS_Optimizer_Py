@@ -11,6 +11,7 @@ from typing import Callable
 from .service_recovery_review import RecoveryAssessment, review_recovery_candidates
 from .service_state_store import (
     NativeObservation,
+    RecoveryDecision,
     ResourceOperationPhase,
     SQLiteServiceStateStore,
 )
