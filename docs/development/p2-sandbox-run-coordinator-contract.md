@@ -1,6 +1,6 @@
 # P2 — Sandbox Run Coordinator Contract
 
-**Status:** INJECTED COORDINATOR IMPLEMENTED — focused Windows suite passed (158); partial-process recovery changes committed and awaiting Windows execution; production verifier and launch remain disabled  
+**Status:** INJECTED COORDINATOR IMPLEMENTED — partial-process recovery verified on target Windows (39 process tests; 160 focused regression tests); recovery-owner handoff slice committed and awaiting Windows execution; production verifier and launch remain disabled  
 **Branch:** `work/p2-windows-sandbox`
 
 ## Purpose
@@ -198,7 +198,7 @@ The setup paths now use `WindowsPartialProcessOwner`:
 - If native process creation reports success but omits a process HANDLE, the remaining handles are retained as ambiguous ownership and are not closed automatically.
 - If the lower-level native creation routine already attached a recovery owner, the outer Worker factory adopts its Job/IPC resources instead of discarding that owner.
 
-**Verification status:** implementation and deterministic recovery tests are committed; target-Windows execution is pending. These tests establish mocked ownership/ordering only, not native enforcement or OS-level recovery behavior.
+**Verification status:** the user ran the focused Windows process tests after this implementation: 39 passed; the focused eight-file regression suite passed 160 in 42.51s (2026-12-14). This verifies the exercised paths only; deterministic ownership tests do not establish native security enforcement or every OS-level recovery scenario.
 
 
 ## Partial Worker recovery-owner handoff — follow-up
