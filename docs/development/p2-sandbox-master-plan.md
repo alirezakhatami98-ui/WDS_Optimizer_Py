@@ -1294,3 +1294,30 @@ callback remains a synthetic test seam during this staged migration.
 yet run the new focused evidence tests or regression suite. No test result is
 claimed for this slice. Native discovery, Host authentication, cleanup,
 quota, and all OS enforcement gates remain NOT VERIFIED.
+
+
+### 7.38 — Typed Recovery Evidence integration
+
+Integrated the immutable evidence model into the read-only review and startup
+orchestration layers.
+
+- Added review_recovery_candidates_with_evidence(), which accepts evidence
+  keyed by durable operation_id, validates Service/run/operation/resource/type
+  binding and freshness, and downgrades missing, stale, incomplete, conflicting,
+  or mismatched evidence to AMBIGUOUS.
+- Added an evidence_provider path to ServiceRecoveryOrchestrator. It requests
+  one result per pending journal operation rather than one observation per
+  resource key. The legacy enum provider remains available only as a synthetic
+  compatibility/test seam; the two provider modes cannot be combined.
+- Multiple operations sharing one resource key must report the same observation;
+  disagreement becomes AMBIGUOUS.
+- The report continues to keep capacity UNKNOWN and mutating operations blocked.
+
+The typed path still does not authenticate the provider, verify native identity,
+persist a Service instance ID, or perform any native query or cleanup. The
+Service instance ID is currently an explicit caller-supplied expectation, not
+a durable Service identity. SQLite schema migration and provider trust-boundary
+design remain subsequent work.
+
+**Verification:** implementation and tests are committed; target-Windows
+execution is pending. No result is claimed for this integration slice.
