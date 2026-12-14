@@ -199,3 +199,30 @@ The setup paths now use `WindowsPartialProcessOwner`:
 - If the lower-level native creation routine already attached a recovery owner, the outer Worker factory adopts its Job/IPC resources instead of discarding that owner.
 
 **Verification status:** implementation and deterministic recovery tests are committed; target-Windows execution is pending. These tests establish mocked ownership/ordering only, not native enforcement or OS-level recovery behavior.
+
+
+## Partial Worker recovery-owner handoff — follow-up
+
+The target-Windows verification run after the first partial-process recovery
+slice passed **39 tests** in `tests/test_algorithm_api_sandbox_windows_process.py`
+and **160 tests** across the focused eight-file regression suite (2026-12-14).
+This supersedes the earlier pending status for those code paths.
+
+The Coordinator now recognizes `recovery_owner` on a Worker-setup exception.
+It hands that owner to the prepared resource bundle through
+`retain_recovery_owner(owner)`. The resource bundle's `close()` contract is
+to drain partial Worker owners before closing IPC endpoints, workspace,
+AppContainer/profile, or other dependencies. If handoff is missing or fails,
+the Coordinator itself retains both the owner and the resource bundle and does
+not release resources.
+
+`WindowsPartialProcessRecoveryRegistry` provides the Windows-specific
+retention primitive: identity-deduplicated owners, retryable close, and removal
+only after `is_closed` confirms complete cleanup. A failed drain keeps the
+owner in the registry and raises; it is never silently discarded.
+
+No concrete production ResourceFactory is wired yet. Its implementation must
+embed this registry (or provide equivalent semantics) and call
+`close_all()` before releasing dependent resources. Injected tests establish
+handoff and retention semantics only. They do not establish native security
+gates or production activation.
