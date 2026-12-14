@@ -752,6 +752,53 @@ class WindowsPartialProcessOwner:
         self._closed = True
 
 
+class WindowsPartialProcessRecoveryRegistry:
+    """Durably retain partial Worker owners for a prepared-resource lifetime.
+
+    Prepared resource bundles should call retain() when a setup exception
+    carries recovery_owner, and drain this registry before releasing IPC,
+    workspace, profile, or other provisioning resources.
+    """
+
+    def __init__(self) -> None:
+        self._owners: list[WindowsPartialProcessOwner] = []
+        self._lock = threading.RLock()
+
+    @property
+    def retained_owners(self) -> tuple[WindowsPartialProcessOwner, ...]:
+        with self._lock:
+            return tuple(self._owners)
+
+    def retain(self, owner: WindowsPartialProcessOwner) -> None:
+        if not isinstance(owner, WindowsPartialProcessOwner):
+            raise TypeError("Only WindowsPartialProcessOwner instances may be retained.")
+        with self._lock:
+            if owner.is_closed:
+                return
+            if all(existing is not owner for existing in self._owners):
+                self._owners.append(owner)
+
+    def close_all(self, *, timeout_ms: int = 5000) -> None:
+        """Retry every retained owner; remove only owners proven fully closed."""
+        errors: list[str] = []
+        with self._lock:
+            for owner in tuple(self._owners):
+                try:
+                    owner.close(timeout_ms=timeout_ms)
+                except Exception as exc:
+                    errors.append(str(exc))
+                if owner.is_closed:
+                    self._owners.remove(owner)
+            if self._owners:
+                errors.append(
+                    f"{len(self._owners)} partial Worker owner(s) remain retained."
+                )
+            if errors:
+                raise SandboxSetupError(
+                    "Partial Worker recovery remains incomplete: " + " ".join(errors)
+                )
+
+
 def _raise_setup_error_with_recovery(
     message: str, original: BaseException, owner: WindowsPartialProcessOwner
 ) -> None:
