@@ -695,3 +695,18 @@ Added `sandbox/host_dispatcher.py`:
 - Initialization, source-snapshot negotiation, process/Job integration, graceful/forced exit orchestration, native security gates, and plugin source dispatch remain outside this slice.
 
 Tests use fake session/resource owners and verify routing, single-reader behavior, terminal handling, and EOF classification. They do not prove native Windows process or AppContainer isolation.
+
+
+### 7.14 A3.4 dispatcher contract correction and Windows cancellation startup investigation
+
+The first Host Message Dispatcher test run exposed a contract mismatch: the dispatcher annotated its session as `ProtocolSession` and enforced that concrete class with `isinstance`, while the dispatcher tests intentionally inject a small session double implementing the same `read_message(reader, direction)` operation. The dispatcher now declares a structural `_MessageSession` Protocol and validates the required callable method. This preserves the runtime contract while allowing deterministic injected sessions; it does not weaken message validation performed by the real `ProtocolSession`.
+
+The developer-reported results preceding this correction were:
+
+- Dispatcher + Evaluator RPC + ProtocolSession group: **7 failed, 35 passed**. All seven failures were the concrete-class check above.
+- Supervisor state/coordinator group: **37 passed**.
+- Windows real-subprocess RPC group: **1 failed, 1 passed**. The cooperative-cancellation child failed before the IPC handshake, reporting exit code 1 with empty stdout/stderr. The normal RPC test in the same file passed.
+
+The cancellation self-check had one startup-path inconsistency compared with the normal RPC self-check: `activate_verified_runtime(package_root)` ran outside its local exception-wrapping block, and its Windows test did not run the separate `--runtime-self-check` preflight. The activation call is now inside the cancellation function's guarded block, and the test now performs the same isolated runtime preflight before creating inherited pipe endpoints. These changes improve failure classification; **they do not yet establish the root cause of the previously observed exit code 1**.
+
+**Verification status: IMPLEMENTED — AWAITING DEVELOPER WINDOWS RERUN.** Do not mark the Dispatcher correction or cancellation startup path verified until the focused tests pass on the target Windows environment. If cancellation still exits before handshake, preserve the new preflight output and continue diagnosis from the first failing boundary. No native security gate is changed; plugin source import/dispatch remains disabled.
