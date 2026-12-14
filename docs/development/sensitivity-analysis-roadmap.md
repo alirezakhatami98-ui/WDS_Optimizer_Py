@@ -526,3 +526,18 @@ No existing public API contract is to be changed as part of this work.
 - **Validation:** Not yet run locally. The previously recorded selected baseline remains 101 passed; it predates these changes and is not evidence for this implementation.
 - **Open issues:** Run focused hydraulic result/simulation/backend regression tests; then proceed to isolated network scenarios and typed parameter adapters. Fast Solver flow extraction and cross-validation remain deferred.
 - **Next step:** Pull the branch and run the focused regression command provided in the session report.
+
+
+## 16. Development session — 2026-12-15 (scenario isolation and adapters)
+
+- **Phase / task:** Phase 1, isolated scenario construction and physical parameter adapters.
+- **New modules:** src/wds_optimizer/hydraulics/sensitivity/parameters.py, scenario.py, and package exports in __init__.py.
+- **Scenario isolation:** build_isolated_scenario deep-copies the same supplied baseline network for each scenario, then applies exactly one supported typed perturbation. Baseline mutation is not part of the adapter path.
+- **Demand multiplier:** scales every selected junction demand-timeseries base_value once, preserving pattern/category metadata; zero is allowed, negative/non-finite values are rejected, and the global demand multiplier is untouched.
+- **Pipe roughness:** selected pipes only; Phase 1 accepts Hazen-Williams C only and rejects other head-loss formulas.
+- **Reservoir head:** adds delta in metres to selected reservoir base_head; optional model-specific bounds can be supplied.
+- **Provenance:** records parameter, explicit targets, requested value, effective values, units, and head-loss formula when relevant.
+- **Tests added:** fake model tests for target validation, mutation scope, multi-entry demand preservation, formula rejection, reservoir bounds, baseline immutability, scenario-order isolation, plus a real WNTR in-memory network test.
+- **Validation:** not yet run locally. The previous confirmed regression result is 51 passed before these scenario changes.
+- **Open issues:** run focused scenario tests; if WNTR in-memory test passes, run the focused hydraulic regression set. Then build response extraction and OAT estimator contracts.
+- **Important limitation:** this is the scenario/adapter foundation only. It does not yet execute EPANET, calculate responses, or produce sensitivity derivatives.
