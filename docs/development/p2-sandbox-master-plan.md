@@ -784,3 +784,26 @@ The next integration unit should be a dedicated, explicitly gated Sandbox Run Co
 The coordinator must not import or invoke arbitrary user algorithm source in the Host. It must also refuse launch/resume while the required native isolation and hard-storage gates are not verified. Keep the existing in-process `run_algorithm()` behavior unchanged.
 
 **Status:** architecture boundary identified; coordinator implementation intentionally not started in this slice. First inspect the Worker owner construction/launch contract and current capability gates, then define injected coordinator tests before any production launch wiring.
+
+
+### 7.19 Sandbox Run Coordinator contract and launch-gate inspection
+
+A dedicated design contract was added at `docs/development/p2-sandbox-run-coordinator-contract.md`.
+
+Inspection of the current Worker and gate code established:
+
+- `create_suspended_windows_worker()` configures/verifies the Job and returns a suspended Worker; it does not resume it.
+- **The current `WindowsSuspendedWorker.resume()` method has no executable ACL or hard-storage authorization check.** It validates only owner state and the native suspend count. The factory docstring warning is not a gate. This is an enforcement gap that must be closed at the resume boundary before any production integration.
+- `windows.py::inspect_windows_host()` is an API-presence diagnostic, not proof of AppContainer/ACL/quota enforcement.
+- `windows_acl.py` performs read-only path/security inspection and does not establish restrictive ACLs.
+- `windows_quota_probe.py` is read-only and does not enforce hard quotas.
+- The service contract continues to mark identity/token, quota, aggregate storage, storage coverage, IPC authentication, and recovery gates unverified.
+- The ownership composition is viable in principle: Worker owner holds process/Job/session/pipes; RPC owner holds Host Evaluator; RunSupervisor receives both; HostMessageDispatcher remains the sole Worker-to-Host reader and owns the dispatch-to-cleanup boundary.
+
+The new contract defines a run-bound, one-time, opaque resume authorization that must be enforced inside the Worker resume boundary, a proposed injected Coordinator interface, ownership transfer/rollback rules, a state model, and an 18-case injected test matrix. It explicitly preserves the public in-process `run_algorithm()` behavior and forbids arbitrary source execution in the Host.
+
+Two watchdog blockers were also confirmed in `HostMessageDispatcher`:
+1. A watchdog exception is recorded and the watchdog exits, but the dispatcher may still be blocked in its sole `read_message()` call; the current error propagation does not itself prove that the reader was released.
+2. `watchdog.join()` is unbounded, so a stuck cancellation/RPC action can stall cleanup indefinitely.
+
+**Decision:** do not wire the Coordinator to production launch/resume yet. Resolve watchdog failure/timeout semantics first, then enforce opaque authorization at the Worker resume boundary, then implement Coordinator with injected tests. The production verifier remains unavailable until native ACL and hard-storage evidence is complete. No public API, arbitrary plugin dispatch, or native activation is enabled by this design work.
