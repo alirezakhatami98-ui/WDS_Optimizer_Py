@@ -807,3 +807,19 @@ Two watchdog blockers were also confirmed in `HostMessageDispatcher`:
 2. `watchdog.join()` is unbounded, so a stuck cancellation/RPC action can stall cleanup indefinitely.
 
 **Decision:** do not wire the Coordinator to production launch/resume yet. Resolve watchdog failure/timeout semantics first, then enforce opaque authorization at the Worker resume boundary, then implement Coordinator with injected tests. The production verifier remains unavailable until native ACL and hard-storage evidence is complete. No public API, arbitrary plugin dispatch, or native activation is enabled by this design work.
+
+
+### 7.20 A3.4 watchdog bounded-read and failure-retention implementation
+
+The next A3.4 hardening slice is implemented in code and deterministic tests; target-Windows verification is pending.
+
+Changes:
+- Added `SandboxIpcReadTimeout`, a distinct nonfatal polling timeout. `ProtocolSession.read_message(timeout_seconds=...)` no longer marks the protocol session FAILED when a bounded poll expires without a complete frame.
+- The Windows anonymous-pipe timeout path uses `PeekNamedPipe` to poll for a complete bounded frame. The dispatcher remains the only reader; the watchdog does not peek or consume IPC.
+- `HostMessageDispatcher` now polls through the session at the watchdog interval, observes watchdog exceptions, tracks watchdog progress, and detects a watchdog stalled inside a cancellation/deadline action.
+- Watchdog joining is bounded. If the action remains active after Worker termination is positively confirmed, `SandboxWatchdogError` is raised and `run_and_cleanup()` deliberately does not close the RPC or Worker owners. This avoids racing an active cancellation write; ownership remains available for cleanup after the action unwinds.
+- Added injected tests for transient poll timeout, preserving ProtocolSession state, stuck watchdog termination, and owner retention until the RPC action unwinds. Existing dispatcher test sessions were adapted to the bounded-read interface.
+
+**Verification:** no test command has yet been run for this slice. The changes require the focused Windows rerun before they can be marked VERIFIED. The earlier 86-pass result applies to commit `320a717` and does not cover these new changes.
+
+**Roadmap position:** this is still **Stage A / A3.4** (Supervisor/Dispatcher/watchdog orchestration). It advances mechanics that also appear in the Stage A5 acceptance criteria, but **A5 is not declared complete** until its full cancellation-boundary, real-subprocess, timeout, crash, pipe-failure, and cleanup evidence is recorded. A6 end-to-end trusted prototype has not started. Stage B native isolation and Stage C release gates remain open.
