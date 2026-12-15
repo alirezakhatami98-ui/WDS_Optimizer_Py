@@ -181,8 +181,11 @@ def _run_metadata(
         "seed": int(key.seed),
         "status": result.status.value,
         "result_kind": (
-            "fixed_design" if result.diagnostics.get("evaluation_type") == "fixed_design"
-            else "optimized"
+            "fixed_design_reference" if reference_to is not None
+            else (
+                "fixed_design" if result.diagnostics.get("evaluation_type") == "fixed_design"
+                else "optimized"
+            )
         ),
         "backend": result.backend,
         "score": result.score,
