@@ -1,0 +1,411 @@
+"""Transactional action-intent persistence for the isolated schema-v3 harness.
+
+This store is deliberately separate from SQLiteServiceStateStore (schema v2).
+It records intent only; it never performs or authorizes native side effects.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .service_action_persistence import ActionIntentRequest
+from .service_action_registry import ActionKind, ActionPhase, ResourceEndpoint, ResourceType
+from .service_action_v3_schema import ACTION_SCHEMA_VERSION, ActionSchemaV3Error
+
+
+class ActionV3StoreError(RuntimeError):
+    """The isolated v3 action store rejected or could not complete an operation."""
+
+
+class ActionV3IdempotencyConflict(ActionV3StoreError):
+    """An operation ID was reused with different semantic input."""
+
+
+class ActionV3PrerequisiteError(ActionV3StoreError):
+    """An explicit prerequisite is missing, unconfirmed, or not causally earlier."""
+
+
+class ActionV3ResourceError(ActionV3StoreError):
+    """A resource incarnation is missing, conflicting, or unsafe to reuse."""
+
+
+class ActionV3CommitUncertain(ActionV3StoreError):
+    """Commit outcome could not be established; retry only the exact same request."""
+
+
+@dataclass(frozen=True, slots=True)
+class PersistedActionEndpoint:
+    role: str
+    ordinal: int
+    endpoint: ResourceEndpoint
+    sequence: int
+
+
+@dataclass(frozen=True, slots=True)
+class PersistedActionIntent:
+    operation_id: str
+    run_id: str
+    kind: ActionKind
+    phase: ActionPhase
+    phase_version: int
+    correlation_id: str
+    semantic_digest: str
+    journal_order: int
+    endpoints: tuple[PersistedActionEndpoint, ...]
+    prerequisite_operation_ids: tuple[str, ...]
+    created_at_utc: str
+    updated_at_utc: str
+    replayed: bool = False
+
+
+_CREATE_KINDS = frozenset({
+    ActionKind.CREATE_WORKSPACE,
+    ActionKind.CREATE_PROFILE,
+    ActionKind.CREATE_IPC,
+    ActionKind.CREATE_JOB_OBJECT,
+    ActionKind.CREATE_WORKER,
+})
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+class SQLiteActionV3Store:
+    """Atomic intent writer for a standalone schema-v3 database."""
+
+    def __init__(self, database_path: str | Path, *, busy_timeout_ms: int = 5000):
+        if isinstance(database_path, Path):
+            path = database_path
+        elif isinstance(database_path, str) and database_path.strip():
+            path = Path(database_path)
+        else:
+            raise ValueError("An explicit non-empty database path is required.")
+        if not path.exists() or not path.is_file():
+            raise ValueError("An initialized schema-v3 database file is required.")
+        if type(busy_timeout_ms) is not int or not 1 <= busy_timeout_ms <= 30_000:
+            raise ValueError("busy_timeout_ms must be between 1 and 30000.")
+        self._path = path
+        self._busy_timeout_ms = busy_timeout_ms
+        self._verify_database()
+
+    @property
+    def database_path(self) -> Path:
+        return self._path
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            str(self._path),
+            timeout=self._busy_timeout_ms / 1000,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
+        connection.execute("PRAGMA synchronous = FULL")
+        return connection
+
+    def _verify_database(self) -> None:
+        connection = self._connect()
+        try:
+            if connection.execute("PRAGMA user_version").fetchone()[0] != ACTION_SCHEMA_VERSION:
+                raise ActionSchemaV3Error("Action store requires isolated schema version 3.")
+            required = {
+                "runs", "legacy_operation_quarantine", "action_attempts",
+                "resource_incarnations", "resource_sequence_counters",
+                "action_attempt_endpoints", "action_attempt_transitions",
+                "action_attempt_prerequisites",
+            }
+            actual = {
+                row["name"] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if not required.issubset(actual):
+                raise ActionSchemaV3Error("Action store schema is incomplete.")
+            if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ActionSchemaV3Error("Action store failed SQLite quick_check.")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ActionSchemaV3Error("Action store has foreign-key violations.")
+        finally:
+            connection.close()
+
+    def create_intent(self, request: ActionIntentRequest) -> PersistedActionIntent:
+        """Atomically persist intent, prerequisites, endpoint rows, and sequences."""
+        if not isinstance(request, ActionIntentRequest):
+            raise TypeError("request must be an ActionIntentRequest.")
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                """SELECT journal_order, operation_id, run_id, kind, phase, phase_version,
+                          correlation_id, semantic_digest, created_at_utc, updated_at_utc
+                   FROM action_attempts WHERE operation_id = ?""",
+                (request.operation_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing["semantic_digest"] != request.semantic_digest:
+                    raise ActionV3IdempotencyConflict(
+                        "operation_id already exists with different semantic input."
+                    )
+                result = self._load_intent(connection, request.operation_id, replayed=True)
+                connection.rollback()
+                return result
+
+            run = connection.execute(
+                "SELECT state FROM runs WHERE run_id = ?", (request.run_id,)
+            ).fetchone()
+            if run is None:
+                raise ActionV3StoreError("run_id does not identify a persisted Run.")
+            if run["state"] in {"RELEASED", "FAILED"}:
+                raise ActionV3StoreError("terminal Runs cannot accept new action intents.")
+            quarantined = connection.execute(
+                """SELECT 1 FROM legacy_operation_quarantine
+                   WHERE run_id = ? AND disposition = 'UNRESOLVED' LIMIT 1""",
+                (request.run_id,),
+            ).fetchone()
+            if quarantined is not None:
+                raise ActionV3StoreError(
+                    "Run is blocked by unresolved legacy-operation quarantine."
+                )
+
+            prerequisite_orders: list[int] = []
+            for prerequisite_id in request.prerequisite_operation_ids:
+                prerequisite = connection.execute(
+                    """SELECT journal_order, run_id, phase FROM action_attempts
+                       WHERE operation_id = ?""",
+                    (prerequisite_id,),
+                ).fetchone()
+                if prerequisite is None:
+                    raise ActionV3PrerequisiteError(
+                        f"prerequisite {prerequisite_id!r} does not exist."
+                    )
+                if prerequisite["run_id"] != request.run_id:
+                    raise ActionV3PrerequisiteError(
+                        "prerequisite must belong to the same Run."
+                    )
+                if prerequisite["phase"] != ActionPhase.CONFIRMED.value:
+                    raise ActionV3PrerequisiteError(
+                        "prerequisite must be in CONFIRMED phase."
+                    )
+                prerequisite_orders.append(prerequisite["journal_order"])
+
+            next_order = connection.execute(
+                "SELECT COALESCE(MAX(journal_order), 0) + 1 FROM action_attempts"
+            ).fetchone()[0]
+            if any(order >= next_order for order in prerequisite_orders):
+                raise ActionV3PrerequisiteError("prerequisites must be causally earlier.")
+
+            endpoints = [("PRIMARY", 0, request.primary)]
+            endpoints.extend(
+                ("RELATED", index, endpoint)
+                for index, endpoint in enumerate(request.related)
+            )
+            if len({endpoint.resource_key for _, _, endpoint in endpoints}) != len(endpoints):
+                raise ActionV3ResourceError("one action cannot bind the same resource twice.")
+
+            # Validate or reserve each resource incarnation before allocating sequences.
+            for role, ordinal, endpoint in endpoints:
+                incarnation = connection.execute(
+                    """SELECT run_id, resource_type, created_by_operation_id
+                       FROM resource_incarnations WHERE resource_key = ?""",
+                    (endpoint.resource_key,),
+                ).fetchone()
+                is_create_primary = (
+                    request.kind in _CREATE_KINDS and role == "PRIMARY"
+                )
+                if incarnation is None:
+                    if not is_create_primary:
+                        raise ActionV3ResourceError(
+                            "non-Create action requires an existing exact resource incarnation."
+                        )
+                    connection.execute(
+                        """INSERT INTO resource_incarnations
+                           (resource_key, run_id, resource_type, created_by_operation_id, created_at_utc)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (
+                            endpoint.resource_key, request.run_id,
+                            endpoint.resource_type.value, request.operation_id, _utc_now(),
+                        ),
+                    )
+                else:
+                    if (
+                        incarnation["run_id"] != request.run_id
+                        or incarnation["resource_type"] != endpoint.resource_type.value
+                    ):
+                        raise ActionV3ResourceError(
+                            "resource key is already bound to another Run or resource type."
+                        )
+                    if is_create_primary:
+                        previous = connection.execute(
+                            """SELECT phase, operation_id FROM action_attempts
+                               WHERE run_id = ? AND kind = ? AND operation_id != ?
+                                 AND operation_id IN (
+                                     SELECT operation_id FROM action_attempt_endpoints
+                                     WHERE run_id = ? AND resource_key = ?
+                                 )
+                               ORDER BY journal_order DESC LIMIT 1""",
+                            (
+                                request.run_id, request.kind.value, request.operation_id,
+                                request.run_id, endpoint.resource_key,
+                            ),
+                        ).fetchone()
+                        if previous is None or previous["phase"] != ActionPhase.NO_EFFECT_CONFIRMED.value:
+                            raise ActionV3ResourceError(
+                                "Create retry is allowed only after the prior Create attempt "
+                                "for this incarnation is NO_EFFECT_CONFIRMED."
+                            )
+
+            # Insert the snapshot first; deferred creator-operation FK permits reservation rows.
+            now = _utc_now()
+            connection.execute(
+                """INSERT INTO action_attempts
+                   (operation_id, run_id, kind, phase, phase_version, correlation_id,
+                    semantic_digest, semantic_payload, created_at_utc, updated_at_utc)
+                   VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)""",
+                (
+                    request.operation_id, request.run_id, request.kind.value,
+                    ActionPhase.INTENT_RECORDED.value, request.correlation_id,
+                    request.semantic_digest,
+                    json.dumps(
+                        request.canonical_semantic_payload(), sort_keys=True,
+                        ensure_ascii=False, separators=(",", ":"),
+                    ),
+                    now, now,
+                ),
+            )
+
+            persisted_endpoints: list[PersistedActionEndpoint] = []
+            for role, ordinal, endpoint in endpoints:
+                counter = connection.execute(
+                    """SELECT last_sequence FROM resource_sequence_counters
+                       WHERE run_id = ? AND resource_key = ?""",
+                    (request.run_id, endpoint.resource_key),
+                ).fetchone()
+                sequence = 1 if counter is None else counter["last_sequence"] + 1
+                if counter is None:
+                    connection.execute(
+                        """INSERT INTO resource_sequence_counters
+                           (run_id, resource_key, last_sequence) VALUES (?, ?, ?)""",
+                        (request.run_id, endpoint.resource_key, sequence),
+                    )
+                else:
+                    connection.execute(
+                        """UPDATE resource_sequence_counters SET last_sequence = ?
+                           WHERE run_id = ? AND resource_key = ? AND last_sequence = ?""",
+                        (sequence, request.run_id, endpoint.resource_key, counter["last_sequence"]),
+                    )
+                    if connection.execute("SELECT changes()").fetchone()[0] != 1:
+                        raise ActionV3StoreError("resource sequence counter changed unexpectedly.")
+                connection.execute(
+                    """INSERT INTO action_attempt_endpoints
+                       (operation_id, endpoint_role, endpoint_ordinal, run_id,
+                        resource_key, resource_type, resource_sequence)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        request.operation_id, role, ordinal, request.run_id,
+                        endpoint.resource_key, endpoint.resource_type.value, sequence,
+                    ),
+                )
+                persisted_endpoints.append(
+                    PersistedActionEndpoint(role, ordinal, endpoint, sequence)
+                )
+
+            for prerequisite_id in request.prerequisite_operation_ids:
+                connection.execute(
+                    """INSERT INTO action_attempt_prerequisites
+                       (operation_id, prerequisite_operation_id) VALUES (?, ?)""",
+                    (request.operation_id, prerequisite_id),
+                )
+            connection.execute(
+                """INSERT INTO action_attempt_transitions
+                   (operation_id, from_phase, to_phase, phase_version, timestamp_utc, result_code)
+                   VALUES (?, NULL, ?, 0, ?, NULL)""",
+                (request.operation_id, ActionPhase.INTENT_RECORDED.value, now),
+            )
+            connection.commit()
+            return self._load_intent_after_commit(request.operation_id, replayed=False)
+        except (ActionV3StoreError, ActionSchemaV3Error, TypeError, ValueError):
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        except sqlite3.Error as exc:
+            if connection.in_transaction:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise ActionV3StoreError("SQLite rejected the action-intent transaction.") from exc
+        finally:
+            connection.close()
+
+    def _load_intent_after_commit(
+        self, operation_id: str, *, replayed: bool
+    ) -> PersistedActionIntent:
+        connection = self._connect()
+        try:
+            return self._load_intent(connection, operation_id, replayed=replayed)
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _load_intent(
+        connection: sqlite3.Connection, operation_id: str, *, replayed: bool
+    ) -> PersistedActionIntent:
+        row = connection.execute(
+            """SELECT journal_order, operation_id, run_id, kind, phase, phase_version,
+                      correlation_id, semantic_digest, created_at_utc, updated_at_utc
+               FROM action_attempts WHERE operation_id = ?""",
+            (operation_id,),
+        ).fetchone()
+        if row is None:
+            raise ActionV3StoreError("committed action intent could not be read back.")
+        endpoint_rows = connection.execute(
+            """SELECT endpoint_role, endpoint_ordinal, run_id, resource_key,
+                      resource_type, resource_sequence
+               FROM action_attempt_endpoints WHERE operation_id = ?
+               ORDER BY CASE endpoint_role WHEN 'PRIMARY' THEN 0 ELSE 1 END, endpoint_ordinal""",
+            (operation_id,),
+        ).fetchall()
+        prerequisite_rows = connection.execute(
+            """SELECT prerequisite_operation_id FROM action_attempt_prerequisites
+               WHERE operation_id = ? ORDER BY rowid""",
+            (operation_id,),
+        ).fetchall()
+        return PersistedActionIntent(
+            operation_id=row["operation_id"],
+            run_id=row["run_id"],
+            kind=ActionKind(row["kind"]),
+            phase=ActionPhase(row["phase"]),
+            phase_version=row["phase_version"],
+            correlation_id=row["correlation_id"],
+            semantic_digest=row["semantic_digest"],
+            journal_order=row["journal_order"],
+            endpoints=tuple(
+                PersistedActionEndpoint(
+                    role=item["endpoint_role"],
+                    ordinal=item["endpoint_ordinal"],
+                    endpoint=ResourceEndpoint(
+                        item["run_id"], item["resource_key"], ResourceType(item["resource_type"])
+                    ),
+                    sequence=item["resource_sequence"],
+                )
+                for item in endpoint_rows
+            ),
+            prerequisite_operation_ids=tuple(
+                item["prerequisite_operation_id"] for item in prerequisite_rows
+            ),
+            created_at_utc=row["created_at_utc"],
+            updated_at_utc=row["updated_at_utc"],
+            replayed=replayed,
+        )
+
+
+__all__ = [
+    "ActionV3CommitUncertain", "ActionV3IdempotencyConflict",
+    "ActionV3PrerequisiteError", "ActionV3ResourceError", "ActionV3StoreError",
+    "PersistedActionEndpoint", "PersistedActionIntent", "SQLiteActionV3Store",
+]
