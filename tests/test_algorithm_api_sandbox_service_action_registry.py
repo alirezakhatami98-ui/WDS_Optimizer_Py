@@ -13,6 +13,7 @@ from wds_optimizer.algorithm_api.sandbox.service_action_registry import (
     ActionRegistryError,
     ActionRequest,
     ConfirmedAction,
+    JobMembershipReadback,
     ResourceEndpoint,
     ResourceType,
     allowed_phase_transitions,
@@ -164,31 +165,36 @@ def test_assignment_rejects_cross_run_endpoints():
 def test_resume_requires_assignment_gate_and_independent_membership_readback():
     worker = endpoint("run-1", "x-1", ResourceType.WORKER_PROCESS)
     request = ActionRequest(ActionKind.RESUME_WORKER, worker)
+    job = endpoint("run-1", "j-1", ResourceType.JOB_OBJECT)
+    request = ActionRequest(ActionKind.RESUME_WORKER, worker, (job,))
     facts = ActionContext((
         confirmed(worker, ActionKind.CREATE_WORKER),
         confirmed(worker, ActionKind.ASSIGN_WORKER_TO_JOB),
+        confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
     ), security_gate_verified=True)
-    with pytest.raises(ActionPreconditionError, match="membership readback"):
+    with pytest.raises(ActionPreconditionError, match="exact Worker-to-Job pair"):
         validate_action_request(request, facts)
     facts = ActionContext(
         confirmed_actions=facts.confirmed_actions,
         security_gate_verified=True,
-        job_membership_readback_verified=True,
+        job_membership_readbacks=(JobMembershipReadback(worker, job, True),),
     )
     assert validate_action_request(request, facts).kind is ActionKind.RESUME_WORKER
 
 
 def test_resume_rejects_unverified_security_gate():
     worker = endpoint("run-1", "x-1", ResourceType.WORKER_PROCESS)
+    job = endpoint("run-1", "j-1", ResourceType.JOB_OBJECT)
     facts = ActionContext(
         confirmed_actions=(
             confirmed(worker, ActionKind.CREATE_WORKER),
             confirmed(worker, ActionKind.ASSIGN_WORKER_TO_JOB),
+            confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
         ),
-        job_membership_readback_verified=True,
+        job_membership_readbacks=(JobMembershipReadback(worker, job, True),),
     )
     with pytest.raises(ActionPreconditionError, match="SecurityGate"):
-        validate_action_request(ActionRequest(ActionKind.RESUME_WORKER, worker), facts)
+        validate_action_request(ActionRequest(ActionKind.RESUME_WORKER, worker, (job,)), facts)
 
 
 def test_release_requires_process_tree_exit_and_quiescence():
