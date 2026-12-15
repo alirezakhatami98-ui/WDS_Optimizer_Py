@@ -159,7 +159,9 @@ def test_recovery_reviewer_fails_closed_on_invalid_journal_and_unknown_run(tmp_p
 
 
 def test_recovery_reviewer_requires_store_and_verifier_for_same_database(tmp_path):
-    first = _database(tmp_path / "first")
+    first_dir = tmp_path / "first"
+    first_dir.mkdir()
+    first = _database(first_dir)
     second_dir = tmp_path / "second"
     second_dir.mkdir()
     second = _database(second_dir)
