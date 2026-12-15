@@ -715,3 +715,16 @@ No existing public API contract is to be changed as part of this work.
 - **Changes:** Expanded docs/development/optimal-design-sensitivity-phase3-design.md with orchestration, stage reuse, constraint evidence, stable IDs, manifest/run schema, NPZ layout, integrity/resume rules and implementation gates. No executable code changed.
 - **Validation:** Documentation-only change; no tests run.
 - **Next step:** Implement the schema-only layer and pure construction helpers with focused tests. Do not start the pilot.
+
+
+### Session update — 2026-12-16 (Phase 3 schema layer implemented)
+- **Phase / task:** Phase 3 implementation step 1 — metadata schema and artifact identity.
+- **Added package:** src/wds_optimizer/experiments/optimal_design_sensitivity/
+- **Files added:** __init__.py; schema.py; tests/test_optimal_design_sensitivity_schema.py.
+- **Schema surface:** versioned study manifest, study lifecycle/status enums, Stage A/B/C identifiers, run status enum, stable RunKey, per-run manifest index record, artifact layout/path model, UTC timestamp helper, strict JSON-safe conversion and deterministic manifest JSON serialization.
+- **Validation details:** rejects unsafe path components/traversal, invalid timestamps, duplicate/negative seeds, unknown schema versions, unexpected run keys, malformed SHA-256 values, and NumPy arrays in JSON metadata. Supports NumPy scalar values (including integer seeds) and maps non-finite scalar metadata to JSON null. Artifact paths use normalized relative POSIX form for cross-platform reproducibility.
+- **Design boundary:** no optimizer, hydraulic solver, file writing, public API, or generic experiment-runner behavior changed.
+- **Validation status:** focused schema tests are committed but not yet run locally. No test pass is claimed.
+- **Commits:** package init d57c344; schema model bc6c7cf; seed/path validation ccdf4e4; schema tests 7e23036 and d2da6aa; design/roadmap follow-up commits recorded separately.
+- **Next step:** run the focused schema test file; after the user confirms results, implement deterministic seed generation, scenario-specific problem construction and per-family constraint-margin helpers.
+- **Pilot status:** not started; all pilot gates remain in force.
