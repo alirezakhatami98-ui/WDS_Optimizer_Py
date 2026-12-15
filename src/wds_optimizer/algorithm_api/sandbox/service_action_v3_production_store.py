@@ -11,7 +11,8 @@ from .service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
 )
 from .service_action_v3_store import ActionV3StoreError, SQLiteActionV3Store
-from .service_action_v3_verification import (\n    ActionV3VerificationError,\n    SQLiteActionV3Verifier,\n)
+from .service_action_v3_verification import (
+    ActionV3VerificationError,\n    SQLiteActionV3Verifier,\n)
 
 
 class SQLiteProductionActionV3Store(SQLiteActionV3Store):
