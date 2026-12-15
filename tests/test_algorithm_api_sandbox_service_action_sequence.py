@@ -186,3 +186,38 @@ def test_prerequisite_ids_are_unique_and_not_self_referential():
         attempt("op-1", endpoint("w"), 1, prerequisites=("op-0", "op-0"))
     with pytest.raises(ActionSequenceError, match="itself"):
         attempt("op-1", endpoint("w"), 1, prerequisites=("op-1",))
+
+
+def test_attempt_must_begin_with_intent_recorded():
+    with pytest.raises(ActionSequenceError, match="begin at INTENT_RECORDED"):
+        attempt(
+            "op-1", endpoint("w"), 1,
+            phases=(ActionPhase.CONFIRMED,),
+        )
+
+
+def test_intent_recorded_attempt_blocks_later_action():
+    ep = endpoint("w")
+    pending_intent = attempt(
+        "op-1", ep, 1,
+        phases=(ActionPhase.INTENT_RECORDED,),
+    )
+    with pytest.raises(ActionSequenceError, match="unresolved earlier attempt"):
+        validate_action_history((pending_intent, attempt("op-2", ep, 2)))
+
+
+def test_action_endpoints_must_match_closed_registry_types():
+    wrong = endpoint("worker", ResourceType.WORKER_PROCESS)
+    with pytest.raises(ActionSequenceError, match="primary endpoint type"):
+        attempt("op-1", wrong, 1, kind=ActionKind.CREATE_WORKSPACE)
+
+
+def test_multi_resource_action_must_match_registered_related_endpoint_shape():
+    worker = endpoint("worker", ResourceType.WORKER_PROCESS)
+    malformed = ActionAttempt(
+        "op-1", ActionKind.ASSIGN_WORKER_TO_JOB, worker, (),
+        (ResourceSequence(worker, 1),),
+        (ActionPhase.INTENT_RECORDED, ActionPhase.AMBIGUOUS),
+    )
+    with pytest.raises(ActionSequenceError, match="related endpoint types"):
+        validate_action_history((malformed,))
