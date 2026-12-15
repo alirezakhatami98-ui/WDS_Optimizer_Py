@@ -550,6 +550,35 @@ def test_exact_phase_transition_retry_is_idempotent_but_changed_retry_conflicts(
         connection.close()
 
 
+def test_earlier_exact_transition_retry_remains_idempotent_after_later_transition(tmp_path):
+    store, _ = make_store(tmp_path)
+    store.create_intent(request())
+    store.transition_phase(
+        "op-1",
+        expected_phase=ActionPhase.INTENT_RECORDED,
+        expected_version=0,
+        target_phase=ActionPhase.APPLIED_UNCONFIRMED,
+        result_code="started",
+    )
+    latest = store.transition_phase(
+        "op-1",
+        expected_phase=ActionPhase.APPLIED_UNCONFIRMED,
+        expected_version=1,
+        target_phase=ActionPhase.CONFIRMED,
+        result_code="verified",
+    )
+    replay = store.transition_phase(
+        "op-1",
+        expected_phase=ActionPhase.INTENT_RECORDED,
+        expected_version=0,
+        target_phase=ActionPhase.APPLIED_UNCONFIRMED,
+        result_code="started",
+    )
+    assert replay.replayed
+    assert replay.phase is ActionPhase.CONFIRMED
+    assert replay.phase_version == latest.phase_version == 2
+
+
 def test_phase_transition_rejects_stale_version_and_illegal_edges(tmp_path):
     store, _ = make_store(tmp_path)
     store.create_intent(request())
