@@ -58,6 +58,17 @@ class PersistedActionEndpoint:
 
 
 @dataclass(frozen=True, slots=True)
+class PersistedResourceIncarnation:
+    """One reserved resource identity; not proof of native materialization."""
+
+    run_id: str
+    resource_key: str
+    resource_type: ResourceType
+    created_by_operation_id: str
+    created_at_utc: str
+
+
+@dataclass(frozen=True, slots=True)
 class PersistedActionIntent:
     operation_id: str
     run_id: str
@@ -191,6 +202,63 @@ class SQLiteActionV3Store:
             if connection.in_transaction:
                 connection.rollback()
             connection.close()
+
+    def list_resource_incarnations(
+        self, run_id: str
+    ) -> tuple[PersistedResourceIncarnation, ...]:
+        """Read reserved resource identities in stable resource-key order.
+
+        A returned incarnation is a journal reservation, not evidence that a
+        native resource was successfully materialized.
+        """
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            raise ValueError("run_id must be a non-empty bounded token.")
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            return self.list_resource_incarnations_on_connection(connection, run_id)
+        except sqlite3.Error as exc:
+            raise ActionV3StoreError(
+                "Could not read v3 resource incarnations."
+            ) from exc
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
+            connection.close()
+
+    def list_resource_incarnations_on_connection(
+        self, connection: sqlite3.Connection, run_id: str
+    ) -> tuple[PersistedResourceIncarnation, ...]:
+        """Read resource reservations from the caller's existing snapshot."""
+        self._require_active_read_transaction(connection)
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            raise ValueError("run_id must be a non-empty bounded token.")
+        original_row_factory = connection.row_factory
+        try:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                """SELECT run_id, resource_key, resource_type,
+                          created_by_operation_id, created_at_utc
+                   FROM resource_incarnations
+                   WHERE run_id=? ORDER BY resource_key""",
+                (run_id,),
+            ).fetchall()
+            return tuple(
+                PersistedResourceIncarnation(
+                    run_id=row["run_id"],
+                    resource_key=row["resource_key"],
+                    resource_type=ResourceType(row["resource_type"]),
+                    created_by_operation_id=row["created_by_operation_id"],
+                    created_at_utc=row["created_at_utc"],
+                )
+                for row in rows
+            )
+        except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+            raise ActionV3StoreError(
+                "Could not read v3 resource incarnations from the recovery snapshot."
+            ) from exc
+        finally:
+            connection.row_factory = original_row_factory
 
     def list_unresolved_action_attempts(
         self, run_id: str
@@ -944,7 +1012,7 @@ __all__ = [
     "ActionV3CommitUncertain", "ActionV3IdempotencyConflict",
     "ActionV3PrerequisiteError", "ActionV3ResourceError", "ActionV3StoreError",
     "ActionV3PhaseConflict", "ActionV3InvalidPhaseTransition",
-    "PersistedActionEndpoint", "PersistedActionIntent",
+    "PersistedActionEndpoint", "PersistedResourceIncarnation", "PersistedActionIntent",
     "LegacyQuarantineDisposition", "LegacyQuarantineRecord", "V3RunRecoveryCandidate",
     "SQLiteActionV3Store",
 ]
