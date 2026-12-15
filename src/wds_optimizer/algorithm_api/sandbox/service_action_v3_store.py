@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .service_action_persistence import ActionIntentRequest
 from .service_action_registry import ActionKind, ActionPhase, ResourceEndpoint, ResourceType
+from .service_ipc import RunState
 from .service_action_v3_schema import ACTION_SCHEMA_VERSION, ActionSchemaV3Error
 
 
@@ -160,7 +161,11 @@ class SQLiteActionV3Store:
             ).fetchone()
             if run is None:
                 raise ActionV3StoreError("run_id does not identify a persisted Run.")
-            if run["state"] in {"RELEASED", "FAILED"}:
+            try:
+                run_state = RunState(run["state"])
+            except ValueError as exc:
+                raise ActionV3StoreError("Run has an unknown persisted state.") from exc
+            if run_state in {RunState.RELEASED, RunState.FAILED}:
                 raise ActionV3StoreError("terminal Runs cannot accept new action intents.")
             quarantined = connection.execute(
                 """SELECT 1 FROM legacy_operation_quarantine
