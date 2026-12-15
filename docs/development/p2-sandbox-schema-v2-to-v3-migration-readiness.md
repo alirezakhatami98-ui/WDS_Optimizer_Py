@@ -197,3 +197,17 @@ It also defines the Service recovery indexes, v3 query indexes, append-only tran
 **Boundary:** this is a fresh-database schema fixture for contract development and tests. It refuses to initialize an existing non-empty database, is not imported by `SQLiteServiceStateStore`, does not migrate a v2 database, and does not change the active Service schema version. The legacy archive is already named as it must appear after migration; a future migration must still prove that renaming the real v2 table preserves its complete schema and data.
 
 The fixture is an implementation baseline, not yet final migration authorization. Before using it as a migration target, add exact foreign-key/constraint contract verification and test it against a real v2 database produced by both the fresh-v2 initializer and the v1→v2 migration path. No default initializer change or cutover is included.
+
+
+## 12. Exact production schema contract verification — implementation status
+
+**Updated 2026-12-15.** The full-Service v3 fixture has been tightened after reviewing the actual v2 initializer and v1→v2 migration DDL:
+
+- The archived `legacy_resource_operations_v2` table now retains the exact v2 table definition. The composite `(operation_id, run_id)` parent key needed by the quarantine foreign key is supplied by a separate unique index; it is not injected as a new table-level constraint into the archived v2 table.
+- The verifier checks the complete expected foreign-key graph, including the composite operation/run quarantine binding, resource-incarnation binding, endpoint-to-attempt/resource binding, and both prerequisite references.
+- Named index contracts are checked for exact table, column order, and uniqueness, including the composite archive key.
+- Required CHECK-constraint fragments and the deferred resource-creator foreign key are checked.
+- The tests compare the preserved v2 table SQL definitions and legacy-operation index signatures against a real `SQLiteServiceStateStore` database created through the fresh-v2 path and through a constructed v1→v2 migration path.
+- Adversarial tests alter the quarantine foreign-key shape and remove an action-prerequisite CHECK constraint; the verifier must reject both.
+
+The fixture remains isolated and fresh-database-only. These checks do not implement or execute v2→v3 migration, and they do not activate schema v3. User-run test results are still required before proceeding to migration simulation.
