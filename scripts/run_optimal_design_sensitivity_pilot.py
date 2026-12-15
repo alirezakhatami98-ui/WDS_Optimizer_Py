@@ -609,6 +609,10 @@ def run_pilot(
                 flush=True,
             )
             return 130
+        except Exception:
+            store.mark_interrupted()
+            _atomic_json(layout.root / "pilot_summary.json", _build_summary(store))
+            raise
 
         _atomic_json(layout.root / "pilot_summary.json", _build_summary(store))
         print(
