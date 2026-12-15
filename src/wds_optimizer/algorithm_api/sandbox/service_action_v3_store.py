@@ -945,5 +945,6 @@ __all__ = [
     "ActionV3PrerequisiteError", "ActionV3ResourceError", "ActionV3StoreError",
     "ActionV3PhaseConflict", "ActionV3InvalidPhaseTransition",
     "PersistedActionEndpoint", "PersistedActionIntent",
-    "LegacyQuarantineDisposition", "LegacyQuarantineRecord", "SQLiteActionV3Store",
+    "LegacyQuarantineDisposition", "LegacyQuarantineRecord", "V3RunRecoveryCandidate",
+    "SQLiteActionV3Store",
 ]
