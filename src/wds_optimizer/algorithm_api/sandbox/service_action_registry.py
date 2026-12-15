@@ -402,6 +402,11 @@ def validate_action_request(
             raise ActionRegistryError("All action endpoints must belong to the same run.")
     if any(item.endpoint.run_id != request.primary.run_id for item in context.confirmed_actions):
         raise ActionRegistryError("Confirmed action context contains a cross-run endpoint.")
+    if any(
+        item.worker.run_id != request.primary.run_id
+        for item in context.job_membership_readbacks
+    ):
+        raise ActionRegistryError("Membership readback context contains a cross-run endpoint.")
 
     for endpoint in request.dependencies:
         if endpoint.run_id != request.primary.run_id:
