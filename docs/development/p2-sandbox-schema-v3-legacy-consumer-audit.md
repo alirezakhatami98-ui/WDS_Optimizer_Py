@@ -82,3 +82,14 @@ This audit records the known in-repository dependencies that must be migrated be
 - Added focused tests for equivalence with the compatibility wrappers, read-only behavior, and preservation of `PRAGMA user_version=2`.
 
 This is an API-boundary refactor only. The v2 writer methods, lifecycle predicates, and schema verification still use the v2 journal. No v3 action-attempt persistence or migration is implemented by this step.
+
+## 7. Implementation progress — lifecycle predicate adapter
+
+**Completed on 2026-12-15; schema remains v2.**
+
+- Extracted the duplicated v2 resource_operations release check into the single internal adapter _require_legacy_resource_operations_released.
+- Both transition_run(..., target_state=RELEASED) and mark_failed_cleanup_complete(...) now call this adapter inside their existing BEGIN IMMEDIATE transactions.
+- Preserved the existing error messages and the v2 rule that every operation must be RELEASED_CONFIRMED before either lifecycle action can complete.
+- The adapter is explicitly marked legacy-only. At v3 cutover it must be replaced by separate checks for v3 resource/action lifecycle and unresolved legacy quarantine; it must not treat archived v2 rows as sequenced v3 attempts.
+
+This change isolates the remaining lifecycle dependency; it does not yet implement quarantine records, v3 lifecycle predicates, v3 persistence, or schema migration.
