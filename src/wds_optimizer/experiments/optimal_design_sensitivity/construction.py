@@ -179,7 +179,12 @@ def calculate_constraint_margins(
             raise ValueError(f"{key} threshold must be finite.")
         values, element_ids, direction = definitions[key]
         margin = values - threshold if direction == "min" else threshold - values
-        violations = np.maximum(0.0, -margin) / _normalization_scale(threshold, values)
+        # Disabled families retain their signed physical margins for audit,
+        # but are explicitly inactive in violation counts and aggregation.
+        violations = (
+            np.maximum(0.0, -margin) / _normalization_scale(threshold, values)
+            if enabled else np.zeros_like(margin)
+        )
         minimum = float(np.min(margin)) if margin.size else None
         attaining = (
             element_ids[int(np.argmin(margin))]
@@ -192,7 +197,7 @@ def calculate_constraint_margins(
             normalized_violation=violations,
             minimum_margin=minimum,
             attaining_element_id=attaining,
-            violating_count=int(np.count_nonzero(margin < 0.0)),
+            violating_count=int(np.count_nonzero(margin < 0.0)) if enabled else 0,
             mean_normalized_violation=float(np.mean(violations)) if violations.size else 0.0,
         )
     return output
