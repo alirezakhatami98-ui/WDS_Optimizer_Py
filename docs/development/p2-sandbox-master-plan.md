@@ -1358,3 +1358,30 @@ added.
 target-Windows execution is pending. The user's preceding verified result
 was **78 focused tests passed** and **334 tests passed in 40.65s** before
 this schema-v2 implementation.
+
+
+### 7.40 — Pure schema-v3 action registry and endpoint model
+
+Added the first OS-independent action-registry slice on
+`work/p2-windows-sandbox`.
+
+- Added a closed immutable registry for the 14 approved action names.
+- Added immutable `ResourceEndpoint`, `ConfirmedAction`,
+  `ActionRequirement`, `ActionRequest`, and `ActionContext` models.
+- Distinguished primary, related, and prerequisite dependency endpoints so
+  multi-resource actions bind to exact same-run resource incarnations.
+- Added precondition checks for Workspace ACL, Worker creation prerequisites,
+  Worker-to-Job assignment, SecurityGate + membership readback before resume,
+  process-tree exit before dependent resource release, and positive
+  unassigned proof before direct process termination.
+- Added the dedicated v3 action-attempt phase vocabulary and transition table.
+- Retired legacy generic action names rather than aliasing them; explicitly
+  disabled `APPLY_STORAGE_POLICY` until hard-storage enforcement exists.
+- Kept the model separate from schema v2: no SQLite schema, v2 enum, existing
+  row, native API, or runtime behavior was changed.
+
+The model accepts explicit confirmation and gate facts only for pure logical
+validation. It does not authenticate those facts or prove native postconditions.
+
+**Verification status:** focused tests were added; they have not yet been run
+by the user on target Windows. This is not a native enforcement milestone.
