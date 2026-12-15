@@ -58,7 +58,9 @@ from wds_optimizer.hydraulics.units import (
     velocity_from_si, velocity_to_si,
     diameter_to_display,
 )
-from wds_optimizer.app.network_map import build_network_figure
+from wds_optimizer.app.network_map import (
+    build_network_figure, validate_map_result_alignment,
+)
 from wds_optimizer.app.state import init_state
 from wds_optimizer.app.uploads import read_uploaded
 from wds_optimizer.app.jobs import BackgroundJob
@@ -4024,6 +4026,18 @@ def _render_map_tab():
     fixed_1based = []
 
     if experiment is not None and snap is not None and pos is not None:
+        try:
+            validate_map_result_alignment(
+                snap["junction_names"], snap["pipe_names"],
+                Pj_si, Vp_si, pos,
+            )
+        except ValueError as exc:
+            st.error(
+                "Cannot display this run on the network map because its "
+                f"result data does not match the network snapshot: {exc}"
+            )
+            return
+
         pressures = {
             n: pressure_from_si(p, units)
             for n, p in zip(snap["junction_names"], Pj_si)
@@ -4059,6 +4073,15 @@ def _render_map_tab():
         units=units,
     )
     st.plotly_chart(fig, width="stretch")
+    diagnostics = (fig.layout.meta or {}).get(
+        "coordinate_diagnostics", []
+    )
+    for diagnostic in diagnostics:
+        st.warning(
+            "The schematic map is partial. " + diagnostic
+            + ". Add valid XY coordinates to the affected elements "
+            "in the input network to display them."
+        )
 
     if experiment is None:
         st.caption(
