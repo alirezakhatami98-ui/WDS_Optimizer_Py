@@ -2,7 +2,8 @@ import sqlite3
 
 import pytest
 
-from wds_optimizer.algorithm_api.sandbox.service_state_store import SQLiteServiceStateStore\nfrom wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
+from wds_optimizer.algorithm_api.sandbox.service_state_store import SQLiteServiceStateStore
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     PRODUCTION_ACTION_SCHEMA_VERSION,
     ProductionActionSchemaV3Error,
     SQLiteProductionActionSchemaV3,
