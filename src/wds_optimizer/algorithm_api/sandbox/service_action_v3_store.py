@@ -9,6 +9,7 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 
 from .service_action_persistence import ActionIntentRequest
@@ -73,7 +74,7 @@ class PersistedActionIntent:
     replayed: bool = False
 
 
-class LegacyQuarantineDisposition(str, __import__("enum").Enum):
+class LegacyQuarantineDisposition(str, Enum):
     UNRESOLVED = "UNRESOLVED"
     RECONCILED = "RECONCILED"
 
