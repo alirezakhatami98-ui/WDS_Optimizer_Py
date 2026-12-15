@@ -164,7 +164,6 @@ def test_assignment_rejects_cross_run_endpoints():
 
 def test_resume_requires_assignment_gate_and_independent_membership_readback():
     worker = endpoint("run-1", "x-1", ResourceType.WORKER_PROCESS)
-    request = ActionRequest(ActionKind.RESUME_WORKER, worker)
     job = endpoint("run-1", "j-1", ResourceType.JOB_OBJECT)
     request = ActionRequest(ActionKind.RESUME_WORKER, worker, (job,))
     facts = ActionContext((
@@ -228,5 +227,29 @@ def test_action_context_is_not_implicit_native_evidence():
     # The model accepts explicit facts for pure validation only; it performs
     # no native query and makes no claim that these booleans are trustworthy.
     assert ActionContext().security_gate_verified is False
-    assert ActionContext().job_membership_readback_verified is False
+    assert ActionContext().job_membership_readbacks == ()
     assert ActionContext().process_tree_exit_verified is False
+
+
+def test_membership_readback_must_match_exact_worker_and_job_incarnations():
+    worker = endpoint("run-1", "x-1", ResourceType.WORKER_PROCESS)
+    job = endpoint("run-1", "j-1", ResourceType.JOB_OBJECT)
+    other_job = endpoint("run-1", "j-2", ResourceType.JOB_OBJECT)
+    facts = ActionContext(
+        confirmed_actions=(
+            confirmed(worker, ActionKind.CREATE_WORKER),
+            confirmed(worker, ActionKind.ASSIGN_WORKER_TO_JOB),
+            confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
+        ),
+        security_gate_verified=True,
+        job_membership_readbacks=(JobMembershipReadback(worker, other_job, True),),
+    )
+    with pytest.raises(ActionPreconditionError, match="exact Worker-to-Job pair"):
+        validate_action_request(ActionRequest(ActionKind.RESUME_WORKER, worker, (job,)), facts)
+
+
+def test_membership_readback_context_rejects_another_run():
+    worker = endpoint("run-1", "x-1", ResourceType.WORKER_PROCESS)
+    job = endpoint("run-2", "j-1", ResourceType.JOB_OBJECT)
+    with pytest.raises(ActionRegistryError, match="same run"):
+        JobMembershipReadback(worker, job, True)
