@@ -118,6 +118,10 @@ def test_production_store_reads_legacy_quarantine_as_separate_record_type(tmp_pa
     path = _production_database(tmp_path)
     connection = sqlite3.connect(path)
     connection.execute("PRAGMA foreign_keys = ON")
+    # Simulate rows copied into the immutable archive by the migration process.
+    # Production writes remain blocked; only this fixture temporarily removes
+    # the INSERT guard while seeding historical data, then restores it.
+    connection.execute("DROP TRIGGER legacy_archive_no_insert")
     connection.execute(
         """INSERT INTO legacy_resource_operations_v2
            (operation_id, run_id, kind, resource_key, resource_type,
@@ -138,6 +142,11 @@ def test_production_store_reads_legacy_quarantine_as_separate_record_type(tmp_pa
             "legacy-op-1", "run-test-1", "UNSEQUENCED_V2_HISTORY",
             "UNRESOLVED", "2026-12-15T00:00:00Z",
         ),
+    )
+    connection.execute(
+        """CREATE TRIGGER legacy_archive_no_insert
+           BEFORE INSERT ON legacy_resource_operations_v2
+           BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END"""
     )
     connection.commit()
     connection.close()
