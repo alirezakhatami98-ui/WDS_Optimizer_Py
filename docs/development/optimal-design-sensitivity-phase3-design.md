@@ -1,6 +1,6 @@
 # Phase 3 — Optimal-Design Sensitivity: Experimental Design
 
-**Status:** Design draft — SADE reference choice approved; technical protocol pending validation  
+**Status:** Experimental protocol and orchestration/artifact design specified; implementation pending  
 **Branch:** `feature/sensitivity-analysis`  
 **Date:** 2026-12-16  
 **Parent roadmap:** `docs/development/sensitivity-analysis-roadmap.md`
@@ -356,18 +356,172 @@ Predeclare six physical contrasts per network (low/high for each of the three pa
 
 For the main study, 30 seeds is the minimum target. Reassess interval width and missing-pair rate after the pilot; any increase above 30 must be declared before inspecting main-study outcomes.
 
-## 12. Remaining implementation decisions
+## 12. Private orchestration design
 
-The main experimental choices are now fixed. The following engineering details remain to be designed during implementation:
-1. A versioned study-manifest and per-run artifact schema that preserves raw hydraulic arrays without duplicating large data unnecessarily.
-2. The private single-run orchestration boundary and deterministic cleanup behavior.
-3. How to capture per-family raw constraint margins alongside the existing aggregate check_constraints result.
-4. Synthetic isolation tests and a tiny real-network smoke-test configuration before the 10-seed pilot.
+### 12.1 Immutable study inputs and scenario construction
 
-These are implementation details, not reasons to alter the approved scenario levels, SADE settings, backend policy, or statistical protocol without a documented protocol revision.
+At study start, load the unperturbed network and optimization files once through the existing public build_problem path. Treat the returned baseline problem as read-only study input. Snapshot:
+- network identity and ordered pipe/junction IDs;
+- baseline pipe diameters, pipe lengths, diameter candidate vector, unit-cost vector;
+- variable/fixed pipe index arrays;
+- constraint dictionary and unit metadata;
+- input-file hashes and repository commit.
 
-## 13. Current conclusion
+For each required physical model, construct a new network from the immutable baseline (deep copy, then apply one typed physical adapter). Never derive a scenario from a previously perturbed network. Verify that scenario construction changes only the intended physical fields and leaves pipe IDs/order, diameters, lengths, optimization candidates, costs, and variable/fixed partition unchanged.
 
-The initial Phase 3 study protocol is now specified: SADE only; Hanoi and Two-loop; network-wide demand, Hazen–Williams roughness, and reservoir-head stress scenarios; Pmin=30 m only; matched seed master 42; network-specific benchmark SADE budgets; strict Fast EPANET with no fallback; and paired bootstrap/McNemar analysis with Holm multiplicity control.
+A private helper should build the legacy optimization problem from:
+- the fresh scenario network;
+- copied baseline optimization arrays and index arrays;
+- a deep-copied constraint dictionary;
+- copied pipe/junction ordering and unit metadata.
 
-The stress levels are explicitly study-defined and must not be interpreted as measured real-world uncertainty ranges. No Phase 3 implementation or local test result is claimed by this design document.
+It should call the existing build_optimization_problem function rather than duplicate its dictionary schema. Do not change public build_problem or OptimizationRequest for this study.
+
+### 12.2 One isolated SADE run
+
+Implement a private runner around the existing ALGORITHM_REGISTRY["SADE"]["run"] function; do not call the multi-run run_experiment loop.
+
+For one network × scenario × seed:
+1. Allocate a fresh scenario network and a fresh optimization problem.
+2. Build a fresh AlgorithmConfig with the network's frozen NS/MaxGen and copied SADE settings.
+3. Set config.Seed to the exact persisted run seed, config.Cache = {}, config.Restart.Enabled = False, config.Parallel.Enabled = False, and config.constraint_policy = "deb_prefers".
+4. Initialize Fast EPANET through the strict existing _validated_solver(problem) function. Do not call generic get_solver to initialize it, because that helper catches validation errors and silently disables Fast EPANET.
+5. Inject the validated solver into the fresh problem as problem["_solver"] = solver. This is intentional: the existing evaluate_population calls get_solver(problem), which returns the already-injected instance without another initialization or fallback.
+6. Invoke the registered SADE run function with a fresh meta = {}, no shared callbacks, and the fresh problem/config.
+7. For a returned best position, perform one final solver.solve_result(position) evaluation using the same physical scenario and backend. Capture raw pressures, signed flows, velocities, convergence and warnings. Recompute feasibility and aggregate violation from this final response and compare with SADE's returned feasibility; record any mismatch as an integrity error, not as a silent correction.
+8. Close the solver in finally, including when SADE or final evaluation raises. The solver close operation is idempotent; still track whether initialization succeeded so cleanup errors can be recorded without masking the primary failure.
+
+The runner must preserve the distinction between:
+- Success: SADE completed, regardless of hydraulic feasibility;
+- Partial: SADE cancellation returned a usable best-so-far result;
+- Cancelled: cancellation before a usable design was produced;
+- Failed: solver initialization, optimization, or final hydraulic evaluation failed;
+- NotStarted: a scheduled run was not attempted because the study was stopped before it began.
+
+A completed but infeasible design is Success with feasible=false; it is not a failed execution. A strict Fast EPANET initialization/validation failure is Failed; it must never be retried on WNTR.
+
+### 12.3 Stage A/B/C execution graph and avoiding duplicate work
+
+For each network and seed:
+- Stage A: execute baseline SADE once and save the best-design hydraulic evaluation as part of the Stage A artifact.
+- Stage B baseline: reference the exact Stage A final hydraulic evaluation; do not run it a second time.
+- Stage B perturbed: evaluate the Stage A baseline diameter vector on each of the six perturbed physical models, each with a fresh network clone and fresh validated Fast EPANET solver. No optimization is run in Stage B.
+- Stage C perturbed: execute SADE from scratch on each perturbed physical model using the same seed, but with a different fresh network, problem, cache, and solver from its corresponding Stage B evaluation.
+
+This yields, per network × seed, one Stage A optimization, six Stage B fixed-design hydraulic evaluations (with the baseline evaluation reused from Stage A), and six Stage C optimizations. Across two networks this is 14N SADE runs and 12N additional Stage B hydraulic evaluations, with Stage A baseline final evaluations reused. Count Stage C final-design hydraulic evaluations separately from the SADE-internal candidate evaluations.
+
+A failure in one stage must not corrupt or suppress unrelated stages. For example, a failed Stage C run does not erase its Stage B fixed-design result. Preserve stage-level status and explicit dependencies.
+
+### 12.4 Per-family constraint evidence
+
+The final hydraulic response must remain aligned to the complete ordered constraint domains:
+- pressures: every junction_name in the same order used by the optimization evaluator;
+- velocities: every pipe_name in the same order used by the optimization evaluator;
+- flows: every pipe_name, signed, in m³/s.
+
+For every constraint family, store:
+- enabled flag and threshold in SI units;
+- signed raw margin per element (positive = satisfies; negative = violates);
+- minimum margin and attaining element ID;
+- number of violating elements;
+- normalized positive violation array and its mean, matching the current check_constraints normalization.
+
+Margin definitions:
+- Pmin: pressure − Pmin;
+- Pmax: Pmax − pressure;
+- Vmin: velocity − Vmin;
+- Vmax: Vmax − velocity.
+
+For disabled families, preserve the enabled=false flag and threshold but mark their constraint interpretation as inactive; do not include them in aggregate feasibility/violation. The aggregate normalized violation and feasibility recomputed from the enabled families must match check_constraints under the same convergence status. Retain raw hydraulic arrays even when the design is infeasible.
+
+### 12.5 Run identity and determinism
+
+Use a stable logical run key composed of:
+study_id / network_id / stage / scenario_id / seed.
+
+The same seed list is generated once from master seed 42 using the current run_experiment NumPy procedure: default_rng(42), integer draws in [0, 2**32−1), np.unique to remove duplicates (which also sorts the values), and additional draws only if needed until 30 unique seeds exist; then retain the first 30. Persist the exact resulting list in the manifest. Do not regenerate or rely only on the master seed during later analysis.
+
+The deterministic test contract is same input artifact + same scenario + same seed + same software/backend versions ⇒ matching design, objective, feasibility and hydraulic arrays within declared numerical tolerances. It does not assert identical trajectories across different physical scenarios.
+
+## 13. Artifact and manifest schema
+
+Use a versioned, directory-based study artifact. Keep human-readable metadata separate from dense numeric arrays:
+
+artifacts/optimal_design_sensitivity/<study_id>/
+  manifest.json
+  runs/<network_id>/<stage>/<scenario_id>/
+    seed_<seed>.json
+    seed_<seed>.npz
+
+The artifact root is an output location, not a source-controlled fixture. The study implementation should accept an explicit output directory; do not hard-code a developer's local path.
+
+### 13.1 Manifest JSON
+
+The manifest is written before the first run and updated atomically after each completed/failed run. It contains:
+- schema name and integer schema version;
+- study ID, creation timestamp (UTC), protocol version and status;
+- repository commit, Python/platform, WNTR, EPANET and NumPy versions;
+- hashes of INP, diameter candidate, and cost input files;
+- network IDs and ordered element IDs (or references to a compact topology metadata file);
+- scenario definitions, adapter names, targets, requested/effective values, units and provenance;
+- exact ordered 30-seed list, master seed 42, pilot/main allocation;
+- full SADE, constraint, optimization and backend configuration;
+- stage definitions and expected run keys;
+- per-run artifact relative paths, status, checksums and completion timestamps;
+- aggregate counts by network/stage/scenario/status.
+
+The manifest must distinguish planned, running, completed, interrupted and finalized study states. An interrupted process must be resumable by checking completed run keys and artifact integrity; it must not overwrite valid completed runs silently.
+
+### 13.2 Per-run JSON metadata
+
+Each run JSON stores:
+- schema version and stable run key;
+- network, stage, scenario, seed and paired baseline seed;
+- start/end timestamps, elapsed seconds, status, error class/message and traceback reference where appropriate;
+- algorithm identity and full effective SADE configuration;
+- backend identity, backend validation outcome and version information;
+- NFE, NFE-to-best, hydraulic simulation count, convergence/stagnation flags, generations, restart history, and SADE diagnostics (Cv, mean F, mean CR);
+- objective score, feasibility, aggregate violation, full diameter position and a clear statement whether the result is optimized or fixed-design;
+- references/checksums for numeric arrays;
+- per-family enabled flags, SI thresholds, extrema, attaining IDs, violation counts, mean normalized violations;
+- fixed-design comparison reference and paired baseline reference where applicable.
+
+JSON must be standards-compliant: encode unavailable numeric values as null, not NaN or Infinity. Store traceback text in a separate bounded diagnostic field/file if it becomes large.
+
+### 13.3 Numeric NPZ arrays
+
+Use one compressed NPZ per run when numeric data exists. Arrays use explicit names and stable ordering:
+- junction_ids, pipe_ids (string arrays);
+- pressures_m, flows_m3_s, velocities_m_s;
+- pmin_margin_m, pmax_margin_m, vmin_margin_m_s, vmax_margin_m_s;
+- corresponding positive normalized-violation arrays;
+- diameter_position_m, convergence, and optional per-generation SADE diagnostic arrays.
+
+If no valid hydraulic result exists, do not fabricate an NPZ or zero arrays; record the absent array artifact and the reason in JSON. Partial/cancelled runs may store raw arrays only if a final best-so-far design was successfully re-evaluated. Keep raw arrays even for hydraulically infeasible completed designs.
+
+### 13.4 Integrity and resume rules
+
+- Write each JSON/NPZ to a temporary sibling path, flush and close it, then atomically replace the final path.
+- Compute SHA-256 for each finalized artifact and store it in the manifest.
+- Never mark a run complete before its required metadata and numeric artifact have been written and verified.
+- On resume, validate schema version, run key, file existence, checksum and status before skipping a run.
+- A failed run may be retried only through an explicit retry record/attempt number; preserve the original failure rather than overwrite it.
+- Do not use pickle for study artifacts. JSON + NPZ is sufficient for the required structured metadata and numeric arrays.
+
+## 14. Implementation sequence and acceptance gates
+
+1. Schema-only layer: define typed internal models/constants for manifest, scenario/run keys, run status, constraint evidence, and artifact paths. Unit-test validation and JSON-safe serialization.
+2. Pure construction layer: implement seed generation, scenario-specific problem construction, per-family margin calculations, and stable run-key generation. Test copies, immutability, ordering and exact seed pairing.
+3. Single-run execution layer: implement strict Fast EPANET initialization/injection, SADE invocation, final response capture, status mapping and finally cleanup. Use fake networks/solvers first.
+4. Stage orchestrator: implement Stage A, Stage B baseline reuse, Stage B perturbed fixed-design evaluations, Stage C re-optimization, independent stage failures and resumability.
+5. Synthetic matrix tests: verify no network/problem/cache/solver sharing; scenario order independence; exact seed reuse; fixed-design cost invariance; pressure/velocity/flow ID alignment; aggregate feasibility parity; failure denominator correctness; atomic writes and checksum-based resume.
+6. Real-network smoke tests: run one deliberately small SADE configuration and one seed per network, then repeat the same run to check determinism and resource cleanup. This is a technical smoke test only, not a pilot result.
+7. Pilot gate: only after all previous gates pass, run the predeclared 10-seed matrix. Review wall time, NFE, simulation counts, failure modes, feasibility, and paired dispersion before deciding whether the minimum 30-seed main study is adequate.
+
+No implementation may silently change the approved physical scenario levels, SADE settings, seed list, backend, or statistical plan. Any change requires a versioned protocol amendment before examining main-study outcomes.
+
+## 15. Current conclusion
+
+The Phase 3 protocol and the private orchestration/artifact design are specified. The design reuses the existing problem builder, SADE registry entry, strict Fast EPANET validator and constraint semantics without changing public API contracts or generic run_experiment behavior. Each scenario/seed execution is isolated, every stage retains independent status, Stage B baseline work is reused from Stage A, and raw hydraulic evidence is stored separately from metadata.
+
+No Phase 3 executable code or local test result is claimed. Implementation should begin with the schema-only and pure construction layers, followed by synthetic tests; the 10-seed pilot remains gated.
