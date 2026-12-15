@@ -149,3 +149,63 @@ def test_registry_disabled_or_unknown_action_is_rejected():
             "op-13", "run-01", "APPLY_STORAGE_POLICY",
             endpoint(kind=ResourceType.WORKSPACE), correlation_id="corr-13",
         )
+
+
+def test_create_worker_requires_exact_ordered_dependency_endpoints():
+    dependencies = (
+        endpoint(key="workspace", kind=ResourceType.WORKSPACE),
+        endpoint(key="workspace-acl", kind=ResourceType.WORKSPACE),
+        endpoint(key="profile", kind=ResourceType.APPCONTAINER_PROFILE),
+        endpoint(key="ipc", kind=ResourceType.IPC_ENDPOINT),
+        endpoint(key="job", kind=ResourceType.JOB_OBJECT),
+    )
+    request = ActionIntentRequest(
+        "op-worker", "run-01", ActionKind.CREATE_WORKER,
+        endpoint(key="worker", kind=ResourceType.WORKER_PROCESS),
+        correlation_id="corr-worker",
+        dependency_endpoints=dependencies,
+    )
+    assert [
+        item["resource_key"] for item in request.canonical_semantic_payload()["dependencies"]
+    ] == ["workspace", "workspace-acl", "profile", "ipc", "job"]
+
+    with pytest.raises(ActionIntentError, match="dependency endpoint count"):
+        ActionIntentRequest(
+            "op-worker-2", "run-01", ActionKind.CREATE_WORKER,
+            endpoint(key="worker-2", kind=ResourceType.WORKER_PROCESS),
+            correlation_id="corr-worker-2",
+        )
+
+    with pytest.raises(ActionIntentError, match="dependency endpoint types"):
+        ActionIntentRequest(
+            "op-worker-3", "run-01", ActionKind.CREATE_WORKER,
+            endpoint(key="worker-3", kind=ResourceType.WORKER_PROCESS),
+            correlation_id="corr-worker-3",
+            dependency_endpoints=(
+                endpoint(key="workspace", kind=ResourceType.WORKSPACE),
+                endpoint(key="workspace-acl", kind=ResourceType.WORKSPACE),
+                endpoint(key="profile", kind=ResourceType.APPCONTAINER_PROFILE),
+                endpoint(key="ipc", kind=ResourceType.IPC_ENDPOINT),
+                endpoint(key="wrong-job", kind=ResourceType.WORKER_PROCESS),
+            ),
+        )
+
+
+def test_dependency_endpoint_changes_canonical_semantic_digest():
+    common = dict(
+        run_id="run-01",
+        kind=ActionKind.CREATE_WORKER,
+        primary=endpoint(key="worker", kind=ResourceType.WORKER_PROCESS),
+        correlation_id="corr-worker",
+    )
+    base = (
+        endpoint(key="workspace", kind=ResourceType.WORKSPACE),
+        endpoint(key="workspace-acl", kind=ResourceType.WORKSPACE),
+        endpoint(key="profile", kind=ResourceType.APPCONTAINER_PROFILE),
+        endpoint(key="ipc", kind=ResourceType.IPC_ENDPOINT),
+        endpoint(key="job", kind=ResourceType.JOB_OBJECT),
+    )
+    changed = (*base[:-1], endpoint(key="job-other", kind=ResourceType.JOB_OBJECT))
+    first = ActionIntentRequest("op-worker", dependency_endpoints=base, **common)
+    second = ActionIntentRequest("op-worker", dependency_endpoints=changed, **common)
+    assert first.semantic_digest != second.semantic_digest
