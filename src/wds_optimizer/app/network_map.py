@@ -30,6 +30,10 @@ def build_network_figure(wn, mode="preview",
     fixed_pipe_indices : list[int], optional
         1-based indices into ``wn.pipe_name_list``.
 
+    Nodes with missing, malformed, or non-finite XY coordinates and pipes
+    attached to them are omitted. Their identifiers are reported in the
+    figure layout metadata under coordinate_diagnostics.
+
     Colouring semantics
     -------------------
     * No relevant constraint enabled  → gray (preview style).
