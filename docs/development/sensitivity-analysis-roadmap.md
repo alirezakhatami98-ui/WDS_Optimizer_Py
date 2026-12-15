@@ -743,3 +743,18 @@ No existing public API contract is to be changed as part of this work.
 - **Documentation:** Updated `docs/development/optimal-design-sensitivity-phase3-design.md` with implementation status and sequence. No public API or generic `run_experiment` behavior changed.
 - **Open issues:** Run the new runner test file together with schema/construction tests and inspect all failures before proceeding. Stage orchestration, atomic JSON/NPZ persistence, resume logic, real-network smoke tests and the pilot remain gated.
 - **Next step:** Pull `feature/sensitivity-analysis`, run `git diff --check`, then execute the focused Phase 3 schema/construction/runner test set. Do not start the 10-seed pilot.
+
+
+### Session update — 2026-12-16 (Phase 3 Stage A/B/C orchestration implementation)
+
+- **Confirmed Windows validation from prior step:** the user reports the schema + construction + single-run runner focused set — **27 passed in 7.62s**; `git diff --check` produced no output. Git emitted several pack-index unlink warnings after the user answered `n` to retry prompts, but the pull completed as a fast-forward to `978be0f` and the focused tests ran successfully.
+- **New fixed-design evaluator:** added `evaluate_fixed_design_once`, which builds an isolated scenario problem, validates the unchanged full diameter vector, recomputes its pipe-sizing objective, starts strict Fast EPANET, captures raw hydraulic arrays and per-family margins, records non-convergence as a completed infeasible evaluation, and closes the solver.
+- **New orchestration module:** added `orchestration.py` with `NetworkStudySpec`, `StudyExecution`, and `run_study_matrix`.
+- **Stage A:** one baseline SADE optimization per network and seed.
+- **Stage B baseline:** explicit reference to the exact Stage A result; no duplicate hydraulic evaluation.
+- **Stage B perturbed:** evaluates the Stage A design on each perturbed network/seed with a fresh Fast EPANET solver. The objective cost is checked against Stage A as a physical-scenario invariant; a mismatch is marked Failed with `FixedDesignCostInvariantError`.
+- **Stage C perturbed:** independent SADE re-optimization per perturbed scenario/seed. Stage C is not blocked by Stage A or Stage B failure. Stage B fixed-design evaluations are NotStarted only when Stage A has no usable best-so-far position.
+- **Cancellation:** all unattempted logical runs are represented as NotStarted rather than silently omitted.
+- **Synthetic tests added, local validation pending:** stage counts and exact seed pairing; Stage B baseline object/reference reuse; Stage C continuation after Stage A failure; cancellation/NotStarted behavior; fixed-design cost invariant; fixed-design solver cleanup and non-convergence evidence.
+- **Scope boundary:** this is in-memory orchestration only. Atomic JSON/NPZ persistence, manifest updates, checksums, resume/retry, and real-network smoke tests have not been implemented. The 10-seed pilot remains prohibited until these gates pass.
+- **Next step:** pull `feature/sensitivity-analysis`, run `git diff --check`, then execute the Phase 3 schema/construction/runner/orchestration focused tests.
