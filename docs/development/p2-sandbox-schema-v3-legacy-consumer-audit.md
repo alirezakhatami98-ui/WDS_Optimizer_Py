@@ -141,3 +141,17 @@ This is a schema scaffold only. It does not yet expose an action-intent transact
 - Dependency identity is now explicit in the canonical request, but the action-attempt result DTO does not yet expose a typed dependency snapshot.
 - Registry-declared semantic prerequisites are enforced; native readbacks, SecurityGate, runtime integrity, process-tree exit, and other native assertions remain outside this SQLite persistence layer and are not authenticated or established here.
 - No v2 migration, schema activation, Service integration, native operation, or arbitrary Worker execution is included.
+
+
+## 11. Implementation progress — CAS phase-transition API
+
+**Implemented in the isolated schema-v3 harness on 2026-12-15; active Service schema remains v2.**
+
+- Added `SQLiteActionV3Store.transition_phase`, using `BEGIN IMMEDIATE` and an exact compare-and-swap on operation ID, expected phase, and expected phase version.
+- Transition legality is taken from the closed `ActionPhase` transition table. Terminal phases cannot be advanced.
+- The action snapshot update and append-only transition event are committed in the same SQLite transaction. The database now rejects UPDATE and DELETE against the transition-event ledger.
+- An exact retry of an already committed transition is idempotent only when the persisted snapshot and event match the original expected phase/version, target phase, and result code. Stale or semantically different retries raise a phase conflict.
+- Commit ambiguity is resolved by reopening the database and matching both the action snapshot and exact event. If the commit cannot be established, the caller is instructed to retry only the identical transition.
+- The API persists reported phase outcomes; it does not authenticate native evidence, execute native actions, authorize Worker resume, or establish that a claimed postcondition is true.
+
+**Remaining boundaries:** complete semantic journal verification, transition fault-injection tests, and a production evidence-binding contract remain outstanding. Schema v3 is still isolated; no v2 migration or active schema cutover has occurred.
