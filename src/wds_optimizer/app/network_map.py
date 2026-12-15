@@ -7,6 +7,29 @@ import wntr
 from wds_optimizer.optimization.severity import two_sided_severity
 
 
+def _fit_axis_ranges(coords, padding_fraction=0.08):
+    """Return padded XY ranges for valid model coordinates.
+
+    A minimum span keeps single-point or collinear networks visible without
+    introducing geographic assumptions or changing the model coordinates.
+    """
+    points = [xy for xy in coords.values() if xy is not None]
+    if not points:
+        return None, None
+
+    xs = [xy[0] for xy in points]
+    ys = [xy[1] for xy in points]
+
+    def _range(values):
+        low, high = min(values), max(values)
+        span = high - low
+        effective_span = max(span, 1.0)
+        padding = effective_span * padding_fraction
+        return [low - padding, high + padding]
+
+    return _range(xs), _range(ys)
+
+
 def build_network_figure(wn, mode="preview",
                          pressures=None, velocities=None,
                          diameters=None,
@@ -353,12 +376,21 @@ def build_network_figure(wn, mode="preview",
             f"has missing or invalid coordinates: {shown}{suffix}"
         )
 
+    x_range, y_range = _fit_axis_ranges(coords)
+    xaxis = dict(visible=False, scaleanchor="y", scaleratio=1)
+    yaxis = dict(visible=False)
+    if x_range is not None and y_range is not None:
+        xaxis["range"] = x_range
+        yaxis["range"] = y_range
+        xaxis["autorange"] = False
+        yaxis["autorange"] = False
+
     fig.update_layout(
         meta={"coordinate_diagnostics": coordinate_diagnostics},
         height=550,
         margin=dict(l=10, r=10, t=40, b=10),
-        xaxis=dict(visible=False, scaleanchor="y", scaleratio=1),
-        yaxis=dict(visible=False),
+        xaxis=xaxis,
+        yaxis=yaxis,
         hovermode="closest",
         showlegend=True,
         legend=dict(x=0, y=1, bgcolor="rgba(255,255,255,0.7)"),
