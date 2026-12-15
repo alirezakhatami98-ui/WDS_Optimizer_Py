@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.metadata
 import json
 import platform
 import subprocess
@@ -106,13 +105,6 @@ def _git_commit() -> str | None:
         ).stdout.strip()
     except Exception:
         return None
-
-
-def _package_version(name: str) -> str:
-    try:
-        return importlib.metadata.version(name)
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
 
 
 def _constraints() -> dict[str, dict[str, Any]]:
@@ -275,7 +267,8 @@ def _configuration() -> dict[str, Any]:
         "platform": platform.platform(),
         "numpy": np.__version__,
         "wntr": getattr(wntr, "__version__", "unknown"),
-        "epanet_toolkit_package": _package_version("epyt"),
+        "epanet_engine": "strict Fast EPANET solver; WNTR used only for startup parity validation",
+        "epanet_toolkit_version": "not exposed by the current Fast Solver public metadata",
     }
 
 
@@ -613,10 +606,7 @@ def main() -> int:
         type=Path,
         default=ROOT / "artifacts" / "optimal_design_sensitivity",
     )
-    parser.add_argument(
-        "--study-id",
-        default=f"pilot_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}",
-    )
+    parser.add_argument("--study-id", help="Existing study ID for --resume; otherwise a new ID is generated.")
     parser.add_argument(
         "--resume",
         action="store_true",
@@ -630,12 +620,13 @@ def main() -> int:
     args = parser.parse_args()
     if args.retry_failed and not args.resume:
         parser.error("--retry-failed requires --resume.")
-    if args.resume and args.study_id.startswith("pilot_") is False:
+    if args.resume and not args.study_id:
         parser.error("--resume requires the exact saved --study-id.")
+    study_id = args.study_id or f"pilot_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     try:
         return run_pilot(
             output_root=args.output_root.resolve(),
-            study_id=args.study_id,
+            study_id=study_id,
             resume=args.resume,
             retry_failed=args.retry_failed,
         )
