@@ -55,3 +55,6 @@ temp.rpt
 # Generated API v2 Worker runtime experiments
 .worker-runtime-input/
 .worker-runtime-test*/
+
+# Optimal-design sensitivity study artifacts
+artifacts/optimal_design_sensitivity/
