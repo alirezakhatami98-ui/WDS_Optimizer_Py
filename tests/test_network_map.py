@@ -251,7 +251,8 @@ def test_preview_does_not_claim_hydraulic_values(network):
 
 
 def test_partial_coordinates_omit_only_affected_elements_and_report(network):
-    network.get_node("J2").coordinates = None
+    # Bypass WNTR's public setter to simulate malformed imported state.
+    network.get_node("J2")._coordinates = None
 
     fig = build_network_figure(network, mode="preview")
 
@@ -272,7 +273,8 @@ def test_partial_coordinates_omit_only_affected_elements_and_report(network):
     [None, (1.0,), (1.0, np.nan), (np.inf, 2.0), ("bad", 2.0)],
 )
 def test_invalid_coordinates_are_skipped_without_failing(network, coordinates):
-    network.get_node("J2").coordinates = coordinates
+    # Bypass WNTR's public setter to exercise defensive map validation.
+    network.get_node("J2")._coordinates = coordinates
 
     fig = build_network_figure(network, mode="preview")
 
