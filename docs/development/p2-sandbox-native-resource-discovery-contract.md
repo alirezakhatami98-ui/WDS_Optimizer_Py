@@ -767,3 +767,10 @@ This module validates a supplied immutable history only. It does not allocate
 or persist sequence numbers transactionally, establish cross-resource
 causality beyond explicit prerequisite IDs, validate native truth, or replace
 the action registry's semantic precondition checks. SQLite schema remains v2.
+
+
+The sequence validator also requires every attempt history to begin at
+`INTENT_RECORDED` and verifies primary/related endpoint types against the
+closed action registry. An attempt still at `INTENT_RECORDED` is unresolved
+and blocks later actions on its affected resources, just like
+`APPLIED_UNCONFIRMED` and `AMBIGUOUS`.
