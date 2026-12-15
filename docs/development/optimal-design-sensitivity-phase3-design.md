@@ -593,6 +593,10 @@ For instrumented study runs only, SADE emits a callback every generation. The no
 Example commands:
 
 ```powershell
+# Validate inputs, scenarios, seed list and run budget without starting SADE
+python scripts/run_optimal_design_sensitivity_pilot.py --plan-only
+
+# Start a new pilot
 python scripts/run_optimal_design_sensitivity_pilot.py
 python scripts/run_optimal_design_sensitivity_pilot.py --resume --study-id pilot_YYYYMMDDTHHMMSSZ
 python scripts/run_optimal_design_sensitivity_pilot.py --resume --retry-failed --study-id pilot_YYYYMMDDTHHMMSSZ
