@@ -328,6 +328,13 @@ class SQLiteActionV3Verifier:
                     ).fetchone()
                     if (
                         creator["run_id"] != resource["run_id"]
+                        or creator_kind not in {
+                            ActionKind.CREATE_WORKSPACE,
+                            ActionKind.CREATE_PROFILE,
+                            ActionKind.CREATE_IPC,
+                            ActionKind.CREATE_JOB_OBJECT,
+                            ActionKind.CREATE_WORKER,
+                        }
                         or definition.primary_resource_type is not resource_type
                         or primary is None
                         or primary["resource_key"] != key
