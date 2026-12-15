@@ -223,3 +223,16 @@ The fixture remains isolated and fresh-database-only. These checks do not implem
 - Added integration tests that create a full-Service v3 fixture, persist a real `CREATE_WORKSPACE` intent through the production adapter, and verify the resulting action journal. Adversarial tests remove a required production index and confirm that both adapters reject the database.
 
 **Boundary:** these adapters require an already-created full-Service schema-v3 database. They do not migrate schema v2, change `SQLiteServiceStateStore`, add production recovery/lifecycle DTOs, retire v2 writers, or authorize native operations. The active schema marker and default initializer remain v2. User-run focused and regression test results are required before proceeding.
+
+
+## 14. Separate v3 action and legacy-quarantine query APIs — implementation status
+
+**Implemented on 2026-12-15; active Service schema remains v2.**
+
+- Added read-only `list_action_attempts(run_id)`, returning v3 `PersistedActionIntent` records in durable `journal_order`.
+- Added `list_unresolved_action_attempts(run_id)`. It treats `CONFIRMED` and `NO_EFFECT_CONFIRMED` as resolved attempt outcomes; `INTENT_RECORDED`, `APPLIED_UNCONFIRMED`, and `AMBIGUOUS` remain unresolved.
+- Added a distinct immutable `LegacyQuarantineRecord` DTO and `list_legacy_quarantine(run_id, unresolved_only=False)`. Quarantine rows are never converted into v3 action attempts or merged into their chronology.
+- Each query uses a read transaction and returns a stable snapshot. Legacy quarantine disposition is represented by a closed enum.
+- Tests cover v3 attempt enumeration, unresolved-phase filtering after a persisted `NO_EFFECT_CONFIRMED` outcome, and separate retrieval of unresolved legacy quarantine.
+
+**Boundary:** this step introduces the read-model seam only. It does not yet enumerate Run recovery candidates across v3 attempts and legacy quarantine, adapt typed evidence to v3 action/resource identity, alter v2 lifecycle predicates, reconcile quarantine, or activate schema v3. No migration or native operation is performed.
