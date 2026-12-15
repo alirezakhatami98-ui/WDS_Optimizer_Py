@@ -89,6 +89,7 @@ def run_study_matrix(
     seeds: tuple[int, ...] | list[int],
     *,
     cancel_callback: Callable[[], bool] | None = None,
+    progress_callback_factory: Callable[[RunKey], Callable | None] | None = None,
 ) -> StudyExecution:
     """Execute Stage A baseline, Stage B fixed-design and Stage C re-optimization.
 
@@ -142,6 +143,10 @@ def run_study_matrix(
                     population_size=int(spec.population_size),
                     max_generations=int(spec.max_generations),
                     sade_config=spec.sade_config,
+                    progress_callback=(
+                        progress_callback_factory(stage_a_key)
+                        if progress_callback_factory is not None else None
+                    ),
                     cancel_callback=cancel_callback,
                 )
             runs[stage_a_key] = stage_a
@@ -210,6 +215,10 @@ def run_study_matrix(
                         population_size=int(spec.population_size),
                         max_generations=int(spec.max_generations),
                         sade_config=spec.sade_config,
+                        progress_callback=(
+                            progress_callback_factory(key)
+                            if progress_callback_factory is not None else None
+                        ),
                         cancel_callback=cancel_callback,
                     )
                 runs[key] = result
