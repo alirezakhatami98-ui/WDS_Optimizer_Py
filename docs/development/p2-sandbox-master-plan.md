@@ -1416,3 +1416,12 @@ allocate durable sequence numbers transactionally, persist v3 records,
 authenticate native observations, or infer order from timestamps or
 correlation IDs. The active SQLite store remains schema v2.
 **Focused Windows execution is pending.**
+
+
+#### 7.41 refinement — registry shape and unresolved intent
+
+The sequence validator now checks primary/related endpoint types against the
+closed action registry, requires each attempt history to start at
+`INTENT_RECORDED`, and blocks later operations on a resource while an earlier
+attempt remains at `INTENT_RECORDED`, `APPLIED_UNCONFIRMED`, or
+`AMBIGUOUS`. Focused tests cover these boundaries.
