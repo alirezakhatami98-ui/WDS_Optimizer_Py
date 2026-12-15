@@ -263,6 +263,7 @@ class StudyArtifactStore:
                 status=StudyStatus(raw["status"]),
                 expected_run_keys=tuple(raw.get("expected_run_keys", ())),
                 runs=records,
+                aggregate_counts=raw.get("aggregate_counts", {}),
                 schema_name=raw["schema_name"],
                 schema_version=raw["schema_version"],
             )
@@ -271,6 +272,14 @@ class StudyArtifactStore:
         return cls(layout, manifest)
 
     def _write_manifest(self) -> None:
+        counts: dict[str, int] = {}
+        for record in self.manifest.runs.values():
+            parts = record.run_key.split("/")
+            if len(parts) != 5:
+                raise ValueError(f"Invalid run key in manifest: {record.run_key!r}")
+            bucket = "/".join((parts[1], parts[2], parts[3], record.status.value))
+            counts[bucket] = counts.get(bucket, 0) + 1
+        self.manifest.aggregate_counts = counts
         self.manifest.validate()
         _atomic_write_bytes(
             self.layout.manifest_path,
