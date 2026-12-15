@@ -118,6 +118,24 @@ The store must assign a monotonic per-resource sequence inside the same transact
 Schema v2 does not yet implement this model. In particular, its release phases are currently allowed on a create-kind row, and its `attempt_count` is incremented on phase changes rather than representing distinct action attempts. These are known gaps. Schema v3 must introduce the explicit sequence and action-neutral phases, audit the action registry, and quarantine legacy rows whose lifecycle meaning cannot be reconstructed. Native discovery/provider work remains blocked until that migration and its ordering/corruption/concurrency tests are complete.
 
 
+
+### 4.5 Audited Windows action semantics
+
+The concrete Windows API audit establishes the following distinctions:
+
+- `CreateAppContainerProfile` creates the per-user AppContainer profile and returns its SID through an API-allocated buffer. The buffer must be freed with `FreeSid`; this is local memory ownership, not a second durable identity resource. `DeleteAppContainerProfile` deletes the profile. The two effects must not be collapsed into `RELEASE_IDENTITY`. See the Microsoft API contracts for [CreateAppContainerProfile](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-createappcontainerprofile) and [DeleteAppContainerProfile](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-deleteappcontainerprofile).
+- `AssignProcessToJobObject` associates a process with an existing Job Object. Windows documents that the association cannot be broken once made. There is no `UNASSIGN_WORKER_FROM_JOB` compensating action; the association ends with process lifetime. See [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) and [AssignProcessToJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-assignprocesstojobobject).
+- `TerminateJobObject` terminates all processes currently associated with the Job. This is not equivalent to closing the Job handle, waiting for a particular Worker to exit, or proving that the Job object has been destroyed. See [TerminateJobObject](https://learn.microsoft.com/en-us/windows/desktop/api/jobapi2/nf-jobapi2-terminatejobobject).
+- The current process adapter creates a Job Object, configures it, creates a suspended Worker, assigns the Worker, verifies Job limits, and later resumes the Worker. The durable action registry currently lacks dedicated create/configure Job kinds and conflates Job termination with direct Worker termination.
+
+Accordingly, schema v3 must add distinct `CREATE_JOB_OBJECT` and `CONFIGURE_JOB_LIMITS` actions, replace `ASSIGN_JOB` with a two-resource `ASSIGN_WORKER_TO_JOB` relationship action, and split `TERMINATE_WORKER` into `TERMINATE_JOB` and `TERMINATE_PROCESS`. It must retire `RELEASE_IDENTITY`; the transient SID buffer is freed in-process, while the profile has its own delete action. The `APPCONTAINER_SID` evidence category must be reviewed as profile identity evidence rather than assumed to be a separately releasable OS resource.
+
+The assignment action must bind both the Worker subject key/type and Job target key/type to the same run. One resource key cannot establish both endpoints. No compensating unassign action may be invented. The relationship is considered ended only after the exact Worker process incarnation is confirmed exited.
+
+`APPLY_STORAGE_POLICY` remains disabled: the current code's Job limits and telemetry do not prove hard disk quota enforcement. It can enter the executable registry only after the storage mechanism, complete writable-path coverage, policy target, inverse/release action, and independent native readback are specified.
+
+Each v3 action definition must be closed and declare its resource endpoint(s), preconditions, side effect, independent postcondition, dependency edges, retry rules, terminal outcomes, and compensation semantics (including an explicit “irreversible/no inverse” value). No native provider or action executor is authorized by this audit.
+
 ## 5. Typed observation evidence
 
 The current enum-only callback is a test seam, not the future native provider contract.
