@@ -10,7 +10,9 @@ import plotly.graph_objects as go
 import pytest
 import wntr
 
-from wds_optimizer.app.network_map import build_network_figure, _val_to_color
+from wds_optimizer.app.network_map import (
+    build_network_figure, _val_to_color, validate_map_result_alignment,
+)
 
 
 NETWORK_INP = """\
@@ -246,3 +248,61 @@ def test_preview_does_not_claim_hydraulic_values(network):
     )
     junctions = next(trace for trace in fig.data if trace.name == "Junctions")
     assert "Pressure:" not in junctions.hovertemplate
+
+
+def test_partial_coordinates_omit_only_affected_elements_and_report(network):
+    network.get_node("J2").coordinates = None
+
+    fig = build_network_figure(network, mode="preview")
+
+    junctions = next(trace for trace in fig.data if trace.name == "Junctions")
+    reservoirs = next(
+        trace for trace in fig.data if trace.name == "Reservoir/Tank"
+    )
+    assert list(junctions.customdata) == ["J1"]
+    assert list(reservoirs.customdata) == ["R1"]
+    assert len(_pipe_traces(fig)) == 1
+    diagnostics = fig.layout.meta["coordinate_diagnostics"]
+    assert any("J2" in item for item in diagnostics)
+    assert any("P2" in item for item in diagnostics)
+
+
+@pytest.mark.parametrize(
+    "coordinates",
+    [None, (1.0,), (1.0, np.nan), (np.inf, 2.0), ("bad", 2.0)],
+)
+def test_invalid_coordinates_are_skipped_without_failing(network, coordinates):
+    network.get_node("J2").coordinates = coordinates
+
+    fig = build_network_figure(network, mode="preview")
+
+    junctions = next(trace for trace in fig.data if trace.name == "Junctions")
+    assert list(junctions.customdata) == ["J1"]
+    assert fig.layout.meta["coordinate_diagnostics"]
+
+
+def test_result_alignment_accepts_matching_vectors():
+    validate_map_result_alignment(
+        ["J1", "J2"], ["P1", "P2"],
+        np.array([10.0, 20.0]), np.array([0.5, 1.0]),
+        np.array([0.2, 0.3]),
+    )
+
+
+@pytest.mark.parametrize(
+    "pressures, velocities, diameters, expected_message",
+    [
+        ([10.0], [0.5, 1.0], [0.2, 0.3], "junction pressure"),
+        ([10.0, 20.0], [0.5], [0.2, 0.3], "pipe velocity"),
+        ([10.0, 20.0], [0.5, 1.0], [0.2], "pipe diameter"),
+        ([10.0, 20.0], [0.5, 1.0, 1.5], [0.2, 0.3], "pipe velocity"),
+    ],
+)
+def test_result_alignment_rejects_short_or_long_vectors(
+    pressures, velocities, diameters, expected_message
+):
+    with pytest.raises(ValueError, match=expected_message):
+        validate_map_result_alignment(
+            ["J1", "J2"], ["P1", "P2"],
+            pressures, velocities, diameters,
+        )
