@@ -1,0 +1,369 @@
+"""Full-Service schema-v3 contract fixture.
+
+This module creates a NEW test database with the complete Service v2 table
+contract preserved alongside the normalized v3 action journal. It is a schema
+contract fixture only: it does not migrate, attach to, or modify an existing
+Service database and is not imported by SQLiteServiceStateStore.
+"""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+
+PRODUCTION_ACTION_SCHEMA_VERSION = 3
+
+_SERVICE_TABLE_COLUMNS = {
+    "runs": (
+        "run_id", "owner_ref", "requested_profile", "plugin_snapshot_sha256",
+        "state", "failure_code", "state_version", "created_at_utc",
+        "updated_at_utc", "expires_at_utc", "recovery_required",
+    ),
+    "idempotency": (
+        "idempotency_key", "request_digest", "owner_ref", "run_id",
+        "created_at_utc",
+    ),
+    "transition_journal": (
+        "journal_id", "run_id", "from_state", "to_state", "from_version",
+        "to_version", "reason", "timestamp_utc", "failure_code",
+    ),
+    "store_metadata": ("singleton_id", "service_instance_id", "created_at_utc"),
+    "legacy_resource_operations_v2": (
+        "operation_id", "run_id", "kind", "resource_key", "resource_type",
+        "correlation_id", "phase", "attempt_count", "created_at_utc",
+        "updated_at_utc", "result_code",
+    ),
+}
+_ACTION_TABLE_COLUMNS = {
+    "legacy_operation_quarantine": (
+        "operation_id", "run_id", "reason_code", "disposition", "created_at_utc",
+    ),
+    "action_attempts": (
+        "journal_order", "operation_id", "run_id", "kind", "phase",
+        "phase_version", "correlation_id", "semantic_digest", "semantic_payload",
+        "created_at_utc", "updated_at_utc", "result_code",
+    ),
+    "resource_incarnations": (
+        "resource_key", "run_id", "resource_type", "created_by_operation_id",
+        "created_at_utc",
+    ),
+    "resource_sequence_counters": ("run_id", "resource_key", "last_sequence"),
+    "action_attempt_endpoints": (
+        "operation_id", "endpoint_role", "endpoint_ordinal", "run_id",
+        "resource_key", "resource_type", "resource_sequence",
+    ),
+    "action_attempt_transitions": (
+        "event_id", "operation_id", "from_phase", "to_phase", "phase_version",
+        "timestamp_utc", "result_code",
+    ),
+    "action_attempt_prerequisites": ("operation_id", "prerequisite_operation_id"),
+}
+
+
+class ProductionActionSchemaV3Error(RuntimeError):
+    """The full-Service schema-v3 contract fixture is invalid or unsupported."""
+
+
+class SQLiteProductionActionSchemaV3:
+    """Create and verify a fresh full-Service v3 schema fixture; never migrate."""
+
+    def __init__(self, database_path: str | Path, *, busy_timeout_ms: int = 5000):
+        if isinstance(database_path, Path):
+            path = database_path
+        elif isinstance(database_path, str) and database_path.strip():
+            path = Path(database_path)
+        else:
+            raise ValueError("An explicit non-empty database path is required.")
+        if str(path) == ":memory:":
+            raise ValueError("A file-backed database path is required.")
+        if type(busy_timeout_ms) is not int or not 1 <= busy_timeout_ms <= 30_000:
+            raise ValueError("busy_timeout_ms must be between 1 and 30000.")
+        if path.exists() and path.is_dir():
+            raise ValueError("database_path must identify a file, not a directory.")
+        if not path.parent.exists():
+            raise ValueError("database parent directory must already exist.")
+        self._path = path
+        self._busy_timeout_ms = busy_timeout_ms
+        self._initialize()
+
+    @property
+    def database_path(self) -> Path:
+        return self._path
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            str(self._path), timeout=self._busy_timeout_ms / 1000,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
+        connection.execute("PRAGMA synchronous = FULL")
+        return connection
+
+    def _initialize(self) -> None:
+        connection = self._connect()
+        try:
+            connection.execute("PRAGMA journal_mode = DELETE")
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version == PRODUCTION_ACTION_SCHEMA_VERSION:
+                self._verify(connection)
+                return
+            if version != 0:
+                raise ProductionActionSchemaV3Error(
+                    "Refusing to initialize a database with another schema version."
+                )
+            existing = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+            if existing:
+                raise ProductionActionSchemaV3Error(
+                    "Refusing to initialize over a non-empty database."
+                )
+            self._create(connection)
+            self._verify(connection)
+        except ProductionActionSchemaV3Error:
+            raise
+        except sqlite3.Error as exc:
+            raise ProductionActionSchemaV3Error(
+                "Could not initialize or verify the full-Service schema-v3 fixture."
+            ) from exc
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _create(connection: sqlite3.Connection) -> None:
+        ddl = """
+        BEGIN IMMEDIATE;
+        CREATE TABLE runs (
+            run_id TEXT PRIMARY KEY,
+            owner_ref TEXT NOT NULL,
+            requested_profile TEXT NOT NULL CHECK (requested_profile = 'standard-v1'),
+            plugin_snapshot_sha256 TEXT NOT NULL,
+            state TEXT NOT NULL,
+            failure_code TEXT,
+            state_version INTEGER NOT NULL CHECK (state_version >= 0),
+            created_at_utc TEXT NOT NULL,
+            updated_at_utc TEXT NOT NULL,
+            expires_at_utc TEXT,
+            recovery_required INTEGER NOT NULL CHECK (recovery_required IN (0, 1))
+        );
+        CREATE TABLE idempotency (
+            idempotency_key TEXT PRIMARY KEY,
+            request_digest TEXT NOT NULL,
+            owner_ref TEXT NOT NULL,
+            run_id TEXT NOT NULL UNIQUE REFERENCES runs(run_id),
+            created_at_utc TEXT NOT NULL
+        );
+        CREATE TABLE transition_journal (
+            journal_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            from_state TEXT,
+            to_state TEXT NOT NULL,
+            from_version INTEGER,
+            to_version INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            timestamp_utc TEXT NOT NULL,
+            failure_code TEXT
+        );
+        CREATE TABLE legacy_resource_operations_v2 (
+            operation_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            kind TEXT NOT NULL,
+            resource_key TEXT NOT NULL,
+            resource_type TEXT NOT NULL CHECK (resource_type IN (
+                'WORKER_PROCESS', 'JOB_OBJECT', 'IPC_ENDPOINT',
+                'APPCONTAINER_PROFILE', 'APPCONTAINER_SID',
+                'WORKSPACE', 'STORAGE_POLICY', 'SERVICE_IDENTITY'
+            )),
+            correlation_id TEXT NOT NULL CHECK (length(correlation_id) BETWEEN 1 AND 128),
+            phase TEXT NOT NULL,
+            attempt_count INTEGER NOT NULL CHECK (attempt_count >= 1),
+            created_at_utc TEXT NOT NULL,
+            updated_at_utc TEXT NOT NULL,
+            result_code TEXT,
+            UNIQUE (operation_id, run_id)
+        );
+        CREATE TABLE store_metadata (
+            singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+            service_instance_id TEXT NOT NULL UNIQUE,
+            created_at_utc TEXT NOT NULL
+        );
+        CREATE TABLE legacy_operation_quarantine (
+            operation_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            reason_code TEXT NOT NULL CHECK (reason_code = 'UNSEQUENCED_V2_HISTORY'),
+            disposition TEXT NOT NULL CHECK (disposition IN ('UNRESOLVED', 'RECONCILED')),
+            created_at_utc TEXT NOT NULL,
+            FOREIGN KEY (operation_id, run_id)
+                REFERENCES legacy_resource_operations_v2(operation_id, run_id)
+        );
+        CREATE TABLE action_attempts (
+            journal_order INTEGER PRIMARY KEY AUTOINCREMENT,
+            operation_id TEXT NOT NULL UNIQUE,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            kind TEXT NOT NULL,
+            phase TEXT NOT NULL,
+            phase_version INTEGER NOT NULL CHECK (phase_version >= 0),
+            correlation_id TEXT NOT NULL,
+            semantic_digest TEXT NOT NULL CHECK (length(semantic_digest) = 64),
+            semantic_payload TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL,
+            updated_at_utc TEXT NOT NULL,
+            result_code TEXT,
+            UNIQUE (operation_id, run_id)
+        );
+        CREATE TABLE resource_incarnations (
+            resource_key TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            resource_type TEXT NOT NULL,
+            created_by_operation_id TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL,
+            UNIQUE (run_id, resource_key),
+            UNIQUE (run_id, resource_key, resource_type),
+            FOREIGN KEY (created_by_operation_id)
+                REFERENCES action_attempts(operation_id)
+                DEFERRABLE INITIALLY DEFERRED
+        );
+        CREATE TABLE resource_sequence_counters (
+            run_id TEXT NOT NULL,
+            resource_key TEXT NOT NULL,
+            last_sequence INTEGER NOT NULL CHECK (last_sequence >= 1),
+            PRIMARY KEY (run_id, resource_key),
+            FOREIGN KEY (run_id, resource_key)
+                REFERENCES resource_incarnations(run_id, resource_key)
+        );
+        CREATE TABLE action_attempt_endpoints (
+            operation_id TEXT NOT NULL,
+            endpoint_role TEXT NOT NULL CHECK (endpoint_role IN ('PRIMARY', 'RELATED')),
+            endpoint_ordinal INTEGER NOT NULL CHECK (endpoint_ordinal >= 0),
+            run_id TEXT NOT NULL,
+            resource_key TEXT NOT NULL,
+            resource_type TEXT NOT NULL,
+            resource_sequence INTEGER NOT NULL CHECK (resource_sequence >= 1),
+            PRIMARY KEY (operation_id, endpoint_role, endpoint_ordinal),
+            UNIQUE (run_id, resource_key, resource_sequence),
+            FOREIGN KEY (operation_id, run_id)
+                REFERENCES action_attempts(operation_id, run_id),
+            FOREIGN KEY (run_id, resource_key, resource_type)
+                REFERENCES resource_incarnations(run_id, resource_key, resource_type)
+        );
+        CREATE TABLE action_attempt_transitions (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            operation_id TEXT NOT NULL REFERENCES action_attempts(operation_id),
+            from_phase TEXT,
+            to_phase TEXT NOT NULL,
+            phase_version INTEGER NOT NULL CHECK (phase_version >= 0),
+            timestamp_utc TEXT NOT NULL,
+            result_code TEXT,
+            UNIQUE (operation_id, phase_version)
+        );
+        CREATE TABLE action_attempt_prerequisites (
+            operation_id TEXT NOT NULL REFERENCES action_attempts(operation_id),
+            prerequisite_operation_id TEXT NOT NULL REFERENCES action_attempts(operation_id),
+            PRIMARY KEY (operation_id, prerequisite_operation_id),
+            CHECK (operation_id != prerequisite_operation_id)
+        );
+        CREATE INDEX idx_runs_recovery ON runs(state, recovery_required);
+        CREATE INDEX idx_legacy_resource_ops_run
+            ON legacy_resource_operations_v2(run_id, phase);
+        CREATE INDEX idx_action_attempts_run_order
+            ON action_attempts(run_id, journal_order);
+        CREATE INDEX idx_action_endpoints_resource
+            ON action_attempt_endpoints(run_id, resource_key, resource_sequence);
+        CREATE INDEX idx_legacy_quarantine_run
+            ON legacy_operation_quarantine(run_id, disposition);
+        CREATE TRIGGER action_transitions_no_update
+            BEFORE UPDATE ON action_attempt_transitions
+            BEGIN SELECT RAISE(ABORT, 'action transition journal is append-only'); END;
+        CREATE TRIGGER action_transitions_no_delete
+            BEFORE DELETE ON action_attempt_transitions
+            BEGIN SELECT RAISE(ABORT, 'action transition journal is append-only'); END;
+        CREATE TRIGGER legacy_archive_no_insert
+            BEFORE INSERT ON legacy_resource_operations_v2
+            BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END;
+        CREATE TRIGGER legacy_archive_no_update
+            BEFORE UPDATE ON legacy_resource_operations_v2
+            BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END;
+        CREATE TRIGGER legacy_archive_no_delete
+            BEFORE DELETE ON legacy_resource_operations_v2
+            BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END;
+        PRAGMA user_version = 3;
+        COMMIT;
+        """
+        try:
+            connection.executescript(ddl)
+        except Exception:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+
+    @staticmethod
+    def _verify(connection: sqlite3.Connection) -> None:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version != PRODUCTION_ACTION_SCHEMA_VERSION:
+            raise ProductionActionSchemaV3Error("Production schema-v3 marker is inconsistent.")
+        actual_tables = {
+            row["name"] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ) if not row["name"].startswith("sqlite_")
+        }
+        expected_tables = set(_SERVICE_TABLE_COLUMNS) | set(_ACTION_TABLE_COLUMNS)
+        if actual_tables != expected_tables:
+            raise ProductionActionSchemaV3Error(
+                "Full-Service schema-v3 table inventory is incomplete or unexpected."
+            )
+        for table, expected_columns in {**_SERVICE_TABLE_COLUMNS, **_ACTION_TABLE_COLUMNS}.items():
+            actual_columns = tuple(
+                row["name"] for row in connection.execute(f"PRAGMA table_info({table})")
+            )
+            if actual_columns != expected_columns:
+                raise ProductionActionSchemaV3Error(
+                    f"Full-Service schema-v3 columns are incompatible for {table}."
+                )
+        required_indexes = {
+            "idx_runs_recovery", "idx_legacy_resource_ops_run",
+            "idx_action_attempts_run_order", "idx_action_endpoints_resource",
+            "idx_legacy_quarantine_run",
+        }
+        actual_indexes = {
+            row["name"] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            ) if not row["name"].startswith("sqlite_autoindex_")
+        }
+        if not required_indexes.issubset(actual_indexes):
+            raise ProductionActionSchemaV3Error("Full-Service schema-v3 indexes are incomplete.")
+        required_triggers = {
+            "action_transitions_no_update", "action_transitions_no_delete",
+            "legacy_archive_no_insert", "legacy_archive_no_update", "legacy_archive_no_delete",
+        }
+        actual_triggers = {
+            row["name"] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger'"
+            )
+        }
+        if not required_triggers.issubset(actual_triggers):
+            raise ProductionActionSchemaV3Error("Full-Service schema-v3 immutability triggers are incomplete.")
+        fk_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_errors:
+            raise ProductionActionSchemaV3Error("Full-Service schema-v3 has foreign-key violations.")
+        integrity = connection.execute("PRAGMA quick_check").fetchone()[0]
+        if integrity != "ok":
+            raise ProductionActionSchemaV3Error("Full-Service schema-v3 failed SQLite quick_check.")
+
+    @staticmethod
+    def verify_connection(connection: sqlite3.Connection) -> None:
+        """Verify an already-open connection without changing transaction state."""
+        try:
+            SQLiteProductionActionSchemaV3._verify(connection)
+        except sqlite3.Error as exc:
+            raise ProductionActionSchemaV3Error(
+                "Could not verify the full-Service schema-v3 contract."
+            ) from exc
+
+
+__all__ = [
+    "PRODUCTION_ACTION_SCHEMA_VERSION",
+    "ProductionActionSchemaV3Error",
+    "SQLiteProductionActionSchemaV3",
+]
