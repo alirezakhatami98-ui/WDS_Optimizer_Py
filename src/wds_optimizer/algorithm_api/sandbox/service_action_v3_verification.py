@@ -93,6 +93,34 @@ class SQLiteActionV3Verifier:
             connection.execute("PRAGMA query_only = ON")
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("BEGIN")
+            return self.verify_connection(connection)
+        except ActionV3VerificationError:
+            raise
+        except sqlite3.Error as exc:
+            raise ActionV3VerificationError(
+                "Could not complete read-only semantic journal verification."
+            ) from exc
+        finally:
+            if connection is not None:
+                if connection.in_transaction:
+                    connection.rollback()
+                connection.close()
+
+    def verify_connection(
+        self, connection: sqlite3.Connection
+    ) -> ActionV3VerificationReport:
+        """Verify using the caller's active read transaction and SQLite snapshot.
+
+        The caller owns connection creation, read-only policy, transaction
+        lifetime, rollback, and close. This method never commits or rolls back.
+        """
+        if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+            raise ActionV3VerificationError(
+                "An existing SQLite connection with an active read transaction is required."
+            )
+        original_row_factory = connection.row_factory
+        try:
+            connection.row_factory = sqlite3.Row
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if version != ACTION_SCHEMA_VERSION:
                 raise ActionV3VerificationError(
@@ -118,7 +146,6 @@ class SQLiteActionV3Verifier:
                 "legacy_operation_count": self._count(connection, "legacy_resource_operations_v2"),
                 "quarantine_count": self._count(connection, "legacy_operation_quarantine"),
             }
-
             self._verify_actions(connection, issues)
             self._verify_resources(connection, issues)
             self._verify_prerequisites(connection, issues)
@@ -134,7 +161,6 @@ class SQLiteActionV3Verifier:
                     f"{row['table']}:{row['rowid']}",
                     f"foreign key {row['fkid']} references {row['parent']}.",
                 )
-            connection.rollback()
             return ActionV3VerificationReport(
                 schema_version=version, issues=tuple(issues), **counts
             )
@@ -145,10 +171,7 @@ class SQLiteActionV3Verifier:
                 "Could not complete read-only semantic journal verification."
             ) from exc
         finally:
-            if connection is not None:
-                if connection.in_transaction:
-                    connection.rollback()
-                connection.close()
+            connection.row_factory = original_row_factory
 
     @staticmethod
     def _verify_schema(connection: sqlite3.Connection) -> None:
