@@ -258,13 +258,8 @@ class SQLiteProductionV3LifecycleReviewer:
                     verification_issue_codes=tuple(issue.code for issue in verification.issues),
                 )
 
-            attempt_rows = connection.execute(
-                "SELECT operation_id FROM action_attempts WHERE run_id=? ORDER BY journal_order",
-                (run_id,),
-            ).fetchall()
-            attempts = tuple(
-                self._store._load_intent(connection, row["operation_id"], replayed=False)
-                for row in attempt_rows
+            attempts = self._store.list_action_attempts_on_connection(
+                connection, run_id
             )
             resources = self._store.list_resource_incarnations_on_connection(connection, run_id)
             quarantine = self._store.list_legacy_quarantine_on_connection(
