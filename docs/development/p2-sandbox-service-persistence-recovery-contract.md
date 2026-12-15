@@ -128,6 +128,48 @@ If the process crashes between steps 1 and 4, recovery treats the operation as u
 
 Release follows the same pattern. A resource is not marked released merely because a delete/close API returned success; the native adapter must confirm the required postcondition.
 
+
+### 3.6 Normative resource-operation semantics (design decision; implementation pending)
+
+The journal represents **one row per native action attempt**, not one row for the entire lifetime of a resource. The fields have distinct meanings:
+
+- `resource_key` identifies one Service-created resource incarnation. It is generated before the first native side effect, is bound to exactly one run and resource type, and is never reused for another incarnation.
+- `operation_id` identifies one bounded native action attempt against that resource.
+- `kind` identifies the action (for example, `CREATE_WORKSPACE` or `RELEASE_WORKSPACE`).
+- `phase` records only the progress and outcome of that one action attempt.
+- `correlation_id` may group retries or related actions for diagnostics/idempotency. It does **not** establish causal order and must not substitute for an explicit ordering field.
+
+Multiple operation rows may reference the same `resource_key` only when they refer to the same resource incarnation, in the same run and resource type. This is expected for a create action followed later by release. A resource key may not be reused across runs, types, or a later incarnation. A new incarnation receives a new key.
+
+**The operation phase machine is action-neutral:**
+
+```text
+INTENT_RECORDED
+  ├── APPLIED_UNCONFIRMED ──> CONFIRMED
+  │                         └─> AMBIGUOUS
+  ├── NO_EFFECT_CONFIRMED
+  └── AMBIGUOUS
+```
+
+- `INTENT_RECORDED`: durable intent committed; the native action may or may not have started.
+- `APPLIED_UNCONFIRMED`: the action may have taken effect, but its required postcondition has not yet been independently confirmed.
+- `CONFIRMED`: the postcondition of this specific action is independently confirmed. For a release/delete/close action, this means the required release postcondition is confirmed; it does not mean that a different operation row was released.
+- `NO_EFFECT_CONFIRMED`: authoritative evidence confirms that this action attempt had no effect. This is not equivalent to a generic API failure or timeout.
+- `AMBIGUOUS`: the action outcome cannot be established. It is terminal for that attempt; a later reconciliation must be represented by a separate, explicitly authorized record/action and must not rewrite history.
+
+A native API return value alone cannot move an action to `CONFIRMED`. A timeout, process crash, access denial, incomplete enumeration, or uncertain commit cannot be converted to `NO_EFFECT_CONFIRMED`.
+
+**Resource lifecycle is derived from the ordered action history.** For example, a workspace lifecycle is represented by a confirmed `CREATE_WORKSPACE` action followed, when cleanup is authorized, by a separately journaled `RELEASE_WORKSPACE` action. The release action has its own `operation_id` and follows the same action-neutral phase machine. A release action is invalid unless the resource reducer says that the exact resource incarnation is currently present and releasable. A second create against an already-present key, release before confirmed creation, duplicate release, or action against a different run/type is rejected or quarantined.
+
+The store must not infer causal order from timestamps or UUID ordering. The next schema must persist a transactionally assigned per-resource sequence (or an equally strong explicit predecessor relation) and enforce uniqueness of that sequence for each resource key. `correlation_id` is not an ordering mechanism. Cross-resource prerequisites belong to the separately defined dependency graph; a per-resource sequence cannot prove those dependencies.
+
+Each row represents one attempt, so the current mutable `attempt_count` must not be interpreted as the number of phase transitions. Retries create a new `operation_id` and a new sequence entry; they may share a `correlation_id` with the logical action they retry. The append-only operation history must preserve every attempt and its final outcome.
+
+The current schema-v2 phase vocabulary and tests still encode a mixed resource-lifecycle/action model (`RELEASE_INTENT_RECORDED` and `RELEASED_CONFIRMED` can currently be applied to a create-kind row). This is a known contract mismatch, not accepted production semantics. A schema-v3 migration must not guess the meaning of legacy rows in those phases. Such rows must be retained and quarantined for explicit reconciliation; migration must fail closed or preserve them in a dedicated immutable legacy/quarantine representation. No automatic favorable classification is permitted.
+
+Before schema-v3 implementation, the closed action registry also requires a semantic audit: inverse actions for `ASSIGN_JOB` and `APPLY_STORAGE_POLICY` are not currently represented, and `RELEASE_IDENTITY` must be clarified against the distinct AppContainer SID and profile postconditions. These kinds must not be treated as fully specified lifecycle pairs until that audit is complete.
+
+
 ## 4. Transaction and concurrency invariants
 
 1. Run creation and idempotency-key reservation are one database transaction.
