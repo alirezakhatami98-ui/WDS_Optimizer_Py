@@ -116,3 +116,22 @@ def test_manifest_indexes_only_expected_run_keys():
     manifest.validate()
     with pytest.raises(ValueError, match="Unexpected"):
         _manifest(expected_run_keys=("some-other-key",), runs={key: record}).validate()
+
+
+
+def test_manifest_accepts_numpy_integer_seed_values():
+    manifest = _manifest(
+        master_seed=np.int64(42),
+        run_seeds=(np.int64(11), np.int64(22), np.int64(33)),
+    )
+    assert manifest.to_dict()["run_seeds"] == [11, 22, 33]
+
+
+def test_run_record_rejects_windows_separator_in_manifest_paths():
+    record = RunArtifactRecord(
+        run_key="phase3/hanoi/stage_a_baseline/baseline/seed-1",
+        status=RunStatus.SUCCESS,
+        metadata_path=r"runs\hanoi\seed_1.json",
+    )
+    with pytest.raises(ValueError, match="POSIX"):
+        record.validate()
