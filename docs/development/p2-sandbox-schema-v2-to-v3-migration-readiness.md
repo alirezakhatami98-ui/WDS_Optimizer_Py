@@ -176,3 +176,24 @@ Proceed in this order:
 7. Only after independent review, wire migration into Service initialization and enable schema v3.
 
 Until all steps are complete, `SQLiteServiceStateStore` must continue to create/read schema v2, and the isolated v3 harness must remain isolated.
+
+
+## 11. Full-Service production schema contract fixture — implementation status
+
+**Updated 2026-12-15.** A separate full-Service schema-v3 contract fixture has been added:
+
+- `src/wds_optimizer/algorithm_api/sandbox/service_action_v3_production_schema.py`
+- `tests/test_algorithm_api_sandbox_service_action_v3_production_schema.py`
+
+Unlike the reduced action-v3 harness, this fixture defines the full Service table inventory:
+
+- complete v2 `runs`, `idempotency`, `transition_journal`, and `store_metadata`;
+- the full legacy resource-operation columns under the immutable archive name;
+- the quarantine ledger with a composite operation/run foreign-key binding;
+- normalized v3 action, resource-incarnation, endpoint, phase-event, and prerequisite tables.
+
+It also defines the Service recovery indexes, v3 query indexes, append-only transition guards, and legacy archive insert/update/delete guards. The verifier checks the complete table inventory and column order, required indexes and triggers, SQLite integrity, and foreign-key consistency.
+
+**Boundary:** this is a fresh-database schema fixture for contract development and tests. It refuses to initialize an existing non-empty database, is not imported by `SQLiteServiceStateStore`, does not migrate a v2 database, and does not change the active Service schema version. The legacy archive is already named as it must appear after migration; a future migration must still prove that renaming the real v2 table preserves its complete schema and data.
+
+The fixture is an implementation baseline, not yet final migration authorization. Before using it as a migration target, add exact foreign-key/constraint contract verification and test it against a real v2 database produced by both the fresh-v2 initializer and the v1→v2 migration path. No default initializer change or cutover is included.
