@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Mapping
 
-from .service_recovery_evidence import RecoveryEvidence, validate_recovery_evidence_binding
+from .service_recovery_evidence import (
+    NativeIdentityEvidence, RecoveryEvidence, validate_recovery_evidence_binding,
+)
 from .service_state_store import (
     NativeObservation, RecoveryDecision, RecoveryPlan, ResourceOperationPhase,
     SQLiteServiceStateStore, ServiceStateStoreError, plan_restart_recovery,
@@ -116,7 +118,7 @@ def review_recovery_candidates_with_evidence(
         if set(supplied) - pending_ids:
             raise ServiceStateStoreError("Evidence references an unknown or non-pending operation.")
 
-        by_resource: dict[str, list[tuple[NativeObservation, object | None]]] = {}
+        by_resource: dict[str, list[tuple[NativeObservation, NativeIdentityEvidence | None]]] = {}
         for operation in pending:
             item = supplied.get(operation.operation_id)
             observation = NativeObservation.AMBIGUOUS
