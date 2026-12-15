@@ -1,0 +1,178 @@
+# P2 — Schema v2→v3 Migration Readiness Review
+
+**Status:** Design review; no migration implementation or schema cutover  
+**Branch:** `work/p2-windows-sandbox`  
+**Baseline:** Active Service database remains schema v2  
+**Inputs:** `p2-sandbox-schema-v3-persistence-design-review.md`, `p2-sandbox-schema-v3-legacy-consumer-audit.md`
+
+> This review is platform-neutral. It authorizes no Windows API calls, native cleanup, Service activation, Worker resume, or arbitrary plugin execution.
+
+## 1. Review outcome
+
+The isolated v3 schema, action-intent transaction, CAS phase API, and read-only semantic verifier now exist and have passed their reported focused/regression suites. They are useful prototypes, but the current isolated v3 schema is **not yet a valid migration target for a production v2 Service database**.
+
+The principal gap is that the isolated schema's `runs` table contains only `run_id`, `state`, and `recovery_required`. The active v2 Service schema has a richer `runs` table and also owns `idempotency`, `transition_journal`, and `store_metadata`. A migration must preserve those tables and all their semantics. It must not replace the real Service database with the reduced standalone test schema.
+
+No code in this review changes `SQLiteServiceStateStore`, its active schema, or database files.
+
+## 2. Source schema inventory
+
+The active v2 database contains:
+
+- `runs`: run ownership, requested profile, plugin snapshot digest, state/failure, state version, creation/update/expiry timestamps, and recovery ownership.
+- `idempotency`: request digest, owner binding, unique run binding, and creation timestamp.
+- `transition_journal`: append-only-by-convention run state history with state/version edges, reason, timestamp, and failure code.
+- `resource_operations`: the legacy resource-operation journal, including operation/run/kind/resource/correlation/phase/attempt/timestamp/result fields.
+- `store_metadata`: singleton Service instance identity and creation timestamp.
+- Indexes supporting recovery and resource-operation lookup.
+
+The v2 initializer supports fresh v2 creation and v1→v2 migration. A v1 database is first migrated to a fully verified v2 database. The proposed v2→v3 step should then run as a separate atomic migration. If it fails, the database remains a valid v2 database and can be reopened/retried; this is safer and easier to reason about than attempting one monolithic v1→v3 transaction.
+
+## 3. Required v3 preservation contract
+
+A production v3 database must retain, without semantic loss:
+
+1. Every `runs` column and its existing constraints.
+2. Every `idempotency` row and uniqueness/foreign-key relationship.
+3. Every `transition_journal` row in its existing order and with exact values.
+4. The singleton `store_metadata.service_instance_id` and its timestamp.
+5. Every v2 `resource_operations` row, byte-for-byte at the SQLite value level, as immutable legacy history.
+
+The migration must not regenerate Service identity, rewrite Run state/version, normalize timestamps, alter idempotency keys/digests, rewrite the Run transition journal, or change `recovery_required` to represent legacy quarantine.
+
+The isolated v3 harness is deliberately reduced and fresh-database-only. It must remain a test harness; production v3 DDL must be derived from the active v2 schema plus the normalized v3 tables, not copied wholesale from the harness.
+
+## 4. Legacy operation archive strategy
+
+Prefer an in-transaction table rename over a row-by-row copy, subject to migration tests confirming SQLite behavior for the supported runtime:
+
+1. Validate the complete v2 schema and semantic journal before making changes.
+2. Execute `ALTER TABLE resource_operations RENAME TO legacy_resource_operations_v2` inside the migration transaction.
+3. Preserve the existing operation rows, column values, CHECK constraints, foreign key to `runs`, and existing index through the rename.
+4. Create `legacy_operation_quarantine` with one row per archived operation, all initially `UNRESOLVED` and reason `UNSEQUENCED_V2_HISTORY`.
+5. Add database triggers that reject UPDATE and DELETE against the archive.
+6. Verify one-to-one archive/quarantine coverage and exact run binding before commit.
+
+This avoids a lossy copy and keeps the original v2 operation table definition. If rename semantics, index naming, or schema compatibility cannot be established on the supported SQLite versions, use an explicit column-for-column copy with a pre/post exact-value comparison instead. Do not silently fall back.
+
+No archived operation becomes a v3 action attempt. V2 timestamps, UUIDs, correlation IDs, and attempt counts do not establish causal ordering or per-resource sequences.
+
+## 5. Production v3 table integration
+
+Add the normalized v3 tables to the existing full Service schema:
+
+- `action_attempts`
+- `resource_incarnations`
+- `resource_sequence_counters`
+- `action_attempt_endpoints`
+- `action_attempt_transitions`
+- `action_attempt_prerequisites`
+- `legacy_operation_quarantine`
+
+All Run foreign keys must reference the preserved full `runs` table. Preserve `idempotency`, `transition_journal`, and `store_metadata` as active Service tables. Retain the existing Run state/version and idempotency behavior.
+
+The v3 schema verifier must validate the full production table/column/constraint/index/trigger contract, not merely check that a subset of table names exists. It must reject:
+- a v3 marker with missing v2 Service tables;
+- a reduced or incompatible `runs` table;
+- missing archive immutability or transition append-only triggers;
+- missing required indexes, foreign keys, uniqueness constraints, or quarantine bindings;
+- unexpected active `resource_operations` table after cutover;
+- mixed or partially migrated schema state.
+
+The standalone `SQLiteActionV3Store` and `SQLiteActionV3Verifier` should be adapted to this production schema only after the migration and full schema contract are defined. The verifier's semantic checks remain valuable, but the migration path needs a verifier that can inspect the complete production schema.
+
+## 6. Atomic v2→v3 transaction
+
+The proposed migration sequence is:
+
+1. Open the existing Service database with foreign keys enabled and the configured durability/busy-timeout settings.
+2. Acquire `BEGIN IMMEDIATE`.
+3. Re-read `PRAGMA user_version` under the write reservation. Continue only if it is exactly 2.
+4. Verify the v2 schema, Service metadata, Run transition journals, operation rows, foreign keys, and SQLite quick check using the same transaction snapshot.
+5. Rename the v2 `resource_operations` table to `legacy_resource_operations_v2` (or use the explicitly tested copy strategy).
+6. Create the v3 normalized tables, quarantine table, indexes, foreign keys, and immutability/append-only triggers. Keep the complete existing Service tables intact.
+7. Insert one unresolved quarantine record per legacy operation. Do not change any Run row or transition-journal row.
+8. Verify exact legacy row preservation, one-to-one quarantine coverage, complete production schema, all v3 semantic invariants, foreign keys, and quick check before setting the version marker.
+9. Set `PRAGMA user_version=3` as the final schema mutation in the transaction.
+10. Commit once.
+11. Close and reopen the database through the v3 production initializer/verifier before allowing any mutating API.
+
+Any failure before commit rolls back the rename, DDL, quarantine rows, and version marker together. The database must remain a valid v2 database.
+
+### 6.1 Commit ambiguity
+
+If COMMIT reports an error, do not infer rollback. Close the connection and reopen read-only:
+
+- If `user_version=3` and the complete production v3 verifier passes, treat migration as committed.
+- If `user_version=2` and the complete v2 verifier passes, report migration as not committed and permit an explicit retry.
+- Any other version/schema combination is indeterminate: fail closed and block mutation pending operator review.
+
+Never run a second migration attempt against a database whose commit outcome has not been classified.
+
+## 7. Recovery and lifecycle cutover requirements
+
+The lifecycle predicate adapter `_require_legacy_resource_operations_released` is now isolated, but it remains the active v2 rule. At cutover:
+
+- `transition_run(... target_state=RELEASED)` must require the v3 action/resource lifecycle policy and must reject unresolved legacy quarantine.
+- `mark_failed_cleanup_complete` must apply the corresponding v3 completion policy and reject unresolved legacy quarantine.
+- Neither operation may infer completion from archived v2 timestamps or treat an archived operation as a sequenced v3 action.
+- Legacy archive inspection and v3 action inspection must use distinct result types and query APIs.
+- Recovery candidates must distinguish v3 unresolved attempts from unresolved legacy quarantine; a single legacy-only candidate query is insufficient.
+
+The current `service_recovery_review.py`, `service_recovery.py`, and `service_recovery_evidence.py` are explicitly bound to `LegacyResourceOperationRecord`. They cannot be treated as v3 recovery consumers merely because their names are generic. A separate v3 recovery assessment/evidence contract is required before production cutover.
+
+## 8. Mutating API retirement and read compatibility
+
+The active v2 store still exposes mutating methods:
+
+- `begin_resource_operation`
+- `advance_resource_operation`
+
+They must not remain callable against the immutable v3 archive. At cutover they must either be removed from the production store API or fail explicitly with a schema/API error. They must never write through to the archive or emulate v3 sequence semantics.
+
+The legacy read methods currently query the active v2 table name `resource_operations`. Their v3 implementation must query `legacy_resource_operations_v2` and preserve their explicitly legacy return type. Compatibility wrappers `list_resource_operations` and `list_recovery_candidates` should be deprecated and then removed or made unambiguously legacy-only; they must not return mixed v2/v3 records.
+
+New v3 queries should return typed action-attempt, endpoint, and phase-event DTOs. Do not reuse `ResourceOperationRecord` for v3 attempts.
+
+## 9. Required migration test matrix
+
+### Preservation
+- Empty v2 database migrates and preserves all required Service tables.
+- Populated v2 database preserves every Run, idempotency, transition-journal, metadata, and operation value exactly.
+- Service instance identity is unchanged.
+- Released Runs remain RELEASED and retain their original `recovery_required` value.
+- All archived operations receive exactly one unresolved quarantine row with matching operation/run IDs.
+- The archive rejects UPDATE and DELETE after migration.
+
+### Atomic rollback
+Inject failure after each boundary: archive rename/copy, each v3 table group, quarantine insertion, trigger/index creation, semantic verification, and immediately before COMMIT. Every failed attempt must reopen as a valid v2 database with no partial v3 objects and unchanged rows.
+
+### Commit ambiguity and reopen
+- Simulated commit-success/exception is recognized as committed only after full v3 verification.
+- Simulated commit-failure is recognized as v2 only after full v2 verification.
+- Mixed, malformed, or unverifiable outcomes block mutation.
+- A successful v3 migration survives close/reopen and full verification.
+
+### Consumer cutover
+- No production code writes to the archive.
+- Legacy readers return only archived v2 records.
+- V3 readers return only v3 typed records.
+- Run release and failed cleanup reject unresolved quarantine.
+- V3 recovery review reports v3 attempts and legacy quarantine separately.
+- New intents are blocked for Runs with unresolved legacy quarantine.
+
+## 10. Decision and next implementation order
+
+**Decision:** migration implementation is not yet ready to begin. The isolated v3 harness is insufficient as the production schema target because it does not preserve the complete Service database contract.
+
+Proceed in this order:
+
+1. Define a production v3 schema contract that retains the complete v2 Service tables and constraints.
+2. Add full schema verification and v3 query/result DTOs.
+3. Refactor recovery and lifecycle consumers to support distinct v3 attempts and legacy quarantine.
+4. Disable/retire v2 mutating operation APIs at the v3 boundary.
+5. Implement migration behind a separate test-only entry point; do not change default initialization yet.
+6. Complete preservation, rollback, corruption, and uncertain-commit tests.
+7. Only after independent review, wire migration into Service initialization and enable schema v3.
+
+Until all steps are complete, `SQLiteServiceStateStore` must continue to create/read schema v2, and the isolated v3 harness must remain isolated.
