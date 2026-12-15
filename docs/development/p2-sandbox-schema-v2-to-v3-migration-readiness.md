@@ -251,7 +251,7 @@ Added `service_action_v3_recovery.py` with `SQLiteProductionV3RecoveryReviewer` 
 - `NO_UNRESOLVED_RECORDS` is deliberately a journal classification only. It is not proof of native resource state, cleanup completion, safe release, or permission to resume/terminate a Worker.
 - The reviewer performs read-only database access only. It does not update Run state, quarantine disposition, action phases, or native resources.
 
-**Known limitation:** the verifier and per-Run read APIs use separate read transactions. The assessment is conservative, but it is not yet a single cross-query SQLite snapshot under concurrent writers. Before production cutover, combine verification and assessment reads under one read transaction or use a database snapshot/version fence. No v2→v3 migration, Service integration, lifecycle predicate change, native evidence authentication, or native operation is included.
+**Snapshot consistency update (2026-12-15):** the prior separate-transaction limitation has been addressed in the isolated reviewer path. `SQLiteActionV3Verifier.verify_connection()` now verifies through a caller-owned active transaction without committing or rolling it back. The production store exposes connection-scoped read methods for unresolved v3 attempts and legacy quarantine. `SQLiteProductionV3RecoveryReviewer.assess_run()` opens one read-only connection, pins one SQLite snapshot with the Run lookup, then reads Service identity, verifies the complete journal, and loads both record families within that same transaction. The reviewer owns rollback and connection close. A WAL-mode concurrency test injects a writer commit after verification and proves that the current assessment remains on its original snapshot while a subsequent assessment sees the new action. This resolves cross-query snapshot mixing in this read model; it does not authenticate native evidence or change the isolated/production-schema boundary. No v2→v3 migration, Service integration, lifecycle predicate change, or native operation is included.
 
 ## 16. V3 recovery evidence adapter — implementation status
 
@@ -267,3 +267,16 @@ Added:
 - Adversarial tests for every binding dimension, endpoint membership, cross-attempt evidence, freshness, schema version, sequence validity, and incomplete/conflicting evidence.
 
 **Boundary:** this is a pure adapter over caller-supplied persisted DTOs. It does not read the database, obtain evidence, alter action phases, reconcile quarantine, mutate Run state, or authorize native cleanup/termination/resume. The legacy v2 evidence module and APIs remain unchanged. Provider authentication and native observation truth remain unresolved. The v3 reviewer’s separate-transaction snapshot limitation also remains open.
+
+
+## 17. Single-snapshot recovery assessment — implementation status
+
+**Implemented in the isolated production-schema reviewer on 2026-12-15; user test verification pending.**
+
+- Added a caller-transaction verifier API. It requires an active SQLite transaction and never commits or rolls it back; the existing standalone `verify()` method delegates through this API.
+- Added connection-scoped store readers for unresolved v3 action attempts and unresolved legacy quarantine. They consume the caller's connection and do not open nested connections or transactions.
+- The reviewer now opens one read-only connection and uses one transaction for Run existence, singleton Service instance identity, full production-schema/semantic verification, v3 attempt classification, and legacy quarantine classification.
+- The assessment includes the exact `service_instance_id` observed in that same snapshot for subsequent evidence binding.
+- Added a WAL-mode concurrent-writer test: an action committed after verifier execution must not appear in the in-flight assessment, but must appear in the next assessment.
+
+**Boundary:** this remains a read-only reporting layer. The v3 evidence adapter is not yet integrated. Evidence authority remains `UNVERIFIED`; no journal, Run, quarantine, or native resource mutation is possible. The active Service schema remains v2, and no migration or Worker execution is authorized.
