@@ -170,6 +170,37 @@ The current schema-v2 phase vocabulary and tests still encode a mixed resource-l
 Before schema-v3 implementation, the closed action registry also requires a semantic audit: inverse actions for `ASSIGN_JOB` and `APPLY_STORAGE_POLICY` are not currently represented, and `RELEASE_IDENTITY` must be clarified against the distinct AppContainer SID and profile postconditions. These kinds must not be treated as fully specified lifecycle pairs until that audit is complete.
 
 
+
+### 3.7 Action registry audit — Windows resource actions
+
+The schema-v3 registry must describe native actions, not vague resource-lifecycle labels. The following decisions are normative for the next schema design; they do not authorize native execution.
+
+| Existing kind | Audit result | Required v3 treatment |
+|---|---|---|
+| `CREATE_WORKSPACE` | Valid action; the production workspace provider is not implemented. | Keep as a WORKSPACE action. |
+| `RELEASE_WORKSPACE` | Valid distinct action; its safe preconditions depend on Worker/IPC/profile dependencies and a real workspace owner. | Keep as a distinct WORKSPACE action; reject until dependency prerequisites and release postcondition are specified. |
+| `CREATE_PROFILE` | Creates the AppContainer profile and returns its AppContainer SID in an API-allocated buffer. | Keep as an APPCONTAINER_PROFILE action. Bind returned SID value as profile identity evidence, not as a second independently created OS profile resource. |
+| `DELETE_PROFILE` | Deletes the per-user/per-app AppContainer profile. | Keep as a distinct APPCONTAINER_PROFILE action; require Worker exit and dependent handles/storage use to be reconciled first. |
+| `RELEASE_IDENTITY` | Incorrectly mapped to SERVICE_IDENTITY; no corresponding Service identity release action is implemented. | Retire this kind. Do not map it to SERVICE_IDENTITY or APPCONTAINER_SID. |
+| `CREATE_IPC` / `CLOSE_IPC` | Valid actions for the Host-owned anonymous pipe endpoint bundle, but the Worker-inherited copies have a separate process lifetime. | Keep as IPC_ENDPOINT actions; record the endpoint bundle incarnation and require Worker exit/handle reconciliation before final close confirmation. |
+| `CREATE_WORKER` | Creates a suspended process and its primary thread; process and thread handles are distinct owned handles. | Keep as WORKER_PROCESS action; define the exact process-created postcondition and partial-create ambiguity. |
+| `RESUME_WORKER` | Resumes the primary thread; this is a distinct security boundary crossing after Job assignment and authorization. | Keep as WORKER_PROCESS action; require verified Job membership, SecurityGate authorization, and durable intent before resume. |
+| `TERMINATE_WORKER` | Currently hides two different effects: terminate the Job when assigned, or terminate the process directly when not assigned. | Split into `TERMINATE_JOB` and `TERMINATE_PROCESS`; both require independent exit confirmation. Never treat a successful termination request as confirmed exit. |
+| `ASSIGN_JOB` | Describes a Worker-to-Job association, not creation or release of the Job Object. Windows does not permit breaking this association after assignment. | Replace with `ASSIGN_WORKER_TO_JOB`, modeled as a two-resource relationship action (Worker subject, Job target). No `UNASSIGN` action exists; membership ends with process lifetime. |
+| `APPLY_STORAGE_POLICY` | Too vague and currently unsupported by a verified hard-storage provider. Job CPU/memory limits are not disk quota enforcement. | Keep disabled/unregistered for executable v3 actions until the exact storage boundary, target resource, policy, inverse/release behavior, and native readback are specified. |
+| *(missing)* | The current Worker API creates a Job Object and configures it before assigning the Worker, but neither action has a dedicated journal kind. | Add `CREATE_JOB_OBJECT` and `CONFIGURE_JOB_LIMITS` as JOB_OBJECT actions. |
+| *(missing)* | Closing the Service's Job HANDLE is distinct from terminating the Job and from the Job object's eventual destruction. | Model handle ownership/close as a separate local ownership event where needed; do not label it as Worker termination or Job release. |
+
+**AppContainer SID semantics:** `CreateAppContainerProfile` returns the profile SID through an API-allocated buffer. `FreeSid` frees that caller-owned buffer; it does not delete the AppContainer profile or represent a separate durable Service identity. `DeleteAppContainerProfile` deletes the profile. The returned SID is profile identity data and may be retained as typed evidence while valid, but the transient pointer/buffer must never be persisted as a durable resource identifier. Consequently, the current `APPCONTAINER_SID` evidence type needs a semantic review: it may represent the SID value as profile identity evidence, not an independently releasable native resource.
+
+**Two-resource relationship records:** `ASSIGN_WORKER_TO_JOB` affects both a Worker and a Job Object. A single `resource_key` cannot prove both endpoints. Schema v3 must either add an explicitly typed related-resource binding (subject key/type plus target key/type) or introduce a first-class relationship resource. Both endpoint keys must belong to the same run and their expected types must be enforced transactionally. A correlation ID is not a substitute for this binding.
+
+**Job membership is irreversible:** after `AssignProcessToJobObject` succeeds, Windows does not permit detaching that process from the Job. The relationship ends when the process exits. Recovery therefore verifies exact Worker incarnation and Job membership; it must not attempt a synthetic unassign or treat closing a Job handle as detachment. Job termination, Worker exit, handle close, and Job object destruction are separate facts.
+
+**Storage policy remains a hard gate:** no `APPLY_STORAGE_POLICY` record may be marked confirmed merely because CPU/memory Job limits were applied or workspace usage was measured. Hard per-run and aggregate storage enforcement remains NOT VERIFIED. The kind remains unavailable to the production action registry until a real quota/storage mechanism and its complete coverage/release contract exist.
+
+The v3 action registry must be closed and capability-specific. Each action definition must declare: subject and optional related resource types; preconditions; native side effect; independently verifiable postcondition; terminal outcomes; dependencies; retry semantics; and whether a compensating action exists. “No inverse” is an explicit valid answer for irreversible actions such as Worker-to-Job assignment.
+
 ## 4. Transaction and concurrency invariants
 
 1. Run creation and idempotency-key reservation are one database transaction.
