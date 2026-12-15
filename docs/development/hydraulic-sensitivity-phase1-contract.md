@@ -271,7 +271,7 @@ An internal package at src/wds_optimizer/hydraulics/sensitivity now provides:
 
 The adapter layer rejects empty, duplicate, malformed, and unknown selectors. It does not accept arbitrary WNTR attribute paths. Each scenario is independently deep-copied from the same caller-supplied baseline. The returned network remains mutable by its scenario owner; the frozen provenance object is metadata, not a claim that the network itself is immutable.
 
-The test suite includes fake-network adapter tests and a real WNTR model construction test covering multiple demand entries, scenario cloning, and baseline immutability. These tests are added but have not yet been run on the user's Windows environment.
+The test suite includes fake-network adapter tests and a real WNTR model construction test covering multiple demand entries, scenario cloning, and baseline immutability. The user subsequently confirmed the scenario tests as part of the integrated Windows regression set (102 tests passed in the latest reported run).
 
 
 ## 17. Identifier-aligned hydraulic response and reference execution
@@ -286,7 +286,7 @@ The response extraction layer consumes a converged `HydraulicResult` plus explic
 - Empty selections, duplicate IDs, array/ID length mismatches, missing flow arrays, non-finite values, and non-converged runs are rejected. No partial response is emitted.
 - The initial execution adapter is explicitly identified as `wntr_epanet` and `steady_state`. It executes the supplied isolated scenario network and uses the selected ID order for the raw result arrays.
 
-The response object is an internal Phase 1 value object. It does not change public APIs or imply EPS support. The WNTR runner currently delegates to the existing structured simulation helper; the Fast Solver is not used for physical-parameter sensitivity execution.
+The response object is an internal value object and does not change public APIs or imply EPS support. The WNTR runner delegates to the structured simulation helper. The explicit Fast EPANET runner constructs a fresh solver from each already-isolated, physically perturbed WNTR scenario; it does not add live parameter mutation operations to a persistent Toolkit project.
 
 
 
@@ -319,7 +319,7 @@ The internal `run_oat_sensitivity` function now composes scenario construction, 
 - Estimates are generated for each selected junction pressure, each selected pipe signed flow and velocity, plus selected-set minimum pressure and maximum velocity. Response keys retain element IDs (for example, `pressure[J1]` and `flow[P1]`); units remain attached to the estimate.
 - The result retains raw baseline/minus/plus response objects, each scenario's effective-value provenance, hydraulic warnings, parameter values, bound metadata, backend, simulation mode, and the response-key-to-estimate mapping. The baseline coordinate is anchored to the supplied physical model: demand multiplier 1.0, reservoir-head delta 0.0, and the selected pipes' common original roughness.
 
-The OAT runner is an internal Phase 1 primitive, not a public API commitment. It does not run an optimizer, does not support EPS, and does not establish global sensitivity. Benchmark integration on Hanoi and Two-loop and Windows test validation remain required before the vertical slice can be considered accepted.
+The OAT runner is an internal primitive, not a public API commitment. It does not run an optimizer, does not support EPS, and does not establish global sensitivity. Hanoi and Two-loop integration, exact-repeat checks, two-scale checks, SI continuity checks, uniform reservoir-head translation checks, and WNTR/Fast EPANET cross-validation have been exercised in the user's Windows environment. Phase 2 remains open for response-family stability review and final boundary audit.
 
 ## 20. Current implementation support matrix and limitations
 
@@ -327,15 +327,15 @@ This section describes the implemented internal vertical slice, not a promise th
 
 | Area | Supported in this phase | Explicitly unsupported or not yet validated |
 |---|---|---|
-| Simulation semantics | One steady-state hydraulic result per scenario | EPS, extended-period patterns, tank trajectories, controls, event timing, time-window extrema |
-| Demand input | A scalar multiplier applied to every base-demand entry on explicitly selected junctions; demand categories and pattern references are preserved | Direct edits to global demand multiplier, tank demand, emitter coefficients, arbitrary demand curves, time-varying sensitivity metrics |
+| Simulation semantics | One steady-state hydraulic result per scenario; demand pattern references may remain attached to base-demand entries as preserved input metadata | EPS evaluation, time-varying pattern response, tank trajectories, controls, event timing, time-window extrema |
+| Demand input | A scalar multiplier applied once to every base-demand entry on explicitly selected junctions; demand categories and pattern references are preserved, but patterns are not evaluated as an EPS response | Direct edits to global demand multiplier, tank demand, emitter coefficients, arbitrary demand curves, time-varying sensitivity metrics |
 | Pipe roughness | Hazen–Williams C on selected pipe links | Darcy–Weisbach absolute roughness, Chezy–Manning roughness, other head-loss laws, non-pipe link roughness |
 | Roughness coordinate | One scalar OAT value for selected pipes with a common baseline C | A single scalar analysis over heterogeneous baseline C values; split targets into homogeneous groups |
 | Reservoir boundary | Additive head delta in metres on explicitly selected reservoirs; optional physical head bounds | Tank level/volume, reservoir patterns, pump curves/settings, valve settings, source quality |
 | Direct responses | Selected junction pressure; selected pipe signed flow and speed magnitude | Headloss per link, delivered demand, energy/power, water quality, cost, reliability, arbitrary custom metrics |
 | Derived responses | Minimum pressure over selected junctions and maximum speed over selected pipes, each with attaining ID | Unselected-network extrema, composite constraint margins, time-series extrema |
 | Numerical method | Local scalar OAT finite differences with explicit absolute step and labelled central/one-sided stencil | Input interactions, global screening, probability distributions, Sobol/Morris indices, confidence intervals |
-| Backends | Explicit WNTR/EPANET reference and Fast EPANET execution; cross-checked on Hanoi and Two-loop for the three implemented parameter families | Other engines, automatic fallback, untested network classes or parameter semantics |
+| Backends | Explicit WNTR/EPANET reference and Fast EPANET execution; baseline/minus/plus responses and derivatives cross-checked on Hanoi and Two-loop for all three implemented parameter families | Other engines, automatic fallback, untested network classes or parameter semantics |
 | Benchmark scope | Hanoi and Two-loop steady-state cases | NYTP optimization validation until its parallel-pipe decision/cost formulation is implemented and independently checked |
 
 Additional interpretation rules:
