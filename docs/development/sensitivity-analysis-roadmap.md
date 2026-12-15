@@ -287,7 +287,7 @@ Acceptance:
 - Derivatives match analytic or hand-computed fixtures.
 - Boundary and solver-failure cases are explicitly tested.
 - Existing public API behavior remains unchanged.
-- Reports clearly label local OAT estimates and do not imply global sensitivity.
+- The analysis result model explicitly identifies local OAT estimates and does not imply global sensitivity; polished report/GUI integration remains Phase 6 work.
 
 ### Phase 2 — Robustness and physical validation
 **Status: Complete**
