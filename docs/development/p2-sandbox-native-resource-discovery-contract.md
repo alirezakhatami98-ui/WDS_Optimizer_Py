@@ -673,3 +673,58 @@ provider, protect the database directory, or prove native ownership. Provider
 trust-boundary design and resource-specific native feasibility remain open.
 The schema-v2 migration and regression tests are committed; target-Windows
 execution is pending.
+
+
+### Schema-v3 pure action registry — first implementation slice
+
+The first OS-independent action registry is implemented in
+`service_action_registry.py`. It is deliberately separate from the current
+schema-v2 store and does not change v2 enums, rows, or migration behavior.
+
+The closed registry contains these durable native action names:
+
+- Workspace: `CREATE_WORKSPACE`, `CONFIGURE_WORKSPACE_ACL`,
+  `RELEASE_WORKSPACE`.
+- AppContainer: `CREATE_PROFILE`, `DELETE_PROFILE`.
+- IPC: `CREATE_IPC`, `CLOSE_IPC`.
+- Job: `CREATE_JOB_OBJECT`, `CONFIGURE_JOB_LIMITS`,
+  `TERMINATE_JOB`.
+- Worker: `CREATE_WORKER`, `ASSIGN_WORKER_TO_JOB`,
+  `RESUME_WORKER`, `TERMINATE_PROCESS`.
+
+The model defines immutable resource endpoints bound to a run and opaque
+resource-incarnation key. Multi-resource actions explicitly distinguish the
+primary endpoint, related endpoints, and prerequisite dependency endpoints.
+The current prerequisite checks require:
+- Workspace creation before ACL configuration, on the same incarnation.
+- Workspace creation and ACL, Profile creation, IPC creation, and configured
+  Job limits before Worker creation, each bound to an explicit same-run
+  dependency endpoint.
+- Exact Worker and Job endpoints for Worker-to-Job assignment.
+- Confirmed Worker creation and assignment, SecurityGate authorization, and
+  independent Job-membership readback before Worker resume.
+- Confirmed process-tree exit and dependent-resource quiescence before
+  Workspace/Profile/IPC release.
+- Positive proof that the Worker was never assigned to a Job before direct
+  process termination.
+
+Action-attempt phases are restricted to
+`INTENT_RECORDED → APPLIED_UNCONFIRMED → CONFIRMED`, with conservative
+`NO_EFFECT_CONFIRMED` and `AMBIGUOUS` terminal branches. A successful
+termination request is not represented as process-exit confirmation.
+
+Legacy generic names (`ASSIGN_JOB`, `TERMINATE_WORKER`,
+`RELEASE_IDENTITY`, and the old generic release phases) are retired rather
+than aliased. `APPLY_STORAGE_POLICY` is explicitly known but disabled until
+a real hard-storage enforcement mechanism and its independent postconditions
+exist. Local handle closure, SID-buffer release, waiting, and Job emptiness
+remain separate local-owner/observation concerns, not generic durable actions.
+
+This is a pure validation model. Its supplied confirmation records and
+boolean gate facts are caller assertions; the module does not authenticate
+them, query Windows, execute actions, persist an action journal, or prove
+native postconditions. The SQLite schema remains v2. The next step is focused
+pure-model testing and refinement before designing the v2→v3 migration.
+
+**Verification:** tests have been added but have not yet been executed by the
+user on the target Windows environment. No native gate is changed to VERIFIED.
