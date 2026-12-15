@@ -154,6 +154,11 @@ class ResourceOperationRecord:
     correlation_id: str
 
 
+# Explicit name for rows written by the pre-v3 resource_operations journal.
+# This alias preserves source compatibility while making legacy-only consumers clear.
+LegacyResourceOperationRecord = ResourceOperationRecord
+
+
 @dataclass(frozen=True)
 class RecoveryPlan:
     decision: RecoveryDecision
@@ -872,7 +877,8 @@ class SQLiteServiceStateStore:
             ).fetchone()
             return _operation_from_row(updated)
 
-    def list_resource_operations(self, run_id: str) -> tuple[ResourceOperationRecord, ...]:
+    def list_legacy_resource_operations(self, run_id: str) -> tuple[LegacyResourceOperationRecord, ...]:
+        """Read rows from the legacy v2 resource_operations journal only."""
         connection = self._connect()
         try:
             rows = connection.execute(
@@ -881,11 +887,16 @@ class SQLiteServiceStateStore:
             ).fetchall()
             return tuple(_operation_from_row(row) for row in rows)
         except sqlite3.Error as exc:
-            raise ServiceStateStoreError("Could not read resource operation journal.") from exc
+            raise ServiceStateStoreError("Could not read legacy resource operation journal.") from exc
         finally:
             connection.close()
 
-    def list_recovery_candidates(self) -> tuple[RunRecord, ...]:
+    def list_resource_operations(self, run_id: str) -> tuple[ResourceOperationRecord, ...]:
+        """Deprecated compatibility wrapper for the legacy v2 journal."""
+        return self.list_legacy_resource_operations(run_id)
+
+    def list_legacy_recovery_candidates(self) -> tuple[RunRecord, ...]:
+        """Enumerate runs requiring review under the legacy v2 journal model."""
         connection = self._connect()
         try:
             rows = connection.execute(
@@ -899,9 +910,13 @@ class SQLiteServiceStateStore:
             ).fetchall()
             return tuple(_run_from_row(row) for row in rows)
         except sqlite3.Error as exc:
-            raise ServiceStateStoreError("Could not enumerate recovery candidates.") from exc
+            raise ServiceStateStoreError("Could not enumerate legacy recovery candidates.") from exc
         finally:
             connection.close()
+
+    def list_recovery_candidates(self) -> tuple[RunRecord, ...]:
+        """Deprecated compatibility wrapper for legacy v2 recovery candidates."""
+        return self.list_legacy_recovery_candidates()
 
     def transition_history(self, run_id: str) -> tuple[dict[str, Any], ...]:
         connection = self._connect()
