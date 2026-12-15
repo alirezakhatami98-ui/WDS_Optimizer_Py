@@ -701,3 +701,17 @@ No existing public API contract is to be changed as part of this work.
 - **Changes:** Updated docs/development/optimal-design-sensitivity-phase3-design.md with resolved scenario levels, SADE configuration, seed schedule, strict backend policy, and statistical plan. No executable code changed.
 - **Validation:** Documentation-only change; no tests run.
 - **Next step:** Design the private per-run orchestration and artifact schema, then implement synthetic isolation/seed tests before a tiny real-network smoke test. Do not start the 10-seed pilot until those gates pass.
+
+
+### Session update — 2026-12-16 (Phase 3 orchestration and artifact design)
+- **Phase / task:** Phase 3, define isolated per-run execution and reproducible result storage before implementation.
+- **Code inspection:** Reviewed the current problem builder, SADE entry point/configuration, population evaluator, constraint normalization, Fast EPANET solver lifecycle and validator, and generic experiment runner.
+- **Execution boundary:** Use a private single-run SADE orchestrator invoking the existing registry entry. Build each problem from a fresh physical-scenario network and copied baseline optimization arrays. Give every run a fresh SADE config/cache and a strict _validated_solver instance injected into problem["_solver"]; never use generic get_solver for initialization because it can silently fall back to WNTR. Re-evaluate the best design with the same solver and close it in finally.
+- **Stage graph:** Stage A baseline optimization once per network/seed; Stage B baseline fixed-design result reuses Stage A final evaluation; Stage B perturbed scenarios evaluate the unchanged baseline design; Stage C independently re-optimizes each perturbed scenario. A failure in one stage must not erase another stage's result.
+- **Constraint evidence:** Preserve full ID-aligned pressure, signed flow and velocity arrays plus signed per-element margins and normalized positive violation arrays for Pmin/Pmax/Vmin/Vmax. Recomputed aggregate feasibility/violation must match check_constraints; disabled families remain inactive.
+- **Seed detail:** The existing run-experiment procedure uses default_rng(42), integer draws, and np.unique (therefore sorted unique seeds), adding draws only if necessary. Persist the exact resulting 30-seed list; never regenerate it during analysis.
+- **Artifact design:** Versioned manifest.json, per-run JSON metadata, and compressed NPZ numeric arrays; SHA-256 checksums, atomic writes, explicit status/attempt records, and checksum-validated resume. No pickle.
+- **Implementation sequence:** Schema-only models and serialization → pure seed/scenario/problem/margin helpers → single-run runner → stage orchestration → synthetic isolation/resume tests → tiny real-network smoke tests → 10-seed pilot.
+- **Changes:** Expanded docs/development/optimal-design-sensitivity-phase3-design.md with orchestration, stage reuse, constraint evidence, stable IDs, manifest/run schema, NPZ layout, integrity/resume rules and implementation gates. No executable code changed.
+- **Validation:** Documentation-only change; no tests run.
+- **Next step:** Implement the schema-only layer and pure construction helpers with focused tests. Do not start the pilot.
