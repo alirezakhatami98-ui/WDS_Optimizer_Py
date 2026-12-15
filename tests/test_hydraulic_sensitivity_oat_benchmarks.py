@@ -9,6 +9,54 @@ from wds_optimizer.hydraulics.simulation import _run_hydraulic_simulation_result
 from wds_optimizer.hydraulics.sensitivity import run_oat_sensitivity
 
 
+def _assert_pipe_flow_velocity_identity(network, response):
+    """Check |Q| = |V| A using SI flow, velocity, and diameter values."""
+    diameters_m = np.asarray(
+        [float(network.get_link(pipe_id).diameter) for pipe_id in response.pipe_ids],
+        dtype=float,
+    )
+    area_m2 = np.pi * np.square(diameters_m) / 4.0
+    expected_flow_m3_s = np.asarray(response.velocities_m_s) * area_m2
+    np.testing.assert_allclose(
+        np.abs(response.flows_m3_s),
+        expected_flow_m3_s,
+        atol=1e-8,
+        rtol=1e-6,
+    )
+
+
+def _assert_uniform_reservoir_head_translation(result, step):
+    """Equal shifts at every reservoir translate pressure, not pipe hydraulics."""
+    baseline = result.baseline.response
+    minus = result.minus.response
+    plus = result.plus.response
+    np.testing.assert_allclose(
+        np.asarray(plus.pressures_m) - np.asarray(baseline.pressures_m),
+        step,
+        atol=1e-2,
+        rtol=0,
+    )
+    np.testing.assert_allclose(
+        np.asarray(minus.pressures_m) - np.asarray(baseline.pressures_m),
+        -step,
+        atol=1e-2,
+        rtol=0,
+    )
+    for perturbed in (minus, plus):
+        np.testing.assert_allclose(
+            perturbed.flows_m3_s,
+            baseline.flows_m3_s,
+            atol=1e-6,
+            rtol=1e-6,
+        )
+        np.testing.assert_allclose(
+            perturbed.velocities_m_s,
+            baseline.velocities_m_s,
+            atol=1e-6,
+            rtol=1e-6,
+        )
+
+
 @pytest.mark.parametrize("benchmark", ["hanoi", "twoloop"])
 @pytest.mark.parametrize(
     ("parameter", "step", "expected_pressure_slope"),
@@ -75,6 +123,12 @@ def test_wntr_oat_parameter_families_on_benchmark_networks(
         and math.isfinite(estimate.derivative)
         for estimate in result.estimate_by_response.values()
     )
+    for role in ("baseline", "minus", "plus"):
+        _assert_pipe_flow_velocity_identity(
+            baseline, getattr(result, role).response
+        )
+    if parameter == "reservoir_head_delta":
+        _assert_uniform_reservoir_head_translation(result, step)
 
     # Repeat at half the perturbation size. This is a numerical stability
     # check, not a claim that every response derivative is globally converged.
@@ -248,6 +302,8 @@ def test_fast_oat_matches_wntr_for_physical_parameter_scenarios(
     for role in ("baseline", "minus", "plus"):
         reference_response = getattr(reference, role).response
         fast_response = getattr(fast, role).response
+        _assert_pipe_flow_velocity_identity(baseline, reference_response)
+        _assert_pipe_flow_velocity_identity(baseline, fast_response)
         np.testing.assert_allclose(
             fast_response.pressures_m,
             reference_response.pressures_m,
@@ -266,6 +322,10 @@ def test_fast_oat_matches_wntr_for_physical_parameter_scenarios(
             atol=1e-4,
             rtol=0,
         )
+
+    if parameter == "reservoir_head_delta":
+        _assert_uniform_reservoir_head_translation(reference, step)
+        _assert_uniform_reservoir_head_translation(fast, step)
 
     assert fast.estimate_by_response.keys() == reference.estimate_by_response.keys()
     for response_key, reference_estimate in reference.estimate_by_response.items():
