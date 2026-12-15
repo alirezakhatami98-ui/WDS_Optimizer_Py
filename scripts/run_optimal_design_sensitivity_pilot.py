@@ -175,7 +175,11 @@ def _scenario_metadata(network_id: str, scenarios: dict) -> list[dict[str, Any]]
         "scenario_id": "baseline",
         "family": "baseline",
         "target_ids": [],
-        "effective_values": {},
+        "effective_values": {
+            "demand_multiplier": 1.0,
+            "hazen_williams_C": 130.0,
+            "reservoir_head_m": BENCHMARKS[network_id]["reservoir_head_m"],
+        },
     }]
     for scenario in scenarios.values():
         output.append({
@@ -489,6 +493,10 @@ def _build_summary(store: StudyArtifactStore) -> dict[str, Any]:
             "nfe_to_best": diagnostics.get("nfe_to_best"),
             "first_feasible_generation": progress.get("first_feasible_generation"),
             "last_generation": progress.get("last_generation"),
+            "last_best_cost": progress.get("last_best_cost"),
+            "last_feasible": progress.get("last_feasible"),
+            "last_cv": progress.get("last_cv"),
+            "progress_callback_events": progress.get("progress_callback_events"),
             "error": metadata.get("error"),
         })
 
