@@ -105,6 +105,7 @@ class SQLiteActionV3Verifier:
             }
             if not _REQUIRED_TABLES.issubset(tables):
                 raise ActionV3VerificationError("Schema-v3 database is missing required tables.")
+            self._verify_schema(connection)
 
             issues: list[VerificationIssue] = []
             counts = {
@@ -148,6 +149,10 @@ class SQLiteActionV3Verifier:
                 if connection.in_transaction:
                     connection.rollback()
                 connection.close()
+
+    @staticmethod
+    def _verify_schema(connection: sqlite3.Connection) -> None:
+        """Hook for stricter schema contracts; semantic-only verifier adds no DDL checks."""
 
     @staticmethod
     def _count(connection: sqlite3.Connection, table: str) -> int:
