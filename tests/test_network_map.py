@@ -217,8 +217,41 @@ def test_fixed_pipe_indices_are_one_based_and_rendered_dashed(network, pipe_data
     assert first.line.dash == "dash"
     assert first.line.color == "rgba(230, 126, 34, 1.0)"
     assert "FIXED" in first.hovertemplate
+    assert "Velocity: 0.500 m/s" in first.hovertemplate
+    assert first.name == "Fixed pipe"
+    assert first.showlegend is True
     assert second.line.dash in (None, "solid")
     assert "Velocity:" in second.hovertemplate
+
+
+def test_fixed_pipe_hover_shows_diameter_and_unit(network):
+    fig = build_network_figure(
+        network,
+        mode="diameter",
+        diameters={"P1": 200.0, "P2": 300.0},
+        fixed_pipe_indices=[2],
+        units={"DiameterUnit": "mm"},
+    )
+
+    fixed_pipe = _pipe_traces(fig)[1]
+    assert fixed_pipe.line.dash == "dash"
+    assert "FIXED" in fixed_pipe.hovertemplate
+    assert "Diameter: 300.000 mm" in fixed_pipe.hovertemplate
+    assert fixed_pipe.showlegend is True
+
+
+def test_fixed_pipe_hover_marks_unavailable_velocity(network):
+    fig = build_network_figure(
+        network,
+        mode="velocity",
+        velocities={"P2": np.nan},
+        fixed_pipe_indices=[1],
+        units={"VelocityUnit": "m/s"},
+    )
+
+    fixed_pipe = _pipe_traces(fig)[0]
+    assert "FIXED" in fixed_pipe.hovertemplate
+    assert "Velocity: n/a (m/s)" in fixed_pipe.hovertemplate
 
 
 def test_show_labels_adds_junction_text(network):
