@@ -124,6 +124,7 @@ def test_reusing_operation_id_with_changed_semantics_conflicts_before_allocating
 def test_new_action_on_existing_incarnation_consumes_next_sequence(tmp_path):
     store, path = make_store(tmp_path)
     store.create_intent(request())
+    set_phase(path, "op-1", ActionPhase.CONFIRMED)
     # A non-Create action is permitted to target the reserved incarnation.
     result = store.create_intent(request(
         operation="op-2", kind=ActionKind.RELEASE_WORKSPACE,
@@ -134,7 +135,7 @@ def test_new_action_on_existing_incarnation_consumes_next_sequence(tmp_path):
 
 def test_non_create_action_cannot_invent_resource_incarnation(tmp_path):
     store, _ = make_store(tmp_path)
-    with pytest.raises(ActionV3ResourceError, match="existing exact resource"):
+    with pytest.raises(ActionV3PrerequisiteError, match="registry prerequisite"):
         store.create_intent(request(kind=ActionKind.RELEASE_WORKSPACE))
 
 
@@ -162,7 +163,7 @@ def test_related_worker_job_endpoints_allocate_atomically_in_registry_order(tmp_
             """INSERT INTO action_attempts
                (operation_id, run_id, kind, phase, phase_version, correlation_id,
                 semantic_digest, semantic_payload, created_at_utc, updated_at_utc)
-               VALUES ('seed-worker', 'run-1', 'CREATE_WORKER', 'NO_EFFECT_CONFIRMED',
+               VALUES ('seed-worker', 'run-1', 'CREATE_WORKER', 'CONFIRMED',
                        0, 'seed-corr', ?, '{}', 't', 't')""",
             ("a" * 64,),
         )
@@ -185,7 +186,7 @@ def test_related_worker_job_endpoints_allocate_atomically_in_registry_order(tmp_
             """INSERT INTO action_attempts
                (operation_id, run_id, kind, phase, phase_version, correlation_id,
                 semantic_digest, semantic_payload, created_at_utc, updated_at_utc)
-               VALUES ('seed-job', 'run-1', 'CREATE_JOB_OBJECT', 'NO_EFFECT_CONFIRMED',
+               VALUES ('seed-job', 'run-1', 'CONFIGURE_JOB_LIMITS', 'CONFIRMED',
                        0, 'seed-corr-2', ?, '{}', 't', 't')""",
             ("b" * 64,),
         )
@@ -214,6 +215,7 @@ def test_related_worker_job_endpoints_allocate_atomically_in_registry_order(tmp_
         kind=ActionKind.ASSIGN_WORKER_TO_JOB,
         primary_type=ResourceType.WORKER_PROCESS,
         related=(endpoint("job-1", ResourceType.JOB_OBJECT),),
+        prerequisites=("seed-worker", "seed-job"),
     ))
     assert [(item.role, item.endpoint.resource_key, item.sequence) for item in result.endpoints] == [
         ("PRIMARY", "worker-1", 2),
@@ -309,7 +311,7 @@ def test_failed_multi_endpoint_insert_rolls_back_all_sequences_and_intent(tmp_pa
                 """INSERT INTO action_attempts
                    (operation_id, run_id, kind, phase, phase_version, correlation_id,
                     semantic_digest, semantic_payload, created_at_utc, updated_at_utc)
-                   VALUES (?, 'run-1', ?, 'NO_EFFECT_CONFIRMED', 0, ?, ?, '{}', 't', 't')""",
+                   VALUES (?, 'run-1', ?, 'CONFIRMED', 0, ?, ?, '{}', 't', 't')""",
                 (op, "CREATE_WORKER" if kind == "WORKER_PROCESS" else "CONFIGURE_JOB_LIMITS",
                  f"corr-{op}", "d" * 64 if kind == "WORKER_PROCESS" else "e" * 64),
             )
