@@ -771,3 +771,14 @@ No existing public API contract is to be changed as part of this work.
 - **Resume/retry:** valid successful/partial artifacts are skipped during matrix persistence. Explicit retry writes attempt-specific files and preserves prior attempt metadata in the manifest history. Invalid or interrupted entries are not silently treated as completed.
 - **Validation status:** new persistence tests are committed but have not yet been run locally. No persistence test pass is claimed.
 - **Next step:** pull `feature/sensitivity-analysis`, run `git diff --check`, then run the persistence test file and the complete Phase 3 focused suite. Do not start real-network smoke tests or the 10-seed pilot until this gate passes.
+
+
+### Session update — 2026-12-16 (Persistence validated; real-network smoke prepared)
+
+- **Confirmed Windows validation:** persistence tests — **11 passed in 6.27s**; combined Phase 3 schema/construction/runner/orchestration/persistence suite — **44 passed in 5.86s**. `git diff --check` produced no output.
+- **Physical scenario adapters:** added `optimal_design_sensitivity/scenarios.py`. It builds six independent OAT network clones from an untouched baseline: demand multiplier 0.90/1.10, Hazen–Williams C=117/143, and reservoir head ±7.0 m for Hanoi / ±1.5 m for Two-loop.
+- **Fail-closed adapter rules:** roughness scenarios require Hazen–Williams and homogeneous baseline C=130; reservoir scenarios require the documented network-specific baseline head; demand scenarios require valid junction demand time series; all reservoir targets are explicit. Unsupported or heterogeneous models are rejected rather than silently modified.
+- **Scenario tests:** added six synthetic tests covering independence, target values, network-specific head deltas, and rejection of unsupported headloss/roughness/head baselines. Local validation is pending.
+- **Real-network smoke harness:** added `scripts/smoke_optimal_design_sensitivity.py`. It builds and persists the complete one-seed Stage A/B/C matrix for Hanoi and Two-loop using NS=8 / MaxGen=5 solely as a reduced technical smoke configuration, then repeats baseline SADE with the same seed/config and compares design, cost, feasibility, and hydraulic arrays.
+- **Classification:** smoke artifacts use the first seed from the approved 30-seed schedule but are stored under a separate `phase3-smoke-v1` study ID and are explicitly not pilot data. The 10-seed pilot remains blocked.
+- **Next gate:** pull the branch, run the six scenario tests plus all Phase 3 focused tests, then run the real-network smoke script only if the unit suite passes. Inspect the generated summary and artifact manifest before any pilot decision.
