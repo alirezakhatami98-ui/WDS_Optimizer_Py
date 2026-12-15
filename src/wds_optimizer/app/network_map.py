@@ -46,7 +46,25 @@ def build_network_figure(wn, mode="preview",
     Hover shows every supplied constraint (including disabled ones with
     an ``off`` marker) so the user can tell what is being enforced.
     """
-    coords = {n: wn.get_node(n).coordinates for n in wn.node_name_list}
+    # Coordinates are model-space XY values. Validate before indexing so
+    # partially located networks degrade gracefully.
+    coords = {}
+    invalid_coordinate_nodes = []
+    for node_name in wn.node_name_list:
+        raw = wn.get_node(node_name).coordinates
+        try:
+            if raw is None or len(raw) != 2:
+                raise ValueError("expected an XY pair")
+            x, y = float(raw[0]), float(raw[1])
+            if not (np.isfinite(x) and np.isfinite(y)):
+                raise ValueError("coordinates must be finite")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            coords[node_name] = None
+            invalid_coordinate_nodes.append(node_name)
+        else:
+            coords[node_name] = (x, y)
+
+    omitted_pipes = []
     pipe_names = list(wn.pipe_name_list)
     fixed_set = set(fixed_pipe_indices or [])
     u = units or {}
@@ -130,8 +148,12 @@ def build_network_figure(wn, mode="preview",
     for i, pname in enumerate(pipe_names):
         link = wn.get_link(pname)
         n0, n1 = link.start_node_name, link.end_node_name
-        x = [coords[n0][0], coords[n1][0]]
-        y = [coords[n0][1], coords[n1][1]]
+        start_xy, end_xy = coords.get(n0), coords.get(n1)
+        if start_xy is None or end_xy is None:
+            omitted_pipes.append(pname)
+            continue
+        x = [start_xy[0], end_xy[0]]
+        y = [start_xy[1], end_xy[1]]
 
         if (i + 1) in fixed_set:
             fig.add_trace(go.Scatter(
@@ -172,12 +194,18 @@ def build_network_figure(wn, mode="preview",
     res_x, res_y, res_names = [], [], []
 
     for n in wn.junction_name_list:
-        x, y = coords[n]
+        xy = coords.get(n)
+        if xy is None:
+            continue
+        x, y = xy
         junc_x.append(x); junc_y.append(y); junc_names.append(n)
         junc_vals.append(pressures.get(n, np.nan)
                          if color_by_pressure else np.nan)
     for n in wn.reservoir_name_list + wn.tank_name_list:
-        x, y = coords[n]
+        xy = coords.get(n)
+        if xy is None:
+            continue
+        x, y = xy
         res_x.append(x); res_y.append(y); res_names.append(n)
 
     if color_by_pressure:
@@ -281,7 +309,24 @@ def build_network_figure(wn, mode="preview",
         ))
 
     # ---- Layout ----
+    coordinate_diagnostics = []
+    if invalid_coordinate_nodes:
+        shown = ", ".join(invalid_coordinate_nodes[:8])
+        suffix = " …" if len(invalid_coordinate_nodes) > 8 else ""
+        coordinate_diagnostics.append(
+            f"{len(invalid_coordinate_nodes)} node(s) omitted because "
+            f"their coordinates are missing or invalid: {shown}{suffix}"
+        )
+    if omitted_pipes:
+        shown = ", ".join(omitted_pipes[:8])
+        suffix = " …" if len(omitted_pipes) > 8 else ""
+        coordinate_diagnostics.append(
+            f"{len(omitted_pipes)} pipe(s) omitted because an endpoint "
+            f"has missing or invalid coordinates: {shown}{suffix}"
+        )
+
     fig.update_layout(
+        meta={"coordinate_diagnostics": coordinate_diagnostics},
         height=550,
         margin=dict(l=10, r=10, t=40, b=10),
         xaxis=dict(visible=False, scaleanchor="y", scaleratio=1),
@@ -292,6 +337,36 @@ def build_network_figure(wn, mode="preview",
         title=f"Network ({mode})",
     )
     return fig
+
+
+def validate_map_result_alignment(
+    junction_names, pipe_names, pressures, velocities, diameters
+):
+    """Raise if positional result vectors do not align with snapshot IDs.
+
+    Validate lengths before converting vectors to name-keyed dictionaries;
+    ordinary zip would silently truncate mismatched data.
+    """
+    expected = (
+        ("junction pressure", junction_names, pressures),
+        ("pipe velocity", pipe_names, velocities),
+        ("pipe diameter", pipe_names, diameters),
+    )
+    for label, names, values in expected:
+        expected_length = len(names)
+        try:
+            actual_length = len(values)
+        except TypeError as exc:
+            raise ValueError(
+                f"{label} data must contain {expected_length} value(s); "
+                "received a non-sized value."
+            ) from exc
+        if actual_length != expected_length:
+            raise ValueError(
+                f"{label} data is misaligned: expected "
+                f"{expected_length} value(s) for network elements, "
+                f"received {actual_length}."
+            )
 
 
 def _val_to_color(v, cmin, cmax, colorscale):
