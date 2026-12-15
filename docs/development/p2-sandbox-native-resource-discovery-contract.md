@@ -132,6 +132,9 @@ Accordingly, schema v3 must add distinct `CREATE_JOB_OBJECT` and `CONFIGURE_JOB_
 
 The assignment action must bind both the Worker subject key/type and Job target key/type to the same run. One resource key cannot establish both endpoints. No compensating unassign action may be invented. The relationship is considered ended only after the exact Worker process incarnation is confirmed exited.
 
+**Current Job restart limitation:** the current adapter calls `CreateJobObjectW(None, None)`, creating an unnamed Job Object. Microsoft documents that only named Job Objects can be reopened with `OpenJobObject`. After a Service-process crash closes its handle, a still-running Worker may keep the Job alive, but the restarted Service cannot reopen that unnamed Job by name. This is a concrete restart-recovery limitation, not merely a missing test. The run must remain quarantined if exact Job ownership/membership cannot be re-established. A future named-Job design would require a protected DACL, collision-resistant per-incarnation name, independent owner/identity verification, and explicit handling of hostile same-user name squatting; a matching name alone is not proof of ownership.
+
+
 `APPLY_STORAGE_POLICY` remains disabled: the current code's Job limits and telemetry do not prove hard disk quota enforcement. It can enter the executable registry only after the storage mechanism, complete writable-path coverage, policy target, inverse/release action, and independent native readback are specified.
 
 Each v3 action definition must be closed and declare its resource endpoint(s), preconditions, side effect, independent postcondition, dependency edges, retry rules, terminal outcomes, and compensation semantics (including an explicit “irreversible/no inverse” value). No native provider or action executor is authorized by this audit.
