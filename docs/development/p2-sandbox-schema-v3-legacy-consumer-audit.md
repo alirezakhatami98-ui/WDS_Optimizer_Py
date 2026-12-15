@@ -155,3 +155,18 @@ This is a schema scaffold only. It does not yet expose an action-intent transact
 - The API persists reported phase outcomes; it does not authenticate native evidence, execute native actions, authorize Worker resume, or establish that a claimed postcondition is true.
 
 **Remaining boundaries:** complete semantic journal verification, transition fault-injection tests, and a production evidence-binding contract remain outstanding. Schema v3 is still isolated; no v2 migration or active schema cutover has occurred.
+
+
+## 12. Implementation progress — read-only semantic journal verifier
+
+**Implemented as an isolated verifier on 2026-12-15; active Service schema remains v2.**
+
+- Added `service_action_v3_verification.py` with `SQLiteActionV3Verifier`. It opens only an existing schema-v3 database in SQLite read-only mode, enables `query_only`, and performs its checks inside a read transaction.
+- The structured report includes table counts, stable issue codes, table/record identity, and a `valid` property. A database/schema that cannot be safely inspected raises an explicit verification error.
+- Action validation checks canonical payload digest and snapshot identity, registry endpoint shape and exact payload binding, initial event shape, contiguous phase versions, legal phase edges, and final event/snapshot agreement.
+- Resource validation checks exact creator binding to a registered Create action, endpoint-to-incarnation identity, contiguous per-resource endpoint sequences, and exact sequence-counter reconciliation.
+- Prerequisite validation checks payload/edge order, existence, same-Run binding, causal journal order, CONFIRMED state, and registry-declared action/resource identity.
+- Legacy validation checks one-to-one archive/quarantine coverage, Run/reason binding, valid disposition, and blocks a journal containing v3 actions for a Run that still has unresolved legacy quarantine.
+- Added focused tests for a valid journal, snapshot/event disagreement, resource counter mismatch, missing legacy quarantine, and read-only behavior.
+
+**Boundaries:** this is a consistency verifier, not an evidence authenticator. It does not repair or mutate records, prove native resource state, validate OS handles/ACLs/Job membership, authorize cleanup or Worker resume, migrate v2, activate schema v3, or integrate with the Service. A successful report means only that the checked SQLite invariants are internally consistent.
