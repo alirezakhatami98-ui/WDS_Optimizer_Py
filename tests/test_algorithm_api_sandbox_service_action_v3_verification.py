@@ -123,3 +123,71 @@ def test_verifier_connection_is_read_only(tmp_path):
         with sqlite3.connect(wrong) as connection:
             connection.execute("PRAGMA user_version=2")
         SQLiteActionV3Verifier(wrong).verify()
+
+
+def test_verifier_detects_illegal_phase_edge_in_append_only_history(tmp_path):
+    path = make_database(tmp_path)
+    create_workspace(SQLiteActionV3Store(path))
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TRIGGER action_transitions_no_update")
+        connection.execute(
+            """UPDATE action_attempt_transitions
+               SET from_phase='INTENT_RECORDED'
+               WHERE operation_id='create-workspace-1' AND phase_version=2"""
+        )
+
+    report = SQLiteActionV3Verifier(path).verify()
+
+    assert "ILLEGAL_PHASE_EDGE" in {issue.code for issue in report.issues}
+
+
+def test_verifier_detects_resource_sequence_gap(tmp_path):
+    path = make_database(tmp_path)
+    store = SQLiteActionV3Store(path)
+    create_workspace(store)
+    request = ActionIntentRequest(
+        operation_id="configure-workspace-1",
+        run_id="run-1",
+        kind=ActionKind.CONFIGURE_WORKSPACE_ACL,
+        primary=ResourceEndpoint("run-1", "workspace-1", ResourceType.WORKSPACE),
+        correlation_id="corr-2",
+        prerequisite_operation_ids=("create-workspace-1",),
+    )
+    store.create_intent(request)
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """UPDATE action_attempt_endpoints SET resource_sequence=3
+               WHERE operation_id='configure-workspace-1'"""
+        )
+
+    report = SQLiteActionV3Verifier(path).verify()
+    codes = {issue.code for issue in report.issues}
+
+    assert "RESOURCE_SEQUENCE_GAP" in codes
+    assert "RESOURCE_COUNTER_MISMATCH" in codes
+
+
+def test_verifier_detects_missing_registry_prerequisite_edge(tmp_path):
+    path = make_database(tmp_path)
+    store = SQLiteActionV3Store(path)
+    create_workspace(store)
+    request = ActionIntentRequest(
+        operation_id="configure-workspace-1",
+        run_id="run-1",
+        kind=ActionKind.CONFIGURE_WORKSPACE_ACL,
+        primary=ResourceEndpoint("run-1", "workspace-1", ResourceType.WORKSPACE),
+        correlation_id="corr-2",
+        prerequisite_operation_ids=("create-workspace-1",),
+    )
+    store.create_intent(request)
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """DELETE FROM action_attempt_prerequisites
+               WHERE operation_id='configure-workspace-1'"""
+        )
+
+    report = SQLiteActionV3Verifier(path).verify()
+    codes = {issue.code for issue in report.issues}
+
+    assert "PREREQUISITE_PAYLOAD_MISMATCH" in codes
+    assert "MISSING_REGISTRY_PREREQUISITE" in codes
