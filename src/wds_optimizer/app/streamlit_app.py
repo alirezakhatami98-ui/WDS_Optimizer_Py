@@ -2768,7 +2768,15 @@ def _job_panel():
             xaxis_title="Generation / Iteration", yaxis_title="Best cost",
             showlegend=False,
         )
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(
+        fig,
+        width="stretch",
+        config={
+            "scrollZoom": True,
+            "displaylogo": False,
+            "modeBarButtonsToAdd": ["resetScale2d"],
+        },
+    )
 
     elif job.kind == "sensitivity":
         if "Phase" not in prog:
