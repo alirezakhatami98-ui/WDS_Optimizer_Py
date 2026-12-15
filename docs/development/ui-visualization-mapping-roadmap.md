@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Architecture baseline and network-map technical audit recorded; first map-hardening slice implemented and awaiting local test verification.  
+**Status:** Network-map hardening verified locally; fixed-pipe hover enhancement implemented and awaiting local test verification.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -130,9 +130,9 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 ### Phase 2 — Network schematic and inspection
 - [x] Validate schematic XY coordinates; omit affected nodes/links safely and report actionable diagnostics.
 - [x] Validate hydraulic pressure, velocity, and diameter vector lengths against snapshot element-name lists before building overlays.
-- [ ] Verify the new map-hardening tests and existing UI regression suite locally.
-- Harden coordinate availability/validation and handle missing coordinates explicitly.
-- Improve fit-to-network, pan/zoom, legends, node/link selection, and element inspection.
+- [x] Verify the map-hardening tests and existing UI regression suite locally (26 map tests; 45 UI regression tests passed).
+- [x] Harden coordinate availability/validation and handle missing coordinates explicitly.
+- [x] Preserve fixed-pipe velocity/diameter values in hover while retaining fixed styling and adding a fixed-pipe legend entry.\n- [ ] Verify fixed-pipe hover tests locally.\n- Improve fit-to-network, pan/zoom, node/link selection, and element inspection.
 - Add result overlays only for compatible, validated variables and selected time indices.
 - Clearly distinguish model-space schematic coordinates from geographic coordinates.
 
@@ -205,9 +205,8 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 
 ## 8. Immediate next actions
 
-1. Complete the Phase 0 inventory: locate existing app/network-map tests and representative fixtures.
-2. Run or record the current UI smoke-test baseline.
-3. Review the existing `streamlit_app.py` sections and identify the first low-risk extraction boundary.
-4. Propose that first implementation slice for approval before changing application behavior.
+1. Pull the latest `feature/ui-map` commits and verify the fixed-pipe hover tests.
+2. If green, proceed with map viewport behavior: fit-to-network, pan/zoom usability, and viewport regression coverage.
+3. Keep node/link selection and element inspection as a separately testable follow-on slice; do not combine it with viewport changes.
 
-**Current implementation status:** no application source code has been changed as part of this planning step. This document and the dedicated work branch establish the starting point for the UI track.
+**Current implementation status:** the first map-hardening slice is locally verified. The fixed-pipe hover enhancement is committed and awaits local verification. Hydraulic and optimization calculations remain unchanged.
