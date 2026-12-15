@@ -17,6 +17,7 @@ from .persistence import (
     ExistingRunError,
     StudyArtifactStore,
 )
+from .scenarios import PhysicalScenario, build_physical_scenarios
 from .schema import (
     ARTIFACT_SCHEMA_NAME,
     ARTIFACT_SCHEMA_VERSION,
@@ -46,6 +47,8 @@ __all__ = [
     "StudyArtifactStore",
     "ArtifactIntegrityError",
     "ExistingRunError",
+    "PhysicalScenario",
+    "build_physical_scenarios",
     "StudyStatus",
     "SingleRunResult",
     "NetworkStudySpec",
