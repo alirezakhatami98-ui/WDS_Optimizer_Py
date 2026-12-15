@@ -510,7 +510,7 @@ If no valid hydraulic result exists, do not fabricate an NPZ or zero arrays; rec
 
 ## 14. Implementation sequence and acceptance gates
 
-1. Schema-only layer: define typed internal models/constants for manifest, scenario/run keys, run status, constraint evidence, and artifact paths. Unit-test validation and JSON-safe serialization.
+1. **Schema-only layer — implemented; local validation pending:** typed internal models/constants for manifest, run keys/statuses, artifact paths, validation and strict JSON serialization are in place. Dense NumPy arrays are rejected from JSON metadata; non-finite scalar metadata is represented as null. Focused tests are committed.
 2. Pure construction layer: implement seed generation, scenario-specific problem construction, per-family margin calculations, and stable run-key generation. Test copies, immutability, ordering and exact seed pairing.
 3. Single-run execution layer: implement strict Fast EPANET initialization/injection, SADE invocation, final response capture, status mapping and finally cleanup. Use fake networks/solvers first.
 4. Stage orchestrator: implement Stage A, Stage B baseline reuse, Stage B perturbed fixed-design evaluations, Stage C re-optimization, independent stage failures and resumability.
@@ -524,4 +524,4 @@ No implementation may silently change the approved physical scenario levels, SAD
 
 The Phase 3 protocol and the private orchestration/artifact design are specified. The design reuses the existing problem builder, SADE registry entry, strict Fast EPANET validator and constraint semantics without changing public API contracts or generic run_experiment behavior. Each scenario/seed execution is isolated, every stage retains independent status, Stage B baseline work is reused from Stage A, and raw hydraulic evidence is stored separately from metadata.
 
-No Phase 3 executable code or local test result is claimed. Implementation should begin with the schema-only and pure construction layers, followed by synthetic tests; the 10-seed pilot remains gated.
+Phase 3 implementation has started with the schema-only layer. Its focused tests are committed but have not yet been run in the user's Windows environment. The pure construction layer and synthetic orchestration tests remain next; the 10-seed pilot remains gated.
