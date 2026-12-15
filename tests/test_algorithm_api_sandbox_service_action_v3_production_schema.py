@@ -235,6 +235,7 @@ def test_verifier_rejects_incorrect_quarantine_foreign_key_shape(tmp_path):
         """)
         connection.execute("DROP TABLE legacy_operation_quarantine")
         connection.execute("ALTER TABLE quarantine_rebuilt RENAME TO legacy_operation_quarantine")
+        connection.execute("CREATE INDEX idx_legacy_quarantine_run ON legacy_operation_quarantine(run_id, disposition)")
         connection.commit()
     finally:
         connection.close()
@@ -306,7 +307,9 @@ def _normalized_sql(connection, table):
     row = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
     ).fetchone()
-    return " ".join(row[0].replace("legacy_resource_operations_v2", "resource_operations").split())
+    normalized = row[0].replace("legacy_resource_operations_v2", "resource_operations")
+    normalized = normalized.replace(chr(34), "")
+    return " ".join(normalized.split())
 
 
 @pytest.mark.parametrize("creation_path", ["fresh_v2", "v1_to_v2"])
