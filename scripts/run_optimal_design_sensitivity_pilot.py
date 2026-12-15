@@ -633,6 +633,11 @@ def main() -> int:
     )
     parser.add_argument("--study-id", help="Existing study ID for --resume; otherwise a new ID is generated.")
     parser.add_argument(
+        "--plan-only",
+        action="store_true",
+        help="Validate benchmark inputs/scenario adapters and print the frozen run plan without creating artifacts or running SADE.",
+    )
+    parser.add_argument(
         "--resume",
         action="store_true",
         help="Resume an existing study directory after verifying its frozen identity.",
@@ -643,10 +648,38 @@ def main() -> int:
         help="On resume, explicitly create new attempts for failed runs.",
     )
     args = parser.parse_args()
+    if args.plan_only and (args.resume or args.retry_failed):
+        parser.error("--plan-only cannot be combined with --resume or --retry-failed.")
     if args.retry_failed and not args.resume:
         parser.error("--retry-failed requires --resume.")
     if args.resume and not args.study_id:
         parser.error("--resume requires the exact saved --study-id.")
+    if args.plan_only:
+        seeds = tuple(generate_run_seeds(MASTER_SEED, TOTAL_SEEDS))
+        _specs, scenarios, input_hashes, _element_ids = _build_study_inputs()
+        plan = {
+            "classification": "plan only; no optimization runs started",
+            "protocol_version": PROTOCOL_VERSION,
+            "master_seed": MASTER_SEED,
+            "all_30_seeds": list(seeds),
+            "pilot_10_seeds": list(seeds[:PILOT_SEEDS]),
+            "networks": {
+                name: {
+                    "population_size": BENCHMARKS[name]["population_size"],
+                    "max_generations": BENCHMARKS[name]["max_generations"],
+                }
+                for name in NETWORK_IDS
+            },
+            "scenario_count_including_baseline": 7,
+            "expected_logical_run_count": 2 * 14 * PILOT_SEEDS,
+            "expected_sade_run_count": 2 * 7 * PILOT_SEEDS,
+            "expected_additional_stage_b_evaluations": 2 * 6 * PILOT_SEEDS,
+            "scenario_definitions": scenarios,
+            "input_sha256": input_hashes,
+            "configuration": _configuration(),
+        }
+        print(json.dumps(json_safe(plan), indent=2, ensure_ascii=False, allow_nan=False))
+        return 0
     study_id = args.study_id or f"pilot_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     try:
         return run_pilot(
