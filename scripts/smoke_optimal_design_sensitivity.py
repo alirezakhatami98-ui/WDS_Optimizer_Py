@@ -250,6 +250,7 @@ def run_smoke(network_ids: tuple[str, ...], output_root: Path, study_id: str) ->
         ]
 
         repeat_results = {}
+        repeatability_errors = []
         for network_id in network_ids:
             config = BENCHMARKS[network_id]
             baseline_problem, _, fresh_baseline_network = build_problem(
@@ -270,12 +271,21 @@ def run_smoke(network_ids: tuple[str, ...], output_root: Path, study_id: str) ->
             first = execution.get(
                 network_id, RunStage.BASELINE_OPTIMIZATION, "baseline", seed
             )
-            _assert_repeatable(first, repeated, network_id=network_id)
+            try:
+                _assert_repeatable(first, repeated, network_id=network_id)
+                repeatability = "passed"
+            except Exception as exc:
+                repeatability = "failed"
+                repeatability_errors.append({
+                    "network_id": network_id,
+                    "error_type": type(exc).__name__,
+                    "error_message": str(exc),
+                })
             repeat_results[network_id] = {
                 "status": repeated.status.value,
                 "score": repeated.score,
                 "feasible": repeated.feasible,
-                "repeatability": "passed",
+                "repeatability": repeatability,
             }
 
         summary = {
@@ -286,6 +296,7 @@ def run_smoke(network_ids: tuple[str, ...], output_root: Path, study_id: str) ->
             "status_counts": dict(store.manifest.aggregate_counts),
             "baseline_repeatability": repeat_results,
             "failures": failures,
+            "repeatability_errors": repeatability_errors,
             "artifact_directory": str(layout.root),
         }
         summary_path = layout.root / "smoke_summary.json"
@@ -294,7 +305,7 @@ def run_smoke(network_ids: tuple[str, ...], output_root: Path, study_id: str) ->
             encoding="utf-8",
         )
         print(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
-        return 1 if failures else 0
+        return 1 if failures or repeatability_errors else 0
     except BaseException:
         store.mark_interrupted()
         raise
