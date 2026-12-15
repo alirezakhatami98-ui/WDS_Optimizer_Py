@@ -399,7 +399,11 @@ class StudyArtifactStore:
 
     def verify_run(self, key: RunKey) -> bool:
         record = self.manifest.runs.get(key.value)
-        if record is None or record.status not in {RunStatus.SUCCESS, RunStatus.PARTIAL}:
+        if (
+            record is None
+            or record.status in {RunStatus.PLANNED, RunStatus.RUNNING}
+            or record.metadata_path is None
+        ):
             return False
         try:
             record.validate()
