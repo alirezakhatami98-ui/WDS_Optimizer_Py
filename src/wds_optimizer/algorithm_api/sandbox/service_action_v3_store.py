@@ -439,7 +439,7 @@ class SQLiteActionV3Store:
                     connection.rollback()
                     return result
                 raise ActionV3PhaseConflict(
-                    "the requested phase/version is already journaled with different semantics."
+                    "the requested phase/version does not match; it is a different transition."
                 )
 
             if (
