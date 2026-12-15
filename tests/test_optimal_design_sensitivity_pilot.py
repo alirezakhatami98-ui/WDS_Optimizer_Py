@@ -1,5 +1,18 @@
+import importlib.util
+from pathlib import Path
+
 from wds_optimizer.experiments.optimal_design_sensitivity.schema import RunStage
-from scripts import run_optimal_design_sensitivity_pilot as pilot
+
+
+PILOT_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "scripts"
+    / "run_optimal_design_sensitivity_pilot.py"
+)
+SPEC = importlib.util.spec_from_file_location("pilot_runner", PILOT_PATH)
+pilot = importlib.util.module_from_spec(SPEC)
+assert SPEC is not None and SPEC.loader is not None
+SPEC.loader.exec_module(pilot)
 
 
 def test_pilot_declares_full_matched_seed_matrix_and_stage_budget():
