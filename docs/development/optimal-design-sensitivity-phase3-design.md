@@ -1,6 +1,6 @@
 # Phase 3 — Optimal-Design Sensitivity: Experimental Design
 
-**Status:** Protocol/design specified; schema and construction layers locally validated; initial single-run SADE runner implemented, local validation pending  
+**Status:** Protocol/design, schema, construction, single-run runner, and Stage A/B/C orchestration implemented and locally validated; artifact persistence implemented, local validation pending  
 **Branch:** `feature/sensitivity-analysis`  
 **Date:** 2026-12-16  
 **Parent roadmap:** `docs/development/sensitivity-analysis-roadmap.md`
@@ -526,3 +526,22 @@ No implementation may silently change the approved physical scenario levels, SAD
 The Phase 3 protocol and private orchestration/artifact design are specified. The implementation now contains the schema layer, pure construction helpers, and an initial isolated single-run SADE runner. The runner reuses the existing problem builder, SADE registry entry, strict Fast EPANET validator and constraint semantics without changing public API contracts or generic run_experiment behavior. Each invocation gets a fresh problem/config/cache/solver; it retains raw hydraulic evidence and per-family margins, and closes the solver in a finally path. The generic fallback-capable get_solver path is not used for solver initialization.
 
 The user has locally validated the schema, construction and single-run runner layers (27 combined tests). The Stage A/B/C in-memory orchestrator and isolated fixed-design evaluator are now implemented with synthetic tests committed; local validation is pending. Stage B baseline reuses the Stage A result, Stage B fixed-design costs are checked for invariance, and Stage C remains independent of Stage A/B failures. Atomic artifact persistence/resume, real-network smoke tests and the 10-seed pilot remain gated.
+
+
+## 16. Implementation status — 2026-12-16
+
+The user has confirmed the following Windows validation for the schema, construction, runner, and Stage A/B/C orchestration layers:
+
+`pytest tests/test_optimal_design_sensitivity_schema.py tests/test_optimal_design_sensitivity_construction.py tests/test_optimal_design_sensitivity_runner.py tests/test_optimal_design_sensitivity_orchestration.py -q` — **33 passed in 6.76s**. `git diff --check` produced no output.
+
+The persistence layer is now implemented in `optimal_design_sensitivity/persistence.py`:
+- Atomic sibling-temp writes for manifest JSON, per-run JSON, and compressed NPZ.
+- SHA-256 digests stored in the manifest and checked before a run is accepted for resume.
+- NPZ uses `allow_pickle=False` for verification; object and non-finite numeric arrays are rejected.
+- Full hydraulic arrays, ID arrays, design positions, convergence traces, and per-family raw/normalized margins are separated from JSON metadata.
+- Stage B baseline aliases are persisted as metadata references to Stage A without duplicating numeric arrays.
+- `save_execution` persists the matrix in dependency-safe Stage A → Stage B → Stage C order, skips already verified completed artifacts, and marks the study completed when all expected logical keys have records.
+- Explicit retry creates a new attempt-specific artifact path and preserves the previous attempt metadata in the manifest record's `attempt_history`; no completed artifact is silently overwritten.
+- Interrupted or incomplete studies can be reopened from the manifest. Only successful/partial runs with valid metadata, run identity, array inventory, and checksums are returned as resumable completed keys.
+
+**Persistence validation is pending.** Do not treat this layer as accepted until the focused persistence tests and the complete Phase 3 focused suite pass in the user's Windows environment. Real-network smoke tests and the 10-seed pilot remain gated.
