@@ -182,7 +182,6 @@ class SQLiteProductionActionSchemaV3:
             created_at_utc TEXT NOT NULL,
             updated_at_utc TEXT NOT NULL,
             result_code TEXT,
-            UNIQUE (operation_id, run_id)
         );
         CREATE TABLE store_metadata (
             singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
@@ -264,6 +263,8 @@ class SQLiteProductionActionSchemaV3:
             PRIMARY KEY (operation_id, prerequisite_operation_id),
             CHECK (operation_id != prerequisite_operation_id)
         );
+        CREATE UNIQUE INDEX uq_legacy_operation_run
+            ON legacy_resource_operations_v2(operation_id, run_id);
         CREATE INDEX idx_runs_recovery ON runs(state, recovery_required);
         CREATE INDEX idx_legacy_resource_ops_run
             ON legacy_resource_operations_v2(run_id, phase);
@@ -324,7 +325,7 @@ class SQLiteProductionActionSchemaV3:
         required_indexes = {
             "idx_runs_recovery", "idx_legacy_resource_ops_run",
             "idx_action_attempts_run_order", "idx_action_endpoints_resource",
-            "idx_legacy_quarantine_run",
+            "idx_legacy_quarantine_run", "uq_legacy_operation_run",
         }
         actual_indexes = {
             row["name"] for row in connection.execute(
@@ -333,6 +334,70 @@ class SQLiteProductionActionSchemaV3:
         }
         if not required_indexes.issubset(actual_indexes):
             raise ProductionActionSchemaV3Error("Full-Service schema-v3 indexes are incomplete.")
+        expected_index_columns = {
+            "uq_legacy_operation_run": ("legacy_resource_operations_v2", ("operation_id", "run_id"), True),
+            "idx_runs_recovery": ("runs", ("state", "recovery_required"), False),
+            "idx_legacy_resource_ops_run": ("legacy_resource_operations_v2", ("run_id", "phase"), False),
+            "idx_action_attempts_run_order": ("action_attempts", ("run_id", "journal_order"), False),
+            "idx_action_endpoints_resource": ("action_attempt_endpoints", ("run_id", "resource_key", "resource_sequence"), False),
+            "idx_legacy_quarantine_run": ("legacy_operation_quarantine", ("run_id", "disposition"), False),
+        }
+        for index_name, (table, columns, unique) in expected_index_columns.items():
+            index_rows = connection.execute(f"PRAGMA index_list({table})").fetchall()
+            index_row = next((row for row in index_rows if row["name"] == index_name), None)
+            actual_columns = tuple(
+                row["name"] for row in connection.execute(f"PRAGMA index_info({index_name})")
+            )
+            if index_row is None or bool(index_row["unique"]) is not unique or actual_columns != columns:
+                raise ProductionActionSchemaV3Error(
+                    f"Full-Service schema-v3 index contract is invalid for {index_name}."
+                )
+        expected_foreign_keys = {
+            "idempotency": (("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),),
+            "transition_journal": (("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),),
+            "legacy_resource_operations_v2": (("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),),
+            "legacy_operation_quarantine": (("legacy_resource_operations_v2", (("operation_id", "operation_id"), ("run_id", "run_id")), "NO ACTION", "NO ACTION", "NONE"),),
+            "action_attempts": (("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),),
+            "resource_incarnations": (
+                ("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),
+                ("action_attempts", (("created_by_operation_id", "operation_id"),), "NO ACTION", "NO ACTION", "NONE"),
+            ),
+            "resource_sequence_counters": (("resource_incarnations", (("run_id", "run_id"), ("resource_key", "resource_key")), "NO ACTION", "NO ACTION", "NONE"),),
+            "action_attempt_endpoints": (
+                ("action_attempts", (("operation_id", "operation_id"), ("run_id", "run_id")), "NO ACTION", "NO ACTION", "NONE"),
+                ("resource_incarnations", (("run_id", "run_id"), ("resource_key", "resource_key"), ("resource_type", "resource_type")), "NO ACTION", "NO ACTION", "NONE"),
+            ),
+            "action_attempt_transitions": (("action_attempts", (("operation_id", "operation_id"),), "NO ACTION", "NO ACTION", "NONE"),),
+            "action_attempt_prerequisites": (
+                ("action_attempts", (("operation_id", "operation_id"),), "NO ACTION", "NO ACTION", "NONE"),
+                ("action_attempts", (("prerequisite_operation_id", "operation_id"),), "NO ACTION", "NO ACTION", "NONE"),
+            ),
+        }
+        for table in set(expected_tables):
+            rows = connection.execute(f"PRAGMA foreign_key_list({table})").fetchall()
+            grouped = {}
+            for row in rows:
+                grouped.setdefault(row["id"], []).append(row)
+            actual = tuple(sorted((
+                (
+                    group[0]["table"],
+                    tuple((item["from"], item["to"]) for item in sorted(group, key=lambda item: item["seq"])),
+                    group[0]["on_update"], group[0]["on_delete"], group[0]["match"],
+                )
+                for group in grouped.values()
+            ), key=repr))
+            expected = tuple(sorted(expected_foreign_keys.get(table, ()), key=repr))
+            if actual != expected:
+                raise ProductionActionSchemaV3Error(
+                    f"Full-Service schema-v3 foreign-key contract is invalid for {table}."
+                )
+        resource_incarnation_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='resource_incarnations'"
+        ).fetchone()["sql"]
+        if "DEFERRABLE INITIALLY DEFERRED" not in resource_incarnation_sql.upper():
+            raise ProductionActionSchemaV3Error(
+                "Full-Service schema-v3 resource creator foreign key must be deferred."
+            )
         required_triggers = {
             "action_transitions_no_update", "action_transitions_no_delete",
             "legacy_archive_no_insert", "legacy_archive_no_update", "legacy_archive_no_delete",
