@@ -187,3 +187,34 @@ def test_oat_rejects_invalid_step_and_bounds(monkeypatch):
             baseline, step=0.1,
             maximum_parameter=0.5, **kwargs
         )
+
+
+def test_oat_allows_roughness_perturbation_exactly_at_positive_custom_lower_bound(
+    monkeypatch,
+):
+    import wds_optimizer.hydraulics.sensitivity.oat as oat
+
+    baseline = _Network(roughness=130.0)
+    calls = []
+
+    def fake_run(scenario, *, junction_ids, pipe_ids):
+        value = scenario.provenance.requested_value
+        calls.append(value)
+        return _response(pressure=2.0 * value)
+
+    monkeypatch.setattr(oat, "run_wntr_scenario", fake_run)
+    result = run_oat_sensitivity(
+        baseline,
+        parameter="pipe_roughness",
+        target_ids=("P1",),
+        junction_ids=("J1",),
+        pipe_ids=("P1",),
+        step=5.0,
+        minimum_parameter=125.0,
+    )
+
+    assert calls == pytest.approx([130.0, 125.0, 135.0])
+    assert result.minus is not None
+    assert result.minus.parameter_value == pytest.approx(125.0)
+    assert result.estimate_by_response["pressure[J1]"].stencil == "central"
+    assert result.estimate_by_response["pressure[J1]"].derivative == pytest.approx(2.0)
