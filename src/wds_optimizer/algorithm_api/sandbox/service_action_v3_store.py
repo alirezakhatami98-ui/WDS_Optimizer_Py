@@ -12,7 +12,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .service_action_persistence import ActionIntentRequest
-from .service_action_registry import ActionKind, ActionPhase, ResourceEndpoint, ResourceType
+from .service_action_registry import (
+    ActionKind, ActionPhase, ResourceEndpoint, ResourceType,
+    allowed_phase_transitions,
+)
 from .service_ipc import RunState
 from .service_action_v3_schema import ACTION_SCHEMA_VERSION, ActionSchemaV3Error
 
@@ -35,6 +38,14 @@ class ActionV3ResourceError(ActionV3StoreError):
 
 class ActionV3CommitUncertain(ActionV3StoreError):
     """Commit outcome could not be established; retry only the exact same request."""
+
+
+class ActionV3PhaseConflict(ActionV3StoreError):
+    """The expected action phase/version no longer matches persisted state."""
+
+
+class ActionV3InvalidPhaseTransition(ActionV3StoreError):
+    """The requested phase transition is not permitted by the closed registry."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +372,186 @@ class SQLiteActionV3Store:
         finally:
             connection.close()
 
+
+    def transition_phase(
+        self,
+        operation_id: str,
+        *,
+        expected_phase: ActionPhase,
+        expected_version: int,
+        target_phase: ActionPhase,
+        result_code: str | None = None,
+    ) -> PersistedActionIntent:
+        """CAS an action phase and append its transition event atomically.
+
+        An exact retry after a committed transition is idempotent. This method
+        records reported outcomes only; it does not authenticate evidence or
+        execute/authorize native side effects.
+        """
+        if not isinstance(operation_id, str) or not operation_id or len(operation_id) > 128:
+            raise ValueError("operation_id must be a non-empty bounded token.")
+        if not isinstance(expected_phase, ActionPhase) or not isinstance(target_phase, ActionPhase):
+            raise TypeError("expected_phase and target_phase must be ActionPhase values.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if result_code is not None and (
+            not isinstance(result_code, str)
+            or not result_code
+            or len(result_code) > 64
+            or not result_code.isascii()
+            or any(ch.isspace() for ch in result_code)
+        ):
+            raise ValueError("result_code must be null or a bounded ASCII token.")
+        if target_phase not in allowed_phase_transitions()[expected_phase]:
+            raise ActionV3InvalidPhaseTransition(
+                f"transition {expected_phase.value} -> {target_phase.value} is not allowed."
+            )
+
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute(
+                """SELECT phase, phase_version FROM action_attempts
+                   WHERE operation_id = ?""",
+                (operation_id,),
+            ).fetchone()
+            if current is None:
+                raise ActionV3StoreError("operation_id does not identify a persisted action.")
+            next_version = expected_version + 1
+
+            # Exact replay is accepted only when the journal event and snapshot agree.
+            if current["phase_version"] == next_version:
+                event = connection.execute(
+                    """SELECT from_phase, to_phase, phase_version, result_code
+                       FROM action_attempt_transitions
+                       WHERE operation_id = ? AND phase_version = ?""",
+                    (operation_id, next_version),
+                ).fetchone()
+                if (
+                    current["phase"] == target_phase.value
+                    and event is not None
+                    and event["from_phase"] == expected_phase.value
+                    and event["to_phase"] == target_phase.value
+                    and event["phase_version"] == next_version
+                    and event["result_code"] == result_code
+                ):
+                    result = self._load_intent(connection, operation_id, replayed=True)
+                    connection.rollback()
+                    return result
+                raise ActionV3PhaseConflict(
+                    "action phase/version advanced with a different transition."
+                )
+
+            if (
+                current["phase_version"] != expected_version
+                or current["phase"] != expected_phase.value
+            ):
+                raise ActionV3PhaseConflict(
+                    "expected action phase/version does not match persisted state."
+                )
+
+            now = _utc_now()
+            cursor = connection.execute(
+                """UPDATE action_attempts
+                   SET phase = ?, phase_version = ?, updated_at_utc = ?, result_code = ?
+                   WHERE operation_id = ? AND phase = ? AND phase_version = ?""",
+                (
+                    target_phase.value, next_version, now, result_code,
+                    operation_id, expected_phase.value, expected_version,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise ActionV3PhaseConflict("compare-and-swap update did not match exactly one row.")
+            connection.execute(
+                """INSERT INTO action_attempt_transitions
+                   (operation_id, from_phase, to_phase, phase_version, timestamp_utc, result_code)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    operation_id, expected_phase.value, target_phase.value,
+                    next_version, now, result_code,
+                ),
+            )
+            try:
+                connection.commit()
+            except sqlite3.Error as exc:
+                if connection.in_transaction:
+                    try:
+                        connection.rollback()
+                    except sqlite3.Error:
+                        pass
+                connection.close()
+                return self._resolve_uncertain_transition(
+                    operation_id, expected_phase, expected_version,
+                    target_phase, result_code, exc,
+                )
+            return self._load_intent_after_commit(operation_id, replayed=False)
+        except (ActionV3StoreError, TypeError, ValueError):
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        except sqlite3.Error as exc:
+            if connection.in_transaction:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise ActionV3StoreError("SQLite rejected the action phase transition.") from exc
+        finally:
+            connection.close()
+
+    def _resolve_uncertain_transition(
+        self,
+        operation_id: str,
+        expected_phase: ActionPhase,
+        expected_version: int,
+        target_phase: ActionPhase,
+        result_code: str | None,
+        cause: BaseException,
+    ) -> PersistedActionIntent:
+        """Resolve an uncertain CAS commit by matching its exact event."""
+        connection = None
+        try:
+            connection = self._connect()
+            if connection.execute("PRAGMA user_version").fetchone()[0] != ACTION_SCHEMA_VERSION:
+                raise ActionV3CommitUncertain(
+                    "Transition commit is unknown and the schema cannot be verified."
+                ) from cause
+            row = connection.execute(
+                """SELECT phase, phase_version FROM action_attempts
+                   WHERE operation_id = ?""",
+                (operation_id,),
+            ).fetchone()
+            event = connection.execute(
+                """SELECT from_phase, to_phase, phase_version, result_code
+                   FROM action_attempt_transitions
+                   WHERE operation_id = ? AND phase_version = ?""",
+                (operation_id, expected_version + 1),
+            ).fetchone()
+            if (
+                row is not None
+                and row["phase"] == target_phase.value
+                and row["phase_version"] == expected_version + 1
+                and event is not None
+                and event["from_phase"] == expected_phase.value
+                and event["to_phase"] == target_phase.value
+                and event["phase_version"] == expected_version + 1
+                and event["result_code"] == result_code
+            ):
+                return self._load_intent(connection, operation_id, replayed=True)
+            raise ActionV3CommitUncertain(
+                "Transition commit outcome remains unknown; retry only the exact same "
+                "operation, expected phase/version, target phase, and result code."
+            ) from cause
+        except ActionV3CommitUncertain:
+            raise
+        except sqlite3.Error as exc:
+            raise ActionV3CommitUncertain(
+                "Transition commit outcome remains unknown; do not issue a new transition."
+            ) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
     @staticmethod
     def _validate_registry_prerequisites(
         connection: sqlite3.Connection, request: ActionIntentRequest
@@ -523,5 +714,6 @@ class SQLiteActionV3Store:
 __all__ = [
     "ActionV3CommitUncertain", "ActionV3IdempotencyConflict",
     "ActionV3PrerequisiteError", "ActionV3ResourceError", "ActionV3StoreError",
+    "ActionV3PhaseConflict", "ActionV3InvalidPhaseTransition",
     "PersistedActionEndpoint", "PersistedActionIntent", "SQLiteActionV3Store",
 ]
