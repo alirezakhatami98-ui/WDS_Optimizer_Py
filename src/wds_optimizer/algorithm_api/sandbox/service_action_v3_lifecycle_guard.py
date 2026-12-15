@@ -10,7 +10,6 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from .service_action_registry import ActionPhase
 from .service_action_v3_lifecycle import (
     LifecycleAssessmentStatus,
     V3LifecycleAssessment,
@@ -180,7 +179,9 @@ class SQLiteProductionV3RunLifecycleController:
                     expected_version, next_version, reason.value, timestamp,
                 ),
             )
-            return self._record(connection, run_id)
+            record = self._record(connection, run_id)
+            connection.commit()
+            return record
         except V3LifecycleGuardError:
             if connection.in_transaction:
                 connection.rollback()
@@ -222,7 +223,9 @@ class SQLiteProductionV3RunLifecycleController:
                 raise V3LifecycleTransitionConflict(
                     "Failed-run cleanup compare-and-swap failed."
                 )
-            return self._record(connection, run_id)
+            record = self._record(connection, run_id)
+            connection.commit()
+            return record
         except V3LifecycleGuardError:
             if connection.in_transaction:
                 connection.rollback()
