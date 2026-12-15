@@ -148,14 +148,30 @@ def test_wntr_oat_parameter_families_on_benchmark_networks(
     )
     assert half_step_result.minus is not None
     assert half_step_result.plus is not None
-    half_step_slope = half_step_result.estimate_by_response[
-        "minimum_pressure"
-    ].derivative
-    assert half_step_slope == pytest.approx(
-        result.estimate_by_response["minimum_pressure"].derivative,
-        rel=0.05,
-        abs=1e-6,
-    )
+    # Compare every response-family derivative, not only the selected-set
+    # minimum-pressure aggregate. The absolute floor accounts for the fact
+    # that finite differences amplify the solver's raw-output resolution;
+    # it scales inversely with the original parameter step. The 5% relative
+    # criterion remains the principal local two-scale consistency gate.
+    for response_key, estimate in result.estimate_by_response.items():
+        half_estimate = half_step_result.estimate_by_response[response_key]
+        if response_key.startswith("pressure[") or response_key == "minimum_pressure":
+            raw_output_tolerance = 1e-3  # m, aligned with benchmark pressure parity
+        elif response_key.startswith("flow["):
+            raw_output_tolerance = 1e-8  # m^3/s, aligned with flow parity
+        else:
+            raw_output_tolerance = 1e-4  # m/s, aligned with velocity parity
+        derivative_absolute_floor = 3.0 * raw_output_tolerance / step
+        assert half_estimate.derivative == pytest.approx(
+            estimate.derivative,
+            rel=0.05,
+            abs=derivative_absolute_floor,
+        ), (
+            f"two-scale derivative instability for {response_key} "
+            f"on {benchmark}/{parameter}: full={estimate.derivative!r}, "
+            f"half={half_estimate.derivative!r}, "
+            f"absolute_floor={derivative_absolute_floor!r}"
+        )
 
     minimum_pressure_slope = result.estimate_by_response["minimum_pressure"].derivative
     if expected_pressure_slope == "negative":
