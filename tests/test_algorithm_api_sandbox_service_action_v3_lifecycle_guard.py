@@ -211,8 +211,9 @@ def test_release_holds_write_reservation_across_assessment_and_terminalization(
     tmp_path, monkeypatch
 ):
     path = _database(tmp_path)
-    store, controller = _controller(path)
-    verifier = controller._verifier
+    store = SQLiteProductionActionV3Store(path, busy_timeout_ms=5000)
+    verifier = SQLiteProductionActionV3Verifier(path)
+    controller = SQLiteProductionV3RunLifecycleController(store, verifier)
     original_verify = verifier.verify_connection
     competing_writer_results = []
 
