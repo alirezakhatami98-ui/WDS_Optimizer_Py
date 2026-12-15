@@ -107,7 +107,9 @@ def test_create_worker_requires_all_resource_prerequisites_in_same_run():
         confirmed(ipc, ActionKind.CREATE_IPC),
         confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
     ))
-    assert validate_action_request(ActionRequest(ActionKind.CREATE_WORKER, worker), facts).kind is ActionKind.CREATE_WORKER
+    dependencies = (workspace, profile, ipc, job)
+    request = ActionRequest(ActionKind.CREATE_WORKER, worker, dependencies=dependencies)
+    assert validate_action_request(request, facts).kind is ActionKind.CREATE_WORKER
 
 
 def test_create_worker_rejects_missing_acl_confirmation():
@@ -122,8 +124,11 @@ def test_create_worker_rejects_missing_acl_confirmation():
         confirmed(ipc, ActionKind.CREATE_IPC),
         confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
     ))
+    request = ActionRequest(
+        ActionKind.CREATE_WORKER, worker, dependencies=(workspace, profile, ipc, job)
+    )
     with pytest.raises(ActionPreconditionError, match="CONFIGURE_WORKSPACE_ACL"):
-        validate_action_request(ActionRequest(ActionKind.CREATE_WORKER, worker), facts)
+        validate_action_request(request, facts)
 
 
 def test_create_worker_rejects_cross_run_prerequisite():
@@ -131,7 +136,7 @@ def test_create_worker_rejects_cross_run_prerequisite():
     foreign = endpoint("run-2", "w-1", ResourceType.WORKSPACE)
     with pytest.raises(ActionRegistryError, match="cross-run"):
         validate_action_request(
-            ActionRequest(ActionKind.CREATE_WORKER, worker),
+            ActionRequest(ActionKind.CREATE_WORKER, worker, dependencies=(foreign,)),
             ActionContext((confirmed(foreign, ActionKind.CREATE_WORKSPACE),)),
         )
 
