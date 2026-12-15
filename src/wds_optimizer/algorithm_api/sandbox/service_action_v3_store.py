@@ -88,6 +88,15 @@ class LegacyQuarantineRecord:
     created_at_utc: str
 
 
+@dataclass(frozen=True, slots=True)
+class V3RunRecoveryCandidate:
+    """A Run selected for read-only v3 recovery review."""
+
+    run_id: str
+    state: RunState
+    recovery_required: bool
+
+
 _CREATE_KINDS = frozenset({
     ActionKind.CREATE_WORKSPACE,
     ActionKind.CREATE_PROFILE,
@@ -191,6 +200,62 @@ class SQLiteActionV3Store:
             item for item in self.list_action_attempts(run_id)
             if item.phase not in {ActionPhase.CONFIRMED, ActionPhase.NO_EFFECT_CONFIRMED}
         )
+
+    def list_recovery_candidates(self) -> tuple[V3RunRecoveryCandidate, ...]:
+        """Enumerate Runs requiring review under v3 and legacy-quarantine rules.
+
+        The independent quarantine predicate deliberately includes terminal
+        RELEASED Runs whose recovery_required flag must remain false.
+        """
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            rows = connection.execute(
+                """SELECT r.run_id, r.state, r.recovery_required
+                   FROM runs AS r
+                   WHERE r.recovery_required = 1
+                      OR EXISTS (
+                          SELECT 1 FROM action_attempts AS a
+                          WHERE a.run_id = r.run_id
+                            AND a.phase NOT IN (?, ?)
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM legacy_operation_quarantine AS q
+                          WHERE q.run_id = r.run_id AND q.disposition = ?
+                      )
+                   ORDER BY r.run_id""",
+                (
+                    ActionPhase.CONFIRMED.value,
+                    ActionPhase.NO_EFFECT_CONFIRMED.value,
+                    LegacyQuarantineDisposition.UNRESOLVED.value,
+                ),
+            ).fetchall()
+            candidates: list[V3RunRecoveryCandidate] = []
+            for row in rows:
+                if row["recovery_required"] not in (0, 1):
+                    raise ActionV3StoreError(
+                        "Run recovery_required value is outside its registered domain."
+                    )
+                try:
+                    state = RunState(row["state"])
+                except (TypeError, ValueError) as exc:
+                    raise ActionV3StoreError(
+                        "Run state is not registered in the v3 recovery candidate query."
+                    ) from exc
+                candidates.append(V3RunRecoveryCandidate(
+                    run_id=row["run_id"],
+                    state=state,
+                    recovery_required=bool(row["recovery_required"]),
+                ))
+            return tuple(candidates)
+        except sqlite3.Error as exc:
+            raise ActionV3StoreError(
+                "Could not enumerate v3 recovery candidates."
+            ) from exc
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
+            connection.close()
 
     def list_legacy_quarantine(
         self, run_id: str, *, unresolved_only: bool = False
