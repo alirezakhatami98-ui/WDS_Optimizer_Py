@@ -1,6 +1,6 @@
 # Schema-v3 Run Lifecycle Completion Contract
 
-**Status:** design contract; implementation and user-run tests pending  
+**Status:** design contract; resource-incarnation read API implemented, user-run tests pending  
 **Scope:** isolated/full-Service schema-v3 lifecycle policy only  
 **Date:** 2026-12-16
 
@@ -181,8 +181,9 @@ lifecycle blockers immediately before the terminal state update.
 
 ## 8. Implementation order
 
-1. Add a read-only resource-incarnation query to the production v3 store,
-   returning a distinct immutable DTO.
+1. **Implemented; user-run tests pending.** Added a read-only resource-incarnation
+   query to the production v3 store, returning a distinct immutable DTO and
+   supporting caller-owned read snapshots.
 2. Implement the pure lifecycle classifier over verified attempts,
    endpoints, resource incarnations, and quarantine.
 3. Add a production lifecycle reviewer that loads all inputs in one
