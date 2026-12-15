@@ -114,7 +114,8 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 - [x] Record branch strategy and architecture constraints.
 - [x] Inventory existing UI tests and representative WNTR fixtures.
 - [ ] Capture baseline smoke-test commands and current behavior for major workflows.
-- [x] Complete a read-only technical audit of the network-map rendering path and record prioritized findings.\n- [ ] Agree on the first implementation slice before broad refactoring.
+- [x] Complete a read-only technical audit of the network-map rendering path and record prioritized findings.
+- [ ] Agree on the first implementation slice before broad refactoring.
 
 **Exit criteria:** documented current-state inventory, agreed module boundaries, and reproducible baseline checks.
 
