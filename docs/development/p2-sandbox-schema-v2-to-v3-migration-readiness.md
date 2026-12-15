@@ -211,3 +211,15 @@ The fixture is an implementation baseline, not yet final migration authorization
 - Adversarial tests alter the quarantine foreign-key shape and remove an action-prerequisite CHECK constraint; the verifier must reject both.
 
 The fixture remains isolated and fresh-database-only. These checks do not implement or execute v2→v3 migration, and they do not activate schema v3. User-run test results are still required before proceeding to migration simulation.
+
+
+## 13. Production action-store and verifier adapters — implementation status
+
+**Implemented as a separate production-schema adapter on 2026-12-15; active Service schema remains v2.**
+
+- Added `service_action_v3_production_store.py`.
+- `SQLiteProductionActionV3Store` reuses the already-tested atomic action-intent and CAS phase APIs, but refuses to open a database unless the complete Full-Service schema-v3 contract verifier succeeds. This prevents accidentally treating the reduced isolated harness as a production database.
+- `SQLiteProductionActionV3Verifier` invokes the exact production schema contract check inside the same read-only SQLite transaction used by the semantic journal verifier. Schema and semantic checks therefore inspect one consistent database snapshot.
+- Added integration tests that create a full-Service v3 fixture, persist a real `CREATE_WORKSPACE` intent through the production adapter, and verify the resulting action journal. Adversarial tests remove a required production index and confirm that both adapters reject the database.
+
+**Boundary:** these adapters require an already-created full-Service schema-v3 database. They do not migrate schema v2, change `SQLiteServiceStateStore`, add production recovery/lifecycle DTOs, retire v2 writers, or authorize native operations. The active schema marker and default initializer remain v2. User-run focused and regression test results are required before proceeding.
