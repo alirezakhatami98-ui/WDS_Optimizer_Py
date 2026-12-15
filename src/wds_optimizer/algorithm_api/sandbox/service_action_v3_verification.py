@@ -417,7 +417,7 @@ class SQLiteActionV3Verifier:
                             "action_attempt_prerequisites", op,
                             "Persisted prerequisite is not in CONFIRMED phase.")
         for attempt in connection.execute(
-            "SELECT operation_id, semantic_payload FROM action_attempts"
+            "SELECT operation_id, kind, semantic_payload FROM action_attempts"
         ):
             op = attempt["operation_id"]
             try:
@@ -427,7 +427,42 @@ class SQLiteActionV3Verifier:
                     self._issue(issues, "PREREQUISITE_PAYLOAD_MISMATCH",
                                 "action_attempt_prerequisites", op,
                                 "Prerequisite edge set/order disagrees with canonical payload.")
-            except (TypeError, ValueError, AttributeError):
+                kind = ActionKind(attempt["kind"])
+                definition = get_action_definition(kind)
+                prerequisite_rows = connection.execute(
+                    """SELECT a.kind, e.resource_key, e.resource_type
+                       FROM action_attempt_prerequisites p
+                       JOIN action_attempts a ON a.operation_id=p.prerequisite_operation_id
+                       JOIN action_attempt_endpoints e ON e.operation_id=a.operation_id
+                       WHERE p.operation_id=?""", (op,)
+                ).fetchall()
+                for requirement in definition.requirements:
+                    if requirement.endpoint_role == "primary":
+                        targets = [payload.get("primary")]
+                    elif requirement.endpoint_role == "related":
+                        targets = payload.get("related", [])
+                    else:
+                        targets = payload.get("dependencies", [])
+                    matching_targets = [
+                        target for target in targets
+                        if isinstance(target, dict)
+                        and target.get("resource_type") == requirement.resource_type.value
+                    ]
+                    matched = any(
+                        row["kind"] == requirement.kind.value
+                        and row["resource_type"] == requirement.resource_type.value
+                        and any(row["resource_key"] == target.get("resource_key")
+                                for target in matching_targets)
+                        for row in prerequisite_rows
+                    )
+                    if not matched:
+                        self._issue(
+                            issues, "MISSING_REGISTRY_PREREQUISITE",
+                            "action_attempt_prerequisites", op,
+                            f"Missing {requirement.kind.value} prerequisite for the exact "
+                            f"{requirement.resource_type.value} dependency.",
+                        )
+            except (TypeError, ValueError, AttributeError, KeyError):
                 continue
 
     def _verify_legacy_archive(
