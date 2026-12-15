@@ -158,12 +158,37 @@ class ActionRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class JobMembershipReadback:
+    """A readback assertion bound to the exact Worker and Job incarnations."""
+
+    worker: ResourceEndpoint
+    job: ResourceEndpoint
+    verified: bool
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.worker, ResourceEndpoint)
+            or self.worker.resource_type is not ResourceType.WORKER_PROCESS
+        ):
+            raise ActionRegistryError("membership readback worker endpoint is invalid.")
+        if (
+            not isinstance(self.job, ResourceEndpoint)
+            or self.job.resource_type is not ResourceType.JOB_OBJECT
+        ):
+            raise ActionRegistryError("membership readback Job endpoint is invalid.")
+        if self.worker.run_id != self.job.run_id:
+            raise ActionRegistryError("membership readback endpoints must belong to the same run.")
+        if type(self.verified) is not bool:
+            raise ActionRegistryError("membership readback verified must be a bool.")
+
+
+@dataclass(frozen=True, slots=True)
 class ActionContext:
-    """Explicitly supplied facts; booleans are assertions, not native proof."""
+    """Explicitly supplied facts; assertions are not authenticated native proof."""
 
     confirmed_actions: tuple[ConfirmedAction, ...] = ()
     security_gate_verified: bool = False
-    job_membership_readback_verified: bool = False
+    job_membership_readbacks: tuple[JobMembershipReadback, ...] = ()
     process_tree_exit_verified: bool = False
     dependent_resources_quiescent: bool = False
     worker_known_unassigned: bool = False
@@ -175,9 +200,15 @@ class ActionContext:
             raise ActionRegistryError(
                 "confirmed_actions must be a tuple of ConfirmedAction values."
             )
+        if not isinstance(self.job_membership_readbacks, tuple) or any(
+            not isinstance(item, JobMembershipReadback)
+            for item in self.job_membership_readbacks
+        ):
+            raise ActionRegistryError(
+                "job_membership_readbacks must be a tuple of JobMembershipReadback values."
+            )
         for field_name in (
             "security_gate_verified",
-            "job_membership_readback_verified",
             "process_tree_exit_verified",
             "dependent_resources_quiescent",
             "worker_known_unassigned",
@@ -269,9 +300,11 @@ _DEFINITIONS = {
     ),
     ActionKind.RESUME_WORKER: _definition(
         ActionKind.RESUME_WORKER, ResourceType.WORKER_PROCESS,
+        related=(ResourceType.JOB_OBJECT,),
         requirements=(
             _same(ResourceType.WORKER_PROCESS, ActionKind.CREATE_WORKER),
             _same(ResourceType.WORKER_PROCESS, ActionKind.ASSIGN_WORKER_TO_JOB),
+            _related(ResourceType.JOB_OBJECT, ActionKind.CONFIGURE_JOB_LIMITS),
         ),
         security_gate=True,
         membership=True,
@@ -279,7 +312,11 @@ _DEFINITIONS = {
     ActionKind.TERMINATE_JOB: _definition(
         ActionKind.TERMINATE_JOB, ResourceType.JOB_OBJECT,
         related=(ResourceType.WORKER_PROCESS,),
-        requirements=(_any(ResourceType.JOB_OBJECT, ActionKind.CREATE_JOB_OBJECT),),
+        requirements=(
+            _same(ResourceType.JOB_OBJECT, ActionKind.CREATE_JOB_OBJECT),
+            _related(ResourceType.WORKER_PROCESS, ActionKind.ASSIGN_WORKER_TO_JOB),
+        ),
+        membership=True,
     ),
     ActionKind.TERMINATE_PROCESS: _definition(
         ActionKind.TERMINATE_PROCESS, ResourceType.WORKER_PROCESS,
@@ -289,6 +326,7 @@ _DEFINITIONS = {
 }
 
 ACTION_REGISTRY: Mapping[ActionKind, ActionDefinition] = MappingProxyType(_DEFINITIONS)
+del _DEFINITIONS
 
 # Known historical/unsafe names are deliberately not aliases for v3 actions.
 RETIRED_ACTION_NAMES = frozenset({
@@ -376,8 +414,16 @@ def validate_action_request(
             )
     if definition.requires_security_gate and not context.security_gate_verified:
         raise ActionPreconditionError("Resume requires an independently verified SecurityGate.")
-    if definition.requires_job_membership_readback and not context.job_membership_readback_verified:
-        raise ActionPreconditionError("Resume requires independent Worker-to-Job membership readback.")
+    if definition.requires_job_membership_readback:
+        if len(request.related) != 1 or not any(
+            item.worker == request.primary
+            and item.job == request.related[0]
+            and item.verified
+            for item in context.job_membership_readbacks
+        ):
+            raise ActionPreconditionError(
+                "Action requires independent readback for this exact Worker-to-Job pair."
+            )
     if definition.requires_process_tree_exit and not (
         context.process_tree_exit_verified and context.dependent_resources_quiescent
     ):
