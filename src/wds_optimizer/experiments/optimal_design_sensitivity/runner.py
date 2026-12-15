@@ -308,3 +308,107 @@ def run_sade_once(
                 # Preserve the primary run outcome; cleanup failures are
                 # surfaced by solver-level tests and logging in later layers.
                 pass
+
+
+
+def evaluate_fixed_design_once(
+    baseline_problem: Mapping[str, Any],
+    scenario_network: Any,
+    position: Any,
+    seed: int,
+    *,
+    cancel_callback: Callable | None = None,
+) -> SingleRunResult:
+    """Evaluate one already-selected design on one isolated physical scenario.
+
+    No optimizer is invoked. The same strict Fast EPANET initialization,
+    final-response validation, margin calculation and cleanup rules as the
+    optimized-run path are applied.
+    """
+    if isinstance(seed, bool) or not isinstance(seed, Integral) or seed < 0:
+        raise ValueError("seed must be a non-negative integer.")
+
+    started = time.perf_counter()
+    solver = None
+    validated_position = None
+    hydraulic = None
+    margins = None
+    violation = None
+    feasible = None
+    score = None
+    try:
+        if cancel_callback is not None and cancel_callback():
+            return _result(
+                status=RunStatus.CANCELLED, seed=seed, started=started
+            )
+
+        problem = build_scenario_problem(baseline_problem, scenario_network)
+        validated_position = _validate_position(position, problem)
+        score = _recompute_cost(validated_position, problem)
+        solver = _validated_solver(problem)
+        if solver is None or not callable(getattr(solver, "solve_result", None)):
+            raise RuntimeError("Fast EPANET startup did not provide solve_result().")
+        problem["_solver"] = solver
+
+        hydraulic = solver.solve_result(validated_position)
+        if not isinstance(hydraulic, HydraulicResult):
+            raise TypeError("Fast EPANET solve_result() must return HydraulicResult.")
+
+        if hydraulic.converged:
+            if hydraulic.pressures is None or hydraulic.velocities is None or hydraulic.flows is None:
+                raise ValueError("Converged Fast EPANET result is missing hydraulic arrays.")
+            if len(hydraulic.pressures) != len(problem["junction_names"]):
+                raise ValueError("Hydraulic pressure array is not aligned with junction IDs.")
+            if len(hydraulic.velocities) != len(problem["pipe_names"]):
+                raise ValueError("Hydraulic velocity array is not aligned with pipe IDs.")
+            if len(hydraulic.flows) != len(problem["pipe_names"]):
+                raise ValueError("Hydraulic flow array is not aligned with pipe IDs.")
+            if not all(
+                np.all(np.isfinite(values))
+                for values in (hydraulic.pressures, hydraulic.velocities, hydraulic.flows)
+            ):
+                raise ValueError("Converged Fast EPANET result contains non-finite hydraulic values.")
+            violation, feasible = check_constraints(
+                hydraulic.pressures, hydraulic.velocities,
+                problem["Constraints"], True,
+            )
+            margins = calculate_constraint_margins(
+                hydraulic.pressures, hydraulic.velocities,
+                problem["Constraints"], problem["junction_names"],
+                problem["pipe_names"],
+            )
+        else:
+            violation, feasible = INVALID_VIOLATION, False
+
+        return _result(
+            status=RunStatus.SUCCESS,
+            seed=seed,
+            started=started,
+            score=score,
+            position=validated_position,
+            feasible=bool(feasible),
+            aggregate_violation=float(violation),
+            hydraulic=hydraulic,
+            margins=margins,
+            diagnostics={"evaluation_type": "fixed_design"},
+        )
+    except Exception as exc:
+        return _result(
+            status=RunStatus.FAILED,
+            seed=seed,
+            started=started,
+            score=score,
+            position=validated_position,
+            feasible=feasible,
+            aggregate_violation=violation,
+            hydraulic=hydraulic,
+            margins=margins,
+            diagnostics={"evaluation_type": "fixed_design"},
+            error=exc,
+        )
+    finally:
+        if solver is not None:
+            try:
+                solver.close()
+            except Exception:
+                pass
