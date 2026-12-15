@@ -299,7 +299,8 @@ Tasks:
 - [x] Add a Fast scenario runner that initializes EPANET from each already-isolated, physically perturbed WNTR scenario; this avoids introducing mutable Toolkit setters for demand, roughness, and reservoir head.
 - [x] Cross-validate Fast OAT baseline/minus/plus responses and derivatives against WNTR for each physical parameter family on Hanoi and Two-loop. The six-case matrix compares pressure, signed flow, velocity, and all finite-difference derivatives.
 - [x] Add unit, parameter-bound, and identifier-alignment regression coverage exposed during validation; the runner fixture was corrected to provide explicit junction/pipe inventories while production ID validation remained strict.
-- [ ] Run the newly added pipe continuity identity and uniform-reservoir-head translation invariants on both benchmark networks and both explicit backends; record observed Windows results.
+- [x] Run the pipe continuity identity and uniform-reservoir-head translation invariants on both benchmark networks and both explicit backends; the user confirmed the benchmark matrix (14 passed) and integrated focused regression set (102 passed).
+- [ ] Validate two-scale stability for every selected pressure, signed-flow, and velocity derivative, as well as both aggregate responses, on the six network/parameter combinations.
 - [x] Document the current support matrix, unsupported parameter classes, and interpretation limits in the Phase 1 technical contract.
 
 Acceptance:
@@ -643,3 +644,10 @@ No existing public API contract is to be changed as part of this work.
 - **Change committed:** The continuity assertion now uses `rtol=1e-5`, retaining `atol=1e-8 m³/s`. This is a narrow allowance above the measured maximum residual and continues to detect material unit/order errors. Production flow/velocity values and solver code were not changed.
 - **Validation status:** The revised test has not yet been run locally. No claim is made that the 12 cases now pass. Existing cross-backend parity tolerances remain unchanged pending the next test result.
 - **Next step:** Re-run the benchmark invariant matrix. If it passes, run the integrated focused hydraulic/sensitivity regression set; then inspect the remaining response-family derivative stability and unsupported parameter boundaries.
+
+
+### Session update — 2026-12-15 (physical invariants confirmed; response-family stability expansion)
+- **Confirmed Windows validation:** The user reports the physical-invariant benchmark suite — **14 passed in 15.64s**; the integrated focused hydraulic/sensitivity regression set — **102 passed in 8.76s**.
+- **Physical invariant gate:** SI continuity identity and uniform-reservoir-head translation checks now pass for Hanoi and Two-loop on both WNTR and Fast EPANET. The continuity comparison retains its evidence-based `rtol=1e-5` allowance for independently rounded flow and velocity result fields; production solver values were not changed.
+- **Next validation refinement committed:** The two-scale OAT test now compares every response derivative (each selected junction pressure, each selected pipe signed flow and velocity, minimum pressure, and maximum velocity), rather than only the minimum-pressure aggregate. It uses a 5% relative criterion with a family-specific absolute floor scaled by the requested parameter step and the corresponding raw-output parity tolerance.
+- **Validation status:** The expanded response-family stability test is committed but has not yet been run in the user's Windows environment. Do not treat Phase 2 as complete until its results and the final parameter-bound audit are reviewed.
