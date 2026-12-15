@@ -48,6 +48,7 @@ class ActionIntentRequest:
     correlation_id: str
     related: tuple[ResourceEndpoint, ...] = ()
     prerequisite_operation_ids: tuple[str, ...] = ()
+    dependency_endpoints: tuple[ResourceEndpoint, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_token(self.operation_id, "operation_id")
@@ -66,6 +67,10 @@ class ActionIntentRequest:
             raise ActionIntentError("related must be a tuple of ResourceEndpoint values.")
         if not isinstance(self.prerequisite_operation_ids, tuple):
             raise ActionIntentError("prerequisite_operation_ids must be a tuple.")
+        if not isinstance(self.dependency_endpoints, tuple) or any(
+            not isinstance(endpoint, ResourceEndpoint) for endpoint in self.dependency_endpoints
+        ):
+            raise ActionIntentError("dependency_endpoints must be a tuple of ResourceEndpoint values.")
         if any(
             not isinstance(item, str) or not _TOKEN_RE.fullmatch(item)
             for item in self.prerequisite_operation_ids
@@ -107,6 +112,23 @@ class ActionIntentRequest:
                     "all action endpoints must belong to the same run."
                 )
 
+        dependency_requirements = tuple(
+            item for item in definition.requirements if item.endpoint_role == "dependency"
+        )
+        if len(self.dependency_endpoints) != len(dependency_requirements):
+            raise ActionIntentError(
+                "dependency endpoint count does not match the action registry."
+            )
+        for endpoint, requirement in zip(self.dependency_endpoints, dependency_requirements):
+            if endpoint.resource_type is not requirement.resource_type:
+                raise ActionIntentError(
+                    "dependency endpoint types do not match the action registry."
+                )
+            if endpoint.run_id != self.run_id:
+                raise ActionIntentError(
+                    "all dependency endpoints must belong to the same run."
+                )
+
     def canonical_semantic_payload(self) -> dict[str, object]:
         """Return JSON-compatible semantic input with stable endpoint ordering."""
         return {
@@ -126,6 +148,14 @@ class ActionIntentRequest:
                     "resource_type": endpoint.resource_type.value,
                 }
                 for endpoint in self.related
+            ],
+            "dependencies": [
+                {
+                    "run_id": endpoint.run_id,
+                    "resource_key": endpoint.resource_key,
+                    "resource_type": endpoint.resource_type.value,
+                }
+                for endpoint in self.dependency_endpoints
             ],
             "correlation_id": self.correlation_id,
             "prerequisite_operation_ids": list(
