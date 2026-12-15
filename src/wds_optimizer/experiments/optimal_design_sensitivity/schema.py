@@ -222,6 +222,11 @@ class StudyManifest:
     schema_name: str = ARTIFACT_SCHEMA_NAME
     schema_version: int = ARTIFACT_SCHEMA_VERSION
 
+    def __post_init__(self) -> None:
+        # Reject invalid manifests at construction time; validate() remains
+        # available to re-check mutable fields before serialization/writing.
+        self.validate()
+
     def validate(self) -> None:
         _validate_component(self.study_id, field_name="study_id")
         _validate_timestamp(self.created_at_utc, field_name="created_at_utc")
