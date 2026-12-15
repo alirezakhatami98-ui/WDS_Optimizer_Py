@@ -214,10 +214,9 @@ def test_action_endpoints_must_match_closed_registry_types():
 
 def test_multi_resource_action_must_match_registered_related_endpoint_shape():
     worker = endpoint("worker", ResourceType.WORKER_PROCESS)
-    malformed = ActionAttempt(
-        "op-1", ActionKind.ASSIGN_WORKER_TO_JOB, worker, (),
-        (ResourceSequence(worker, 1),),
-        (ActionPhase.INTENT_RECORDED, ActionPhase.AMBIGUOUS),
-    )
     with pytest.raises(ActionSequenceError, match="related endpoint types"):
-        validate_action_history((malformed,))
+        ActionAttempt(
+            "op-1", ActionKind.ASSIGN_WORKER_TO_JOB, worker, (),
+            (ResourceSequence(worker, 1),),
+            (ActionPhase.INTENT_RECORDED, ActionPhase.AMBIGUOUS),
+        )
