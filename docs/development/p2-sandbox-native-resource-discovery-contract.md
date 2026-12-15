@@ -739,3 +739,31 @@ that it is suspended. Resume and Job termination require a
 `JobMembershipReadback` bound to the exact Worker/Job endpoint pair. These
 readback models are still caller-supplied assertions, not authenticated native
 observations.
+
+
+### Per-resource action sequence model — initial pure implementation
+
+Added `service_action_sequence.py` and focused tests. The model treats each
+durable action attempt as one immutable record with:
+- one globally unique operation ID within the run history;
+- a registered action kind and exact primary/related resource incarnations;
+- exactly one positive integer sequence assignment for every affected
+  resource incarnation;
+- an explicit phase-transition history;
+- explicit prerequisite operation IDs.
+
+Sequence numbers are independent per resource incarnation. Each resource's
+sequence starts at 1 and must remain contiguous; multi-resource actions consume
+one sequence on every affected endpoint. No ordering is inferred from
+timestamps or `correlation_id`.
+
+The validator requires prerequisite IDs to refer backward to confirmed
+attempts in the same run history. `APPLIED_UNCONFIRMED` and `AMBIGUOUS`
+attempts block later actions on their affected resources. A
+`NO_EFFECT_CONFIRMED` attempt permits a new attempt with the next sequence.
+The action phase history must follow the closed transition table.
+
+This module validates a supplied immutable history only. It does not allocate
+or persist sequence numbers transactionally, establish cross-resource
+causality beyond explicit prerequisite IDs, validate native truth, or replace
+the action registry's semantic precondition checks. SQLite schema remains v2.
