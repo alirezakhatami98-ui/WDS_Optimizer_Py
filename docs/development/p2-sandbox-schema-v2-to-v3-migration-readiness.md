@@ -252,3 +252,18 @@ Added `service_action_v3_recovery.py` with `SQLiteProductionV3RecoveryReviewer` 
 - The reviewer performs read-only database access only. It does not update Run state, quarantine disposition, action phases, or native resources.
 
 **Known limitation:** the verifier and per-Run read APIs use separate read transactions. The assessment is conservative, but it is not yet a single cross-query SQLite snapshot under concurrent writers. Before production cutover, combine verification and assessment reads under one read transaction or use a database snapshot/version fence. No v2→v3 migration, Service integration, lifecycle predicate change, native evidence authentication, or native operation is included.
+
+## 16. V3 recovery evidence adapter — implementation status
+
+**Implemented as a separate pure validation boundary on 2026-12-15; not integrated with native observation or mutation.**
+
+Added:
+
+- `service_action_v3_evidence.py` with immutable `V3RecoveryEvidence` and `V3NativeIdentityEvidence` DTOs.
+- Exact binding validation against one `PersistedActionIntent` and one of its `PersistedActionEndpoint` records.
+- Binding covers Service instance, Run, operation, action kind, endpoint role/ordinal, resource key/type, and persisted per-incarnation sequence.
+- UTC freshness/future-skew checks, bounded tokens/attributes, closed enums, and conservative completeness rules.
+- Explicit `V3EvidenceAuthority.UNVERIFIED`; successful validation never authenticates the provider.
+- Adversarial tests for every binding dimension, endpoint membership, cross-attempt evidence, freshness, schema version, sequence validity, and incomplete/conflicting evidence.
+
+**Boundary:** this is a pure adapter over caller-supplied persisted DTOs. It does not read the database, obtain evidence, alter action phases, reconcile quarantine, mutate Run state, or authorize native cleanup/termination/resume. The legacy v2 evidence module and APIs remain unchanged. Provider authentication and native observation truth remain unresolved. The v3 reviewer’s separate-transaction snapshot limitation also remains open.
