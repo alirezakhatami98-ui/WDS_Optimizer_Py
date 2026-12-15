@@ -149,6 +149,7 @@ def build_network_figure(wn, mode="preview",
 
     # ---- Pipe traces ----
     fig = go.Figure()
+    fixed_legend_added = False
     for i, pname in enumerate(pipe_names):
         link = wn.get_link(pname)
         n0, n1 = link.start_node_name, link.end_node_name
@@ -160,14 +161,37 @@ def build_network_figure(wn, mode="preview",
         y = [start_xy[1], end_xy[1]]
 
         if (i + 1) in fixed_set:
+            # Fixed-pipe styling must not hide the hydraulic value being
+            # inspected. Keep the value and units consistent with normal
+            # pipes while retaining the fixed-state annotation.
+            if mode == "velocity" and velocities is not None:
+                value = velocities.get(pname, np.nan)
+                value_text = (
+                    f"Velocity: {value:.3f} {v_unit}{_velocity_hint()}"
+                    if np.isfinite(value) else f"Velocity: n/a ({v_unit})"
+                )
+            elif mode == "diameter" and diameters is not None:
+                value = diameters.get(pname, np.nan)
+                value_text = (
+                    f"Diameter: {value:.3f} {d_unit}"
+                    if np.isfinite(value) else f"Diameter: n/a ({d_unit})"
+                )
+            else:
+                value_text = None
+
+            hover_lines = [f"<b>Pipe {pname}</b>", "FIXED"]
+            if value_text:
+                hover_lines.append(value_text)
             fig.add_trace(go.Scatter(
                 x=x, y=y, mode="lines",
                 line=dict(color="rgba(230, 126, 34, 1.0)",
                           width=4, dash="dash"),
-                hovertemplate=f"<b>Pipe {pname}</b><br>FIXED"
-                              "<extra></extra>",
-                showlegend=False,
+                hovertemplate="<br>".join(hover_lines) + "<extra></extra>",
+                name="Fixed pipe",
+                legendgroup="fixed-pipes",
+                showlegend=not fixed_legend_added,
             ))
+            fixed_legend_added = True
         else:
             line_color = (_val_to_color(color_vals[i], cmin, cmax,
                                         colorscale)
