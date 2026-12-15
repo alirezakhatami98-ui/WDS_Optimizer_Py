@@ -94,6 +94,48 @@ def test_all_supported_modes_build_a_figure(network, mode):
     assert fig.layout.xaxis.scaleanchor == "y"
 
 
+def test_viewport_fits_valid_network_coordinates_with_padding(network):
+    fig = build_network_figure(network, mode="preview")
+
+    assert list(fig.layout.xaxis.range) == pytest.approx([-116.0, 116.0])
+    assert list(fig.layout.yaxis.range) == pytest.approx([-4.0, 54.0])
+    assert fig.layout.xaxis.autorange is False
+    assert fig.layout.yaxis.autorange is False
+    assert fig.layout.xaxis.scaleanchor == "y"
+    assert fig.layout.xaxis.scaleratio == 1
+
+
+def test_viewport_ignores_invalid_coordinates(network):
+    network.get_node("J2")._coordinates = (1.0, np.nan)
+
+    fig = build_network_figure(network, mode="preview")
+
+    # J2 is excluded; R1 and J1 remain and determine the fit.
+    assert list(fig.layout.xaxis.range) == pytest.approx([-108.0, 8.0])
+    assert list(fig.layout.yaxis.range) == pytest.approx([-4.0, 4.0])
+
+
+def test_viewport_handles_single_valid_coordinate(network):
+    for name in network.node_name_list:
+        network.get_node(name)._coordinates = None
+    network.get_node("J1")._coordinates = (12.0, -7.0)
+
+    fig = build_network_figure(network, mode="preview")
+
+    assert list(fig.layout.xaxis.range) == pytest.approx([11.92, 12.08])
+    assert list(fig.layout.yaxis.range) == pytest.approx([-7.08, -6.92])
+
+
+def test_viewport_is_omitted_when_no_valid_coordinates(network):
+    for name in network.node_name_list:
+        network.get_node(name)._coordinates = None
+
+    fig = build_network_figure(network, mode="preview")
+
+    assert fig.layout.xaxis.range is None
+    assert fig.layout.yaxis.range is None
+
+
 def test_velocity_mode_uses_pipe_values_units_and_hover(network, pipe_data):
     fig = build_network_figure(
         network,
