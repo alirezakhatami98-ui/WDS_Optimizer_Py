@@ -193,6 +193,8 @@ class SQLiteActionV3Store:
                     )
                 prerequisite_orders.append(prerequisite["journal_order"])
 
+            self._validate_registry_prerequisites(connection, request)
+
             next_order = connection.execute(
                 "SELECT COALESCE(MAX(journal_order), 0) + 1 FROM action_attempts"
             ).fetchone()[0]
@@ -353,6 +355,61 @@ class SQLiteActionV3Store:
             raise ActionV3StoreError("SQLite rejected the action-intent transaction.") from exc
         finally:
             connection.close()
+
+    @staticmethod
+    def _validate_registry_prerequisites(
+        connection: sqlite3.Connection, request: ActionIntentRequest
+    ) -> None:
+        """Require every closed-registry prerequisite to be explicitly journaled."""
+        from .service_action_registry import get_action_definition
+
+        definition = get_action_definition(request.kind)
+        supplied = []
+        for operation_id in request.prerequisite_operation_ids:
+            row = connection.execute(
+                """SELECT operation_id, kind FROM action_attempts
+                   WHERE operation_id = ?""",
+                (operation_id,),
+            ).fetchone()
+            endpoints = connection.execute(
+                """SELECT endpoint_role, resource_key, resource_type
+                   FROM action_attempt_endpoints WHERE operation_id = ?""",
+                (operation_id,),
+            ).fetchall()
+            supplied.append((row["kind"], endpoints))
+
+        for requirement in definition.requirements:
+            if requirement.endpoint_role == "primary":
+                targets = (request.primary,)
+            elif requirement.endpoint_role == "related":
+                targets = tuple(
+                    item for item in request.related
+                    if item.resource_type is requirement.resource_type
+                )
+            else:
+                targets = ()
+            matched = False
+            for action_kind, prerequisite_endpoints in supplied:
+                if action_kind != requirement.kind.value:
+                    continue
+                for item in prerequisite_endpoints:
+                    if item["resource_type"] != requirement.resource_type.value:
+                        continue
+                    if requirement.endpoint_role == "dependency":
+                        matched = True
+                    elif any(
+                        target.resource_key == item["resource_key"]
+                        and target.resource_type.value == item["resource_type"]
+                        for target in targets
+                    ):
+                        matched = True
+                if matched:
+                    break
+            if not matched:
+                raise ActionV3PrerequisiteError(
+                    f"missing confirmed registry prerequisite: {requirement.kind.value} "
+                    f"for {requirement.resource_type.value} ({requirement.endpoint_role})."
+                )
 
     def _resolve_uncertain_commit(
         self, request: ActionIntentRequest, cause: BaseException
