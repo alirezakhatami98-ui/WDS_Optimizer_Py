@@ -326,8 +326,20 @@ class SQLiteActionV3Store:
                    VALUES (?, NULL, ?, 0, ?, NULL)""",
                 (request.operation_id, ActionPhase.INTENT_RECORDED.value, now),
             )
-            connection.commit()
-            return self._load_intent_after_commit(request.operation_id, replayed=False)
+            try:
+                connection.commit()
+            except sqlite3.Error as exc:
+                if connection.in_transaction:
+                    try:
+                        connection.rollback()
+                    except sqlite3.Error:
+                        pass
+                connection.close()
+                return self._resolve_uncertain_commit(request, exc)
+            try:
+                return self._load_intent_after_commit(request.operation_id, replayed=False)
+            except sqlite3.Error as exc:
+                return self._resolve_uncertain_commit(request, exc)
         except (ActionV3StoreError, ActionSchemaV3Error, TypeError, ValueError):
             if connection.in_transaction:
                 connection.rollback()
@@ -341,6 +353,47 @@ class SQLiteActionV3Store:
             raise ActionV3StoreError("SQLite rejected the action-intent transaction.") from exc
         finally:
             connection.close()
+
+    def _resolve_uncertain_commit(
+        self, request: ActionIntentRequest, cause: BaseException
+    ) -> PersistedActionIntent:
+        """Resolve an ambiguous commit by reopening and matching operation ID + digest."""
+        connection = None
+        try:
+            connection = self._connect()
+            if connection.execute("PRAGMA user_version").fetchone()[0] != ACTION_SCHEMA_VERSION:
+                raise ActionV3CommitUncertain(
+                    "Commit outcome is unknown and the database schema cannot be verified."
+                ) from cause
+            if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ActionV3CommitUncertain(
+                    "Commit outcome is unknown and SQLite integrity verification failed."
+                ) from cause
+            row = connection.execute(
+                "SELECT semantic_digest FROM action_attempts WHERE operation_id = ?",
+                (request.operation_id,),
+            ).fetchone()
+            if row is None:
+                raise ActionV3CommitUncertain(
+                    "No committed row was found after an uncertain commit; retry only "
+                    "the exact same operation ID and semantic request."
+                ) from cause
+            if row["semantic_digest"] != request.semantic_digest:
+                raise ActionV3IdempotencyConflict(
+                    "operation_id exists with different semantics after commit resolution."
+                ) from cause
+            return self._load_intent(
+                connection, request.operation_id, replayed=True
+            )
+        except (ActionV3CommitUncertain, ActionV3IdempotencyConflict):
+            raise
+        except sqlite3.Error as exc:
+            raise ActionV3CommitUncertain(
+                "Commit outcome remains unknown; do not generate a new operation ID."
+            ) from exc
+        finally:
+            if connection is not None:
+                connection.close()
 
     def _load_intent_after_commit(
         self, operation_id: str, *, replayed: bool
