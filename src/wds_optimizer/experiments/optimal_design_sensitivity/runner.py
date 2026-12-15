@@ -149,6 +149,15 @@ def run_sade_once(
 
     started = time.perf_counter()
     solver = None
+    meta: dict[str, Any] = {}
+    result_score = None
+    position = None
+    optimizer_feasible = None
+    convergence = None
+    hydraulic = None
+    margins = None
+    violation = None
+    result_feasible = None
     try:
         if cancel_callback is not None and cancel_callback():
             return _result(
@@ -173,7 +182,6 @@ def run_sade_once(
         config.Parallel = ParallelConfig(Enabled=False)
         config.constraint_policy = "deb_prefers"
 
-        meta: dict[str, Any] = {}
         algorithm = ALGORITHM_REGISTRY["SADE"]["run"]
         status = RunStatus.SUCCESS
         try:
@@ -196,8 +204,10 @@ def run_sade_once(
             score, raw_position, convergence, optimizer_feasible = exc.partial
             status = RunStatus.PARTIAL
 
+        optimizer_feasible = bool(optimizer_feasible)
         position = _validate_position(raw_position, problem)
         recomputed_score = _recompute_cost(position, problem)
+        result_score = recomputed_score
         if not np.isclose(float(score), recomputed_score, rtol=1e-10, atol=1e-8):
             raise ValueError(
                 "Returned SADE objective does not match the independently "
@@ -232,6 +242,7 @@ def run_sade_once(
                 problem["junction_names"],
                 problem["pipe_names"],
             )
+            result_feasible = bool(reevaluated_feasible)
             if bool(optimizer_feasible) != bool(reevaluated_feasible):
                 raise ValueError(
                     "SADE feasibility differs from independent Fast EPANET "
@@ -240,6 +251,7 @@ def run_sade_once(
         else:
             violation = INVALID_VIOLATION
             reevaluated_feasible = False
+            result_feasible = False
             margins = None
 
         return _result(
@@ -261,6 +273,15 @@ def run_sade_once(
             status=RunStatus.FAILED,
             seed=seed,
             started=started,
+            score=result_score,
+            position=position,
+            feasible=result_feasible,
+            optimizer_feasible=optimizer_feasible,
+            aggregate_violation=violation,
+            convergence=convergence,
+            diagnostics=meta,
+            hydraulic=hydraulic,
+            margins=margins,
             error=exc,
         )
     finally:
