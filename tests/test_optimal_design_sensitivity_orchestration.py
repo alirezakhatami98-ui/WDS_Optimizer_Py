@@ -136,3 +136,29 @@ def test_cancelled_study_marks_unattempted_runs_not_started(monkeypatch):
 
     assert all(result.status is RunStatus.NOT_STARTED for result in execution.runs.values())
     assert len(execution.runs) == 1 + 1 + 2 + 2
+
+
+def test_stage_b_rejects_changed_fixed_design_cost(monkeypatch):
+    def fake_optimize(problem, network, seed, **kwargs):
+        return _result(seed, position=[0.1, 0.2])
+
+    def fake_fixed(problem, network, position, seed, **kwargs):
+        result = _result(seed, position=position)
+        return SingleRunResult(
+            status=RunStatus.SUCCESS,
+            seed=seed,
+            score=501.0,
+            position=np.asarray(position, dtype=float),
+            feasible=True,
+        )
+
+    monkeypatch.setattr(orchestration, "run_sade_once", fake_optimize)
+    monkeypatch.setattr(orchestration, "evaluate_fixed_design_once", fake_fixed)
+
+    execution = orchestration.run_study_matrix(
+        "cost-invariant", {"hanoi": _spec(scenarios={"demand_high": _Network()})}, [19]
+    )
+
+    result = execution.get("hanoi", RunStage.FIXED_DESIGN, "demand_high", 19)
+    assert result.status is RunStatus.FAILED
+    assert result.error_type == "FixedDesignCostInvariantError"
