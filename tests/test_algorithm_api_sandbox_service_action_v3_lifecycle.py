@@ -88,6 +88,26 @@ def test_lifecycle_requires_confirmed_closure_for_materialized_workspace(tmp_pat
     assert result.unclosed_resources[0].confirmed_create_operation_ids == ("create-ws",)
 
 
+def test_lifecycle_accepts_exact_confirmed_workspace_closure(tmp_path):
+    path = _database(tmp_path)
+    store, reviewer = _reviewer(path)
+    created = _confirm(store, _create_workspace(store))
+    release = store.create_intent(ActionIntentRequest(
+        operation_id="release-ws",
+        run_id="run-life",
+        kind=ActionKind.RELEASE_WORKSPACE,
+        primary=ResourceEndpoint("run-life", "workspace-1", ResourceType.WORKSPACE),
+        correlation_id="corr-release-ws",
+        prerequisite_operation_ids=(created.operation_id,),
+    ))
+    _confirm(store, release)
+
+    result = reviewer.assess_run("run-life")
+
+    assert result.status is LifecycleAssessmentStatus.JOURNAL_COMPLETE
+    assert result.unclosed_resources == ()
+
+
 def test_lifecycle_does_not_require_closure_when_all_create_attempts_confirm_no_effect(tmp_path):
     path = _database(tmp_path)
     store, reviewer = _reviewer(path)
