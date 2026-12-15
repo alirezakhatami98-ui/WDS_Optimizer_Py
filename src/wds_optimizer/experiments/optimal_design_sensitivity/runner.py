@@ -159,6 +159,10 @@ def run_sade_once(
     started = time.perf_counter()
     solver = None
     meta: dict[str, Any] = {}
+    if progress_callback is not None:
+        # SADE reads this private flag to emit every generation only for
+        # instrumented study runs; ordinary UI runs retain throttled updates.
+        meta["progress_every_generation"] = True
     result_score = None
     position = None
     optimizer_feasible = None
