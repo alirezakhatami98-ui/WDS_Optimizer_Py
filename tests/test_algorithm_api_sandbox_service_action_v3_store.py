@@ -360,18 +360,21 @@ def test_failed_multi_endpoint_insert_rolls_back_all_sequences_and_intent(tmp_pa
 
 def test_two_store_instances_serialize_sequence_allocation(tmp_path):
     store_a, path = make_store(tmp_path)
+    store_a.create_intent(request(key="workspace-shared"))
+    set_phase(path, "op-1", ActionPhase.CONFIRMED)
     store_b = SQLiteActionV3Store(path)
 
     def write(index):
         store = store_a if index % 2 == 0 else store_b
         return store.create_intent(request(
-            operation=f"op-{index + 1}",
+            operation=f"op-{index + 2}",
             key="workspace-shared",
+            kind=ActionKind.RELEASE_WORKSPACE,
         )).endpoints[0].sequence
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         sequences = list(pool.map(write, range(16)))
-    assert sorted(sequences) == list(range(1, 17))
+    assert sorted(sequences) == list(range(2, 18))
 
 
 def test_store_refuses_non_v3_database(tmp_path):
