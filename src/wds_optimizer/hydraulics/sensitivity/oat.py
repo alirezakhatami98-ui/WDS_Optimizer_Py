@@ -208,7 +208,7 @@ def run_oat_sensitivity(
     plus_reason = None
     if lower is not None and (
         minus_value < lower
-        or (parameter == "pipe_roughness" and minus_value <= lower)
+        or (parameter == "pipe_roughness" and minus_value <= 0.0)
     ):
         minus_reason = (
             f"requested minus step crosses the declared lower bound {lower:g}"
