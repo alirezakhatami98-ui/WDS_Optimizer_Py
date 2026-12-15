@@ -168,6 +168,23 @@ class ActionContext:
     dependent_resources_quiescent: bool = False
     worker_known_unassigned: bool = False
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.confirmed_actions, tuple) or any(
+            not isinstance(item, ConfirmedAction) for item in self.confirmed_actions
+        ):
+            raise ActionRegistryError(
+                "confirmed_actions must be a tuple of ConfirmedAction values."
+            )
+        for field_name in (
+            "security_gate_verified",
+            "job_membership_readback_verified",
+            "process_tree_exit_verified",
+            "dependent_resources_quiescent",
+            "worker_known_unassigned",
+        ):
+            if type(getattr(self, field_name)) is not bool:
+                raise ActionRegistryError(f"{field_name} must be a bool.")
+
 
 def _definition(
     kind: ActionKind,
