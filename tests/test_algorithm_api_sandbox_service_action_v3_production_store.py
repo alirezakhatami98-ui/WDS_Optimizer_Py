@@ -7,6 +7,7 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.service_action_persistence import ActionIntentRequest
 from wds_optimizer.algorithm_api.sandbox.service_action_registry import (
     ActionKind,
+    ActionPhase,
     ResourceEndpoint,
     ResourceType,
 )
@@ -17,7 +18,10 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_store impo
     SQLiteProductionActionV3Store,
     SQLiteProductionActionV3Verifier,
 )
-from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import ActionV3StoreError
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import (
+    ActionV3StoreError,
+    LegacyQuarantineDisposition,
+)
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_verification import (
     ActionV3VerificationError,
 )
@@ -68,6 +72,18 @@ def test_production_store_persists_intent_and_verifier_accepts_full_service_sche
     assert persisted.operation_id == "op-workspace-1"
     assert persisted.phase.value == "INTENT_RECORDED"
     assert persisted.endpoints[0].sequence == 1
+    assert store.list_action_attempts("run-test-1") == (persisted,)
+    assert store.list_unresolved_action_attempts("run-test-1") == (persisted,)
+
+    completed = store.transition_phase(
+        persisted.operation_id,
+        expected_phase=ActionPhase.INTENT_RECORDED,
+        expected_version=0,
+        target_phase=ActionPhase.NO_EFFECT_CONFIRMED,
+    )
+    assert completed.phase is ActionPhase.NO_EFFECT_CONFIRMED
+    assert store.list_unresolved_action_attempts("run-test-1") == ()
+
     report = SQLiteProductionActionV3Verifier(path).verify()
     assert report.valid
     assert report.action_count == 1
@@ -95,3 +111,44 @@ def test_production_verifier_rejects_broken_full_service_contract(tmp_path):
 
     with pytest.raises(ActionV3VerificationError, match="complete production Service schema v3"):
         SQLiteProductionActionV3Verifier(path).verify()
+
+
+
+def test_production_store_reads_legacy_quarantine_as_separate_record_type(tmp_path):
+    path = _production_database(tmp_path)
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute(
+        """INSERT INTO legacy_resource_operations_v2
+           (operation_id, run_id, kind, resource_key, resource_type,
+            correlation_id, phase, attempt_count, created_at_utc,
+            updated_at_utc, result_code)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)""",
+        (
+            "legacy-op-1", "run-test-1", "CREATE_WORKSPACE", "legacy-workspace",
+            "WORKSPACE", "legacy-correlation", "INTENT_RECORDED",
+            "2026-12-15T00:00:00Z", "2026-12-15T00:00:00Z",
+        ),
+    )
+    connection.execute(
+        """INSERT INTO legacy_operation_quarantine
+           (operation_id, run_id, reason_code, disposition, created_at_utc)
+           VALUES (?, ?, ?, ?, ?)""",
+        (
+            "legacy-op-1", "run-test-1", "UNSEQUENCED_V2_HISTORY",
+            "UNRESOLVED", "2026-12-15T00:00:00Z",
+        ),
+    )
+    connection.commit()
+    connection.close()
+
+    store = SQLiteProductionActionV3Store(path)
+    all_records = store.list_legacy_quarantine("run-test-1")
+    unresolved = store.list_legacy_quarantine("run-test-1", unresolved_only=True)
+
+    assert len(all_records) == 1
+    assert all_records[0].operation_id == "legacy-op-1"
+    assert all_records[0].reason_code == "UNSEQUENCED_V2_HISTORY"
+    assert all_records[0].disposition is LegacyQuarantineDisposition.UNRESOLVED
+    assert unresolved == all_records
+    assert store.list_action_attempts("run-test-1") == ()
