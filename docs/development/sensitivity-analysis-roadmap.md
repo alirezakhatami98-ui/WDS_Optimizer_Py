@@ -299,8 +299,8 @@ Tasks:
 - [x] Add a Fast scenario runner that initializes EPANET from each already-isolated, physically perturbed WNTR scenario; this avoids introducing mutable Toolkit setters for demand, roughness, and reservoir head.
 - [x] Cross-validate Fast OAT baseline/minus/plus responses and derivatives against WNTR for each physical parameter family on Hanoi and Two-loop. The six-case matrix compares pressure, signed flow, velocity, and all finite-difference derivatives.
 - [x] Add unit, parameter-bound, and identifier-alignment regression coverage exposed during validation; the runner fixture was corrected to provide explicit junction/pipe inventories while production ID validation remained strict.
-- [ ] Validate selected physical checks on both benchmark networks beyond the currently tested minimum-pressure invariants.
-- [ ] Document limitations and unsupported parameter classes.
+- [ ] Run the newly added pipe continuity identity and uniform-reservoir-head translation invariants on both benchmark networks and both explicit backends; record observed Windows results.
+- [x] Document the current support matrix, unsupported parameter classes, and interpretation limits in the Phase 1 technical contract.
 
 Acceptance:
 - Numerical tolerances and their rationale are documented.
@@ -632,4 +632,6 @@ No existing public API contract is to be changed as part of this work.
 - **Fixture correction:** The WNTR runner test double now declares its junction and pipe ID inventories. Production identifier-membership validation was retained unchanged.
 - **Confirmed local validation after the fixture correction:** `tests/test_hydraulic_sensitivity_response.py tests/test_hydraulic_sensitivity_oat.py tests/test_hydraulic_sensitivity_oat_benchmarks.py` — **28 passed in 11.03s**; integrated focused hydraulic/sensitivity regression set — **102 passed in 10.18s**.
 - **Interpretation:** This closes the current cross-backend OAT validation gate for the three implemented physical parameter families on the two Phase A benchmark networks. It does not establish global sensitivity, EPS/time-series behavior, or validation for untested parameter classes.
-- **Next step:** Expand physical validation beyond the current minimum-pressure invariants, review all response-family derivative behavior and parameter-bound semantics, and document unsupported parameter classes before treating Phase 2 as complete.
+- **New physical invariants committed, local execution pending:** For every selected pipe and baseline/minus/plus scenario, check the SI continuity identity abs(flow) = velocity × cross-sectional area. For uniform shifts to all reservoir heads, check that every selected junction pressure translates by the requested delta while all pipe flows and speeds remain unchanged. Apply these checks to WNTR and Fast EPANET on Hanoi and Two-loop.
+- **Support boundaries documented:** The Phase 1 contract now lists supported/unsupported input families, response metrics, simulation semantics, backend qualification, and limits on generalizing benchmark evidence.
+- **Next step:** Run the new physical-invariant tests locally, diagnose any failure from raw scenario values, then review response-family derivative stability and parameter-bound semantics before treating Phase 2 as complete.
