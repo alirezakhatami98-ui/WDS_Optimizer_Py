@@ -413,8 +413,12 @@ class StudyArtifactStore:
                 return False
             if metadata.get("run_key") != key.value:
                 return False
+            if metadata.get("status") != record.status.value:
+                return False
+            if metadata.get("arrays_path") != record.arrays_path:
+                return False
             if record.arrays_path is None:
-                return record.arrays_sha256 is None
+                return record.arrays_sha256 is None and not metadata.get("array_names")
             arrays_path = self.layout.root / record.arrays_path
             if not arrays_path.is_file() or _sha256(arrays_path) != record.arrays_sha256:
                 return False
@@ -422,7 +426,10 @@ class StudyArtifactStore:
                 if sorted(archive.files) != sorted(metadata.get("array_names", [])):
                     return False
                 for name in archive.files:
-                    if archive[name].dtype.kind == "O":
+                    values = archive[name]
+                    if values.dtype.kind == "O":
+                        return False
+                    if values.dtype.kind in "fiu" and not np.all(np.isfinite(values)):
                         return False
             return True
         except Exception:
@@ -438,6 +445,50 @@ class StudyArtifactStore:
             if self.verify_run(key):
                 valid.append(value)
         return tuple(sorted(valid))
+
+    def save_execution(
+        self,
+        execution: Any,
+        *,
+        element_ids_by_network: Mapping[str, Mapping[str, tuple[str, ...] | list[str]]],
+    ) -> dict[str, RunArtifactRecord]:
+        """Persist a complete in-memory matrix in dependency-safe stage order.
+
+        Stage B baseline aliases are written as metadata references to Stage A,
+        so their numeric arrays are not duplicated.
+        """
+        if execution.study_id != self.manifest.study_id:
+            raise ValueError("StudyExecution belongs to another study.")
+        stage_order = {
+            "stage_a_baseline": 0,
+            "stage_b_fixed": 1,
+            "stage_c_reoptimized": 2,
+        }
+        items = sorted(
+            execution.runs.items(),
+            key=lambda item: (
+                item[0].network_id,
+                stage_order[item[0].stage.value],
+                item[0].scenario_id,
+                item[0].seed,
+            ),
+        )
+        saved: dict[str, RunArtifactRecord] = {}
+        for key, result in items:
+            ids = element_ids_by_network.get(key.network_id, {})
+            reference = execution.stage_b_baseline_references.get(key)
+            saved[key.value] = self.save_run(
+                key,
+                result,
+                junction_ids=ids.get("junction_ids"),
+                pipe_ids=ids.get("pipe_ids"),
+                reference_to=reference,
+            )
+        if self.manifest.expected_run_keys and set(self.manifest.expected_run_keys).issubset(
+            self.manifest.runs
+        ):
+            self.set_study_status(StudyStatus.COMPLETED)
+        return saved
 
     def mark_interrupted(self) -> None:
         self.set_study_status(StudyStatus.INTERRUPTED)
