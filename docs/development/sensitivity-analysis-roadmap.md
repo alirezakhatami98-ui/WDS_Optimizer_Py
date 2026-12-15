@@ -3,7 +3,7 @@
 **Status:** Draft for review  
 **Branch:** `feature/sensitivity-analysis`  
 **Document type:** Living design / execution plan  
-**Last reviewed:** 2026-12-15
+**Last reviewed:** 2026-12-16
 
 > This document is the working source of truth for the Sensitivity Analysis workstream. It is intentionally revisable: decisions may be changed when code inspection, numerical experiments, benchmark evidence, or review reveals a better approach. Update the decision log and acceptance criteria when changing scope.
 
@@ -686,4 +686,4 @@ No existing public API contract is to be changed as part of this work.
 - **Phase 1 acceptance:** Scenario/result models, isolated typed adapters, baseline/minus/plus OAT execution, finite-difference estimation, raw scenario provenance, deterministic unit tests, and Hanoi/Two-loop integration tests are implemented. The result model explicitly labels local OAT and steady-state/backend semantics; broader report/GUI integration remains Phase 6 work.
 - **Phase 2 acceptance:** Cross-backend baseline and OAT parity, signed-flow SI extraction, exact repeatability, physical invariants, response-family two-scale stability, ID alignment, parameter-bound behavior, and failure semantics have focused regression coverage. The user-confirmed integrated set is 103 passing tests.
 - **Status:** Phase 1 and Phase 2 are marked complete for the defined scope. This does not claim EPS/time-series support, global sensitivity, untested parameter families, or NYTP parallel-pipe optimization support.
-- **Next step:** Begin Phase 3 design only: define the optimal-design scenario orchestration, matched-seed/repetition protocol, comparison metrics, and computational budget before implementing any optimizer loop.
+- **Next step:** Review `docs/development/optimal-design-sensitivity-phase3-design.md`; close network-specific scenario levels, SADE configuration, backend/fallback policy, and paired statistical analysis before implementing the Phase 3 runner.
