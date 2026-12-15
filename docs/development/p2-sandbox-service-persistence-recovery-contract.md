@@ -557,3 +557,31 @@ release, and Worker activation remain outside scope.
 
 **Verification:** target-Windows migration tests and the complete relevant
 regression suite are pending.
+
+
+## 16. Schema-v3 action registry model — implemented independently of v2
+
+The first pure-Python action-registry slice is implemented in
+`service_action_registry.py`, with focused tests in
+`test_algorithm_api_sandbox_service_action_registry.py`.
+
+The registry is closed and immutable. It defines action identity, primary and
+related resource types, explicit prerequisite endpoints, and the principal
+preconditions for Worker creation, Worker-to-Job assignment, resume,
+termination, and resource release. Action attempts use a dedicated phase
+vocabulary:
+`INTENT_RECORDED`, `APPLIED_UNCONFIRMED`, `CONFIRMED`,
+`NO_EFFECT_CONFIRMED`, and `AMBIGUOUS`.
+
+The new model does not modify the schema-v2 `ResourceOperationKind`,
+`ResourceOperationPhase`, SQLite tables, or existing rows. It is not yet a
+durable journal schema and does not implement per-resource action sequencing,
+migration, native action execution, or native observation.
+
+Confirmation records and gate booleans are explicit caller-supplied facts,
+not authenticated evidence. The validator cannot establish their truth.
+`APPLY_STORAGE_POLICY` remains disabled; retired v2 names are not accepted
+as v3 aliases.
+
+**Verification:** focused tests are committed but target-Windows execution is
+pending. Schema-v2 remains the only active store schema.
