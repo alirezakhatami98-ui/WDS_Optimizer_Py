@@ -1,0 +1,168 @@
+# Network Map Selection and Element Inspector — Technical Design
+
+**Status:** Design/audit complete; implementation not started.  
+**Work branch:** `feature/ui-map`  
+**Scope:** Select one currently rendered network element from the schematic map and inspect its model attributes and, when available, values from the selected experiment run.
+
+## 1. Current-state findings
+
+The current map is built by `build_network_figure()` in `src/wds_optimizer/app/network_map.py` and rendered by `_render_map_tab()` in `streamlit_app.py`.
+
+- Pipe geometry is emitted as one Plotly line trace per pipe. Pipe traces do not currently carry a stable element identifier in `customdata`.
+- Junctions are emitted as a marker trace. Their `customdata` shape differs between preview and pressure modes.
+- Reservoirs and tanks share one marker trace and currently expose their names in `customdata`.
+- The current renderer does not render pumps or valves. They are therefore outside the first selection slice.
+- The map is hover-only today. The current `st.plotly_chart()` call does not specify `key`, `on_select`, or `selection_mode`.
+- The project declares `streamlit>=1.30` for GUI/dev extras. Streamlit chart-selection events were introduced in Streamlit 1.35.0. The installed environment reported for this workstream is Streamlit 1.66.1.
+
+## 2. Proposed user experience
+
+1. The user selects one visible junction, reservoir, tank, or pipe on the map.
+2. The selected element is visually highlighted without removing the existing hydraulic coloring or fixed-pipe styling.
+3. A compact **Selected element** inspector appears below the map (or in a dedicated adjacent panel if the existing tab layout supports it cleanly).
+4. The inspector shows model-definition attributes and clearly separated selected-run values.
+5. A clear-selection control returns the inspector to its empty state.
+6. If no experiment/run is selected, model attributes remain inspectable and hydraulic result fields display an explicit unavailable state.
+
+This is read-only inspection. It does not edit the WNTR model, change constraints, or trigger a hydraulic simulation.
+
+## 3. Selection contract
+
+### 3.1 Stable identity
+
+Selection must be based on semantic identity, not Plotly trace order or point index.
+
+Use normalized per-point `customdata` with a minimum identity tuple:
+
+- `["node", "<element_name>"]` for junctions, reservoirs, and tanks.
+- `["link", "<element_name>"]` for pipes.
+
+Any additional values (for example pressure for hover) must follow the identity fields consistently. Existing hover templates must be updated to match the normalized shape without changing their visible meaning.
+
+The Streamlit event adapter must validate the returned kind/name against the current WNTR model before accepting it. Never trust a client-returned name as an unchecked object lookup.
+
+### 3.2 Selectable pipe target
+
+A pipe is currently represented by a two-vertex line trace. Streamlit's Plotly selection API reports selected points; relying on line-segment hit testing or endpoint indices would make link identity ambiguous.
+
+Proposed approach: add a dedicated selectable hit-target at each valid pipe's geometric midpoint. The target carries `["link", pipe_name]` in `customdata`, has no visible legend entry, and must not replace or alter the existing pipe line, color, hover, or fixed styling. Its marker must remain interactable in the browser while being visually unobtrusive.
+
+This browser interaction is a release gate: verify that the hit-target can be selected with a normal point-selection click at practical zoom levels. If transparent markers prove unreliable, use a deliberately subtle visible midpoint affordance rather than silently falling back to endpoint selection.
+
+### 3.3 Node targets
+
+Junction, reservoir, and tank markers remain the visible selection targets. Their custom data must carry the same normalized identity contract in every display mode. Pressure values, when present, remain additional hover/inspection data and must not displace the identity fields.
+
+### 3.4 Streamlit event handling
+
+Use the supported chart-selection interface:
+
+- Stable chart key, e.g. `network_map_chart`.
+- `on_select="rerun"`.
+- `selection_mode="points"` for the initial single-element interaction.
+- Read the returned event's `selection.points` and extract the semantic identity from `customdata`.
+
+Initially support one selected element. If an event contains multiple selected points, resolve it deterministically (for example, the most recently returned point) or explicitly constrain the UI to single-point selection; do not silently show an arbitrary element. Box/lasso multi-selection and comparison are future scope.
+
+Plotly selections reset when the figure changes, even when a key is provided. The app should persist only the normalized selected identity in Streamlit session state, not the full event object or WNTR objects. Revalidate it against the current network on every rerun. Clear it when a different network is loaded or when the selected identity no longer exists.
+
+### 3.5 Dependency compatibility
+
+The chart-selection API was introduced in Streamlit 1.35.0. Before implementation, update the GUI/dev/all optional dependency lower bounds from 1.30 to at least 1.35, or design and test an explicit compatibility fallback. Do not use `on_select` unconditionally while continuing to claim Streamlit 1.30 support.
+
+The base/headless dependency set must remain Streamlit-free.
+
+## 4. Inspector data contract
+
+The inspector should be a small, pure view-model builder, tested independently from Streamlit rendering. Exact helper/module placement will be chosen after checking the WNTR object attributes used by the supported WNTR version.
+
+### Junction
+
+- Element name and type.
+- Model-space X/Y coordinates, if valid.
+- Elevation.
+- Base demand where the WNTR model exposes it unambiguously.
+- Selected-run pressure, only when the current run provides an aligned value.
+- Pressure constraint status only when the relevant constraint is enabled and the comparison uses compatible units.
+
+### Reservoir
+
+- Element name and type.
+- Model-space X/Y coordinates.
+- Base head and configured head pattern, when present.
+- Do not label reservoir head as simulated pressure.
+
+### Tank
+
+- Element name and type.
+- Model-space X/Y coordinates.
+- Elevation, initial/minimum/maximum level, diameter, and minimum volume where exposed by the WNTR model.
+- Do not imply a current tank level unless the selected run result contract supplies it.
+
+### Pipe
+
+- Element name and type.
+- Start-node and end-node names.
+- Length, model diameter, roughness, minor-loss coefficient, and configured initial status where available.
+- Fixed/variable status from the same snapshot used by the map.
+- Selected-run velocity and selected solution diameter only when the selected run and snapshot arrays are aligned.
+- Clearly distinguish model/configured diameter from optimized solution diameter.
+
+Missing or unsupported attributes must be shown as unavailable, not guessed or silently replaced with zero. Display units must follow the same conversion helpers and unit metadata already used by the map.
+
+## 5. Data integrity and state rules
+
+- Reuse the already selected run's hydraulic arrays and solution vector. Do not rerun EPANET or recalculate hydraulics to populate the inspector.
+- Call the existing alignment validation before associating positional result arrays with element names.
+- Keep semantic IDs (kind/name) as the only persisted selection state.
+- Do not persist WNTR objects, Plotly event objects, or positional indices in session state.
+- A model change invalidates the selected element. A run change may retain the selected element but must refresh its run-derived values.
+- If the selected element is absent from the current map because its coordinates are invalid, do not allow it to remain selected.
+- Selection highlighting must be an overlay/style change only; it must not change hydraulic color scales or fixed-pipe semantics.
+
+## 6. Implementation slices
+
+### Slice A — Selection metadata and event adapter
+
+- Normalize node custom data.
+- Add pipe midpoint hit-targets.
+- Enable Streamlit point selection with a stable chart key.
+- Parse and validate semantic selection identity.
+- Add focused unit tests for custom-data contracts and event parsing.
+- Manually verify node and pipe selection in the browser.
+
+### Slice B — Read-only inspector
+
+- Add pure element-inspection view-model construction.
+- Populate static model attributes for junctions, reservoirs, tanks, and pipes.
+- Add selected-run values with strict alignment and unit handling.
+- Render explicit empty, unavailable, and selected states.
+- Add model-change invalidation and clear-selection behavior.
+
+### Slice C — Selection polish and regression
+
+- Highlight the selected element without altering map semantics.
+- Verify selection-triggered reruns do not unexpectedly reset the viewport; add stable Plotly `uirevision` only if required and test its reset behavior.
+- Test switching display mode, selected run, and loaded network.
+- Manually test normal click selection, hover, scroll zoom, pan, and reset in the supported browser.
+- Run the focused map tests and the established UI regression suite.
+
+## 7. Out of scope
+
+- Rendering or selecting pumps and valves (they are not currently drawn).
+- Multi-select, box/lasso workflows, selection-based filtering, or element comparison.
+- Editing network attributes from the inspector.
+- GIS/CRS conversion or geographic basemaps.
+- Changes to hydraulic, optimization, sensitivity, or sandbox execution logic.
+- Large-network rendering optimization; profile separately before changing trace architecture.
+
+## 8. Acceptance criteria
+
+- Every selectable map entity resolves to the correct semantic kind and name, independent of trace order.
+- Pipe selection works from its line vicinity through the dedicated midpoint target, not by guessing from endpoint indices.
+- The inspector never displays a result value from a misaligned vector or a different run.
+- Static model attributes remain available in preview mode.
+- Missing values and unsupported attributes are explicit.
+- Switching network/run/mode cannot leave a stale or misidentified selection.
+- Existing map coloring, hover content, fixed-pipe styling, viewport behavior, and offline operation remain intact.
+- All focused tests pass and manual browser interaction is recorded separately from automated test results.
