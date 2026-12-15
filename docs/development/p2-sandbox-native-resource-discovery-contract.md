@@ -246,18 +246,134 @@ The provider must:
 
 The recovery coordinator must not perform a check-then-act sequence using stale evidence. Any future mutating operation must have its own authorization, durable intent, fresh identity revalidation, bounded action, and independently confirmed postcondition. That action contract is outside this document and requires separate approval.
 
-## 9. Dependency graph and aggregate recovery
+## 9. Resource dependency graph and legal operation order
 
-Resource cleanup is not a flat list. The implementation must define a closed dependency graph for each run. For example, process/Job lifetime, IPC endpoints, AppContainer profile/SID, workspace, and storage reservation may have ordering dependencies.
+This section defines the current prototype's resource graph and the required
+production ordering. It is a design contract, not an instruction to execute
+native cleanup. The graph deliberately separates resource existence,
+ownership relationships, execution authorization, and observations.
 
-Rules:
-- A child/dependent resource cannot be declared releasable while its owner or a resource that may still use it is active or ambiguous.
+### 9.1 Resource and relationship nodes
+
+For one run, the relevant nodes are:
+
+| Symbol | Resource / state | Ownership or meaning |
+|---|---|---|
+| W | Workspace incarnation | Per-run writable directory and its future storage boundary; currently supplied by an injected provider. |
+| P | AppContainer profile | Persistent OS profile identified by its profile name and SID. |
+| S | AppContainer SID buffer | API-allocated local memory returned during profile creation; borrowed by process creation and freed with `FreeSid`. It is not a separate durable OS resource. |
+| I | IPC endpoints | Host-side anonymous-pipe endpoints plus the two child-side HANDLE copies explicitly inherited by Worker. |
+| J | Job Object | OS process-group object and its policy/identity. Current code creates it unnamed. |
+| L | Job limits | Configured CPU, memory, process-count and kill-on-last-handle-close policy on J. This is state of J, not a separate OS object. |
+| X | Worker process incarnation | Suspended process created with the AppContainer security capabilities, Workspace working directory/environment, and inherited child IPC handles. |
+| T | Worker primary thread handle | Process-creation handle used for the initial ResumeThread operation. |
+| A | X-to-J association | Irreversible relationship established by AssignProcessToJobObject; it ends with the associated process lifetime. |
+| R | Runtime installation | Product-controlled executable and dependency tree used by X. It is not owned by WindowsPreparedRunResources and must remain trusted/available while X runs. |
+| G | Resume authorization | Run-bound SecurityGate decision. This is authority/state, not an OS resource. |
+| E | Execution state | Suspended, running, terminating, or exited. This is lifecycle state, not a resource. |
+
+The current code's resource factory acquires W, then P, then I. The Worker
+factory creates J, configures and reads back L, creates X suspended, closes
+the Host's redundant copies of the child pipe handles, associates X with J,
+and reads back L again. The Coordinator obtains G only after the Worker and
+RPC owner exist; it then transfers Worker/RPC ownership to the Supervisor and
+consumes G to resume X.
+
+### 9.2 Provisioning dependency edges
+
+The legal provisioning partial order is:
+
+1. Validate the run request and immutable run specification.
+2. Prepare W and establish its canonical root and required access policy.
+3. Create P and retain its SID buffer S while any process-creation call may borrow it.
+4. Create I and identify exactly the two child HANDLEs permitted for inheritance.
+5. Create J and configure L; read back every required limit before creating X.
+6. Create X suspended, using P/S, W, R, and the explicit child-handle allowlist from I.
+7. Close the Host process's redundant child-side pipe HANDLE copies after successful process creation; the Worker owns its inherited copies.
+8. Associate X with J. This is an irreversible relationship; do not model an unassign operation.
+9. Independently verify the required Job policy and exact X membership before any resume authorization is accepted.
+10. Evaluate G only after every mandatory security gate has independently passed.
+11. Resume X exactly once using the run-bound authorization; then perform the IPC handshake.
+
+The core graph edges are:
+
+- W → X: the Worker uses the workspace as its working directory and TEMP/TMP target.
+- P/S → X creation: the AppContainer SID is consumed while creating the process token/security capabilities.
+- P → X lifetime: retain the profile until the Worker process tree has exited; do not delete the profile while a process may still use its identity or profile-backed state.
+- I child endpoints → X creation: child pipe HANDLEs must exist before process creation and are inherited through the explicit handle list.
+- I Host endpoints ↔ X: the Host endpoints remain available for the IPC session; close them only after no Worker/descendant can still hold or use the inherited pipe copies.
+- J → L → X assignment: the Job must exist and its mandatory policy must be configured/read back before X is associated.
+- X + J → A: assignment binds both resource incarnations; assignment cannot be reversed while X remains alive.
+- W + P + I + J/L + A + R + G → Resume(X): all required prerequisites must be valid before execution starts.
+
+The SecurityGate is not itself a resource-creation step. It is an authorization barrier. A successful Job-limit readback is not proof of AppContainer isolation, filesystem ACLs, hard storage quota, Host authentication, or complete sandbox security. Those remain independent gates.
+
+The current `verify_job()` implementation reads Job limit values. It does **not** independently query and prove that the exact Worker incarnation is a member of the expected Job. The production graph therefore requires a distinct membership postcondition; the current adapter does not yet satisfy it.
+
+### 9.3 Runtime and inherited-handle constraints
+
+The Worker depends on the product-controlled runtime R as well as the per-run resources. R must be immutable/product-owned for the duration of execution; it must not be resolved from a user-writable workspace or mutable user PATH. The current Worker environment allowlist narrows PATH to the runtime directory, but runtime installation ACL/integrity is a separate gate.
+
+The process is created with an explicit inherited-handle list containing exactly the two Worker pipe handles. Windows documents that inherited handles refer to the same underlying objects and carry the same access rights; the parent must close its redundant child-side copies when they are no longer needed. The Host-side pipe endpoints are distinct ownership references and remain open for the Host transport. See Microsoft's [process handle inheritance contract](https://learn.microsoft.com/en-us/windows/win32/procthread/inheritance) and [CreateProcess handle-list guidance](https://learn.microsoft.com/en-us/windows/desktop/api/processthreadsapi/nf-processthreadsapi-createprocessw).
+
+A child process normally inherits Job association unless breakaway policy permits otherwise. The production design must either prevent escape or account for every permitted descendant. A primary Worker process handle becoming signaled is not, by itself, proof that the Job has no remaining members. See Microsoft's [Job Objects contract](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).
+
+### 9.4 Legal shutdown and cleanup order
+
+Cleanup is conditional, not a blind reverse of provisioning. The required safe sequence is:
+
+1. Stop accepting new Worker RPC work; arbitrate cancellation/deadline and request cooperative shutdown where supported.
+2. Observe whether the exact Worker process and Job are already inactive. If all required exit postconditions are already true, do not issue a redundant termination request.
+3. If the Worker/Job is still active, durably record the selected termination intent, revalidate the exact resource identities, and request termination through the approved path:
+   - use Job termination when the exact Worker-to-Job association is established and the Job is the intended process-tree boundary;
+   - use direct process termination only when the Worker is positively known not to be assigned to that Job.
+   A successful termination API return is only a request outcome, not proof of exit.
+4. Wait for and independently confirm the exact primary process incarnation has exited **and** the Job has no active members (or prove the approved process-tree boundary has no descendants). If either fact is unavailable or ambiguous, retain all dependent resources and quarantine the run.
+5. Once process-tree exit is confirmed, close the Worker protocol/session state and release process/thread handles and the Job handle. The Job handle must not be closed while members may remain: the current Job uses `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so closing the last handle can itself terminate associated processes. Job termination, process exit, handle closure, and Job-object destruction are separate postconditions.
+6. Close Host-side IPC endpoints after all Worker/descendant inherited pipe copies are known to be gone. The Worker-side inherited copies end with their process handles; the Host's child-side copies are already closed immediately after process creation.
+7. Delete P and free S through their separately tracked cleanup outcomes. Profile deletion and SID-buffer release are not the same operation; a partial result must remain retryable and visible in the journal.
+8. Release W only after the process tree is gone and no remaining IPC/runtime operation can access the workspace. Release of a workspace is not evidence that a hard quota was ever enforced.
+9. Mark the run's resource history released only after every action postcondition and dependency edge is reconciled. If any dependency is ambiguous, keep capacity UNKNOWN and do not recycle the resource key.
+
+After step 4, IPC closure, profile deletion/SID-buffer release, and workspace release are independent cleanup branches except for their common dependency on process-tree exit. The current aggregate owner uses a conservative serial order—IPC, profile, workspace—which is acceptable as a cleanup policy once the process-tree gate is genuinely established.
+
+### 9.5 Failure and rollback rules
+
+- Before X exists, rollback only resources that were actually acquired, in reverse dependency order; retain any owner whose close/delete outcome is uncertain.
+- If process creation may have succeeded but no trustworthy process HANDLE was returned, do not release P, I, W, or any other dependency. Retain the partial owner for manual/native recovery; a missing HANDLE is not proof of no process.
+- If X exists but A is not confirmed, terminate/wait using the direct-process path only when the absence of assignment is established. If assignment may have succeeded, treat it as assigned/ambiguous and retain J.
+- If A exists, there is no unassign compensation. The association ends only after the exact associated process exits.
+- If termination fails, still perform the authoritative wait. If exit is not confirmed, do not close process/Job/IPC/profile/workspace dependencies.
+- If a close/delete operation partially succeeds, track each independent sub-outcome and retry only unfinished work. Never set an aggregate owner to CLOSED while any owned handle/resource remains.
+- A successful primary-process wait must not be promoted to Job-empty evidence unless the configured process-tree boundary makes that implication valid and the boundary is independently verified.
+- A Service restart that cannot re-establish exact Job identity and membership remains quarantined. The current unnamed Job cannot be reopened by name after restart.
+
+### 9.6 Current implementation gaps found by code audit
+
+The following are concrete gaps between the desired graph and current prototype; they are not claims of native security verification:
+
+1. `WindowsSuspendedWorker.close()` waits for the primary process and then closes process/thread/Job handles and IPC endpoints. It does not query Job active-process accounting to prove the Job is empty. The production cleanup contract above requires this additional postcondition or an independently verified equivalent.
+2. `WindowsSuspendedWorker.close()` currently marks itself closed even when one or more handle/IPC closes fail. That prevents a later `close()` retry from reprocessing retained ownership. The close implementation must become per-owner retry-safe before it can support the durable action journal.
+3. `WindowsPartialProcessOwner` does retain individual handles after failed close attempts, but its process-tree proof is also currently based on the primary process handle; it does not independently establish that the Job has no remaining members.
+4. `WindowsRunResourceFactory` acquisition order is W → P → I, while J/L are created inside Worker creation. The durable graph must record this split accurately rather than pretending all resource actions are currently owned by one factory.
+5. The current Job is unnamed. A restarted Service cannot reopen it with `OpenJobObject`; no recovery provider currently proves Job identity or membership after restart.
+6. The current adapter verifies Job limit configuration but does not separately verify exact process membership after `AssignProcessToJobObject`.
+7. The Workspace provider remains injected and does not establish ACL or hard quota enforcement. The runtime R integrity boundary is also not verified by this graph.
+8. The aggregate `WindowsPreparedRunResources.close()` drains partial Worker owners before closing IPC/profile/workspace, which is the correct dependency direction, but that safety depends on each retained owner being able to prove the full process-tree exit condition and retry every partial close.
+
+These gaps must be addressed in the schema-v3 action registry, owner retry semantics, and later native feasibility work. This document does not authorize implementation of a native cleanup executor.
+
+### 9.7 Aggregate recovery rules
+
+- A dependent resource cannot be released while any process or descendant that may use it is active or ambiguous.
 - One resource's `ABSENT_CONFIRMED` observation does not release another resource.
-- If any required resource is ambiguous or conflicting, the run remains quarantined and capacity remains `UNKNOWN`.
-- Aggregate capacity is not computed from database terminal states or a count of apparently absent resources.
-- Recovery assessments must retain per-resource evidence and reasons internally so a later reviewer can identify the exact unresolved dependency.
-
-The initial implementation should define the graph and classification rules only. It must not execute cleanup ordering.
+- Job membership, process exit, Job emptiness, Job handle closure, and Job destruction are separate facts.
+- Host-side IPC closure does not prove that inherited Worker-side copies are gone; process-tree exit evidence is required.
+- Profile deletion does not prove SID-buffer release, and SID-buffer release does not prove profile deletion.
+- Workspace release does not prove storage-policy enforcement or quota coverage.
+- If any required node or edge is ambiguous/conflicting, the run remains quarantined and capacity remains `UNKNOWN`.
+- Recovery assessments retain per-resource evidence and dependency reasons internally.
+- The graph is a read-only classification contract at this stage. It must not execute cleanup ordering.
 
 ## 10. Provider failure and degraded startup
 
