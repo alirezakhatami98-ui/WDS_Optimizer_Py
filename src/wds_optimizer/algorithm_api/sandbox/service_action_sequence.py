@@ -15,6 +15,7 @@ from .service_action_registry import (
     ActionPhase,
     ActionRegistryError,
     ResourceEndpoint,
+    get_action_definition,
     allowed_phase_transitions,
 )
 
@@ -71,6 +72,19 @@ class ActionAttempt:
             not isinstance(item, ActionPhase) for item in self.phase_history
         ):
             raise ActionSequenceError("phase_history must be a non-empty tuple of ActionPhase values.")
+        if self.phase_history[0] is not ActionPhase.INTENT_RECORDED:
+            raise ActionSequenceError("every action attempt must begin at INTENT_RECORDED.")
+        try:
+            definition = get_action_definition(self.kind)
+        except ActionRegistryError as exc:
+            raise ActionSequenceError("action kind is not enabled in the closed registry.") from exc
+        if self.primary.resource_type is not definition.primary_resource_type:
+            raise ActionSequenceError("primary endpoint type does not match the action registry.")
+        if len(self.related) != len(definition.related_resource_types) or any(
+            endpoint.resource_type is not expected
+            for endpoint, expected in zip(self.related, definition.related_resource_types)
+        ):
+            raise ActionSequenceError("related endpoint types do not match the action registry.")
         if not isinstance(self.prerequisite_operation_ids, tuple) or any(
             not isinstance(item, str) or not _TOKEN_RE.fullmatch(item)
             for item in self.prerequisite_operation_ids
@@ -174,7 +188,11 @@ def validate_action_history(attempts: Iterable[ActionAttempt]) -> tuple[ActionAt
         for item in attempt.resource_sequences:
             last_sequence[item.endpoint] = item.sequence
 
-        if attempt.phase in (ActionPhase.APPLIED_UNCONFIRMED, ActionPhase.AMBIGUOUS):
+        if attempt.phase in (
+            ActionPhase.INTENT_RECORDED,
+            ActionPhase.APPLIED_UNCONFIRMED,
+            ActionPhase.AMBIGUOUS,
+        ):
             blocked_resources.update(affected)
 
         seen_operations[attempt.operation_id] = attempt
