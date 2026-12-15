@@ -387,3 +387,92 @@ def test_store_refuses_non_v3_database(tmp_path):
     sqlite3.connect(path).close()
     with pytest.raises(Exception, match="version 3"):
         SQLiteActionV3Store(path)
+
+
+def test_create_worker_requires_confirmed_actions_on_exact_dependency_resources(tmp_path):
+    store, path = make_store(tmp_path)
+    seeded = (
+        ("create-ws", ActionKind.CREATE_WORKSPACE, "workspace", ResourceType.WORKSPACE, True),
+        ("acl-ws", ActionKind.CONFIGURE_WORKSPACE_ACL, "workspace", ResourceType.WORKSPACE, False),
+        ("create-profile", ActionKind.CREATE_PROFILE, "profile", ResourceType.APPCONTAINER_PROFILE, True),
+        ("create-ipc", ActionKind.CREATE_IPC, "ipc", ResourceType.IPC_ENDPOINT, True),
+        ("create-job", ActionKind.CREATE_JOB_OBJECT, "job", ResourceType.JOB_OBJECT, True),
+        ("configure-job", ActionKind.CONFIGURE_JOB_LIMITS, "job", ResourceType.JOB_OBJECT, False),
+    )
+    connection = sqlite3.connect(path)
+    try:
+        last_sequence = {}
+        for operation_id, action_kind, key, resource_type, is_create in seeded:
+            connection.execute(
+                """INSERT INTO action_attempts
+                   (operation_id, run_id, kind, phase, phase_version, correlation_id,
+                    semantic_digest, semantic_payload, created_at_utc, updated_at_utc)
+                   VALUES (?, 'run-1', ?, 'CONFIRMED', 0, ?, ?, '{}', 't', 't')""",
+                (operation_id, action_kind.value, f"corr-{operation_id}", "f" * 64),
+            )
+            if is_create:
+                connection.execute(
+                    """INSERT INTO resource_incarnations
+                       (resource_key, run_id, resource_type, created_by_operation_id, created_at_utc)
+                       VALUES (?, 'run-1', ?, ?, 't')""",
+                    (key, resource_type.value, operation_id),
+                )
+            sequence = last_sequence.get(key, 0) + 1
+            last_sequence[key] = sequence
+            if sequence == 1:
+                connection.execute(
+                    """INSERT INTO resource_sequence_counters
+                       (run_id, resource_key, last_sequence) VALUES ('run-1', ?, ?)""",
+                    (key, sequence),
+                )
+            else:
+                connection.execute(
+                    """UPDATE resource_sequence_counters SET last_sequence=?
+                       WHERE run_id='run-1' AND resource_key=?""",
+                    (sequence, key),
+                )
+            connection.execute(
+                """INSERT INTO action_attempt_endpoints
+                   (operation_id, endpoint_role, endpoint_ordinal, run_id,
+                    resource_key, resource_type, resource_sequence)
+                   VALUES (?, 'PRIMARY', 0, 'run-1', ?, ?, ?)""",
+                (operation_id, key, resource_type.value, sequence),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+    dependencies = (
+        endpoint("workspace", ResourceType.WORKSPACE),
+        endpoint("profile", ResourceType.APPCONTAINER_PROFILE),
+        endpoint("ipc", ResourceType.IPC_ENDPOINT),
+        endpoint("job", ResourceType.JOB_OBJECT),
+    )
+    prerequisites = tuple(item[0] for item in seeded)
+    worker_request = ActionIntentRequest(
+        operation_id="worker-create",
+        run_id="run-1",
+        kind=ActionKind.CREATE_WORKER,
+        primary=endpoint("worker-new", ResourceType.WORKER_PROCESS),
+        correlation_id="corr-worker-create",
+        prerequisite_operation_ids=prerequisites,
+        dependency_endpoints=dependencies,
+    )
+    result = store.create_intent(worker_request)
+    assert result.endpoints[0].endpoint.resource_key == "worker-new"
+
+    wrong_dependencies = (
+        endpoint("workspace-other", ResourceType.WORKSPACE),
+        *dependencies[1:],
+    )
+    wrong_request = ActionIntentRequest(
+        operation_id="worker-create-wrong-dependency",
+        run_id="run-1",
+        kind=ActionKind.CREATE_WORKER,
+        primary=endpoint("worker-other", ResourceType.WORKER_PROCESS),
+        correlation_id="corr-worker-other",
+        prerequisite_operation_ids=prerequisites,
+        dependency_endpoints=wrong_dependencies,
+    )
+    with pytest.raises(ActionV3PrerequisiteError, match="CREATE_WORKSPACE"):
+        store.create_intent(wrong_request)
