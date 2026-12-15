@@ -169,4 +169,6 @@ This is a schema scaffold only. It does not yet expose an action-intent transact
 - Legacy validation checks one-to-one archive/quarantine coverage, Run/reason binding, valid disposition, and blocks a journal containing v3 actions for a Run that still has unresolved legacy quarantine.
 - Added focused tests for a valid journal, snapshot/event disagreement, resource counter mismatch, missing legacy quarantine, and read-only behavior.
 
+- Follow-up adversarial tests now deliberately tamper with the append-only event ledger (after dropping its guard trigger in the test fixture), introduce a resource-sequence gap/counter disagreement, and remove a required registry prerequisite edge. These cases verify that the report identifies semantic corruption rather than only accepting store-generated happy paths.
+
 **Boundaries:** this is a consistency verifier, not an evidence authenticator. It does not repair or mutate records, prove native resource state, validate OS handles/ACLs/Job membership, authorize cleanup or Worker resume, migrate v2, activate schema v3, or integrate with the Service. A successful report means only that the checked SQLite invariants are internally consistent.
