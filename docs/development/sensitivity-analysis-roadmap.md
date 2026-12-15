@@ -687,3 +687,17 @@ No existing public API contract is to be changed as part of this work.
 - **Phase 2 acceptance:** Cross-backend baseline and OAT parity, signed-flow SI extraction, exact repeatability, physical invariants, response-family two-scale stability, ID alignment, parameter-bound behavior, and failure semantics have focused regression coverage. The user-confirmed integrated set is 103 passing tests.
 - **Status:** Phase 1 and Phase 2 are marked complete for the defined scope. This does not claim EPS/time-series support, global sensitivity, untested parameter families, or NYTP parallel-pipe optimization support.
 - **Next step:** Review `docs/development/optimal-design-sensitivity-phase3-design.md`; close network-specific scenario levels, SADE configuration, backend/fallback policy, and paired statistical analysis before implementing the Phase 3 runner.
+
+
+### Session update — 2026-12-16 (Phase 3 experimental protocol finalized)
+- **Phase / task:** Phase 3, close experimental design decisions before implementation.
+- **Source inspection:** Reviewed the Hanoi and Two-loop INP files and benchmark READMEs, SADE configuration/defaults, optimization problem builder, population evaluator, constraint evaluator, generic experiment runner, and Fast EPANET validation/fallback path.
+- **Benchmark facts:** Both networks use Hazen–Williams with common baseline C=130; Hanoi has one reservoir at 100 m and junction elevations at 0 m; Two-loop has one reservoir at 210 m and maximum junction elevation 165 m. Both benchmark READMEs specify Pmin=30 m only; velocity constraints remain disabled.
+- **Scenario protocol:** Demand multiplier 0.90/1.10; roughness C=117/143; reservoir-head shifts are ±10% of static head reserve above Pmin (Hanoi ±7.0 m; Two-loop ±1.5 m). These are explicitly study-defined stress perturbations, not measured uncertainty intervals or published operating ranges.
+- **SADE protocol:** Hanoi NS=200/MaxGen=500; Two-loop NS=100/MaxGen=300; F and CR ranges [0.1,0.9], convergence enabled at Tol=1e-6, StagnationMax=300, restart disabled, Deb constraint policy, serial execution, fresh cache per scenario × seed.
+- **Seed protocol:** Master seed 42; precompute and persist 30 unique seeds; pilot uses first 10 and the main study extends with the remaining 20 if pilot review accepts the frozen protocol.
+- **Backend protocol:** Fast EPANET is the sole optimization backend. Phase 3 must use strict _validated_solver initialization per fresh scenario × seed and inject that solver into the isolated problem; initialization/validation failure is a failed run, never a silent WNTR fallback. Always close resources in finally.
+- **Statistics:** Paired seed-level analysis; 10,000-resample paired bootstrap with 95% percentile intervals for continuous outcomes; exact McNemar for paired feasibility transitions; Holm correction across six physical contrasts within each outcome family. Pilot remains descriptive.
+- **Changes:** Updated docs/development/optimal-design-sensitivity-phase3-design.md with resolved scenario levels, SADE configuration, seed schedule, strict backend policy, and statistical plan. No executable code changed.
+- **Validation:** Documentation-only change; no tests run.
+- **Next step:** Design the private per-run orchestration and artifact schema, then implement synthetic isolation/seed tests before a tiny real-network smoke test. Do not start the 10-seed pilot until those gates pass.
