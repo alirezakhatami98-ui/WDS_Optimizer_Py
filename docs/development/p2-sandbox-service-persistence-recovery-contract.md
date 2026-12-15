@@ -585,3 +585,13 @@ as v3 aliases.
 
 **Verification:** focused tests are committed but target-Windows execution is
 pending. Schema-v2 remains the only active store schema.
+
+
+### 16.1 Action precondition refinement
+
+The pure action model additionally requires product-runtime integrity before
+Worker creation and a typed suspended-state readback for the exact Worker
+before Job assignment. Job-membership readback is represented as an explicit
+Worker/Job endpoint pair rather than an unbound boolean. These values remain
+caller-supplied assertions; they are not native evidence or authenticated
+authorization.
