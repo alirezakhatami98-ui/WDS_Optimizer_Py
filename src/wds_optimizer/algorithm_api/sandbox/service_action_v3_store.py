@@ -480,24 +480,26 @@ class SQLiteActionV3Store:
                     except sqlite3.Error:
                         pass
                 connection.close()
+                connection = None
                 return self._resolve_uncertain_transition(
                     operation_id, expected_phase, expected_version,
                     target_phase, result_code, exc,
                 )
             return self._load_intent_after_commit(operation_id, replayed=False)
         except (ActionV3StoreError, TypeError, ValueError):
-            if connection.in_transaction:
+            if connection is not None and connection.in_transaction:
                 connection.rollback()
             raise
         except sqlite3.Error as exc:
-            if connection.in_transaction:
+            if connection is not None and connection.in_transaction:
                 try:
                     connection.rollback()
                 except sqlite3.Error:
                     pass
             raise ActionV3StoreError("SQLite rejected the action phase transition.") from exc
         finally:
-            connection.close()
+            if connection is not None:
+                connection.close()
 
     def _resolve_uncertain_transition(
         self,
