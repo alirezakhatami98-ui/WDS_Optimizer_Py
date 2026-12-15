@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sqlite3
 
-import pytest
 
 from wds_optimizer.algorithm_api.sandbox.service_action_persistence import ActionIntentRequest
 from wds_optimizer.algorithm_api.sandbox.service_action_registry import (
