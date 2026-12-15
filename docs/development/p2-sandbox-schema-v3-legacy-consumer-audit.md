@@ -104,3 +104,16 @@ This change isolates the remaining lifecycle dependency; it does not yet impleme
 - Added focused tests for immutability, deterministic and changed-input digests, token validation, endpoint type/run binding, Worker+Job endpoint shape, prerequisite validation, and disabled action rejection.
 
 This is the pure request-validation boundary only. It does not allocate durable sequences, validate persisted prerequisite phases, inspect legacy quarantine, open SQLite transactions, resolve uncertain commits, or execute native actions. Those remain the next persistence implementation stages.
+
+
+## 9. Implementation progress — isolated schema-v3 SQLite harness
+
+**Completed on 2026-12-15; active Service database remains schema v2.**
+
+- Added `service_action_v3_schema.py` with an explicit-path `SQLiteActionSchemaV3` initializer for a separate, new test/development database.
+- The harness creates the normalized v3 table set: resource incarnations, action attempts, endpoint bindings, per-resource sequence counters, append-only transition rows, prerequisite edges, and the independent legacy archive/quarantine tables.
+- Added foreign keys, composite incarnation bindings, per-resource sequence uniqueness, bounded phase-version/sequence checks, and database triggers that reject updates/deletes to the legacy archive.
+- Initialization is deliberately non-migrating: it rejects nonzero schema versions and non-empty unversioned databases. It is not imported by or connected to `SQLiteServiceStateStore`.
+- Added focused tests for fresh creation/reopen, refusal to overwrite or migrate other schemas, endpoint/incarnation integrity, duplicate sequence rejection, legacy archive immutability, and explicit file-backed path requirements.
+
+This is a schema scaffold only. It does not yet expose an action-intent transaction, allocate sequences, validate prerequisites, enforce quarantine mutation gates, verify complete semantic journal consistency, migrate v2 data, or resolve uncertain commits. The harness must remain isolated until the complete v3 persistence and consumer migration are reviewed.
