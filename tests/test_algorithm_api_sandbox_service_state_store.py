@@ -503,3 +503,71 @@ def test_released_transition_requires_all_resource_operations_confirmed(tmp_path
             target_state=RunState.RELEASED,
             reason=TransitionReason.CLEANUP_CONFIRMED, now_utc=NOW,
         )
+
+
+
+def test_reopen_rejects_broken_transition_journal_version_chain(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    store.transition_run(
+        run.run_id, expected_state=RunState.REQUESTED, expected_version=0,
+        target_state=RunState.PROVISIONING,
+        reason=TransitionReason.PROVISIONING_STARTED, now_utc=NOW,
+    )
+
+    connection = sqlite3.connect(store.database_path)
+    try:
+        connection.execute(
+            "UPDATE transition_journal SET to_version=7 WHERE run_id=? AND to_version=1",
+            (run.run_id,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(ServiceStateStoreSchemaError, match="nonsequential version"):
+        SQLiteServiceStateStore(store.database_path)
+
+
+def test_reopen_rejects_run_record_that_disagrees_with_final_transition(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    store.transition_run(
+        run.run_id, expected_state=RunState.REQUESTED, expected_version=0,
+        target_state=RunState.PROVISIONING,
+        reason=TransitionReason.PROVISIONING_STARTED, now_utc=NOW,
+    )
+
+    connection = sqlite3.connect(store.database_path)
+    try:
+        connection.execute(
+            "UPDATE runs SET state_version=9 WHERE run_id=?", (run.run_id,)
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(ServiceStateStoreSchemaError, match="final transition-journal entry"):
+        SQLiteServiceStateStore(store.database_path)
+
+
+def test_reopen_rejects_unregistered_resource_operation_phase(tmp_path):
+    store = make_store(tmp_path)
+    _, run = reserve(store)
+    operation = store.begin_resource_operation(
+        run.run_id, ResourceOperationKind.CREATE_WORKSPACE,
+        "workspace-audit-01", now_utc=NOW,
+    )
+
+    connection = sqlite3.connect(store.database_path)
+    try:
+        connection.execute(
+            "UPDATE resource_operations SET phase='UNREGISTERED' WHERE operation_id=?",
+            (operation.operation_id,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(ServiceStateStoreSchemaError, match="Resource-operation journal"):
+        SQLiteServiceStateStore(store.database_path)
