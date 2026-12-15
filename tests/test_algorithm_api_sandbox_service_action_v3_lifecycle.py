@@ -170,3 +170,123 @@ def test_lifecycle_keeps_legacy_quarantine_as_an_independent_blocker(tmp_path):
 
     assert result.status is LifecycleAssessmentStatus.LEGACY_QUARANTINE_PRESENT
     assert result.unresolved_legacy_operation_ids == ("legacy-life",)
+
+
+def _persisted_attempt(operation_id, kind, phase, endpoints, journal_order):
+    from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import (
+        PersistedActionEndpoint, PersistedActionIntent,
+    )
+
+    return PersistedActionIntent(
+        operation_id=operation_id,
+        run_id="run-life",
+        kind=kind,
+        phase=phase,
+        phase_version=2 if phase is ActionPhase.CONFIRMED else 0,
+        correlation_id=f"corr-{operation_id}",
+        semantic_digest="b" * 64,
+        journal_order=journal_order,
+        endpoints=tuple(
+            PersistedActionEndpoint(role, ordinal, endpoint, ordinal + 1)
+            for role, ordinal, endpoint in endpoints
+        ),
+        prerequisite_operation_ids=(),
+        created_at_utc="2026-12-16T00:00:00Z",
+        updated_at_utc="2026-12-16T00:00:00Z",
+    )
+
+
+def test_lifecycle_requires_exact_resource_identity_for_every_closure_kind():
+    from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle import (
+        classify_v3_lifecycle,
+    )
+    from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import (
+        PersistedResourceIncarnation,
+    )
+
+    cases = (
+        (ResourceType.WORKSPACE, ActionKind.CREATE_WORKSPACE,
+         ActionKind.RELEASE_WORKSPACE, "PRIMARY"),
+        (ResourceType.APPCONTAINER_PROFILE, ActionKind.CREATE_PROFILE,
+         ActionKind.DELETE_PROFILE, "PRIMARY"),
+        (ResourceType.IPC_ENDPOINT, ActionKind.CREATE_IPC,
+         ActionKind.CLOSE_IPC, "PRIMARY"),
+        (ResourceType.JOB_OBJECT, ActionKind.CREATE_JOB_OBJECT,
+         ActionKind.TERMINATE_JOB, "PRIMARY"),
+        (ResourceType.WORKER_PROCESS, ActionKind.CREATE_WORKER,
+         ActionKind.TERMINATE_PROCESS, "PRIMARY"),
+    )
+    for index, (resource_type, create_kind, close_kind, close_role) in enumerate(cases):
+        endpoint = ResourceEndpoint("run-life", f"resource-{index}", resource_type)
+        create = _persisted_attempt(
+            f"create-{index}", create_kind, ActionPhase.CONFIRMED,
+            (("PRIMARY", 0, endpoint),), 1,
+        )
+        # A closure with a different resource key must never close this incarnation.
+        wrong_endpoint = ResourceEndpoint(
+            "run-life", f"wrong-{index}", resource_type
+        )
+        close = _persisted_attempt(
+            f"close-{index}", close_kind, ActionPhase.CONFIRMED,
+            ((close_role, 0, wrong_endpoint),), 2,
+        )
+        resource = PersistedResourceIncarnation(
+            run_id="run-life",
+            resource_key=endpoint.resource_key,
+            resource_type=resource_type,
+            created_by_operation_id=create.operation_id,
+            created_at_utc="2026-12-16T00:00:00Z",
+        )
+
+        result = classify_v3_lifecycle(
+            run_id="run-life",
+            service_instance_id="service-test",
+            run_state=RunState.REQUESTED,
+            attempts=(create, close),
+            resources=(resource,),
+            legacy_quarantine=(),
+        )
+
+        assert result.status is LifecycleAssessmentStatus.RESOURCE_CLOSURE_REQUIRED
+        assert len(result.unclosed_resources) == 1
+        assert result.unclosed_resources[0].resource_key == endpoint.resource_key
+
+
+def test_lifecycle_accepts_worker_closure_only_when_related_endpoint_is_exact():
+    from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle import (
+        classify_v3_lifecycle,
+    )
+    from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import (
+        PersistedResourceIncarnation,
+    )
+
+    worker = ResourceEndpoint("run-life", "worker-exact", ResourceType.WORKER_PROCESS)
+    job = ResourceEndpoint("run-life", "job-exact", ResourceType.JOB_OBJECT)
+    wrong_worker = ResourceEndpoint("run-life", "worker-other", ResourceType.WORKER_PROCESS)
+    create = _persisted_attempt(
+        "create-worker", ActionKind.CREATE_WORKER, ActionPhase.CONFIRMED,
+        (("PRIMARY", 0, worker),), 1,
+    )
+    terminate_wrong_pair = _persisted_attempt(
+        "terminate-wrong-pair", ActionKind.TERMINATE_JOB, ActionPhase.CONFIRMED,
+        (("PRIMARY", 0, job), ("RELATED", 0, wrong_worker)), 2,
+    )
+    resource = PersistedResourceIncarnation(
+        run_id="run-life",
+        resource_key=worker.resource_key,
+        resource_type=ResourceType.WORKER_PROCESS,
+        created_by_operation_id=create.operation_id,
+        created_at_utc="2026-12-16T00:00:00Z",
+    )
+
+    result = classify_v3_lifecycle(
+        run_id="run-life",
+        service_instance_id="service-test",
+        run_state=RunState.REQUESTED,
+        attempts=(create, terminate_wrong_pair),
+        resources=(resource,),
+        legacy_quarantine=(),
+    )
+
+    assert result.status is LifecycleAssessmentStatus.RESOURCE_CLOSURE_REQUIRED
+    assert result.unclosed_resources[0].resource_key == "worker-exact"
