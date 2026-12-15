@@ -279,4 +279,17 @@ Added:
 - The assessment includes the exact `service_instance_id` observed in that same snapshot for subsequent evidence binding.
 - Added a WAL-mode concurrent-writer test: an action committed after verifier execution must not appear in the in-flight assessment, but must appear in the next assessment.
 
-**Boundary:** this remains a read-only reporting layer. The v3 evidence adapter is not yet integrated. Evidence authority remains `UNVERIFIED`; no journal, Run, quarantine, or native resource mutation is possible. The active Service schema remains v2, and no migration or Worker execution is authorized.
+**Boundary:** this remains a read-only reporting layer. The pure v3 evidence review adapter now consumes the immutable assessment and a caller-supplied provider seam after the SQLite snapshot has closed. Evidence authority remains `UNVERIFIED`; no journal, Run, quarantine, or native resource mutation is possible. The active Service schema remains v2, and no migration or Worker execution is authorized.
+
+
+## 18. V3 recovery candidate enumeration — implementation status
+
+**Implemented in the isolated/full-Service v3 store adapter on 2026-12-15; user test verification pending.**
+
+- Added immutable `V3RunRecoveryCandidate` and `list_recovery_candidates()`.
+- A Run is selected if its `recovery_required` flag is set, it has any v3 action attempt outside `CONFIRMED` / `NO_EFFECT_CONFIRMED`, or it has an unresolved legacy quarantine record.
+- The legacy-quarantine predicate is independent of RunState and deliberately includes a terminal `RELEASED` Run without setting `recovery_required=1`; this preserves the existing Run invariant.
+- The query is read-only, deterministic, and returns Run identity/state/recovery flag only. It does not merge legacy rows into v3 action history, mutate RunState, reconcile quarantine, or assess native state.
+- Adversarial tests ensure that an unresolved v3 action and an unresolved legacy quarantine still surface for review even if the Run flag is clear.
+
+**Boundary:** this is candidate enumeration, not a lifecycle completion predicate or recovery authorization. A candidate must still pass the full journal verifier and per-Run reviewer. The active Service schema remains v2; v3 production adapters still require a separately created full-Service v3 fixture. No migration, Service cutover, native operation, or Worker execution is authorized.
