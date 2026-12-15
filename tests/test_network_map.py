@@ -1,0 +1,238 @@
+"""Focused regression tests for the interactive Plotly network map.
+
+The fixture is a small EPANET network created in a temporary directory.
+Its coordinates are schematic XY coordinates, not geographic coordinates.
+"""
+from __future__ import annotations
+
+import numpy as np
+import plotly.graph_objects as go
+import pytest
+import wntr
+
+from wds_optimizer.app.network_map import build_network_figure, _val_to_color
+
+
+NETWORK_INP = """\
+[TITLE]
+Minimal network-map test fixture
+
+[JUNCTIONS]
+J1  0  5
+J2  0  5
+
+[RESERVOIRS]
+R1  50
+
+[PIPES]
+P1  R1  J1  1000  200  100  0  Open
+P2  J1  J2   800  150  100  0  Open
+
+[COORDINATES]
+R1  -100  0
+J1     0  0
+J2   100  50
+
+[OPTIONS]
+Units      LPS
+Headloss   H-W
+
+[END]
+"""
+
+
+@pytest.fixture
+def network(tmp_path):
+    """Return a minimal WNTR model with explicit schematic coordinates."""
+    inp_path = tmp_path / "network_map_fixture.inp"
+    inp_path.write_text(NETWORK_INP, encoding="utf-8")
+    return wntr.network.WaterNetworkModel(str(inp_path))
+
+
+@pytest.fixture
+def pipe_data():
+    return {"P1": 0.5, "P2": 1.5}
+
+
+@pytest.fixture
+def node_data():
+    return {"J1": 25.0, "J2": 45.0}
+
+
+def _pipe_traces(fig):
+    """The builder emits one line trace per pipe, in pipe_name_list order."""
+    return fig.data[:2]
+
+
+def test_preview_builds_figure_with_network_topology(network):
+    fig = build_network_figure(network, mode="preview")
+
+    assert isinstance(fig, go.Figure)
+    assert len(_pipe_traces(fig)) == len(network.pipe_name_list) == 2
+
+    junctions = next(trace for trace in fig.data if trace.name == "Junctions")
+    reservoirs = next(
+        trace for trace in fig.data if trace.name == "Reservoir/Tank"
+    )
+    assert list(junctions.x) == [0.0, 100.0]
+    assert list(junctions.y) == [0.0, 50.0]
+    assert list(reservoirs.x) == [-100.0]
+    assert list(reservoirs.y) == [0.0]
+    assert fig.layout.title.text == "Network (preview)"
+
+
+@pytest.mark.parametrize("mode", ["preview", "velocity", "pressure", "diameter"])
+def test_all_supported_modes_build_a_figure(network, mode):
+    fig = build_network_figure(network, mode=mode)
+
+    assert isinstance(fig, go.Figure)
+    assert len(_pipe_traces(fig)) == 2
+    assert any(trace.name == "Junctions" for trace in fig.data)
+    assert any(trace.name == "Reservoir/Tank" for trace in fig.data)
+    assert fig.layout.xaxis.scaleanchor == "y"
+
+
+def test_velocity_mode_uses_pipe_values_units_and_hover(network, pipe_data):
+    fig = build_network_figure(
+        network,
+        mode="velocity",
+        velocities=pipe_data,
+        vmax=2.0,
+        units={"VelocityUnit": "m/s"},
+    )
+
+    first_pipe = _pipe_traces(fig)[0]
+    assert "Velocity: 0.500 m/s" in first_pipe.hovertemplate
+    assert "Vmax=2.00 m/s" in first_pipe.hovertemplate
+    assert first_pipe.line.color != _pipe_traces(fig)[1].line.color
+    assert any(
+        getattr(trace.marker, "showscale", False)
+        for trace in fig.data
+        if trace.mode == "markers"
+    )
+
+
+def test_diameter_mode_uses_values_and_display_unit(network):
+    fig = build_network_figure(
+        network,
+        mode="diameter",
+        diameters={"P1": 200.0, "P2": 300.0},
+        units={"DiameterUnit": "mm"},
+    )
+
+    assert "Diameter: 200.000 mm" in _pipe_traces(fig)[0].hovertemplate
+    assert _pipe_traces(fig)[0].line.color != _pipe_traces(fig)[1].line.color
+
+
+def test_pressure_mode_uses_node_values_constraints_and_labels(
+    network, node_data
+):
+    fig = build_network_figure(
+        network,
+        mode="pressure",
+        pressures=node_data,
+        pmin=30.0,
+        pmax=50.0,
+        show_labels=True,
+        units={"PressureUnit": "m"},
+    )
+
+    junctions = next(trace for trace in fig.data if trace.name == "Junctions")
+    assert junctions.mode == "markers+text"
+    assert list(junctions.text) == ["J1", "J2"]
+    assert junctions.marker.showscale is True
+    assert "Pressure: %{customdata[1]:.2f} m" in junctions.hovertemplate
+    assert "Pmin=30.00" in junctions.hovertemplate
+    assert "Pmax=50.00" in junctions.hovertemplate
+    assert list(junctions.customdata) == [["J1", 25.0], ["J2", 45.0]]
+
+
+def test_single_sided_constraints_select_expected_colormaps(network, pipe_data, node_data):
+    velocity = build_network_figure(
+        network, mode="velocity", velocities=pipe_data, vmin=0.25
+    )
+    pressure = build_network_figure(
+        network, mode="pressure", pressures=node_data, pmax=40.0
+    )
+
+    velocity_scale = next(
+        trace.marker.colorscale for trace in velocity.data
+        if trace.mode == "markers" and trace.marker.showscale
+    )
+    pressure_junctions = next(
+        trace for trace in pressure.data if trace.name == "Junctions"
+    )
+    assert velocity_scale == "RdYlGn"
+    assert pressure_junctions.marker.colorscale == "RdYlGn_r"
+
+
+def test_missing_pipe_value_is_rendered_as_neutral_gray(network):
+    fig = build_network_figure(
+        network,
+        mode="velocity",
+        velocities={"P1": 0.5},  # P2 intentionally missing
+        vmax=2.0,
+    )
+
+    assert _pipe_traces(fig)[1].line.color == "rgba(180,180,180,0.8)"
+    assert "n/a" in _pipe_traces(fig)[1].hovertemplate
+
+
+def test_non_finite_pipe_value_is_rendered_as_neutral_gray(network):
+    fig = build_network_figure(
+        network,
+        mode="velocity",
+        velocities={"P1": np.nan, "P2": np.inf},
+        vmax=2.0,
+    )
+
+    assert all(
+        trace.line.color == "rgba(180,180,180,0.8)"
+        for trace in _pipe_traces(fig)
+    )
+
+
+def test_fixed_pipe_indices_are_one_based_and_rendered_dashed(network, pipe_data):
+    fig = build_network_figure(
+        network,
+        mode="velocity",
+        velocities=pipe_data,
+        vmax=2.0,
+        fixed_pipe_indices=[1],
+    )
+
+    first, second = _pipe_traces(fig)
+    assert first.line.dash == "dash"
+    assert first.line.color == "rgba(230, 126, 34, 1.0)"
+    assert "FIXED" in first.hovertemplate
+    assert second.line.dash == "solid"
+    assert "Velocity:" in second.hovertemplate
+
+
+def test_show_labels_adds_junction_text(network):
+    fig = build_network_figure(network, mode="preview", show_labels=True)
+    junctions = next(trace for trace in fig.data if trace.name == "Junctions")
+
+    assert junctions.mode == "markers+text"
+    assert list(junctions.text) == ["J1", "J2"]
+
+
+def test_color_helper_handles_non_finite_and_degenerate_ranges():
+    assert _val_to_color(np.nan, 0.0, 1.0, "Viridis") == "rgba(180,180,180,0.8)"
+    assert _val_to_color(1.0, 1.0, 1.0, "Viridis").startswith("rgba(")
+
+
+def test_preview_does_not_claim_hydraulic_values(network):
+    fig = build_network_figure(
+        network,
+        mode="preview",
+        pressures={"J1": 20.0, "J2": 30.0},
+        velocities={"P1": 0.2, "P2": 0.4},
+    )
+
+    assert all(
+        "Velocity:" not in trace.hovertemplate
+        for trace in _pipe_traces(fig)
+    )
+    junctions = next(trace for trace in fig.data if trace.name == "Junctions")
+    assert "Pressure:" not in junctions.hovertemplate
