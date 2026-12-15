@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Network-map hardening and fixed-pipe hover verified locally; viewport fit/interaction enhancement implemented and awaiting local test verification.  
+**Status:** Map hardening, fixed-pipe hover, and viewport-range tests verified locally; browser interaction is not yet verified. The latest map renderer audit found the expected Plotly zoom/reset config is not present in the current `st.plotly_chart()` call. Selection/inspector design is documented; implementation has not started.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -135,9 +135,11 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 - [x] Preserve fixed-pipe velocity/diameter values in hover while retaining fixed styling and adding a fixed-pipe legend entry.
 - [x] Verify fixed-pipe hover tests locally (28 map tests; 45 UI regression tests passed).
 - [x] Calculate padded initial viewport ranges from valid model-space coordinates, including degenerate and partial-coordinate cases.
-- [x] Enable scroll zoom and an explicit viewport reset control in the Streamlit map.
-- [ ] Verify viewport fit and interaction tests locally.
-- Add node/link selection and element inspection as a separate slice.
+- [ ] Wire scroll zoom and an explicit viewport reset control into the current Streamlit map render call (the current call has no `config` argument).
+- [x] Verify viewport-range unit tests and UI regression suite locally (32 map tests; 45 UI regression tests passed).
+- [ ] Manually verify browser zoom, pan, reset, and viewport behavior.
+- [x] Document the node/link selection and element-inspector design in `docs/development/network-map-selection-inspector-design.md`.
+- Implement node/link selection and element inspection as separate, testable slices.
 - Add result overlays only for compatible, validated variables and selected time indices.
 - Clearly distinguish model-space schematic coordinates from geographic coordinates.
 
@@ -210,8 +212,9 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 
 ## 8. Immediate next actions
 
-1. Pull the latest `feature/ui-map` commits and verify the viewport tests plus UI regression suite.
-2. If green, begin the separately scoped node/link selection and element-inspection design.
-3. Keep GIS/CRS work outside this schematic viewport slice.
+1. Complete the small viewport interaction wiring correction: add the intended Plotly scroll-zoom and reset configuration to the actual map-render call, then verify it manually in the browser.
+2. Implement selection metadata and the Streamlit selection-event adapter according to `docs/development/network-map-selection-inspector-design.md`.
+3. Add the read-only inspector in a separate slice, reusing selected-run data without rerunning hydraulics.
+4. Keep GIS/CRS work outside this schematic-map sequence.
 
-**Current implementation status:** map hardening and fixed-pipe hover are locally verified. Viewport fit and interaction controls are committed and await local verification. Hydraulic and optimization calculations remain unchanged.
+**Current implementation status:** coordinate validation, result-vector alignment, and fixed-pipe hover are locally verified. The viewport-range implementation is covered by 32 passing map tests and 45 passing UI regression tests. Browser interaction has not yet been manually verified, and the latest source audit found the Streamlit map call still lacks the intended `config` argument. The selection/inspector design is documented but not implemented. Hydraulic and optimization calculations remain unchanged.
