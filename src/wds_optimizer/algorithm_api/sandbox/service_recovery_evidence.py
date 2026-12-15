@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
-from .service_state_store import NativeObservation, LegacyLegacyResourceOperationRecord, ServiceStateStoreError, resource_type_value_for_kind
+from .service_state_store import NativeObservation, LegacyResourceOperationRecord, ServiceStateStoreError, resource_type_value_for_kind
 
 
 EVIDENCE_SCHEMA_VERSION = 1
