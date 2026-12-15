@@ -73,6 +73,20 @@ class PersistedActionIntent:
     replayed: bool = False
 
 
+class LegacyQuarantineDisposition(str, __import__("enum").Enum):
+    UNRESOLVED = "UNRESOLVED"
+    RECONCILED = "RECONCILED"
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyQuarantineRecord:
+    operation_id: str
+    run_id: str
+    reason_code: str
+    disposition: LegacyQuarantineDisposition
+    created_at_utc: str
+
+
 _CREATE_KINDS = frozenset({
     ActionKind.CREATE_WORKSPACE,
     ActionKind.CREATE_PROFILE,
@@ -143,6 +157,78 @@ class SQLiteActionV3Store:
             if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise ActionSchemaV3Error("Action store has foreign-key violations.")
         finally:
+            connection.close()
+
+    def list_action_attempts(self, run_id: str) -> tuple[PersistedActionIntent, ...]:
+        """Read v3 action attempts for one Run in durable journal order."""
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            raise ValueError("run_id must be a non-empty bounded token.")
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            rows = connection.execute(
+                """SELECT operation_id FROM action_attempts
+                   WHERE run_id=? ORDER BY journal_order""",
+                (run_id,),
+            ).fetchall()
+            return tuple(
+                self._load_intent(connection, row["operation_id"], replayed=False)
+                for row in rows
+            )
+        except sqlite3.Error as exc:
+            raise ActionV3StoreError("Could not read the v3 action-attempt journal.") from exc
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
+            connection.close()
+
+    def list_unresolved_action_attempts(
+        self, run_id: str
+    ) -> tuple[PersistedActionIntent, ...]:
+        """Return attempts whose outcome is not CONFIRMED or NO_EFFECT_CONFIRMED."""
+        return tuple(
+            item for item in self.list_action_attempts(run_id)
+            if item.phase not in {ActionPhase.CONFIRMED, ActionPhase.NO_EFFECT_CONFIRMED}
+        )
+
+    def list_legacy_quarantine(
+        self, run_id: str, *, unresolved_only: bool = False
+    ) -> tuple[LegacyQuarantineRecord, ...]:
+        """Read legacy v2 quarantine separately; never reinterpret it as a v3 attempt."""
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            raise ValueError("run_id must be a non-empty bounded token.")
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            sql = (
+                "SELECT operation_id, run_id, reason_code, disposition, created_at_utc "
+                "FROM legacy_operation_quarantine WHERE run_id=?"
+            )
+            if unresolved_only:
+                sql += " AND disposition=?"
+                rows = connection.execute(
+                    sql + " ORDER BY created_at_utc, operation_id",
+                    (run_id, LegacyQuarantineDisposition.UNRESOLVED.value),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    sql + " ORDER BY created_at_utc, operation_id", (run_id,)
+                ).fetchall()
+            return tuple(
+                LegacyQuarantineRecord(
+                    operation_id=row["operation_id"],
+                    run_id=row["run_id"],
+                    reason_code=row["reason_code"],
+                    disposition=LegacyQuarantineDisposition(row["disposition"]),
+                    created_at_utc=row["created_at_utc"],
+                )
+                for row in rows
+            )
+        except (sqlite3.Error, ValueError) as exc:
+            raise ActionV3StoreError("Could not read the legacy quarantine ledger.") from exc
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
             connection.close()
 
     def create_intent(self, request: ActionIntentRequest) -> PersistedActionIntent:
@@ -717,5 +803,6 @@ __all__ = [
     "ActionV3CommitUncertain", "ActionV3IdempotencyConflict",
     "ActionV3PrerequisiteError", "ActionV3ResourceError", "ActionV3StoreError",
     "ActionV3PhaseConflict", "ActionV3InvalidPhaseTransition",
-    "PersistedActionEndpoint", "PersistedActionIntent", "SQLiteActionV3Store",
+    "PersistedActionEndpoint", "PersistedActionIntent",
+    "LegacyQuarantineDisposition", "LegacyQuarantineRecord", "SQLiteActionV3Store",
 ]
