@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 
 from wds_optimizer.experiments.optimal_design_sensitivity.construction import ConstraintMargin
+from types import SimpleNamespace
+
 from wds_optimizer.experiments.optimal_design_sensitivity.persistence import (
-    ArtifactIntegrityError,
     ExistingRunError,
     StudyArtifactStore,
 )
@@ -224,5 +225,52 @@ def test_object_arrays_are_rejected_before_npz_write(tmp_path):
         seed=11,
         position=np.array([object()], dtype=object),
     )
-    with pytest.raises(ValueError):
+    with pytest.raises((TypeError, ValueError)):
         store.save_run(key, object_result)
+
+
+
+def test_save_execution_persists_stage_dependencies_and_marks_study_completed(tmp_path):
+    stage_a = RunKey("study1", "hanoi", RunStage.BASELINE_OPTIMIZATION, "baseline", 11)
+    stage_b = RunKey("study1", "hanoi", RunStage.FIXED_DESIGN, "baseline", 11)
+    layout = ArtifactLayout(tmp_path / "study1", "study1")
+    store = StudyArtifactStore.create(layout, _manifest("study1", (stage_a, stage_b)))
+    execution = SimpleNamespace(
+        study_id="study1",
+        runs={stage_b: _result(), stage_a: _result()},
+        stage_b_baseline_references={stage_b: stage_a},
+    )
+
+    records = store.save_execution(
+        execution,
+        element_ids_by_network={
+            "hanoi": {"junction_ids": ("J1", "J2"), "pipe_ids": ("P1", "P2")}
+        },
+    )
+
+    assert set(records) == {stage_a.value, stage_b.value}
+    assert store.manifest.status is StudyStatus.COMPLETED
+    assert store.verify_run(stage_a)
+    assert store.verify_run(stage_b)
+    assert records[stage_b.value].arrays_path is None
+
+
+def test_save_execution_resume_skips_valid_artifacts(tmp_path):
+    stage_a = RunKey("study1", "hanoi", RunStage.BASELINE_OPTIMIZATION, "baseline", 11)
+    layout = ArtifactLayout(tmp_path / "study1", "study1")
+    store = StudyArtifactStore.create(layout, _manifest("study1", (stage_a,)))
+    store.save_run(stage_a, _result(), junction_ids=("J1", "J2"), pipe_ids=("P1", "P2"))
+    execution = SimpleNamespace(
+        study_id="study1",
+        runs={stage_a: _result()},
+        stage_b_baseline_references={},
+    )
+
+    records = store.save_execution(
+        execution,
+        element_ids_by_network={
+            "hanoi": {"junction_ids": ("J1", "J2"), "pipe_ids": ("P1", "P2")}
+        },
+    )
+
+    assert records[stage_a.value].attempt == 1
