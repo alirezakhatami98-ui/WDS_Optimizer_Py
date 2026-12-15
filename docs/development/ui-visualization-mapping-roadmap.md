@@ -132,7 +132,12 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 - [x] Validate hydraulic pressure, velocity, and diameter vector lengths against snapshot element-name lists before building overlays.
 - [x] Verify the map-hardening tests and existing UI regression suite locally (26 map tests; 45 UI regression tests passed).
 - [x] Harden coordinate availability/validation and handle missing coordinates explicitly.
-- [x] Preserve fixed-pipe velocity/diameter values in hover while retaining fixed styling and adding a fixed-pipe legend entry.\n- [ ] Verify fixed-pipe hover tests locally.\n- Improve fit-to-network, pan/zoom, node/link selection, and element inspection.
+- [x] Preserve fixed-pipe velocity/diameter values in hover while retaining fixed styling and adding a fixed-pipe legend entry.
+- [x] Verify fixed-pipe hover tests locally (28 map tests; 45 UI regression tests passed).
+- [x] Calculate padded initial viewport ranges from valid model-space coordinates, including degenerate and partial-coordinate cases.
+- [x] Enable scroll zoom and an explicit viewport reset control in the Streamlit map.
+- [ ] Verify viewport fit and interaction tests locally.
+- Add node/link selection and element inspection as a separate slice.
 - Add result overlays only for compatible, validated variables and selected time indices.
 - Clearly distinguish model-space schematic coordinates from geographic coordinates.
 
@@ -205,8 +210,8 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 
 ## 8. Immediate next actions
 
-1. Pull the latest `feature/ui-map` commits and verify the fixed-pipe hover tests.
-2. If green, proceed with map viewport behavior: fit-to-network, pan/zoom usability, and viewport regression coverage.
-3. Keep node/link selection and element inspection as a separately testable follow-on slice; do not combine it with viewport changes.
+1. Pull the latest `feature/ui-map` commits and verify the viewport tests plus UI regression suite.
+2. If green, begin the separately scoped node/link selection and element-inspection design.
+3. Keep GIS/CRS work outside this schematic viewport slice.
 
 **Current implementation status:** map hardening and fixed-pipe hover are locally verified. Viewport fit and interaction controls are committed and await local verification. Hydraulic and optimization calculations remain unchanged.
