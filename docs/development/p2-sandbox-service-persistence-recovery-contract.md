@@ -595,3 +595,24 @@ before Job assignment. Job-membership readback is represented as an explicit
 Worker/Job endpoint pair rather than an unbound boolean. These values remain
 caller-supplied assertions; they are not native evidence or authenticated
 authorization.
+
+
+### 16.2 Per-resource action-attempt sequencing model
+
+The pure module `service_action_sequence.py` models one immutable record per
+action attempt. Every affected resource incarnation receives exactly one
+positive sequence number for that attempt. Sequence numbers are contiguous
+and independent per resource, beginning at 1; a multi-resource action consumes
+a sequence on both its primary and related endpoints.
+
+The history validator rejects duplicate operation IDs, missing or duplicate
+endpoint sequence assignments, sequence gaps/reversals, invalid phase
+transitions, forward/missing/unconfirmed prerequisite references, and later
+actions on a resource with an unresolved `APPLIED_UNCONFIRMED` or
+`AMBIGUOUS` attempt. A confirmed no-effect attempt does not block a retry.
+
+The supplied history order is treated as append/commit order. Timestamps and
+correlation IDs are not used to infer causality. This pure model does not
+provide a transactional sequence allocator, durable SQLite tables, or
+authenticated native evidence. The v2 schema and its migration path remain
+unchanged.
