@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 import time
+from numbers import Integral
 from typing import Any, Callable, Mapping
 
 import numpy as np
@@ -140,11 +141,19 @@ def run_sade_once(
     position has status PARTIAL. A failed startup or execution is retained
     as FAILED; cancellation without a best-so-far position is CANCELLED.
     """
-    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or seed < 0:
+    if isinstance(seed, bool) or not isinstance(seed, Integral) or seed < 0:
         raise ValueError("seed must be a non-negative integer.")
-    if isinstance(population_size, bool) or int(population_size) < 4:
+    if (
+        isinstance(population_size, bool)
+        or not isinstance(population_size, Integral)
+        or population_size < 4
+    ):
         raise ValueError("population_size must be an integer of at least four.")
-    if isinstance(max_generations, bool) or int(max_generations) < 1:
+    if (
+        isinstance(max_generations, bool)
+        or not isinstance(max_generations, Integral)
+        or max_generations < 1
+    ):
         raise ValueError("max_generations must be a positive integer.")
 
     started = time.perf_counter()
@@ -229,6 +238,13 @@ def run_sade_once(
                 raise ValueError("Hydraulic velocity array is not aligned with pipe IDs.")
             if len(hydraulic.flows) != len(problem["pipe_names"]):
                 raise ValueError("Hydraulic flow array is not aligned with pipe IDs.")
+            if not all(
+                np.all(np.isfinite(values))
+                for values in (
+                    hydraulic.pressures, hydraulic.velocities, hydraulic.flows
+                )
+            ):
+                raise ValueError("Converged Fast EPANET result contains non-finite hydraulic values.")
             violation, reevaluated_feasible = check_constraints(
                 hydraulic.pressures,
                 hydraulic.velocities,
