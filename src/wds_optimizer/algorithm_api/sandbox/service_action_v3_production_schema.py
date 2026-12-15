@@ -352,6 +352,35 @@ class SQLiteProductionActionSchemaV3:
                 raise ProductionActionSchemaV3Error(
                     f"Full-Service schema-v3 index contract is invalid for {index_name}."
                 )
+        required_check_fragments = {
+            "runs": ("CHECK(REQUESTED_PROFILE='STANDARD-V1')", "CHECK(STATE_VERSION>=0)", "CHECK(RECOVERY_REQUIREDIN(0,1))"),
+            "store_metadata": ("CHECK(SINGLETON_ID=1)",),
+            "legacy_resource_operations_v2": (
+                "CHECK(RESOURCE_TYPEIN(", "CHECK(LENGTH(CORRELATION_ID)BETWEEN1AND128)",
+                "CHECK(ATTEMPT_COUNT>=1)",
+            ),
+            "legacy_operation_quarantine": (
+                "CHECK(REASON_CODE='UNSEQUENCED_V2_HISTORY')",
+                "CHECK(DISPOSITIONIN('UNRESOLVED','RECONCILED'))",
+            ),
+            "action_attempts": ("CHECK(PHASE_VERSION>=0)", "CHECK(LENGTH(SEMANTIC_DIGEST)=64)"),
+            "resource_sequence_counters": ("CHECK(LAST_SEQUENCE>=1)",),
+            "action_attempt_endpoints": (
+                "CHECK(ENDPOINT_ROLEIN('PRIMARY','RELATED'))",
+                "CHECK(ENDPOINT_ORDINAL>=0)", "CHECK(RESOURCE_SEQUENCE>=1)",
+            ),
+            "action_attempt_transitions": ("CHECK(PHASE_VERSION>=0)",),
+            "action_attempt_prerequisites": ("CHECK(OPERATION_ID!=PREREQUISITE_OPERATION_ID)",),
+        }
+        for table, fragments in required_check_fragments.items():
+            row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()
+            normalized_sql = "".join(row["sql"].upper().split()) if row else ""
+            if any(fragment not in normalized_sql for fragment in fragments):
+                raise ProductionActionSchemaV3Error(
+                    f"Full-Service schema-v3 constraint contract is invalid for {table}."
+                )
         expected_foreign_keys = {
             "idempotency": (("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),),
             "transition_journal": (("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),),
