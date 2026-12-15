@@ -72,6 +72,15 @@ def evidence(attempt=None, endpoint=None, **overrides):
         evidence_status=V3EvidenceStatus.COMPLETE,
     )
     values.update(overrides)
+    # Keep the DTO internally well-formed when the test intentionally changes
+    # the endpoint resource_type to exercise the later persisted-binding check.
+    if "resource_type" in overrides and "native_identity" not in overrides:
+        values["native_identity"] = V3NativeIdentityEvidence(
+            resource_type=overrides["resource_type"],
+            stable_id="native-workspace-01",
+            generation="generation-01",
+            attributes=(("provider", "synthetic-test"),),
+        )
     return V3RecoveryEvidence(**values)
 
 
@@ -152,9 +161,13 @@ def test_unknown_schema_and_invalid_sequence_are_rejected():
         evidence(attempt, endpoint, resource_sequence=True)
 
 
-def test_native_identity_must_match_endpoint_resource_type():
+def test_native_identity_must_match_evidence_resource_type():
+    attempt, endpoint = attempt_and_endpoint()
+    wrong_identity = V3NativeIdentityEvidence(
+        ResourceType.JOB_OBJECT, "native-01", "generation-01"
+    )
     with pytest.raises(V3EvidenceError, match="resource type"):
-        V3NativeIdentityEvidence(ResourceType.JOB_OBJECT, "native-01", "generation-01")
+        evidence(attempt, endpoint, native_identity=wrong_identity)
 
 
 def test_complete_evidence_requires_identity_and_non_ambiguous_observation():
