@@ -16,6 +16,7 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_evidence import (
     V3NativeIdentityEvidence,
     V3RecoveryEvidence,
 )
+from wds_optimizer.algorithm_api.sandbox.service_state_store import NativeObservation
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_evidence_review import (
     EndpointEvidenceReviewStatus,
     review_v3_recovery_evidence,
@@ -82,10 +83,7 @@ def _evidence(attempt, endpoint, **overrides):
         resource_key=endpoint.endpoint.resource_key,
         resource_type=endpoint.endpoint.resource_type,
         resource_sequence=endpoint.sequence,
-        observation=__import__(
-            "wds_optimizer.algorithm_api.sandbox.service_state_store",
-            fromlist=["NativeObservation"],
-        ).NativeObservation.OWNED_ACTIVE,
+        observation=NativeObservation.OWNED_ACTIVE,
         observed_at_utc=NOW,
         native_identity=V3NativeIdentityEvidence(
             endpoint.endpoint.resource_type,
@@ -117,9 +115,6 @@ def test_missing_provider_is_reported_for_each_endpoint_without_claiming_absence
 
 def test_exact_fresh_complete_evidence_is_accepted_but_remains_unverified():
     assessment = _assessment()
-    attempt = assessment.unresolved_action_attempts[0]
-    endpoint = attempt.endpoints[0]
-
     result = review_v3_recovery_evidence(
         assessment,
         lambda received_attempt, received_endpoint: _evidence(
