@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Architecture baseline recorded; implementation not yet started.  
+**Status:** Architecture baseline and network-map technical audit recorded; application implementation not yet started.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -112,9 +112,9 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 ### Phase 0 — Baseline and design (current phase)
 - [x] Inspect current GUI framework, dependency configuration, main UI entry point, state/jobs/uploads, and network-map modules.
 - [x] Record branch strategy and architecture constraints.
-- [ ] Inventory existing UI tests and representative WNTR fixtures.
+- [x] Inventory existing UI tests and representative WNTR fixtures.
 - [ ] Capture baseline smoke-test commands and current behavior for major workflows.
-- [ ] Agree on the first implementation slice before broad refactoring.
+- [x] Complete a read-only technical audit of the network-map rendering path and record prioritized findings.\n- [ ] Agree on the first implementation slice before broad refactoring.
 
 **Exit criteria:** documented current-state inventory, agreed module boundaries, and reproducible baseline checks.
 
