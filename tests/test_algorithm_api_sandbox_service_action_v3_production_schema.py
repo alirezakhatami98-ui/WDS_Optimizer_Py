@@ -2,7 +2,10 @@ import sqlite3
 
 import pytest
 
-from wds_optimizer.algorithm_api.sandbox.service_state_store import SQLiteServiceStateStore
+from wds_optimizer.algorithm_api.sandbox.service_state_store import (
+    ResourceOperationKind,
+    SQLiteServiceStateStore,
+)
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     PRODUCTION_ACTION_SCHEMA_VERSION,
     ProductionActionSchemaV3Error,
@@ -90,9 +93,9 @@ def test_full_service_schema_has_required_indexes_and_immutability_triggers(tmp_
             )
         }
         assert {
-            "idx_runs_recovery", "idx_legacy_resource_ops_run",
-            "idx_action_attempts_run_order", "idx_action_endpoints_resource",
-            "idx_legacy_quarantine_run",
+            "uq_legacy_operation_run", "idx_runs_recovery",
+            "idx_legacy_resource_ops_run", "idx_action_attempts_run_order",
+            "idx_action_endpoints_resource", "idx_legacy_quarantine_run",
         }.issubset(indexes)
         triggers = {
             row[0] for row in connection.execute(
@@ -213,6 +216,102 @@ def test_verifier_rejects_missing_full_service_index_or_trigger(tmp_path):
         connection.close()
 
     with pytest.raises(ProductionActionSchemaV3Error, match="triggers are incomplete"):
+        SQLiteProductionActionSchemaV3(store.database_path)
+
+
+def _downgrade_to_v1(path):
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys=OFF")
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("""
+            CREATE TABLE resource_operations_v1 (
+                operation_id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL REFERENCES runs(run_id),
+                kind TEXT NOT NULL,
+                resource_key TEXT NOT NULL,
+                phase TEXT NOT NULL,
+                attempt_count INTEGER NOT NULL CHECK (attempt_count >= 1),
+                created_at_utc TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL,
+                result_code TEXT
+            )
+        """)
+        connection.execute("""
+            INSERT INTO resource_operations_v1
+            SELECT operation_id, run_id, kind, resource_key, phase, attempt_count,
+                   created_at_utc, updated_at_utc, result_code
+            FROM resource_operations
+        """)
+        connection.execute("DROP TABLE resource_operations")
+        connection.execute("ALTER TABLE resource_operations_v1 RENAME TO resource_operations")
+        connection.execute("DROP TABLE store_metadata")
+        connection.execute("PRAGMA user_version=1")
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _normalized_sql(connection, table):
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    return " ".join(row[0].replace("legacy_resource_operations_v2", "resource_operations").split())
+
+
+@pytest.mark.parametrize("creation_path", ["fresh_v2", "v1_to_v2"])
+def test_full_service_v3_preserves_exact_v2_table_definitions(tmp_path, creation_path):
+    source_path = tmp_path / f"{creation_path}.sqlite3"
+    SQLiteServiceStateStore(source_path, service_instance_id="service-schema-parity")
+    if creation_path == "v1_to_v2":
+        _downgrade_to_v1(source_path)
+        SQLiteServiceStateStore(source_path, service_instance_id="service-schema-parity")
+
+    fixture = make_schema(tmp_path, f"{creation_path}-v3.sqlite3")
+    source = sqlite3.connect(source_path)
+    target = sqlite3.connect(fixture.database_path)
+    try:
+        table_map = {
+            "runs": "runs",
+            "idempotency": "idempotency",
+            "transition_journal": "transition_journal",
+            "store_metadata": "store_metadata",
+            "resource_operations": "legacy_resource_operations_v2",
+        }
+        for source_table, target_table in table_map.items():
+            assert _normalized_sql(source, source_table) == _normalized_sql(target, target_table)
+
+        source_indexes = {
+            row[1]: (
+                bool(row[2]),
+                tuple(item[2] for item in source.execute(f"PRAGMA index_info({row[1]})")),
+            )
+            for row in source.execute("PRAGMA index_list(resource_operations)")
+        }
+        target_indexes = {
+            row[1]: (
+                bool(row[2]),
+                tuple(item[2] for item in target.execute(f"PRAGMA index_info({row[1]})")),
+            )
+            for row in target.execute("PRAGMA index_list(legacy_resource_operations_v2)")
+            if row[1] != "uq_legacy_operation_run"
+        }
+        assert sorted(source_indexes.values()) == sorted(target_indexes.values())
+    finally:
+        source.close()
+        target.close()
+
+
+def test_verifier_rejects_missing_composite_archive_key_index(tmp_path):
+    store = make_schema(tmp_path)
+    connection = sqlite3.connect(store.database_path)
+    try:
+        connection.execute("DROP INDEX uq_legacy_operation_run")
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(ProductionActionSchemaV3Error, match="indexes are incomplete"):
         SQLiteProductionActionSchemaV3(store.database_path)
 
 
