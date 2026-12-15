@@ -1,6 +1,6 @@
 # P2 Sandbox — V3 Recovery Evidence Adapter Contract
 
-**Status:** Design contract; implementation not yet started  
+**Status:** Implemented as a pure v3 evidence validator and read-only review adapter; provider authentication remains unresolved  
 **Date:** 2026-12-15  
 **Scope:** Read-only evidence binding for the isolated/full-Service schema-v3 action journal
 
@@ -53,9 +53,9 @@ The adapter must not query or mutate SQLite itself. Its caller obtains the attem
 
 ## 5. Recovery reviewer integration
 
-A later reviewer integration may request evidence once per endpoint of each unresolved v3 action attempt. Missing provider, exception, malformed result, stale evidence, or binding mismatch must be reported as unavailable/ambiguous evidence; none may be interpreted as resource absence.
+The read-only `review_v3_recovery_evidence` adapter requests one provider result per endpoint of each unresolved v3 action attempt, using the `service_instance_id` captured by the single-snapshot `SQLiteProductionV3RecoveryReviewer`. Missing provider, exception, malformed result, stale evidence, or binding mismatch must be reported as unavailable/ambiguous evidence; none may be interpreted as resource absence.
 
-The recovery assessment must preserve separate collections for:
+The combined evidence assessment retains the original `V3RecoveryAssessment` unchanged and adds a separate per-endpoint evidence collection. It preserves separate collections for:
 - unresolved v3 action attempts and their per-endpoint evidence assessments;
 - unresolved v2 legacy quarantine records.
 
