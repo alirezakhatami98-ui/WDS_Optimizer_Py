@@ -126,7 +126,8 @@ def test_new_action_on_existing_incarnation_consumes_next_sequence(tmp_path):
     store.create_intent(request())
     # A non-Create action is permitted to target the reserved incarnation.
     result = store.create_intent(request(
-        operation="op-2", kind=ActionKind.RELEASE_WORKSPACE
+        operation="op-2", kind=ActionKind.RELEASE_WORKSPACE,
+        prerequisites=("op-1",)
     ))
     assert result.endpoints[0].sequence == 2
 
@@ -309,7 +310,7 @@ def test_failed_multi_endpoint_insert_rolls_back_all_sequences_and_intent(tmp_pa
                    (operation_id, run_id, kind, phase, phase_version, correlation_id,
                     semantic_digest, semantic_payload, created_at_utc, updated_at_utc)
                    VALUES (?, 'run-1', ?, 'NO_EFFECT_CONFIRMED', 0, ?, ?, '{}', 't', 't')""",
-                (op, "CREATE_WORKER" if kind == "WORKER_PROCESS" else "CREATE_JOB_OBJECT",
+                (op, "CREATE_WORKER" if kind == "WORKER_PROCESS" else "CONFIGURE_JOB_LIMITS",
                  f"corr-{op}", "d" * 64 if kind == "WORKER_PROCESS" else "e" * 64),
             )
             connection.execute(
@@ -342,6 +343,7 @@ def test_failed_multi_endpoint_insert_rolls_back_all_sequences_and_intent(tmp_pa
             kind=ActionKind.ASSIGN_WORKER_TO_JOB,
             primary_type=ResourceType.WORKER_PROCESS,
             related=(endpoint("job-1", ResourceType.JOB_OBJECT),),
+            prerequisites=("seed-worker", "seed-job"),
         ))
     connection = sqlite3.connect(path)
     try:
@@ -370,6 +372,7 @@ def test_two_store_instances_serialize_sequence_allocation(tmp_path):
             operation=f"op-{index + 2}",
             key="workspace-shared",
             kind=ActionKind.RELEASE_WORKSPACE,
+            prerequisites=("op-1",),
         )).endpoints[0].sequence
 
     with ThreadPoolExecutor(max_workers=8) as pool:
