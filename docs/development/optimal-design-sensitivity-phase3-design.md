@@ -1,6 +1,6 @@
 # Phase 3 — Optimal-Design Sensitivity: Experimental Design
 
-**Status:** Protocol/design, schema, construction, single-run runner, and Stage A/B/C orchestration implemented and locally validated; artifact persistence implemented, local validation pending  
+**Status:** Protocol/design, schema, construction, single-run runner, Stage A/B/C orchestration, persistence, real-network smoke, and 10-seed pilot harness implemented; Windows validation of the pilot harness is pending  
 **Branch:** `feature/sensitivity-analysis`  
 **Date:** 2026-12-16  
 **Parent roadmap:** `docs/development/sensitivity-analysis-roadmap.md`
@@ -565,3 +565,39 @@ The next integration gate is prepared, but has **not yet been executed**:
 - The script persists run evidence and a smoke summary. Any failed/not-started run or baseline repeatability mismatch yields a nonzero process exit while preserving the diagnostic artifacts.
 
 **Current status:** scenario-adapter unit tests and the smoke script have been committed but are awaiting local Windows validation. Do not start the 10-seed pilot. First run the scenario tests and full Phase 3 focused suite; only after those pass should the real-network smoke script be run.
+
+
+## 18. Ten-seed pilot execution harness
+
+The predeclared pilot runner is `scripts/run_optimal_design_sensitivity_pilot.py`. It is separate from the reduced-budget technical smoke script and uses the frozen production-study settings:
+
+- Hanoi: NS=200, MaxGen=500.
+- Two-loop: NS=100, MaxGen=300.
+- Master seed 42; generate and persist the full 30-seed schedule; execute the first 10 seeds for the pilot.
+- Both networks are run with the same matched seed before the next seed checkpoint is committed.
+- Per matched seed: Stage A baseline optimization, Stage B fixed-design baseline reference plus six physical evaluations, and Stage C six independent scenario re-optimizations.
+- Total pilot budget: 140 SADE runs and 120 additional Stage B fixed-design hydraulic evaluations. Stage B baseline is an alias of Stage A, not another solver run.
+
+### 18.1 Exact feasibility-progress evidence
+
+For instrumented study runs only, SADE emits a callback every generation. The normal application/UI callback remains throttled. The callback also identifies whether the initial population already contained a feasible solution; the pilot records this as first feasible generation 0. Otherwise it records the exact first generation in which the global best becomes feasible. The optimizer's existing convergence, NFE, simulation-count, F/CR, and cost traces remain in the run diagnostics/artifacts.
+
+### 18.2 Checkpoint and resume semantics
+
+- A checkpoint is written after the complete matched-seed matrix for both networks has been persisted and checksummed.
+- If the process is interrupted inside a seed, that seed is rerun in full on resume. Earlier fully checkpointed seeds are verified and skipped.
+- Resume requires the original study ID, unchanged benchmark input hashes, frozen seed schedule, protocol/configuration, software identity, and repository commit.
+- Valid completed artifacts are not silently overwritten. `--retry-failed` explicitly creates new attempts for failed runs; interrupted/incomplete seed work is retried while valid successful artifacts are retained.
+- The manifest contains all 30 precomputed seeds, but the pilot's expected run-key matrix contains only the first 10. Pilot outputs are explicitly classified as descriptive/operational and must not be pooled into confirmatory main-study inference.
+
+Example commands:
+
+```powershell
+python scripts/run_optimal_design_sensitivity_pilot.py
+python scripts/run_optimal_design_sensitivity_pilot.py --resume --study-id pilot_YYYYMMDDTHHMMSSZ
+python scripts/run_optimal_design_sensitivity_pilot.py --resume --retry-failed --study-id pilot_YYYYMMDDTHHMMSSZ
+```
+
+The generated `pilot_summary.json` is a derived convenience summary; the manifest, per-run JSON, and NPZ files remain the authoritative evidence.
+
+**Validation gate:** the pilot harness and exact-progress callback changes are committed but require the focused Windows test suite and a final script review. Do not start the 10-seed pilot until the user confirms those checks.
