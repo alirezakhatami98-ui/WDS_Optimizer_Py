@@ -196,3 +196,47 @@ def test_single_run_retains_partial_best_so_far(monkeypatch):
     assert result.feasible is True
     assert result.position.tolist() == [0.1, 0.2]
     assert solver.closed is True
+
+
+def test_fixed_design_evaluation_uses_fast_solver_and_preserves_cost(monkeypatch):
+    solver = _FakeSolver(pressure=35.0)
+    monkeypatch.setattr(runner, "_validated_solver", lambda _problem: solver)
+
+    result = runner.evaluate_fixed_design_once(
+        _baseline_problem(), _Network(demand=0.9), [0.1, 0.2], 123
+    )
+
+    assert result.status is RunStatus.SUCCESS
+    assert result.diagnostics["evaluation_type"] == "fixed_design"
+    assert result.score == pytest.approx(500.0)
+    assert result.feasible is True
+    assert result.optimizer_feasible is None
+    assert result.hydraulic is not None
+    assert result.hydraulic.flows.tolist() == [0.01, -0.02]
+    assert result.margins["Pmin"].minimum_margin == pytest.approx(5.0)
+    assert solver.closed is True
+
+
+def test_fixed_design_nonconvergence_is_recorded_as_infeasible_evidence(monkeypatch):
+    class NonConvergedSolver(_FakeSolver):
+        def solve_result(self, diameters):
+            self.calls.append(np.asarray(diameters).copy())
+            return HydraulicResult(
+                pressures=None, velocities=None, flows=None,
+                converged=False, warnings=("non-converged",),
+            )
+
+    solver = NonConvergedSolver()
+    monkeypatch.setattr(runner, "_validated_solver", lambda _problem: solver)
+
+    result = runner.evaluate_fixed_design_once(
+        _baseline_problem(), _Network(), [0.1, 0.2], 124
+    )
+
+    assert result.status is RunStatus.SUCCESS
+    assert result.feasible is False
+    assert result.aggregate_violation == pytest.approx(runner.INVALID_VIOLATION)
+    assert result.hydraulic is not None
+    assert result.hydraulic.converged is False
+    assert result.margins is None
+    assert solver.closed is True
