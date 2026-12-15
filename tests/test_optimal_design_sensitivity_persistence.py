@@ -250,6 +250,8 @@ def test_save_execution_persists_stage_dependencies_and_marks_study_completed(tm
 
     assert set(records) == {stage_a.value, stage_b.value}
     assert store.manifest.status is StudyStatus.COMPLETED
+    assert store.manifest.aggregate_counts["hanoi/stage_a_baseline/baseline/success"] == 1
+    assert store.manifest.aggregate_counts["hanoi/stage_b_fixed/baseline/success"] == 1
     assert store.verify_run(stage_a)
     assert store.verify_run(stage_b)
     assert records[stage_b.value].arrays_path is None
