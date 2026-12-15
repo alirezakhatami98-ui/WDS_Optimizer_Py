@@ -332,7 +332,7 @@ class SQLiteProductionActionSchemaV3:
                 "SELECT name FROM sqlite_master WHERE type='index'"
             ) if not row["name"].startswith("sqlite_autoindex_")
         }
-        if not required_indexes.issubset(actual_indexes):
+        if actual_indexes != required_indexes:
             raise ProductionActionSchemaV3Error("Full-Service schema-v3 indexes are incomplete.")
         expected_index_columns = {
             "uq_legacy_operation_run": ("legacy_resource_operations_v2", ("operation_id", "run_id"), True),
@@ -436,7 +436,7 @@ class SQLiteProductionActionSchemaV3:
                 "SELECT name FROM sqlite_master WHERE type='trigger'"
             )
         }
-        if not required_triggers.issubset(actual_triggers):
+        if actual_triggers != required_triggers:
             raise ProductionActionSchemaV3Error("Full-Service schema-v3 immutability triggers are incomplete.")
         fk_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
         if fk_errors:
@@ -448,12 +448,16 @@ class SQLiteProductionActionSchemaV3:
     @staticmethod
     def verify_connection(connection: sqlite3.Connection) -> None:
         """Verify an already-open connection without changing transaction state."""
+        original_row_factory = connection.row_factory
         try:
+            connection.row_factory = sqlite3.Row
             SQLiteProductionActionSchemaV3._verify(connection)
         except sqlite3.Error as exc:
             raise ProductionActionSchemaV3Error(
                 "Could not verify the full-Service schema-v3 contract."
             ) from exc
+        finally:
+            connection.row_factory = original_row_factory
 
 
 __all__ = [
