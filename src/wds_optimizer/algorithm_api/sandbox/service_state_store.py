@@ -515,6 +515,7 @@ class SQLiteServiceStateStore:
                 if isinstance(exc, ServiceStateStoreSchemaError):
                     raise
                 raise ServiceStateStoreSchemaError("Service state metadata contains invalid identifiers.") from exc
+            SQLiteServiceStateStore._verify_journal_consistency(connection)
             violations = connection.execute("PRAGMA foreign_key_check").fetchall()
             if violations:
                 raise ServiceStateStoreSchemaError("Service state database has foreign-key violations.")
@@ -523,6 +524,109 @@ class SQLiteServiceStateStore:
                 raise ServiceStateStoreSchemaError("Service state database integrity check failed.")
         except sqlite3.Error as exc:
             raise ServiceStateStoreSchemaError("Service state database integrity check failed.") from exc
+
+    @staticmethod
+    def _verify_journal_consistency(connection: sqlite3.Connection) -> None:
+        """Reject semantically inconsistent run and resource journal records."""
+        try:
+            runs = connection.execute("SELECT * FROM runs ORDER BY created_at_utc, run_id").fetchall()
+            for run in runs:
+                try:
+                    state = RunState(run["state"])
+                    _validate_timestamp(run["created_at_utc"])
+                    _validate_timestamp(run["updated_at_utc"])
+                except (ValueError, TypeError, ServiceStateStoreError) as exc:
+                    raise ServiceStateStoreSchemaError("Run record contains an invalid state or timestamp.") from exc
+
+                recovery_required = run["recovery_required"]
+                if recovery_required not in (0, 1):
+                    raise ServiceStateStoreSchemaError("Run recovery flag is invalid.")
+                if state is RunState.RELEASED and recovery_required:
+                    raise ServiceStateStoreSchemaError("RELEASED run cannot retain recovery ownership.")
+                if state not in (RunState.RELEASED, RunState.FAILED) and not recovery_required:
+                    raise ServiceStateStoreSchemaError("Nonterminal run is missing its recovery ownership flag.")
+                if state is RunState.FAILED:
+                    if run["failure_code"] not in ERROR_CODES:
+                        raise ServiceStateStoreSchemaError("FAILED run has no registered failure code.")
+                elif run["failure_code"] is not None:
+                    raise ServiceStateStoreSchemaError("Non-FAILED run unexpectedly contains a failure code.")
+
+                entries = connection.execute(
+                    "SELECT * FROM transition_journal WHERE run_id=? ORDER BY journal_id",
+                    (run["run_id"],),
+                ).fetchall()
+                if not entries:
+                    raise ServiceStateStoreSchemaError("Run has no transition-journal history.")
+
+                first = entries[0]
+                if (
+                    first["from_state"] is not None
+                    or first["from_version"] is not None
+                    or first["to_state"] != RunState.REQUESTED.value
+                    or first["to_version"] != 0
+                    or first["reason"] != TransitionReason.CREATE_RESERVED.value
+                    or first["failure_code"] is not None
+                ):
+                    raise ServiceStateStoreSchemaError("Run transition journal has an invalid creation record.")
+
+                previous_state = RunState.REQUESTED
+                previous_version = 0
+                previous_failure_code = None
+                for entry in entries:
+                    try:
+                        target = RunState(entry["to_state"])
+                        reason = TransitionReason(entry["reason"])
+                        _validate_timestamp(entry["timestamp_utc"])
+                    except (ValueError, TypeError, ServiceStateStoreError) as exc:
+                        raise ServiceStateStoreSchemaError("Transition journal contains an invalid state, reason, or timestamp.") from exc
+
+                    if entry["journal_id"] != first["journal_id"] and (
+                        entry["from_state"] != previous_state.value
+                        or entry["from_version"] != previous_version
+                    ):
+                        raise ServiceStateStoreSchemaError("Transition journal contains a broken state/version chain.")
+                    if entry["journal_id"] != first["journal_id"]:
+                        if target not in _ALLOWED_TRANSITIONS[previous_state]:
+                            raise ServiceStateStoreSchemaError("Transition journal contains a forbidden state transition.")
+                        if type(entry["to_version"]) is not int or entry["to_version"] != previous_version + 1:
+                            raise ServiceStateStoreSchemaError("Transition journal contains a nonsequential version.")
+                    elif type(entry["to_version"]) is not int or entry["to_version"] != 0:
+                        raise ServiceStateStoreSchemaError("Initial transition journal version must be zero.")
+
+                    failure_code = entry["failure_code"]
+                    if target is RunState.FAILED:
+                        if not isinstance(failure_code, str) or failure_code not in ERROR_CODES:
+                            raise ServiceStateStoreSchemaError("FAILED transition has no registered failure code.")
+                    elif failure_code is not None:
+                        raise ServiceStateStoreSchemaError("Non-FAILED transition contains a failure code.")
+
+                    previous_state = target
+                    previous_version = entry["to_version"]
+                    previous_failure_code = failure_code
+
+                if (
+                    previous_state is not state
+                    or previous_version != run["state_version"]
+                    or previous_failure_code != run["failure_code"]
+                ):
+                    raise ServiceStateStoreSchemaError("Run record does not match its final transition-journal entry.")
+
+            for operation in connection.execute("SELECT * FROM resource_operations"):
+                try:
+                    ResourceOperationKind(operation["kind"])
+                    ResourceOperationPhase(operation["phase"])
+                    _validate_opaque_ref(operation["resource_key"], "resource_key")
+                    _validate_timestamp(operation["created_at_utc"])
+                    _validate_timestamp(operation["updated_at_utc"])
+                except (ValueError, TypeError, ServiceStateStoreError) as exc:
+                    raise ServiceStateStoreSchemaError("Resource-operation journal contains invalid typed data.") from exc
+                if type(operation["attempt_count"]) is not int or operation["attempt_count"] < 1:
+                    raise ServiceStateStoreSchemaError("Resource-operation attempt count is invalid.")
+                result_code = operation["result_code"]
+                if result_code is not None and result_code not in ERROR_CODES:
+                    raise ServiceStateStoreSchemaError("Resource-operation result code is not registered.")
+        except sqlite3.Error as exc:
+            raise ServiceStateStoreSchemaError("Could not validate Service journal consistency.") from exc
 
     def _transaction(self):
         return _Transaction(self)
