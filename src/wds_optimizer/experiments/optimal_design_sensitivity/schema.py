@@ -180,6 +180,7 @@ class RunArtifactRecord:
     arrays_sha256: str | None = None
     error_type: str | None = None
     error_message: str | None = None
+    attempt_history: tuple[Mapping[str, Any], ...] = ()
 
     def validate(self) -> None:
         if not isinstance(self.run_key, str) or not self.run_key.strip():
@@ -194,6 +195,9 @@ class RunArtifactRecord:
         _validate_relative_artifact_path(self.arrays_path, field_name="arrays_path")
         _validate_sha256(self.metadata_sha256, field_name="metadata_sha256")
         _validate_sha256(self.arrays_sha256, field_name="arrays_sha256")
+        if not isinstance(self.attempt_history, (tuple, list)):
+            raise TypeError("attempt_history must be a tuple or list.")
+        json_safe(self.attempt_history)
         if self.status in {RunStatus.SUCCESS, RunStatus.PARTIAL}:
             if self.metadata_path is None:
                 raise ValueError("Completed usable runs require metadata_path.")
