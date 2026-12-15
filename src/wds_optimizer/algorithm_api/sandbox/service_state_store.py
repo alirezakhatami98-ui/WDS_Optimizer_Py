@@ -703,6 +703,34 @@ class SQLiteServiceStateStore:
         finally:
             connection.close()
 
+    @staticmethod
+    def _require_legacy_resource_operations_released(
+        connection: sqlite3.Connection,
+        run_id: str,
+        *,
+        purpose: str,
+    ) -> None:
+        """Enforce the active v2 journal's release invariant at one adapter seam.
+
+        This is deliberately a legacy-only predicate while schema v2 is active.
+        Schema-v3 cutover must replace this adapter with independent checks for
+        v3 resource/action lifecycle and unresolved legacy quarantine; it must
+        not reinterpret archived v2 rows as sequenced v3 attempts.
+        """
+        pending = connection.execute(
+            """SELECT COUNT(*) FROM resource_operations
+               WHERE run_id=? AND phase != ?""",
+            (run_id, ResourceOperationPhase.RELEASED_CONFIRMED.value),
+        ).fetchone()[0]
+        if pending:
+            if purpose == "run release":
+                message = "Cannot mark a run RELEASED while resource operations remain unconfirmed."
+            elif purpose == "failed-run cleanup":
+                message = "Failed-run cleanup cannot complete while resource operations remain unconfirmed."
+            else:
+                raise ServiceStateStoreError("Lifecycle predicate purpose is not registered.")
+            raise ServiceStateStoreError(message)
+
     def transition_run(
         self, run_id: str, *, expected_state: RunState | str,
         expected_version: int, target_state: RunState | str,
@@ -732,15 +760,11 @@ class SQLiteServiceStateStore:
             if row["state"] != expected.value or row["state_version"] != expected_version:
                 raise ConcurrentStateChange("Run state/version changed before transition.")
             if target is RunState.RELEASED:
-                pending = connection.execute(
-                    """SELECT COUNT(*) FROM resource_operations
-                       WHERE run_id=? AND phase != ?""",
-                    (run_id, ResourceOperationPhase.RELEASED_CONFIRMED.value),
-                ).fetchone()[0]
-                if pending:
-                    raise ServiceStateStoreError(
-                        "Cannot mark a run RELEASED while resource operations remain unconfirmed."
-                    )
+                self._require_legacy_resource_operations_released(
+                    connection,
+                    run_id,
+                    purpose="run release",
+                )
             next_version = expected_version + 1
             recovery_required = 0 if target is RunState.RELEASED else 1
             updated = connection.execute(
@@ -781,15 +805,11 @@ class SQLiteServiceStateStore:
                 raise ServiceStateStoreError("Run record was not found.")
             if row["state"] != RunState.FAILED.value:
                 raise ServiceStateStoreError("Only a FAILED run can complete failed-run cleanup.")
-            pending = connection.execute(
-                """SELECT COUNT(*) FROM resource_operations
-                   WHERE run_id=? AND phase != ?""",
-                (run_id, ResourceOperationPhase.RELEASED_CONFIRMED.value),
-            ).fetchone()[0]
-            if pending:
-                raise ServiceStateStoreError(
-                    "Failed-run cleanup cannot complete while resource operations remain unconfirmed."
-                )
+            self._require_legacy_resource_operations_released(
+                connection,
+                run_id,
+                purpose="failed-run cleanup",
+            )
             changed = connection.execute(
                 """UPDATE runs SET recovery_required=0, updated_at_utc=?
                    WHERE run_id=? AND state=? AND recovery_required=1""",
