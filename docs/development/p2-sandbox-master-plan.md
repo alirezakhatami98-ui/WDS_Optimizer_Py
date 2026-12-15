@@ -1385,3 +1385,13 @@ validation. It does not authenticate those facts or prove native postconditions.
 
 **Verification status:** focused tests were added; they have not yet been run
 by the user on target Windows. This is not a native enforcement milestone.
+
+
+#### 7.40 refinement — runtime and Worker state bindings
+
+The action model now requires a caller-supplied product-runtime integrity
+assertion before Worker creation, a typed suspended-state readback bound to
+the exact Worker before Job assignment, and a typed Worker/Job membership
+readback bound to both exact endpoint incarnations before resume or Job
+termination. These are pure-model inputs only; no native provider or
+authentication mechanism is implemented.
