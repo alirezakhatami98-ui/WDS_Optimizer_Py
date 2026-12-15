@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Network-map hardening verified locally; fixed-pipe hover enhancement implemented and awaiting local test verification.  
+**Status:** Network-map hardening and fixed-pipe hover verified locally; viewport fit/interaction enhancement implemented and awaiting local test verification.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -209,4 +209,4 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 2. If green, proceed with map viewport behavior: fit-to-network, pan/zoom usability, and viewport regression coverage.
 3. Keep node/link selection and element inspection as a separately testable follow-on slice; do not combine it with viewport changes.
 
-**Current implementation status:** the first map-hardening slice is locally verified. The fixed-pipe hover enhancement is committed and awaits local verification. Hydraulic and optimization calculations remain unchanged.
+**Current implementation status:** map hardening and fixed-pipe hover are locally verified. Viewport fit and interaction controls are committed and await local verification. Hydraulic and optimization calculations remain unchanged.
