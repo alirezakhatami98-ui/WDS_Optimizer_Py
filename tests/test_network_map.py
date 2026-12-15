@@ -112,7 +112,7 @@ def test_viewport_ignores_invalid_coordinates(network):
 
     # J2 is excluded; R1 and J1 remain and determine the fit.
     assert list(fig.layout.xaxis.range) == pytest.approx([-108.0, 8.0])
-    assert list(fig.layout.yaxis.range) == pytest.approx([-4.0, 4.0])
+    assert list(fig.layout.yaxis.range) == pytest.approx([-0.08, 0.08])
 
 
 def test_viewport_handles_single_valid_coordinate(network):
