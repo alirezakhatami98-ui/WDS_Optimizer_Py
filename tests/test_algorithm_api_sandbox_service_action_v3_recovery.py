@@ -141,7 +141,6 @@ def test_recovery_reviewer_fails_closed_on_invalid_journal_and_unknown_run(tmp_p
     store, reviewer = _reviewer(path)
     _intent(store)
     connection = sqlite3.connect(path)
-    connection.execute("DROP TRIGGER action_transitions_no_update")
     connection.execute(
         """UPDATE action_attempts SET phase='CONFIRMED', phase_version=1
            WHERE operation_id='op-1'"""
