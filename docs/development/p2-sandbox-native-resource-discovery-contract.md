@@ -106,6 +106,18 @@ The journal must reject a resource key that is reused across runs, types, or unr
 
 Never persist raw HANDLE values, process pointers, Python object identities, access tokens, passwords, serialized security descriptors, or other process-local authority. Handles are process-local capabilities and become invalid or meaningless across Service restart.
 
+
+### 4.4 Action journal and resource lifecycle semantics
+
+The durable journal is one row per native action attempt, not one row per resource lifetime. Create, assign, resume, terminate, close, delete, and release are separate actions with separate operation IDs. All actions use the same phase machine: `INTENT_RECORDED`, optional `APPLIED_UNCONFIRMED`, then `CONFIRMED`, `NO_EFFECT_CONFIRMED`, or `AMBIGUOUS`. `CONFIRMED` means the postcondition of that particular action is independently verified. Therefore a confirmed `RELEASE_WORKSPACE` action confirms release; a `CREATE_WORKSPACE` row never advances through a release phase.
+
+The resource's lifecycle is derived from its ordered action history. A release action is admissible only after the matching resource incarnation has a confirmed creation action and all dependency prerequisites are satisfied. Ambiguous history, duplicate/conflicting actions, a release without a confirmed create, or a create against an already-live resource key is quarantined.
+
+The store must assign a monotonic per-resource sequence inside the same transaction that inserts the operation intent. The sequence must be unique for the resource key. `correlation_id` groups related actions/retries but is not causal ordering. Each retry is a new operation attempt with a new operation ID; the previous attempt remains immutable. Cross-resource dependencies are evaluated separately through the closed dependency graph.
+
+Schema v2 does not yet implement this model. In particular, its release phases are currently allowed on a create-kind row, and its `attempt_count` is incremented on phase changes rather than representing distinct action attempts. These are known gaps. Schema v3 must introduce the explicit sequence and action-neutral phases, audit the action registry, and quarantine legacy rows whose lifecycle meaning cannot be reconstructed. Native discovery/provider work remains blocked until that migration and its ordering/corruption/concurrency tests are complete.
+
+
 ## 5. Typed observation evidence
 
 The current enum-only callback is a test seam, not the future native provider contract.
