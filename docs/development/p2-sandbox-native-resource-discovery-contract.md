@@ -728,3 +728,14 @@ pure-model testing and refinement before designing the v2→v3 migration.
 
 **Verification:** tests have been added but have not yet been executed by the
 user on the target Windows environment. No native gate is changed to VERIFIED.
+
+
+#### Action-registry refinement — runtime and suspended Worker gates
+
+The action validator now also requires an explicit product-runtime integrity
+assertion before `CREATE_WORKER`. `ASSIGN_WORKER_TO_JOB` requires a
+`WorkerSuspensionReadback` bound to the exact Worker endpoint and confirming
+that it is suspended. Resume and Job termination require a
+`JobMembershipReadback` bound to the exact Worker/Job endpoint pair. These
+readback models are still caller-supplied assertions, not authenticated native
+observations.
