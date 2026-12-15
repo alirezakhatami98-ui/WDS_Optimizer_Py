@@ -758,3 +758,16 @@ No existing public API contract is to be changed as part of this work.
 - **Synthetic tests added, local validation pending:** stage counts and exact seed pairing; Stage B baseline object/reference reuse; Stage C continuation after Stage A failure; cancellation/NotStarted behavior; fixed-design cost invariant; fixed-design solver cleanup and non-convergence evidence.
 - **Scope boundary:** this is in-memory orchestration only. Atomic JSON/NPZ persistence, manifest updates, checksums, resume/retry, and real-network smoke tests have not been implemented. The 10-seed pilot remains prohibited until these gates pass.
 - **Next step:** pull `feature/sensitivity-analysis`, run `git diff --check`, then execute the Phase 3 schema/construction/runner/orchestration focused tests.
+
+
+### Session update — 2026-12-16 (Stage A/B/C validation and artifact persistence implementation)
+
+- **Confirmed Windows validation:** the user reports the combined Phase 3 schema, construction, single-run runner, and Stage A/B/C orchestration suite — **33 passed in 6.76s**. `git diff --check` produced no output.
+- **Orchestration gate:** Stage A baseline optimization, Stage B fixed-design evaluation with baseline aliasing, and independent Stage C re-optimization are locally validated by the reported test suite. This is still synthetic validation; no real-network smoke test or pilot has been run.
+- **Persistence implementation:** added `optimal_design_sensitivity/persistence.py` and exported `StudyArtifactStore`.
+- **Atomicity and integrity:** manifest, per-run JSON, and compressed NPZ files are written through temporary sibling files and atomically replaced. SHA-256 digests are recorded in the manifest. Verification checks schema version, run key/status, artifact paths, NPZ array inventory, file checksums, and disallows pickle/object arrays.
+- **Run evidence:** numeric arrays include ordered element IDs, pressures, signed flows, velocities, diameter position, convergence, and per-family raw margins/normalized violations. JSON holds status, score, feasibility, diagnostics, errors, margin summaries, and array references.
+- **Stage B alias:** the baseline fixed-design logical key is stored as a metadata reference to its Stage A artifact; numeric arrays are not duplicated.
+- **Resume/retry:** valid successful/partial artifacts are skipped during matrix persistence. Explicit retry writes attempt-specific files and preserves prior attempt metadata in the manifest history. Invalid or interrupted entries are not silently treated as completed.
+- **Validation status:** new persistence tests are committed but have not yet been run locally. No persistence test pass is claimed.
+- **Next step:** pull `feature/sensitivity-analysis`, run `git diff --check`, then run the persistence test file and the complete Phase 3 focused suite. Do not start real-network smoke tests or the 10-seed pilot until this gate passes.
