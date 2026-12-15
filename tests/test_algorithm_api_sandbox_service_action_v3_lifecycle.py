@@ -290,3 +290,43 @@ def test_lifecycle_accepts_worker_closure_only_when_related_endpoint_is_exact():
 
     assert result.status is LifecycleAssessmentStatus.RESOURCE_CLOSURE_REQUIRED
     assert result.unclosed_resources[0].resource_key == "worker-exact"
+
+
+
+def test_lifecycle_accepts_worker_closure_by_exact_job_worker_pair():
+    from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle import (
+        classify_v3_lifecycle,
+    )
+    from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import (
+        PersistedResourceIncarnation,
+    )
+
+    worker = ResourceEndpoint("run-life", "worker-exact", ResourceType.WORKER_PROCESS)
+    job = ResourceEndpoint("run-life", "job-exact", ResourceType.JOB_OBJECT)
+    create = _persisted_attempt(
+        "create-worker", ActionKind.CREATE_WORKER, ActionPhase.CONFIRMED,
+        (("PRIMARY", 0, worker),), 1,
+    )
+    terminate_job = _persisted_attempt(
+        "terminate-job", ActionKind.TERMINATE_JOB, ActionPhase.CONFIRMED,
+        (("PRIMARY", 0, job), ("RELATED", 0, worker)), 2,
+    )
+    resource = PersistedResourceIncarnation(
+        run_id="run-life",
+        resource_key=worker.resource_key,
+        resource_type=ResourceType.WORKER_PROCESS,
+        created_by_operation_id=create.operation_id,
+        created_at_utc="2026-12-16T00:00:00Z",
+    )
+
+    result = classify_v3_lifecycle(
+        run_id="run-life",
+        service_instance_id="service-test",
+        run_state=RunState.REQUESTED,
+        attempts=(create, terminate_job),
+        resources=(resource,),
+        legacy_quarantine=(),
+    )
+
+    assert result.status is LifecycleAssessmentStatus.JOURNAL_COMPLETE
+    assert result.unclosed_resources == ()
