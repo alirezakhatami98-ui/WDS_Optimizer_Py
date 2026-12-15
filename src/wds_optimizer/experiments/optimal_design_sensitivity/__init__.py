@@ -10,7 +10,8 @@ from .construction import (
     calculate_constraint_margins,
     generate_run_seeds,
 )
-from .runner import SingleRunResult, run_sade_once
+from .runner import SingleRunResult, evaluate_fixed_design_once, run_sade_once
+from .orchestration import NetworkStudySpec, StudyExecution, run_study_matrix
 from .schema import (
     ARTIFACT_SCHEMA_NAME,
     ARTIFACT_SCHEMA_VERSION,
@@ -39,9 +40,13 @@ __all__ = [
     "StudyManifest",
     "StudyStatus",
     "SingleRunResult",
+    "NetworkStudySpec",
+    "StudyExecution",
     "build_scenario_problem",
     "calculate_constraint_margins",
     "generate_run_seeds",
+    "evaluate_fixed_design_once",
+    "run_study_matrix",
     "manifest_to_json",
     "run_sade_once",
     "utc_now_iso",
