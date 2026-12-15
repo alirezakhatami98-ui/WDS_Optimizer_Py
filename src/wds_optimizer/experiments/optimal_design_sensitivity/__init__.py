@@ -10,6 +10,7 @@ from .construction import (
     calculate_constraint_margins,
     generate_run_seeds,
 )
+from .runner import SingleRunResult, run_sade_once
 from .schema import (
     ARTIFACT_SCHEMA_NAME,
     ARTIFACT_SCHEMA_VERSION,
@@ -37,9 +38,11 @@ __all__ = [
     "RunStatus",
     "StudyManifest",
     "StudyStatus",
+    "SingleRunResult",
     "build_scenario_problem",
     "calculate_constraint_margins",
     "generate_run_seeds",
     "manifest_to_json",
+    "run_sade_once",
     "utc_now_iso",
 ]
