@@ -76,8 +76,8 @@ class ServiceRecoveryOrchestrator:
         timestamp = now_utc or datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         if self._evidence_provider is not None:
             evidence_by_run: dict[str, dict[str, RecoveryEvidence]] = {}
-            for run in self._store.list_recovery_candidates():
-                operations = self._store.list_resource_operations(run.run_id)
+            for run in self._store.list_legacy_recovery_candidates():
+                operations = self._store.list_legacy_resource_operations(run.run_id)
                 supplied: dict[str, RecoveryEvidence] = {}
                 for operation in operations:
                     if operation.phase is ResourceOperationPhase.RELEASED_CONFIRMED:
@@ -96,8 +96,8 @@ class ServiceRecoveryOrchestrator:
             )
         else:
             observations_by_run: dict[str, dict[str, NativeObservation]] = {}
-            for run in self._store.list_recovery_candidates():
-                operations = self._store.list_resource_operations(run.run_id)
+            for run in self._store.list_legacy_recovery_candidates():
+                operations = self._store.list_legacy_resource_operations(run.run_id)
                 pending_keys = {
                     op.resource_key for op in operations
                     if op.phase is not ResourceOperationPhase.RELEASED_CONFIRMED
