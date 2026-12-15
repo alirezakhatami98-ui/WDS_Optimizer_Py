@@ -309,18 +309,37 @@ Acceptance:
 - No sensitivity estimate is emitted without sufficient valid scenario data.
 
 ### Phase 3 — Optimal-design sensitivity
-**Status: Not started**
+**Status: Design draft created; implementation not started**
 
-Tasks:
-- Define scenario-to-optimization orchestration separately from fixed-design hydraulic sensitivity.
-- Define matched-seed/repeated-run protocol and computational budget.
-- Compare objective, feasibility, design changes, and optimizer variability.
-- Separate physical scenario effects from stochastic algorithm effects.
+Design document: `docs/development/optimal-design-sensitivity-phase3-design.md`
+
+Approved direction:
+- [x] Use SADE as the sole reference optimizer in the initial study; defer GA/PSO/DE comparison to a separate study.
+- [x] Retain Hanoi and Two-loop as the initial networks and demand multiplier, Hazen–Williams roughness, and reservoir-head delta as the physical parameter families.
+- [x] Use a three-stage experiment: baseline optimization, fixed-design evaluation under physical scenarios, and re-optimization under each physical scenario.
+- [x] Use matched seeds and a 10-seed operational pilot followed by a main study targeting at least 30 matched seeds, subject to precision/runtime review.
+
+Design tasks still open before the main experiment:
+- [ ] Select and justify network-specific lower/upper engineering scenario values; do not reuse Phase 1 finite-difference steps as physical uncertainty ranges.
+- [ ] Freeze SADE population/generation/restart/convergence settings and constraint policy.
+- [ ] Select one explicit hydraulic backend and define fail/fallback handling; do not silently mix backend results.
+- [ ] Finalize paired uncertainty intervals and multiple-comparison handling.
+- [ ] Implement and test a private per-seed scenario runner with fresh network/problem/cache/solver state.
+- [ ] Preserve per-run raw hydraulic responses and per-constraint margins in addition to the current RunRecord summary fields.
+
+Architecture findings that constrain implementation:
+- `run_experiment` generates a deterministic run-seed list from `experiment_seed` and `number_of_runs`; repeated calls with the same inputs produce the same sequence, and each `RunRecord` stores its actual seed.
+- `run_experiment` reuses one mutable problem dictionary across its runs. `evaluate_population` caches the Fast Solver on that dictionary under `_solver`; the WNTR path also uses the network held by that problem.
+- The current run record does not retain per-run raw pressure/velocity arrays or per-family constraint margins.
+- Therefore the Phase 3 runner must guarantee fresh scenario × seed state and complete post-run hydraulic evidence. Do not assume that scenario-level `run_experiment` calls alone satisfy this contract.
 
 Acceptance:
-- Reports expose run counts, seeds, dispersion, failures, and scenario definitions.
+- Reports expose scenario definitions, matched seed list, run counts, status/failure denominators, dispersion, and backend identity.
+- Fixed-design cost is invariant across physical scenarios when diameter choices, lengths, and unit costs are unchanged.
+- Baseline and perturbed optimization configurations are identical except for the declared physical parameter scenario and matched seed.
+- No cross-scenario or cross-seed mutable network, solver, or cache state is shared.
 - Conclusions are not based on a single stochastic run where repeated runs are required.
-- Baseline and perturbed optimization configurations are comparable.
+- The 10-seed pilot is treated as operational/descriptive, not as statistically conclusive evidence.
 
 ### Phase 4 — Global screening and variance-based analysis
 **Status: Not started**
@@ -418,6 +437,7 @@ Non-goals for the first vertical slice:
 | 2026-12-15 | Use Hanoi and Two-loop as initial benchmark networks. | These are the currently established benchmark cases. |
 | 2026-12-15 | Defer NYTP optimization validation pending a parallel-pipe formulation. | Current diameter replacement representation is not equivalent to adding a parallel pipe. |
 | 2026-12-15 | Do not change existing public APIs or add sandbox dependencies in the first slice. | Preserve compatibility and isolate scientific feature work. |
+| 2026-12-16 | Use SADE as the sole reference optimizer for the initial Phase 3 optimal-design sensitivity study; use matched seeds and separate fixed-design from re-optimized effects. | Prevents algorithm identity from being confounded with physical-scenario effects; detailed protocol is a draft pending closure of scenario levels, backend, and statistics. |
 
 ## 12. Session update template
 
