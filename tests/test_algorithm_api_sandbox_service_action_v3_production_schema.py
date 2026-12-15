@@ -401,3 +401,14 @@ def test_full_service_table_columns_match_the_active_v2_store_contract(tmp_path)
     finally:
         source.close()
         target.close()
+
+
+def test_verify_connection_supports_default_sqlite_row_factory(tmp_path):
+    store = make_schema(tmp_path)
+    connection = sqlite3.connect(store.database_path)
+    try:
+        original_factory = connection.row_factory
+        SQLiteProductionActionSchemaV3.verify_connection(connection)
+        assert connection.row_factory is original_factory
+    finally:
+        connection.close()
