@@ -728,3 +728,18 @@ No existing public API contract is to be changed as part of this work.
 - **Commits:** package init d57c344; schema model bc6c7cf; seed/path validation ccdf4e4; schema tests 7e23036 and d2da6aa; design/roadmap follow-up commits recorded separately.
 - **Next step:** run the focused schema test file; after the user confirms results, implement deterministic seed generation, scenario-specific problem construction and per-family constraint-margin helpers.
 - **Pilot status:** not started; all pilot gates remain in force.
+
+
+### Session update — 2026-12-16 (Phase 3 construction validation and single-run SADE runner)
+
+- **Phase / task:** Phase 3 implementation steps 2–3 — pure construction layer acceptance and initial isolated SADE execution.
+- **Confirmed Windows validation:** The user reports `tests/test_optimal_design_sensitivity_schema.py tests/test_optimal_design_sensitivity_construction.py` — **23 passed in 6.28s**; `git diff --check` produced no output.
+- **Construction acceptance:** Exact deterministic seed schedule, scenario-specific isolated problem construction, and ID-aligned signed/normalized constraint-margin calculations are now locally validated. The disabled-family regression explicitly confirms that aggregate normalization matches `check_constraints` by averaging over that family’s own element domain.
+- **Runner implementation:** Added `optimal_design_sensitivity/runner.py` with `run_sade_once` and `SingleRunResult`. Each call creates a fresh scenario problem, SADE config, empty cache and strict Fast EPANET solver; injects the solver before invoking the existing SADE registry entry; re-evaluates the final best design with the same solver; captures pressure, signed flow, velocity, warnings and per-family margins; and closes the solver in `finally`.
+- **Fail-closed backend rule:** The runner calls `_validated_solver` directly and does not initialize through fallback-capable `get_solver`. A strict Fast EPANET startup/validation failure is retained as Failed; it is never silently switched to WNTR. The validator's WNTR reference comparison is a startup parity check, not an optimization fallback.
+- **Integrity checks:** The runner verifies full-vector shape, fixed-pipe invariance, candidate diameter membership, recomputed objective cost, hydraulic array ordering/finite values, and agreement between SADE feasibility and final same-backend re-evaluation. If a post-run integrity check fails, the failed result retains any already-captured design and hydraulic evidence.
+- **Status semantics:** Completed-but-infeasible runs remain Success with feasible=false; usable SADE cancellation output is Partial; cancellation without a usable design is Cancelled; strict startup, execution or integrity failures are Failed.
+- **Synthetic tests added, local validation pending:** Fresh problem/network/cache/solver across repeated calls, exact seed/configuration, result arrays and margins, fail-closed startup, feasibility mismatch evidence retention, partial-result retention, and solver cleanup.
+- **Documentation:** Updated `docs/development/optimal-design-sensitivity-phase3-design.md` with implementation status and sequence. No public API or generic `run_experiment` behavior changed.
+- **Open issues:** Run the new runner test file together with schema/construction tests and inspect all failures before proceeding. Stage orchestration, atomic JSON/NPZ persistence, resume logic, real-network smoke tests and the pilot remain gated.
+- **Next step:** Pull `feature/sensitivity-analysis`, run `git diff --check`, then execute the focused Phase 3 schema/construction/runner test set. Do not start the 10-seed pilot.
