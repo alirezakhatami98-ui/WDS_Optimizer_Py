@@ -124,6 +124,16 @@ def _numeric_arrays(
     for family, margin in (result.margins or {}).items():
         if not isinstance(margin, ConstraintMargin):
             raise TypeError(f"margins[{family!r}] must be a ConstraintMargin.")
+        if family in {"Pmin", "Pmax"}:
+            if junction_ids is None or len(junction_ids) != len(margin.raw_margin):
+                raise ValueError(f"{family} margins must align with junction_ids.")
+        elif family in {"Vmin", "Vmax"}:
+            if pipe_ids is None or len(pipe_ids) != len(margin.raw_margin):
+                raise ValueError(f"{family} margins must align with pipe_ids.")
+        else:
+            raise ValueError(f"Unsupported constraint margin family: {family!r}.")
+        if len(margin.raw_margin) != len(margin.normalized_violation):
+            raise ValueError(f"{family} raw and normalized margin arrays must align.")
         arrays[f"{family.lower()}_margin"] = np.asarray(margin.raw_margin, dtype=np.float64)
         arrays[f"{family.lower()}_normalized_violation"] = np.asarray(
             margin.normalized_violation, dtype=np.float64
