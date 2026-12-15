@@ -33,6 +33,7 @@ class RecoveryAssessmentStatus(str, Enum):
 @dataclass(frozen=True, slots=True)
 class V3RecoveryAssessment:
     run_id: str
+    service_instance_id: str
     status: RecoveryAssessmentStatus
     journal_valid: bool
     unresolved_action_attempts: tuple[PersistedActionIntent, ...]
@@ -45,10 +46,10 @@ class V3RecoveryAssessment:
 
 
 class SQLiteProductionV3RecoveryReviewer:
-    """Build a conservative, read-only assessment for one persisted Run.
+    """Build a conservative, read-only assessment from one SQLite snapshot.
 
-    The semantic verifier validates the complete database. A database-wide
-    integrity failure therefore blocks classification for every Run.
+    Run existence, Service identity, full journal verification, v3 action reads,
+    and legacy quarantine reads all share one connection and one transaction.
     This reviewer does not infer native state from journal phases.
     """
 
@@ -76,58 +77,77 @@ class SQLiteProductionV3RecoveryReviewer:
         ):
             raise ValueError("run_id must be a non-empty bounded ASCII token.")
 
-        self._require_run_exists(run_id)
-        verification = self._verifier.verify()
-        if not verification.valid:
-            return V3RecoveryAssessment(
-                run_id=run_id,
-                status=RecoveryAssessmentStatus.JOURNAL_INVALID,
-                journal_valid=False,
-                unresolved_action_attempts=(),
-                unresolved_legacy_quarantine=(),
-                verification_issue_codes=tuple(
-                    issue.code for issue in verification.issues
-                ),
-            )
-
-        unresolved_actions = self._store.list_unresolved_action_attempts(run_id)
-        unresolved_legacy = self._store.list_legacy_quarantine(
-            run_id, unresolved_only=True
-        )
-        if unresolved_legacy:
-            status = RecoveryAssessmentStatus.LEGACY_QUARANTINE_PRESENT
-        elif unresolved_actions:
-            status = RecoveryAssessmentStatus.ACTION_ATTEMPTS_REQUIRE_REVIEW
-        else:
-            status = RecoveryAssessmentStatus.NO_UNRESOLVED_RECORDS
-
-        return V3RecoveryAssessment(
-            run_id=run_id,
-            status=status,
-            journal_valid=True,
-            unresolved_action_attempts=unresolved_actions,
-            unresolved_legacy_quarantine=unresolved_legacy,
-            verification_issue_codes=(),
-        )
-
-    def _require_run_exists(self, run_id: str) -> None:
         uri = self._store.database_path.resolve().as_uri() + "?mode=ro"
-        connection = None
+        connection: sqlite3.Connection | None = None
         try:
             connection = sqlite3.connect(uri, uri=True, isolation_level=None)
+            connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("BEGIN")
-            row = connection.execute(
-                "SELECT 1 FROM runs WHERE run_id = ?", (run_id,)
+
+            # The first read pins the SQLite snapshot used by every later read.
+            run = connection.execute(
+                "SELECT run_id FROM runs WHERE run_id = ?", (run_id,)
             ).fetchone()
-            connection.rollback()
-            if row is None:
+            if run is None:
                 raise RecoveryAssessmentError(
                     "run_id does not identify a persisted Service Run."
                 )
-        except sqlite3.Error as exc:
+            metadata = connection.execute(
+                "SELECT service_instance_id FROM store_metadata WHERE singleton_id=1"
+            ).fetchone()
+            if (
+                metadata is None
+                or not isinstance(metadata["service_instance_id"], str)
+                or not metadata["service_instance_id"]
+            ):
+                raise RecoveryAssessmentError(
+                    "The Service instance identity is missing or invalid."
+                )
+            service_instance_id = metadata["service_instance_id"]
+
+            verification = self._verifier.verify_connection(connection)
+            if not verification.valid:
+                return V3RecoveryAssessment(
+                    run_id=run_id,
+                    service_instance_id=service_instance_id,
+                    status=RecoveryAssessmentStatus.JOURNAL_INVALID,
+                    journal_valid=False,
+                    unresolved_action_attempts=(),
+                    unresolved_legacy_quarantine=(),
+                    verification_issue_codes=tuple(
+                        issue.code for issue in verification.issues
+                    ),
+                )
+
+            unresolved_actions = self._store.list_unresolved_action_attempts_on_connection(
+                connection, run_id
+            )
+            unresolved_legacy = self._store.list_legacy_quarantine_on_connection(
+                connection, run_id, unresolved_only=True
+            )
+            if unresolved_legacy:
+                status = RecoveryAssessmentStatus.LEGACY_QUARANTINE_PRESENT
+            elif unresolved_actions:
+                status = RecoveryAssessmentStatus.ACTION_ATTEMPTS_REQUIRE_REVIEW
+            else:
+                status = RecoveryAssessmentStatus.NO_UNRESOLVED_RECORDS
+
+            return V3RecoveryAssessment(
+                run_id=run_id,
+                service_instance_id=service_instance_id,
+                status=status,
+                journal_valid=True,
+                unresolved_action_attempts=unresolved_actions,
+                unresolved_legacy_quarantine=unresolved_legacy,
+                verification_issue_codes=(),
+            )
+        except RecoveryAssessmentError:
+            raise
+        except (sqlite3.Error, ValueError, TypeError) as exc:
             raise RecoveryAssessmentError(
-                "Could not verify the requested Run exists."
+                "Could not complete the read-only recovery assessment snapshot."
             ) from exc
         finally:
             if connection is not None:
