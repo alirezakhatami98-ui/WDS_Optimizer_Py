@@ -11,7 +11,7 @@ from .service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
 )
 from .service_action_v3_store import ActionV3StoreError, SQLiteActionV3Store
-from .service_action_v3_verification import SQLiteActionV3Verifier
+from .service_action_v3_verification import (\n    ActionV3VerificationError,\n    SQLiteActionV3Verifier,\n)
 
 
 class SQLiteProductionActionV3Store(SQLiteActionV3Store):
@@ -37,7 +37,7 @@ class SQLiteProductionActionV3Verifier(SQLiteActionV3Verifier):
         try:
             SQLiteProductionActionSchemaV3.verify_connection(connection)
         except ProductionActionSchemaV3Error as exc:
-            raise RuntimeError(
+            raise ActionV3VerificationError(
                 "Semantic verification requires the complete production Service schema v3."
             ) from exc
 
