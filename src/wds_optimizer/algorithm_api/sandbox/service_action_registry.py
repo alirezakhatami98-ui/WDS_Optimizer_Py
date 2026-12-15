@@ -129,6 +129,8 @@ class ActionDefinition:
     related_resource_types: tuple[ResourceType, ...] = ()
     requirements: tuple[ActionRequirement, ...] = ()
     requires_security_gate: bool = False
+    requires_trusted_runtime: bool = False
+    requires_worker_suspended_readback: bool = False
     requires_job_membership_readback: bool = False
     requires_process_tree_exit: bool = False
     requires_worker_known_unassigned: bool = False
@@ -155,6 +157,23 @@ class ActionRequest:
             not isinstance(endpoint, ResourceEndpoint) for endpoint in self.dependencies
         ):
             raise ActionRegistryError("dependencies must be a tuple of ResourceEndpoint values.")
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerSuspensionReadback:
+    """A suspended-state assertion bound to one exact Worker incarnation."""
+
+    worker: ResourceEndpoint
+    suspended: bool
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.worker, ResourceEndpoint)
+            or self.worker.resource_type is not ResourceType.WORKER_PROCESS
+        ):
+            raise ActionRegistryError("suspension readback Worker endpoint is invalid.")
+        if type(self.suspended) is not bool:
+            raise ActionRegistryError("suspension readback suspended must be a bool.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +207,8 @@ class ActionContext:
 
     confirmed_actions: tuple[ConfirmedAction, ...] = ()
     security_gate_verified: bool = False
+    runtime_integrity_verified: bool = False
+    worker_suspension_readbacks: tuple[WorkerSuspensionReadback, ...] = ()
     job_membership_readbacks: tuple[JobMembershipReadback, ...] = ()
     process_tree_exit_verified: bool = False
     dependent_resources_quiescent: bool = False
@@ -200,6 +221,13 @@ class ActionContext:
             raise ActionRegistryError(
                 "confirmed_actions must be a tuple of ConfirmedAction values."
             )
+        if not isinstance(self.worker_suspension_readbacks, tuple) or any(
+            not isinstance(item, WorkerSuspensionReadback)
+            for item in self.worker_suspension_readbacks
+        ):
+            raise ActionRegistryError(
+                "worker_suspension_readbacks must be a tuple of WorkerSuspensionReadback values."
+            )
         if not isinstance(self.job_membership_readbacks, tuple) or any(
             not isinstance(item, JobMembershipReadback)
             for item in self.job_membership_readbacks
@@ -209,6 +237,7 @@ class ActionContext:
             )
         for field_name in (
             "security_gate_verified",
+            "runtime_integrity_verified",
             "process_tree_exit_verified",
             "dependent_resources_quiescent",
             "worker_known_unassigned",
@@ -227,6 +256,8 @@ def _definition(
     membership: bool = False,
     process_exit: bool = False,
     worker_unassigned: bool = False,
+    trusted_runtime: bool = False,
+    worker_suspended: bool = False,
 ) -> ActionDefinition:
     return ActionDefinition(
         kind=kind,
@@ -234,6 +265,8 @@ def _definition(
         related_resource_types=related,
         requirements=requirements,
         requires_security_gate=security_gate,
+        requires_trusted_runtime=trusted_runtime,
+        requires_worker_suspended_readback=worker_suspended,
         requires_job_membership_readback=membership,
         requires_process_tree_exit=process_exit,
         requires_worker_known_unassigned=worker_unassigned,
@@ -282,6 +315,7 @@ _DEFINITIONS = {
     ),
     ActionKind.CREATE_WORKER: _definition(
         ActionKind.CREATE_WORKER, ResourceType.WORKER_PROCESS,
+        trusted_runtime=True,
         requirements=(
             _dependency(ResourceType.WORKSPACE, ActionKind.CREATE_WORKSPACE),
             _dependency(ResourceType.WORKSPACE, ActionKind.CONFIGURE_WORKSPACE_ACL),
@@ -297,6 +331,7 @@ _DEFINITIONS = {
             _same(ResourceType.WORKER_PROCESS, ActionKind.CREATE_WORKER),
             _related(ResourceType.JOB_OBJECT, ActionKind.CONFIGURE_JOB_LIMITS),
         ),
+        worker_suspended=True,
     ),
     ActionKind.RESUME_WORKER: _definition(
         ActionKind.RESUME_WORKER, ResourceType.WORKER_PROCESS,
@@ -404,6 +439,11 @@ def validate_action_request(
         raise ActionRegistryError("Confirmed action context contains a cross-run endpoint.")
     if any(
         item.worker.run_id != request.primary.run_id
+        for item in context.worker_suspension_readbacks
+    ):
+        raise ActionRegistryError("Suspension readback context contains a cross-run endpoint.")
+    if any(
+        item.worker.run_id != request.primary.run_id
         for item in context.job_membership_readbacks
     ):
         raise ActionRegistryError("Membership readback context contains a cross-run endpoint.")
@@ -417,6 +457,17 @@ def validate_action_request(
                 f"Missing confirmed prerequisite: {requirement.kind.value} "
                 f"for {requirement.resource_type.value}."
             )
+    if definition.requires_trusted_runtime and not context.runtime_integrity_verified:
+        raise ActionPreconditionError(
+            "Worker creation requires independently verified product-runtime integrity."
+        )
+    if definition.requires_worker_suspended_readback and not any(
+        item.worker == request.primary and item.suspended
+        for item in context.worker_suspension_readbacks
+    ):
+        raise ActionPreconditionError(
+            "Worker-to-Job assignment requires readback that this exact Worker is suspended."
+        )
     if definition.requires_security_gate and not context.security_gate_verified:
         raise ActionPreconditionError("Resume requires an independently verified SecurityGate.")
     if definition.requires_job_membership_readback:
