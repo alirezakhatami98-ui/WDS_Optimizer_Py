@@ -190,6 +190,12 @@ class SQLiteActionSchemaV3:
             ON action_attempt_endpoints(run_id, resource_key, resource_sequence);
         CREATE INDEX idx_legacy_quarantine_run
             ON legacy_operation_quarantine(run_id, disposition);
+        CREATE TRIGGER action_transitions_no_update
+            BEFORE UPDATE ON action_attempt_transitions
+            BEGIN SELECT RAISE(ABORT, 'action transition journal is append-only'); END;
+        CREATE TRIGGER action_transitions_no_delete
+            BEFORE DELETE ON action_attempt_transitions
+            BEGIN SELECT RAISE(ABORT, 'action transition journal is append-only'); END;
         CREATE TRIGGER legacy_archive_no_update
             BEFORE UPDATE ON legacy_resource_operations_v2
             BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END;
