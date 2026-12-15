@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
-from .service_state_store import NativeObservation, ResourceOperationRecord, ServiceStateStoreError, resource_type_value_for_kind
+from .service_state_store import NativeObservation, LegacyLegacyResourceOperationRecord, ServiceStateStoreError, resource_type_value_for_kind
 
 
 EVIDENCE_SCHEMA_VERSION = 1
@@ -126,10 +126,10 @@ def _parse_utc(value: str) -> datetime:
     return parsed
 
 
-def resource_type_for_operation(operation: ResourceOperationRecord) -> RecoveryResourceType:
+def resource_type_for_operation(operation: LegacyResourceOperationRecord) -> RecoveryResourceType:
     """Return the resource type persisted and constrained by the state store."""
-    if not isinstance(operation, ResourceOperationRecord):
-        raise ServiceStateStoreError("A durable ResourceOperationRecord is required.")
+    if not isinstance(operation, LegacyResourceOperationRecord):
+        raise ServiceStateStoreError("A durable LegacyResourceOperationRecord is required.")
     expected = resource_type_value_for_kind(operation.kind)
     try:
         persisted = RecoveryResourceType(operation.resource_type)
@@ -142,7 +142,7 @@ def resource_type_for_operation(operation: ResourceOperationRecord) -> RecoveryR
 
 def validate_recovery_evidence_binding(
     evidence: RecoveryEvidence,
-    operation: ResourceOperationRecord,
+    operation: LegacyResourceOperationRecord,
     *,
     service_instance_id: str,
     now_utc: str,
@@ -154,8 +154,8 @@ def validate_recovery_evidence_binding(
     """
     if not isinstance(evidence, RecoveryEvidence):
         raise ServiceStateStoreError("Typed RecoveryEvidence is required.")
-    if not isinstance(operation, ResourceOperationRecord):
-        raise ServiceStateStoreError("A durable ResourceOperationRecord is required.")
+    if not isinstance(operation, LegacyResourceOperationRecord):
+        raise ServiceStateStoreError("A durable LegacyResourceOperationRecord is required.")
     _validate_token(service_instance_id, "expected service_instance_id")
     now = _parse_utc(now_utc)
     observed = _parse_utc(evidence.observed_at_utc)
