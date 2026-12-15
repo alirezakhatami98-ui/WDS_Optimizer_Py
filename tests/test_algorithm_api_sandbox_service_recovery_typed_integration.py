@@ -186,9 +186,18 @@ def test_same_resource_operations_with_consistent_evidence_are_classified(tmp_pa
         run.run_id, ResourceOperationKind.RELEASE_WORKSPACE,
         first.resource_key, now_utc=NOW,
     )
+    shared_identity = NativeIdentityEvidence(
+        resource_type=resource_type_for_operation(first),
+        stable_id="native-shared-workspace",
+        generation="generation-01",
+    )
     results = {
-        first.operation_id: evidence_for(first, NativeObservation.OWNED_INACTIVE),
-        second.operation_id: evidence_for(second, NativeObservation.OWNED_INACTIVE),
+        first.operation_id: evidence_for(
+            first, NativeObservation.OWNED_INACTIVE, native_identity=shared_identity,
+        ),
+        second.operation_id: evidence_for(
+            second, NativeObservation.OWNED_INACTIVE, native_identity=shared_identity,
+        ),
     }
     report = ServiceRecoveryOrchestrator(
         store, evidence_provider=lambda op: results[op.operation_id],
