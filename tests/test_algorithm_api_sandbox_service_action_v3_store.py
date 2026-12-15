@@ -16,6 +16,8 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import (
     ActionV3PrerequisiteError,
     ActionV3ResourceError,
     ActionV3StoreError,
+    ActionV3PhaseConflict,
+    ActionV3InvalidPhaseTransition,
     SQLiteActionV3Store,
 )
 
@@ -476,3 +478,171 @@ def test_create_worker_requires_confirmed_actions_on_exact_dependency_resources(
     )
     with pytest.raises(ActionV3PrerequisiteError, match="CREATE_WORKSPACE"):
         store.create_intent(wrong_request)
+
+
+
+def test_phase_transition_uses_cas_and_appends_event_atomically(tmp_path):
+    store, path = make_store(tmp_path)
+    store.create_intent(request())
+
+    applied = store.transition_phase(
+        "op-1",
+        expected_phase=ActionPhase.INTENT_RECORDED,
+        expected_version=0,
+        target_phase=ActionPhase.APPLIED_UNCONFIRMED,
+        result_code="native_call_started",
+    )
+    assert applied.phase is ActionPhase.APPLIED_UNCONFIRMED
+    assert applied.phase_version == 1
+    assert not applied.replayed
+
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute(
+            """SELECT from_phase, to_phase, phase_version, result_code
+               FROM action_attempt_transitions
+               WHERE operation_id='op-1' ORDER BY phase_version"""
+        ).fetchall() == [
+            (None, "INTENT_RECORDED", 0, None),
+            ("INTENT_RECORDED", "APPLIED_UNCONFIRMED", 1, "native_call_started"),
+        ]
+        assert connection.execute(
+            "SELECT phase, phase_version, result_code FROM action_attempts WHERE operation_id='op-1'"
+        ).fetchone() == ("APPLIED_UNCONFIRMED", 1, "native_call_started")
+    finally:
+        connection.close()
+
+
+def test_exact_phase_transition_retry_is_idempotent_but_changed_retry_conflicts(tmp_path):
+    store, path = make_store(tmp_path)
+    store.create_intent(request())
+    first = store.transition_phase(
+        "op-1",
+        expected_phase=ActionPhase.INTENT_RECORDED,
+        expected_version=0,
+        target_phase=ActionPhase.NO_EFFECT_CONFIRMED,
+        result_code="not_created",
+    )
+    replay = store.transition_phase(
+        "op-1",
+        expected_phase=ActionPhase.INTENT_RECORDED,
+        expected_version=0,
+        target_phase=ActionPhase.NO_EFFECT_CONFIRMED,
+        result_code="not_created",
+    )
+    assert replay.replayed
+    assert replay.phase_version == first.phase_version == 1
+
+    with pytest.raises(ActionV3PhaseConflict, match="different transition"):
+        store.transition_phase(
+            "op-1",
+            expected_phase=ActionPhase.INTENT_RECORDED,
+            expected_version=0,
+            target_phase=ActionPhase.AMBIGUOUS,
+            result_code="unknown",
+        )
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM action_attempt_transitions WHERE operation_id='op-1'"
+        ).fetchone()[0] == 2
+    finally:
+        connection.close()
+
+
+def test_phase_transition_rejects_stale_version_and_illegal_edges(tmp_path):
+    store, _ = make_store(tmp_path)
+    store.create_intent(request())
+    with pytest.raises(ActionV3InvalidPhaseTransition, match="not allowed"):
+        store.transition_phase(
+            "op-1",
+            expected_phase=ActionPhase.INTENT_RECORDED,
+            expected_version=0,
+            target_phase=ActionPhase.CONFIRMED,
+        )
+    store.transition_phase(
+        "op-1",
+        expected_phase=ActionPhase.INTENT_RECORDED,
+        expected_version=0,
+        target_phase=ActionPhase.AMBIGUOUS,
+    )
+    with pytest.raises(ActionV3PhaseConflict, match="does not match"):
+        store.transition_phase(
+            "op-1",
+            expected_phase=ActionPhase.INTENT_RECORDED,
+            expected_version=0,
+            target_phase=ActionPhase.APPLIED_UNCONFIRMED,
+        )
+
+
+def test_transition_event_ledger_rejects_update_and_delete(tmp_path):
+    store, path = make_store(tmp_path)
+    store.create_intent(request())
+    connection = sqlite3.connect(path)
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute(
+                "UPDATE action_attempt_transitions SET result_code='tampered' WHERE operation_id='op-1'"
+            )
+        connection.rollback()
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute(
+                "DELETE FROM action_attempt_transitions WHERE operation_id='op-1'"
+            )
+        connection.rollback()
+    finally:
+        connection.close()
+
+
+def test_failed_transition_event_insert_rolls_back_snapshot_update(tmp_path):
+    store, path = make_store(tmp_path)
+    store.create_intent(request())
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            """CREATE TRIGGER reject_phase_event BEFORE INSERT ON action_attempt_transitions
+               WHEN NEW.operation_id='op-1' AND NEW.phase_version=1
+               BEGIN SELECT RAISE(ABORT, 'injected transition event failure'); END"""
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(ActionV3StoreError, match="phase transition"):
+        store.transition_phase(
+            "op-1",
+            expected_phase=ActionPhase.INTENT_RECORDED,
+            expected_version=0,
+            target_phase=ActionPhase.APPLIED_UNCONFIRMED,
+            result_code="attempted",
+        )
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute(
+            "SELECT phase, phase_version FROM action_attempts WHERE operation_id='op-1'"
+        ).fetchone() == ("INTENT_RECORDED", 0)
+        assert connection.execute(
+            "SELECT COUNT(*) FROM action_attempt_transitions WHERE operation_id='op-1'"
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_phase_transition_requires_bounded_result_code_and_existing_operation(tmp_path):
+    store, _ = make_store(tmp_path)
+    store.create_intent(request())
+    with pytest.raises(ValueError, match="result_code"):
+        store.transition_phase(
+            "op-1",
+            expected_phase=ActionPhase.INTENT_RECORDED,
+            expected_version=0,
+            target_phase=ActionPhase.AMBIGUOUS,
+            result_code="contains whitespace",
+        )
+    with pytest.raises(ActionV3StoreError, match="does not identify"):
+        store.transition_phase(
+            "missing-op",
+            expected_phase=ActionPhase.INTENT_RECORDED,
+            expected_version=0,
+            target_phase=ActionPhase.AMBIGUOUS,
+        )
