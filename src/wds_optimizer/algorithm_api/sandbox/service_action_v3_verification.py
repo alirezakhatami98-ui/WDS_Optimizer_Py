@@ -1,0 +1,466 @@
+"""Read-only semantic verifier for the isolated schema-v3 action journal.
+
+The verifier audits persisted consistency only. It never repairs rows, changes
+schema state, authenticates native evidence, or authorizes/executes actions.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .service_action_registry import (
+    ActionKind,
+    ActionPhase,
+    ResourceType,
+    allowed_phase_transitions,
+    get_action_definition,
+)
+from .service_action_v3_schema import ACTION_SCHEMA_VERSION
+
+
+class ActionV3VerificationError(RuntimeError):
+    """The verifier could not safely inspect an isolated schema-v3 database."""
+
+
+@dataclass(frozen=True, slots=True)
+class VerificationIssue:
+    code: str
+    table: str
+    record_key: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class ActionV3VerificationReport:
+    schema_version: int
+    run_count: int
+    action_count: int
+    endpoint_count: int
+    transition_count: int
+    prerequisite_count: int
+    resource_count: int
+    legacy_operation_count: int
+    quarantine_count: int
+    issues: tuple[VerificationIssue, ...]
+
+    @property
+    def valid(self) -> bool:
+        return not self.issues
+
+
+_REQUIRED_TABLES = frozenset({
+    "runs",
+    "legacy_resource_operations_v2",
+    "legacy_operation_quarantine",
+    "action_attempts",
+    "resource_incarnations",
+    "resource_sequence_counters",
+    "action_attempt_endpoints",
+    "action_attempt_transitions",
+    "action_attempt_prerequisites",
+})
+
+
+class SQLiteActionV3Verifier:
+    """Inspect one existing v3 database using a read-only SQLite connection."""
+
+    def __init__(self, database_path: str | Path):
+        if isinstance(database_path, Path):
+            path = database_path
+        elif isinstance(database_path, str) and database_path.strip():
+            path = Path(database_path)
+        else:
+            raise ValueError("An explicit non-empty database path is required.")
+        if not path.exists() or not path.is_file():
+            raise ValueError("An existing file-backed database is required.")
+        self._path = path.resolve()
+
+    @property
+    def database_path(self) -> Path:
+        return self._path
+
+    def verify(self) -> ActionV3VerificationReport:
+        """Return all detected semantic inconsistencies without modifying data."""
+        uri = self._path.as_uri() + "?mode=ro"
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = sqlite3.connect(uri, uri=True, isolation_level=None)
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("BEGIN")
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version != ACTION_SCHEMA_VERSION:
+                raise ActionV3VerificationError(
+                    "Semantic verification requires an isolated schema-v3 database."
+                )
+            tables = {
+                row["name"] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if not _REQUIRED_TABLES.issubset(tables):
+                raise ActionV3VerificationError("Schema-v3 database is missing required tables.")
+
+            issues: list[VerificationIssue] = []
+            counts = {
+                "run_count": self._count(connection, "runs"),
+                "action_count": self._count(connection, "action_attempts"),
+                "endpoint_count": self._count(connection, "action_attempt_endpoints"),
+                "transition_count": self._count(connection, "action_attempt_transitions"),
+                "prerequisite_count": self._count(connection, "action_attempt_prerequisites"),
+                "resource_count": self._count(connection, "resource_incarnations"),
+                "legacy_operation_count": self._count(connection, "legacy_resource_operations_v2"),
+                "quarantine_count": self._count(connection, "legacy_operation_quarantine"),
+            }
+
+            self._verify_actions(connection, issues)
+            self._verify_resources(connection, issues)
+            self._verify_prerequisites(connection, issues)
+            self._verify_legacy_archive(connection, issues)
+
+            if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                self._issue(issues, "SQLITE_QUICK_CHECK_FAILED", "database", "database",
+                            "SQLite quick_check did not return ok.")
+            fk_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
+            for row in fk_errors:
+                self._issue(
+                    issues, "FOREIGN_KEY_VIOLATION", str(row["table"]),
+                    f"{row['table']}:{row['rowid']}",
+                    f"foreign key {row['fkid']} references {row['parent']}.",
+                )
+            connection.rollback()
+            return ActionV3VerificationReport(
+                schema_version=version, issues=tuple(issues), **counts
+            )
+        except ActionV3VerificationError:
+            raise
+        except (sqlite3.Error, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            raise ActionV3VerificationError(
+                "Could not complete read-only semantic journal verification."
+            ) from exc
+        finally:
+            if connection is not None:
+                if connection.in_transaction:
+                    connection.rollback()
+                connection.close()
+
+    @staticmethod
+    def _count(connection: sqlite3.Connection, table: str) -> int:
+        return int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+
+    @staticmethod
+    def _issue(
+        issues: list[VerificationIssue], code: str, table: str,
+        record_key: str, detail: str,
+    ) -> None:
+        issues.append(VerificationIssue(code, table, record_key, detail))
+
+    def _verify_actions(
+        self, connection: sqlite3.Connection, issues: list[VerificationIssue]
+    ) -> None:
+        attempts = connection.execute(
+            "SELECT * FROM action_attempts ORDER BY journal_order"
+        ).fetchall()
+        allowed = allowed_phase_transitions()
+        for attempt in attempts:
+            op = attempt["operation_id"]
+            try:
+                kind = ActionKind(attempt["kind"])
+                phase = ActionPhase(attempt["phase"])
+            except ValueError:
+                self._issue(issues, "UNKNOWN_ACTION_ENUM", "action_attempts", op,
+                            "Action kind or snapshot phase is not registered.")
+                continue
+
+            payload: dict[str, Any] | None = None
+            try:
+                payload = json.loads(attempt["semantic_payload"])
+                encoded = json.dumps(
+                    payload, sort_keys=True, ensure_ascii=False,
+                    allow_nan=False, separators=(",", ":"),
+                ).encode("utf-8")
+                digest = hashlib.sha256(encoded).hexdigest()
+                if digest != attempt["semantic_digest"]:
+                    self._issue(issues, "SEMANTIC_DIGEST_MISMATCH", "action_attempts", op,
+                                "Canonical semantic payload does not match semantic_digest.")
+                if (
+                    payload.get("operation_id") != op
+                    or payload.get("run_id") != attempt["run_id"]
+                    or payload.get("kind") != kind.value
+                    or payload.get("correlation_id") != attempt["correlation_id"]
+                ):
+                    self._issue(issues, "SNAPSHOT_PAYLOAD_MISMATCH", "action_attempts", op,
+                                "Snapshot identity fields disagree with canonical payload.")
+            except (TypeError, ValueError, AttributeError):
+                self._issue(issues, "INVALID_SEMANTIC_PAYLOAD", "action_attempts", op,
+                            "Semantic payload is not a canonical JSON object.")
+            events = connection.execute(
+                """SELECT from_phase, to_phase, phase_version, result_code
+                   FROM action_attempt_transitions WHERE operation_id=?
+                   ORDER BY phase_version""", (op,)
+            ).fetchall()
+            if not events:
+                self._issue(issues, "MISSING_INITIAL_EVENT", "action_attempt_transitions", op,
+                            "Action attempt has no transition history.")
+                continue
+            if len(events) != attempt["phase_version"] + 1:
+                self._issue(issues, "PHASE_VERSION_GAP", "action_attempt_transitions", op,
+                            "Event count does not equal snapshot phase_version + 1.")
+            previous: ActionPhase | None = None
+            for index, event in enumerate(events):
+                if event["phase_version"] != index:
+                    self._issue(issues, "NONCONTIGUOUS_PHASE_VERSION",
+                                "action_attempt_transitions", op,
+                                f"Expected event version {index}, found {event['phase_version']}.")
+                try:
+                    target = ActionPhase(event["to_phase"])
+                    source = ActionPhase(event["from_phase"]) if event["from_phase"] is not None else None
+                except ValueError:
+                    self._issue(issues, "UNKNOWN_EVENT_PHASE", "action_attempt_transitions", op,
+                                f"Event version {event['phase_version']} has an unknown phase.")
+                    previous = None
+                    continue
+                if index == 0:
+                    if source is not None or target is not ActionPhase.INTENT_RECORDED:
+                        self._issue(issues, "INVALID_INITIAL_EVENT",
+                                    "action_attempt_transitions", op,
+                                    "Version zero must be NULL -> INTENT_RECORDED.")
+                else:
+                    if source is not previous:
+                        self._issue(issues, "EVENT_CHAIN_DISCONTINUITY",
+                                    "action_attempt_transitions", op,
+                                    f"Event version {index} does not start at the prior target phase.")
+                    if source is not None and target not in allowed[source]:
+                        self._issue(issues, "ILLEGAL_PHASE_EDGE",
+                                    "action_attempt_transitions", op,
+                                    f"Transition {source.value} -> {target.value} is not allowed.")
+                previous = target
+            last = events[-1]
+            if (
+                last["phase_version"] != attempt["phase_version"]
+                or last["to_phase"] != phase.value
+                or last["result_code"] != attempt["result_code"]
+            ):
+                self._issue(issues, "SNAPSHOT_EVENT_MISMATCH", "action_attempts", op,
+                            "Current phase/version/result_code does not match the final event.")
+
+            self._verify_action_endpoints(connection, issues, attempt, kind, payload)
+
+    def _verify_action_endpoints(
+        self, connection: sqlite3.Connection, issues: list[VerificationIssue],
+        attempt: sqlite3.Row, kind: ActionKind, payload: dict[str, Any] | None,
+    ) -> None:
+        op = attempt["operation_id"]
+        rows = connection.execute(
+            """SELECT endpoint_role, endpoint_ordinal, run_id, resource_key,
+                      resource_type, resource_sequence
+               FROM action_attempt_endpoints WHERE operation_id=?
+               ORDER BY CASE endpoint_role WHEN 'PRIMARY' THEN 0 ELSE 1 END, endpoint_ordinal""",
+            (op,),
+        ).fetchall()
+        try:
+            definition = get_action_definition(kind)
+            expected = [("PRIMARY", 0, definition.primary_resource_type.value)]
+            expected.extend(
+                ("RELATED", index, resource_type.value)
+                for index, resource_type in enumerate(definition.related_resource_types)
+            )
+        except (ValueError, KeyError):
+            return
+        actual = [
+            (row["endpoint_role"], row["endpoint_ordinal"], row["resource_type"])
+            for row in rows
+        ]
+        if actual != expected:
+            self._issue(issues, "REGISTRY_ENDPOINT_SHAPE_MISMATCH",
+                        "action_attempt_endpoints", op,
+                        "Persisted primary/related endpoints do not match the closed registry.")
+        for row in rows:
+            if row["run_id"] != attempt["run_id"]:
+                self._issue(issues, "CROSS_RUN_ENDPOINT", "action_attempt_endpoints", op,
+                            "Endpoint belongs to a different Run.")
+        if payload is not None:
+            expected_payload = [payload.get("primary")]
+            expected_payload.extend(payload.get("related", []))
+            actual_payload = [
+                {"run_id": row["run_id"], "resource_key": row["resource_key"],
+                 "resource_type": row["resource_type"]}
+                for row in rows
+            ]
+            if actual_payload != expected_payload:
+                self._issue(issues, "ENDPOINT_PAYLOAD_MISMATCH",
+                            "action_attempt_endpoints", op,
+                            "Persisted endpoint identities disagree with canonical payload.")
+
+    def _verify_resources(
+        self, connection: sqlite3.Connection, issues: list[VerificationIssue]
+    ) -> None:
+        resources = connection.execute("SELECT * FROM resource_incarnations").fetchall()
+        for resource in resources:
+            key = resource["resource_key"]
+            try:
+                resource_type = ResourceType(resource["resource_type"])
+            except ValueError:
+                self._issue(issues, "UNKNOWN_RESOURCE_TYPE", "resource_incarnations", key,
+                            "Resource type is not registered.")
+                continue
+            creator = connection.execute(
+                "SELECT run_id, kind FROM action_attempts WHERE operation_id=?",
+                (resource["created_by_operation_id"],),
+            ).fetchone()
+            if creator is None:
+                self._issue(issues, "MISSING_CREATOR_ACTION", "resource_incarnations", key,
+                            "Resource creator operation does not exist.")
+            else:
+                try:
+                    creator_kind = ActionKind(creator["kind"])
+                    definition = get_action_definition(creator_kind)
+                    primary = connection.execute(
+                        """SELECT run_id, resource_key, resource_type
+                           FROM action_attempt_endpoints
+                           WHERE operation_id=? AND endpoint_role='PRIMARY' AND endpoint_ordinal=0""",
+                        (resource["created_by_operation_id"],),
+                    ).fetchone()
+                    if (
+                        creator["run_id"] != resource["run_id"]
+                        or definition.primary_resource_type is not resource_type
+                        or primary is None
+                        or primary["resource_key"] != key
+                        or primary["resource_type"] != resource_type.value
+                        or primary["run_id"] != resource["run_id"]
+                    ):
+                        self._issue(issues, "CREATOR_BINDING_MISMATCH",
+                                    "resource_incarnations", key,
+                                    "Creator action is not the matching primary Create incarnation.")
+                except (ValueError, KeyError):
+                    self._issue(issues, "INVALID_CREATOR_ACTION",
+                                "resource_incarnations", key,
+                                "Creator action kind is not registered.")
+
+        endpoint_rows = connection.execute(
+            """SELECT run_id, resource_key, resource_type, resource_sequence
+               FROM action_attempt_endpoints ORDER BY run_id, resource_key, resource_sequence"""
+        ).fetchall()
+        grouped: dict[tuple[str, str], list[int]] = {}
+        for row in endpoint_rows:
+            identity = (row["run_id"], row["resource_key"])
+            grouped.setdefault(identity, []).append(row["resource_sequence"])
+            incarnation = connection.execute(
+                """SELECT resource_type FROM resource_incarnations
+                   WHERE run_id=? AND resource_key=?""", identity
+            ).fetchone()
+            if incarnation is None or incarnation["resource_type"] != row["resource_type"]:
+                self._issue(issues, "ENDPOINT_INCARNATION_MISMATCH",
+                            "action_attempt_endpoints", f"{identity[0]}:{identity[1]}",
+                            "Endpoint does not resolve to the exact resource incarnation.")
+        counters = {
+            (row["run_id"], row["resource_key"]): row["last_sequence"]
+            for row in connection.execute("SELECT * FROM resource_sequence_counters")
+        }
+        for identity, sequences in grouped.items():
+            ordered = sorted(sequences)
+            if ordered != list(range(1, len(ordered) + 1)):
+                self._issue(issues, "RESOURCE_SEQUENCE_GAP", "action_attempt_endpoints",
+                            f"{identity[0]}:{identity[1]}",
+                            "Resource endpoint sequences are not contiguous from 1.")
+            if counters.get(identity) != max(ordered):
+                self._issue(issues, "RESOURCE_COUNTER_MISMATCH",
+                            "resource_sequence_counters", f"{identity[0]}:{identity[1]}",
+                            "Counter does not equal the maximum committed endpoint sequence.")
+        for identity, counter in counters.items():
+            if identity not in grouped or counter < 1:
+                self._issue(issues, "ORPHAN_RESOURCE_COUNTER",
+                            "resource_sequence_counters", f"{identity[0]}:{identity[1]}",
+                            "Counter has no endpoint history or is below one.")
+
+    def _verify_prerequisites(
+        self, connection: sqlite3.Connection, issues: list[VerificationIssue]
+    ) -> None:
+        edges = connection.execute(
+            """SELECT p.operation_id, p.prerequisite_operation_id,
+                      a.run_id AS action_run, a.journal_order AS action_order,
+                      a.semantic_payload, r.run_id AS prerequisite_run,
+                      r.journal_order AS prerequisite_order, r.phase AS prerequisite_phase
+               FROM action_attempt_prerequisites p
+               JOIN action_attempts a ON a.operation_id=p.operation_id
+               LEFT JOIN action_attempts r ON r.operation_id=p.prerequisite_operation_id"""
+        ).fetchall()
+        actual: dict[str, list[str]] = {}
+        for edge in edges:
+            op = edge["operation_id"]
+            actual.setdefault(op, []).append(edge["prerequisite_operation_id"])
+            if edge["prerequisite_run"] is None:
+                self._issue(issues, "MISSING_PREREQUISITE", "action_attempt_prerequisites", op,
+                            "Prerequisite operation does not exist.")
+            elif edge["action_run"] != edge["prerequisite_run"]:
+                self._issue(issues, "CROSS_RUN_PREREQUISITE",
+                            "action_attempt_prerequisites", op,
+                            "Prerequisite belongs to another Run.")
+            elif edge["prerequisite_order"] >= edge["action_order"]:
+                self._issue(issues, "NONCAUSAL_PREREQUISITE",
+                            "action_attempt_prerequisites", op,
+                            "Prerequisite is not earlier in journal order.")
+            elif edge["prerequisite_phase"] != ActionPhase.CONFIRMED.value:
+                self._issue(issues, "UNCONFIRMED_PREREQUISITE",
+                            "action_attempt_prerequisites", op,
+                            "Persisted prerequisite is not in CONFIRMED phase.")
+        for attempt in connection.execute(
+            "SELECT operation_id, semantic_payload FROM action_attempts"
+        ):
+            op = attempt["operation_id"]
+            try:
+                payload = json.loads(attempt["semantic_payload"])
+                expected = payload.get("prerequisite_operation_ids")
+                if not isinstance(expected, list) or actual.get(op, []) != expected:
+                    self._issue(issues, "PREREQUISITE_PAYLOAD_MISMATCH",
+                                "action_attempt_prerequisites", op,
+                                "Prerequisite edge set/order disagrees with canonical payload.")
+            except (TypeError, ValueError, AttributeError):
+                continue
+
+    def _verify_legacy_archive(
+        self, connection: sqlite3.Connection, issues: list[VerificationIssue]
+    ) -> None:
+        archives = connection.execute(
+            "SELECT operation_id, run_id FROM legacy_resource_operations_v2"
+        ).fetchall()
+        quarantines = connection.execute(
+            "SELECT operation_id, run_id, reason_code, disposition FROM legacy_operation_quarantine"
+        ).fetchall()
+        quarantine_by_id = {row["operation_id"]: row for row in quarantines}
+        archive_ids = {row["operation_id"] for row in archives}
+        for row in archives:
+            quarantine = quarantine_by_id.get(row["operation_id"])
+            if quarantine is None:
+                self._issue(issues, "LEGACY_OPERATION_NOT_QUARANTINED",
+                            "legacy_resource_operations_v2", row["operation_id"],
+                            "Archived v2 operation has no independent quarantine record.")
+            elif (
+                quarantine["run_id"] != row["run_id"]
+                or quarantine["reason_code"] != "UNSEQUENCED_V2_HISTORY"
+            ):
+                self._issue(issues, "LEGACY_QUARANTINE_BINDING_MISMATCH",
+                            "legacy_operation_quarantine", row["operation_id"],
+                            "Quarantine Run/reason does not match its archived operation.")
+        for row in quarantines:
+            if row["operation_id"] not in archive_ids:
+                self._issue(issues, "ORPHAN_LEGACY_QUARANTINE",
+                            "legacy_operation_quarantine", row["operation_id"],
+                            "Quarantine record has no archived v2 operation.")
+            if row["disposition"] not in {"UNRESOLVED", "RECONCILED"}:
+                self._issue(issues, "UNKNOWN_QUARANTINE_DISPOSITION",
+                            "legacy_operation_quarantine", row["operation_id"],
+                            "Quarantine disposition is not registered.")
+
+
+__all__ = [
+    "ActionV3VerificationError",
+    "ActionV3VerificationReport",
+    "SQLiteActionV3Verifier",
+    "VerificationIssue",
+]
