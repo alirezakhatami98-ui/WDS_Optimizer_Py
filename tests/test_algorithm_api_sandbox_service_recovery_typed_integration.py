@@ -220,3 +220,40 @@ def test_typed_provider_rejects_service_instance_id_not_owned_by_store(tmp_path)
             store, evidence_provider=lambda _op: None,
             service_instance_id="other-service",
         )
+
+
+
+def test_same_resource_with_same_observation_but_conflicting_native_identity_is_quarantined(tmp_path):
+    store, run, (first,) = setup_store(tmp_path)
+    second = store.begin_resource_operation(
+        run.run_id, ResourceOperationKind.RELEASE_WORKSPACE,
+        first.resource_key, now_utc=NOW,
+    )
+    results = {
+        first.operation_id: evidence_for(first, NativeObservation.OWNED_ACTIVE),
+        second.operation_id: evidence_for(second, NativeObservation.OWNED_ACTIVE),
+    }
+    conflicting = results[second.operation_id]
+    results[second.operation_id] = RecoveryEvidence(
+        schema_version=conflicting.schema_version,
+        service_instance_id=conflicting.service_instance_id,
+        run_id=conflicting.run_id,
+        operation_id=conflicting.operation_id,
+        resource_key=conflicting.resource_key,
+        resource_type=conflicting.resource_type,
+        observation=conflicting.observation,
+        observed_at_utc=conflicting.observed_at_utc,
+        native_identity=NativeIdentityEvidence(
+            resource_type=conflicting.resource_type,
+            stable_id="different-native-object",
+            generation="generation-01",
+        ),
+        evidence_status=conflicting.evidence_status,
+    )
+
+    report = ServiceRecoveryOrchestrator(
+        store, evidence_provider=lambda op: results[op.operation_id],
+        service_instance_id=SERVICE_ID,
+    ).assess_startup(now_utc=NOW)
+
+    assert report.assessments[0].decision is RecoveryDecision.QUARANTINE
