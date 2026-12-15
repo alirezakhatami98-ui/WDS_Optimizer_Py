@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Architecture baseline and network-map technical audit recorded; application implementation not yet started.  
+**Status:** Architecture baseline and network-map technical audit recorded; first map-hardening slice implemented and awaiting local test verification.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -128,6 +128,9 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 **Exit criteria:** no regression in upload, model configuration, simulation/optimization launch, results, comparison, and reporting workflows; extracted modules have focused tests where practical.
 
 ### Phase 2 — Network schematic and inspection
+- [x] Validate schematic XY coordinates; omit affected nodes/links safely and report actionable diagnostics.
+- [x] Validate hydraulic pressure, velocity, and diameter vector lengths against snapshot element-name lists before building overlays.
+- [ ] Verify the new map-hardening tests and existing UI regression suite locally.
 - Harden coordinate availability/validation and handle missing coordinates explicitly.
 - Improve fit-to-network, pan/zoom, legends, node/link selection, and element inspection.
 - Add result overlays only for compatible, validated variables and selected time indices.
