@@ -2,10 +2,7 @@ import sqlite3
 
 import pytest
 
-from wds_optimizer.algorithm_api.sandbox.service_state_store import (
-    ResourceOperationKind,
-    SQLiteServiceStateStore,
-)
+from wds_optimizer.algorithm_api.sandbox.service_state_store import SQLiteServiceStateStore
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     PRODUCTION_ACTION_SCHEMA_VERSION,
     ProductionActionSchemaV3Error,
@@ -216,6 +213,59 @@ def test_verifier_rejects_missing_full_service_index_or_trigger(tmp_path):
         connection.close()
 
     with pytest.raises(ProductionActionSchemaV3Error, match="triggers are incomplete"):
+        SQLiteProductionActionSchemaV3(store.database_path)
+
+
+def test_verifier_rejects_incorrect_quarantine_foreign_key_shape(tmp_path):
+    store = make_schema(tmp_path)
+    connection = sqlite3.connect(store.database_path)
+    try:
+        connection.execute("PRAGMA foreign_keys=OFF")
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("""
+            CREATE TABLE quarantine_rebuilt (
+                operation_id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL,
+                reason_code TEXT NOT NULL CHECK (reason_code = 'UNSEQUENCED_V2_HISTORY'),
+                disposition TEXT NOT NULL CHECK (disposition IN ('UNRESOLVED', 'RECONCILED')),
+                created_at_utc TEXT NOT NULL,
+                FOREIGN KEY (operation_id)
+                    REFERENCES legacy_resource_operations_v2(operation_id)
+            )
+        """)
+        connection.execute("DROP TABLE legacy_operation_quarantine")
+        connection.execute("ALTER TABLE quarantine_rebuilt RENAME TO legacy_operation_quarantine")
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(ProductionActionSchemaV3Error, match="foreign-key contract"):
+        SQLiteProductionActionSchemaV3(store.database_path)
+
+
+def test_verifier_rejects_missing_check_constraint_on_action_table(tmp_path):
+    store = make_schema(tmp_path)
+    connection = sqlite3.connect(store.database_path)
+    try:
+        connection.execute("PRAGMA foreign_keys=OFF")
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("""
+            CREATE TABLE action_attempt_prerequisites_rebuilt (
+                operation_id TEXT NOT NULL REFERENCES action_attempts(operation_id),
+                prerequisite_operation_id TEXT NOT NULL REFERENCES action_attempts(operation_id),
+                PRIMARY KEY (operation_id, prerequisite_operation_id)
+            )
+        """)
+        connection.execute("DROP TABLE action_attempt_prerequisites")
+        connection.execute(
+            "ALTER TABLE action_attempt_prerequisites_rebuilt RENAME TO action_attempt_prerequisites"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    # The current verifier must fail closed on the altered table contract.
+    with pytest.raises(ProductionActionSchemaV3Error):
         SQLiteProductionActionSchemaV3(store.database_path)
 
 
