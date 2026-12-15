@@ -88,7 +88,7 @@ def test_production_store_persists_intent_and_verifier_accepts_full_service_sche
     assert report.valid
     assert report.action_count == 1
     assert report.endpoint_count == 1
-    assert report.transition_count == 1
+    assert report.transition_count == 2
 
 
 def test_production_store_rejects_database_with_broken_full_service_contract(tmp_path):
