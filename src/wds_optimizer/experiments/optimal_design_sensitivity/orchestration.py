@@ -5,7 +5,7 @@ writes and resume validation are implemented in the persistence layer.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from numbers import Integral
 from typing import Any, Callable, Mapping
 
@@ -175,6 +175,25 @@ def run_study_matrix(
                         seed,
                         cancel_callback=cancel_callback,
                     )
+                    # Physical scenarios must not alter the pipe-sizing
+                    # objective for an unchanged fixed diameter vector.
+                    if (
+                        result.status is RunStatus.SUCCESS
+                        and result.score is not None
+                        and stage_a.score is not None
+                        and not np.isclose(
+                            result.score, stage_a.score, rtol=1e-12, atol=1e-10
+                        )
+                    ):
+                        result = replace(
+                            result,
+                            status=RunStatus.FAILED,
+                            error_type="FixedDesignCostInvariantError",
+                            error_message=(
+                                "Fixed-design objective cost changed across "
+                                "physical scenarios for an unchanged diameter vector."
+                            ),
+                        )
                 runs[key] = result
 
             # Stage C: each perturbed scenario gets a fresh independent SADE run.
