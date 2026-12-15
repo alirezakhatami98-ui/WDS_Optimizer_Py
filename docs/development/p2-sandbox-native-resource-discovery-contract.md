@@ -139,6 +139,190 @@ The assignment action must bind both the Worker subject key/type and Job target 
 
 Each v3 action definition must be closed and declare its resource endpoint(s), preconditions, side effect, independent postcondition, dependency edges, retry rules, terminal outcomes, and compensation semantics (including an explicit “irreversible/no inverse” value). No native provider or action executor is authorized by this audit.
 
+### 4.6 Closed Windows action registry — design baseline for schema v3
+
+This registry is the normative action vocabulary for the next store migration.
+It describes intended contracts, not a claim that the corresponding native
+providers or executors exist. An action may be present in the design registry
+while remaining disabled for execution. No entry below authorizes production
+Service mutation.
+
+#### 4.6.1 Common operation envelope
+
+Every durable action attempt has exactly one `operation_id`, one immutable
+`resource_key` for each resource endpoint, a closed action kind, a per-resource
+sequence, and the action-neutral phase history. The v3 phase vocabulary is:
+
+- `INTENT_RECORDED`: durable intent committed before the native side effect.
+- `APPLIED_UNCONFIRMED`: the side effect may have occurred, but its
+  postcondition is not yet independently established.
+- `CONFIRMED`: the declared postcondition for this action is independently
+  established. It does not imply a later lifecycle action.
+- `NO_EFFECT_CONFIRMED`: evidence establishes that this attempt did not
+  produce its declared side effect.
+- `AMBIGUOUS`: neither effect nor no-effect can be established safely.
+
+Only the first phase is non-terminal. Terminal phases are immutable. A retry
+is a new operation ID and a new sequence; it never increments an attempt
+counter or rewrites an earlier attempt. A later action is admissible only when
+its prerequisites are satisfied by the ordered history and current evidence.
+
+A successful API return is not automatically the action's final confirmation.
+The registry distinguishes:
+- **API outcome:** whether the API accepted or rejected the request;
+- **postcondition:** whether the intended native state is independently true;
+- **lifecycle outcome:** whether dependent resources may proceed or be released.
+
+If the API accepted a termination request, the termination-request action may
+be confirmed as accepted, while process exit and Job emptiness remain separate
+observations. If an API call returns an error but its side effect cannot be
+excluded, record AMBIGUOUS rather than NO_EFFECT_CONFIRMED.
+
+#### 4.6.2 Durable action catalog
+
+| Action kind | Endpoint(s) | Preconditions | Side effect and confirmation contract | Dependency / compensation | Current status |
+|---|---|---|---|---|---|
+| `CREATE_WORKSPACE` | one WORKSPACE | Fresh Service-generated key; trusted provider; durable intent | Create exactly one per-run workspace. Confirm canonical volume + directory/file identity and ownership binding; path existence alone is insufficient. | Before Profile/IPC/Worker. No reuse after release. Delete only through `RELEASE_WORKSPACE`. | Provider injected; production provider absent. |
+| `CONFIGURE_WORKSPACE_ACL` | one WORKSPACE | Exact created workspace identity; approved security descriptor | Apply the fixed product policy; independently read back owner, DACL and inheritance/reparse behavior. | After create, before Worker. No generic restore of unknown prior ACL; workspace is newly created and later released as a whole. | Not implemented / security gate open. |
+| `RELEASE_WORKSPACE` | one WORKSPACE | Exact incarnation confirmed; process tree exited; no dependent open/use remains | Remove only the exact owned workspace incarnation; confirm absence using stable filesystem identity and complete scope. | Last durable workspace action. No release while Worker/descendants or dependent operations are active/ambiguous. | Provider injected; production release proof absent. |
+| `CREATE_PROFILE` | one APPCONTAINER_PROFILE | Fresh unique profile name/key; no adoption of pre-existing profile | Call CreateAppContainerProfile; bind returned profile identity/SID to the intent. Confirm the exact newly created profile. The returned SID buffer is transient process memory, not another durable resource. | Before Worker creation. Profile remains until process tree exit. | Prototype implementation exists; restart discovery/ownership proof absent. |
+| `DELETE_PROFILE` | one APPCONTAINER_PROFILE | Exact profile incarnation; Worker process tree exited; no process can still use it | Delete the exact profile; independently reconcile the profile's resulting state. API success alone must not be used to resolve a conflicting identity. | After process-tree exit. No inverse; a new profile requires a new key/name. | Prototype cleanup exists; native restart evidence absent. |
+| `CREATE_IPC` | one IPC_ENDPOINT group | Fresh run; bounded anonymous-pipe construction; exact endpoint roles | Create Host and child pipe endpoint handles; confirm each expected handle exists and endpoint direction/ownership is correct. | Before Worker creation. Anonymous handles are process-local and not reopenable after Service restart. | Prototype implementation exists; restart discovery impossible for lost anonymous handles. |
+| `CLOSE_IPC` | one IPC_ENDPOINT group | Worker/descendant inherited copies are authoritatively gone; endpoint owner still identifies exact handles | Close each Host-side endpoint handle; confirm each local close succeeded and clear only that owned reference. This does not prove unrelated duplicated handles are gone. | After process-tree exit. Per-handle retry; never mark aggregate endpoint owner closed while a handle remains. | Prototype implementation exists; aggregate retry audit required. |
+| `CREATE_JOB_OBJECT` | one JOB_OBJECT | Fresh resource key; approved object namespace and DACL design | Create a new Job Object and bind its exact incarnation to the Service/run. A returned unnamed handle proves only current-process access, not restart discoverability. | Before Configure limits and Worker creation. No replacement under an old key. | Prototype creates unnamed Job; restart recovery blocked. |
+| `CONFIGURE_JOB_LIMITS` | one JOB_OBJECT | Exact created Job; closed approved limits; no Worker assigned yet | Set all required limits and query them back; confirm exact equality for every required field and flag. | After create, before Worker assignment. Reapplication only after identity revalidation; storage quota is not part of Job limits. | Prototype set/query exists; native membership proof separate. |
+| `CREATE_WORKER` | one WORKER_PROCESS | Workspace, Profile, IPC, Job/limits, trusted runtime; durable intent; exact inherited-handle allowlist | Create one suspended process and primary thread; capture process incarnation and handles. Confirm both handles and immutable process identity. If creation may have succeeded but trustworthy handles are missing, AMBIGUOUS. | After prerequisites; Worker must remain suspended until assignment and gate. No blind retry after ambiguous creation. | Prototype exists; not production-authorized. |
+| `ASSIGN_WORKER_TO_JOB` | subject WORKER_PROCESS + target JOB_OBJECT | Exact live suspended Worker and configured Job; both endpoints bound to same run | Assign the exact process to the exact Job. Confirm by an independent membership query against that process incarnation and Job. | After Create Worker and Configure Job, before Resume. Irreversible; no UNASSIGN compensation. | Prototype assignment exists; exact membership readback missing. |
+| `RESUME_WORKER` | one WORKER_PROCESS, with Job relationship prerequisite | Exact suspended Worker; confirmed Job assignment and limits; every SecurityGate passed; one-time run-bound authorization | Call ResumeThread once. Confirm the expected prior suspend count and successful resume request. This does not prove application readiness; IPC handshake is a subsequent protocol observation. | Last provisioning action. No inverse to restore a safely suspended state; terminate on an unsafe/ambiguous resume outcome. | Prototype exists; SecurityGate remains unimplemented/unauthorized for arbitrary source. |
+| `TERMINATE_JOB` | one JOB_OBJECT | Exact Job identity and membership boundary; durable termination intent; authorized cleanup path | Request termination of all Job members. Confirmation means the request was accepted only; it does not mean all processes exited or the Job is empty. | Cleanup action before wait/exit observations. No resume/undo compensation. | Native API wrapper exists; production action executor not authorized. |
+| `TERMINATE_PROCESS` | one WORKER_PROCESS | Exact process incarnation; positive evidence it is not assigned to a Job; durable intent | Request termination of that process. Confirmation means request accepted only; process exit requires a separate wait/observation. | Use only when non-assignment is established. If assignment may have occurred, do not choose this action as a fallback. | Native API wrapper exists; production action executor not authorized. |
+
+The registry intentionally has no `RELEASE_JOB_OBJECT` action. A Job Object is
+not deleted by a dedicated delete API: its object lifetime depends on process
+membership and remaining handles. Closing the Service's Job HANDLE is a
+process-local handle-release operation, not proof that the Job object was
+destroyed. The current unnamed Job also cannot be reopened after Service
+restart. The Job remains unreconciled/quarantined if its identity or membership
+cannot be established.
+
+#### 4.6.3 Local handle and memory cleanup — not durable resource actions
+
+The following operations must be tracked by retry-safe in-process owners, but
+must not be misrepresented as durable OS resource lifecycle actions:
+
+- **Close parent-side child-pipe copies:** after successful process creation,
+  close the Host process's redundant copies of the two inherited child handles.
+  Worker copies remain live. A failure retains the exact parent handles for
+  retry; it does not authorize closing Host IPC endpoints.
+- **Close Worker process/thread HANDLEs:** after exact process-tree exit has
+  been established, close the process and primary-thread HANDLEs independently.
+  A failed CloseHandle retains only that failed handle for retry.
+- **Close Job HANDLE:** only after Job membership/emptiness prerequisites are
+  satisfied. With KILL_ON_JOB_CLOSE, closing the last handle while members
+  remain may terminate them; handle closure is not the termination proof.
+- **Free AppContainer SID buffer:** FreeSid releases API-allocated memory in
+  the Service process. It is not a durable profile deletion or independent
+  resource release. Service-process exit reclaims this memory; the profile
+  itself may survive and must be reconciled separately.
+- **Wait for Worker exit / query Job emptiness / query Job membership:** these
+  are read-only observations, not side-effect actions. They must produce
+  typed, identity-bound evidence. Primary-process exit and Job-empty are
+  distinct facts.
+
+These local operations require per-handle/per-buffer ownership flags and
+retry-safe close semantics. A wrapper must not set its aggregate `closed`
+flag until every owned local handle has either been closed successfully or
+ownership has been explicitly transferred to a recovery owner.
+
+#### 4.6.4 Explicitly disabled or retired action kinds
+
+- `APPLY_STORAGE_POLICY` is **disabled and excluded from the executable
+  registry** until the storage mechanism, full writable-path coverage,
+  per-run and aggregate enforcement, release semantics, and independent
+  native readback are specified. Job CPU/memory limits are not disk quota.
+- `RELEASE_IDENTITY` is retired. The AppContainer SID buffer is transient
+  memory; the persistent AppContainer profile is deleted by
+  `DELETE_PROFILE`. Service-instance identity is durable metadata, not a
+  resource to release per run.
+- `ASSIGN_JOB` is retired and replaced by `ASSIGN_WORKER_TO_JOB`, which
+  explicitly binds two typed endpoints.
+- `TERMINATE_WORKER` is retired and split into `TERMINATE_JOB` and
+  `TERMINATE_PROCESS`; the latter is forbidden when Job assignment is
+  confirmed or ambiguous.
+- `RELEASE_INTENT_RECORDED` and `RELEASED_CONFIRMED` are retired as generic
+  phases. Release is represented by its own action kind reaching CONFIRMED.
+- No `UNASSIGN_WORKER_FROM_JOB` or generic `DELETE_JOB_OBJECT` action may be
+  added: neither matches the native lifecycle semantics.
+
+#### 4.6.5 Cross-action admissibility rules
+
+1. A resource key binds to one run, one resource type, and one resource
+   incarnation. A new incarnation always gets a new key.
+2. Each action row has one primary resource endpoint. A relationship action
+   such as ASSIGN_WORKER_TO_JOB additionally stores a typed target endpoint;
+   both endpoints must belong to the same run and be confirmed live.
+3. Per-resource sequence is allocated transactionally. Timestamps and
+   correlation IDs are not causal ordering.
+4. CREATE_WORKER is inadmissible until Workspace creation and ACL policy,
+   Profile creation, IPC creation, Job creation, and Job-limit configuration
+   are confirmed. If ACL policy is not implemented and verified, Worker
+   execution remains disabled.
+5. ASSIGN_WORKER_TO_JOB requires a confirmed suspended Worker and configured
+   Job. A failed/ambiguous assignment must be resolved by fresh membership
+   evidence; it must never be treated as unassigned by assumption.
+6. RESUME_WORKER requires confirmed assignment, exact Job policy readback,
+   and SecurityGate authorization. No timeout or missing handshake permits
+   replaying the same Resume action.
+7. TERMINATE_JOB and TERMINATE_PROCESS are mutually exclusive strategies for
+   the same Worker incarnation. Process termination is admissible only with
+   positive evidence that assignment never occurred.
+8. Process-tree exit and Job emptiness are prerequisites for releasing IPC,
+   Profile, and Workspace. Closing a HANDLE is not a substitute for either
+   observation.
+9. DELETE_PROFILE and RELEASE_WORKSPACE require exact incarnation identity
+   and dependency clearance. A stale path/name or a matching user-writable
+   marker is insufficient.
+10. Any ambiguous action blocks dependent actions. No new create/release or
+    replacement resource may be silently substituted for an ambiguous one.
+11. Action history is append-only. Terminal action outcomes cannot be rewritten;
+    reconciliation appends new evidence or a new action attempt.
+12. The store must reject illegal ordering, duplicate singleton creation for
+    one live resource key, cross-run relationship endpoints, invalid retry
+    sequencing, and attempts to release resources with live dependents.
+
+#### 4.6.6 Schema-v3 implementation requirements
+
+The schema migration must introduce, at minimum:
+
+- closed action-kind registry above, with disabled actions distinguishable
+  from executable actions;
+- action-neutral phases including `NO_EFFECT_CONFIRMED`;
+- per-resource monotonic `resource_sequence` allocated in the same write
+  transaction as intent insertion;
+- a typed secondary endpoint for relationship actions, including
+  `related_resource_key` and `related_resource_type` for
+  ASSIGN_WORKER_TO_JOB;
+- append-only operation transition journal with per-operation version,
+  timestamp, reason/result code, and exact final-state/snapshot consistency;
+- immutable action attempt identity; no phase-derived `attempt_count`;
+- a registry-driven validator for preconditions and allowed action order;
+- explicit quarantine for legacy rows whose old release-phase semantics or
+  action kind cannot be mapped without guessing.
+
+The migration must not claim that a row with phase CONFIRMED is a released
+resource unless its action kind is a release action. Legacy schema-v2 rows
+with `RELEASE_INTENT_RECORDED` or `RELEASED_CONFIRMED` on create-kind rows
+cannot be reinterpreted as action-neutral outcomes. Preserve their original
+evidence and mark the affected run/resource history for quarantine or require
+an explicit, auditable operator resolution. Do not fabricate a v3 sequence
+from timestamp ordering when two legacy actions may have occurred
+concurrently; if causal order is not provable, quarantine.
+
+No code migration or native action executor is included in this contract
+update. The next implementation slice is the pure registry/data model and
+validation tests, followed by a separately reviewed SQLite schema-v3
+migration.
+
 ## 5. Typed observation evidence
 
 The current enum-only callback is a test seam, not the future native provider contract.
