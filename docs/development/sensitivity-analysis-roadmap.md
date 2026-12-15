@@ -140,14 +140,16 @@ For input (x_i), a central-difference estimate (when both sides are valid) is:
 
 [
 S_i^{mathrm{abs}} approx
-rac{f(x_i+h_i)-f(x_i-h_i)}{2h_i}
+
+rac{f(x_i+h_i)-f(x_i-h_i)}{2h_i}
 ]
 
 A dimensionless standardized form may be reported as:
 
 [
 S_i^{mathrm{rel}} approx
-rac{x_i}{f(x)} S_i^{mathrm{abs}}
+
+rac{x_i}{f(x)} S_i^{mathrm{abs}}
 ]
 
 The implementation must define behavior when (x_i=0), (f(x)=0), outputs change sign, or a perturbation violates physical/model bounds. Prefer a documented alternative normalization or report the absolute derivative rather than emitting misleading infinities.
@@ -196,7 +198,6 @@ The following is a design direction, not yet an approved public API.
 - Decide public naming, serialization, and versioning only after the first vertical slice has been validated.
 
 ### 5.2 Failure semantics
-
 A scenario that fails to converge must not be silently converted into a plausible numeric response or silently dropped from a sensitivity estimate.
 
 Represent at least:
@@ -230,7 +231,8 @@ NYTP is not merely another topology fixture. Its documented reference formulatio
 [
 D_{mathrm{eq}} =
 left(D_{mathrm{existing}}^{2.63}
-+ D_{mathrm{new}}^{2.63}ight)^{1/2.63}
++ D_{mathrm{new}}^{2.63}
+ight)^{1/2.63}
 ]
 
 The associated cost is assigned to the added pipe, rather than treating the decision as a simple replacement of the original pipe diameter.
@@ -294,9 +296,9 @@ Tasks:
 - [x] Add a two-scale OAT check for the selected-set minimum-pressure derivative across all three parameter families and both benchmark networks (5% relative tolerance; local consistency only).
 - [x] Add exact-repeat OAT checks comparing raw baseline/minus/plus responses and all derivatives on both benchmark networks.
 - [x] Add Fast EPANET signed-flow extraction in SI m³/s and compare baseline pressure, signed flow, and velocity against WNTR on both benchmark networks (28 focused tests and 96 integrated tests confirmed locally).
-- [x] Add a Fast scenario runner that initializes EPANET from each already-isolated, physically perturbed WNTR scenario; this avoids introducing mutable Toolkit setters for demand, roughness, and reservoir head (cross-backend scenario validation pending).
-- [ ] Cross-validate Fast OAT baseline/minus/plus responses and derivatives against WNTR for each physical parameter family before enabling backend selection as a supported analysis option.
-- [ ] Add any further unit, parameter-bound, and identifier-alignment tests exposed by validation.
+- [x] Add a Fast scenario runner that initializes EPANET from each already-isolated, physically perturbed WNTR scenario; this avoids introducing mutable Toolkit setters for demand, roughness, and reservoir head.
+- [x] Cross-validate Fast OAT baseline/minus/plus responses and derivatives against WNTR for each physical parameter family on Hanoi and Two-loop. The six-case matrix compares pressure, signed flow, velocity, and all finite-difference derivatives.
+- [x] Add unit, parameter-bound, and identifier-alignment regression coverage exposed during validation; the runner fixture was corrected to provide explicit junction/pipe inventories while production ID validation remained strict.
 - [ ] Validate selected physical checks on both benchmark networks beyond the currently tested minimum-pressure invariants.
 - [ ] Document limitations and unsupported parameter classes.
 
@@ -394,8 +396,7 @@ Risks:
 - mutation leakage between scenarios;
 - inconsistent units or node/link ordering;
 - derivative estimates dominated by a poor perturbation step;
-- failed hydraulic scenarios biasing estimates;
-- stochastic optimizer noise being mistaken for physical sensitivity;
+- failed hydraulic scenarios biasing estimates;- stochastic optimizer noise being mistaken for physical sensitivity;
 - treating correlated physical inputs as independent in global analysis;
 - treating NYTP pipe duplication as simple diameter replacement.
 
@@ -594,7 +595,6 @@ No existing public API contract is to be changed as part of this work.
 
 
 ### Session update — 2026-12-15 (two-scale OAT stability check)
-
 - **Phase / task:** Phase 1 numerical validation, first step-size stability gate.
 - **Confirmed validation:** The user reports all six one-scale WNTR benchmark cases passing (three physical parameter families × Hanoi/Two-loop) and the focused integrated suite passing (93 tests).
 - **New test committed, pending local execution:** Each benchmark case now repeats OAT at half the original step and compares the selected-set minimum-pressure derivative between scales. The acceptance tolerance is 5% relative with a small absolute floor; the reservoir-head translation invariant remains checked separately.
@@ -628,5 +628,8 @@ No existing public API contract is to be changed as part of this work.
 - **Fast result surface:** Fast EPANET now returns signed link flow in SI m³/s alongside pressure in metres and velocity magnitude in m/s. Baseline parity is tested on Hanoi and Two-loop.
 - **Implementation committed:** Added `run_fast_scenario`, which validates selected IDs, constructs a fresh `FastEpanetSolver` from the already-isolated physically perturbed WNTR network, solves the selected pipe/junction response, closes the Toolkit project, and returns the shared ID-aligned response type.
 - **OAT backend selection:** `run_oat_sensitivity(..., backend="wntr_epanet"|"fast_epanet")` now explicitly selects the scenario runner. WNTR remains the default/reference; Fast EPANET does not silently replace it or fall back without reporting.
-- **Cross-validation tests committed, local execution pending:** Six Hanoi/Two-loop × demand/roughness/reservoir-head cases compare Fast and WNTR baseline/minus/plus pressure, signed flow, velocity, and all finite-difference derivatives.
-- **Next step:** Run the six-case cross-backend OAT matrix and the focused integrated suite. Any mismatch should be diagnosed at raw scenario level before changing derivative tolerances.
+- **Cross-validation confirmed locally:** The user reports the six-case Hanoi/Two-loop × demand/roughness/reservoir-head matrix passing. Fast and WNTR baseline/minus/plus pressure, signed flow, velocity, and all finite-difference derivatives are compared.
+- **Fixture correction:** The WNTR runner test double now declares its junction and pipe ID inventories. Production identifier-membership validation was retained unchanged.
+- **Confirmed local validation after the fixture correction:** `tests/test_hydraulic_sensitivity_response.py tests/test_hydraulic_sensitivity_oat.py tests/test_hydraulic_sensitivity_oat_benchmarks.py` — **28 passed in 11.03s**; integrated focused hydraulic/sensitivity regression set — **102 passed in 10.18s**.
+- **Interpretation:** This closes the current cross-backend OAT validation gate for the three implemented physical parameter families on the two Phase A benchmark networks. It does not establish global sensitivity, EPS/time-series behavior, or validation for untested parameter classes.
+- **Next step:** Expand physical validation beyond the current minimum-pressure invariants, review all response-family derivative behavior and parameter-bound semantics, and document unsupported parameter classes before treating Phase 2 as complete.
