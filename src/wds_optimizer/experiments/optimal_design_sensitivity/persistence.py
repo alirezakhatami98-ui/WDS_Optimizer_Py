@@ -451,6 +451,7 @@ class StudyArtifactStore:
         execution: Any,
         *,
         element_ids_by_network: Mapping[str, Mapping[str, tuple[str, ...] | list[str]]],
+        retry_invalid: bool = False,
     ) -> dict[str, RunArtifactRecord]:
         """Persist a complete in-memory matrix in dependency-safe stage order.
 
@@ -475,6 +476,10 @@ class StudyArtifactStore:
         )
         saved: dict[str, RunArtifactRecord] = {}
         for key, result in items:
+            existing = self.manifest.runs.get(key.value)
+            if existing is not None and self.verify_run(key):
+                saved[key.value] = existing
+                continue
             ids = element_ids_by_network.get(key.network_id, {})
             reference = execution.stage_b_baseline_references.get(key)
             saved[key.value] = self.save_run(
@@ -483,6 +488,7 @@ class StudyArtifactStore:
                 junction_ids=ids.get("junction_ids"),
                 pipe_ids=ids.get("pipe_ids"),
                 reference_to=reference,
+                retry=retry_invalid,
             )
         if self.manifest.expected_run_keys and set(self.manifest.expected_run_keys).issubset(
             self.manifest.runs
