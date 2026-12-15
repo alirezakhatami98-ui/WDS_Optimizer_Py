@@ -12,6 +12,11 @@ from .construction import (
 )
 from .runner import SingleRunResult, evaluate_fixed_design_once, run_sade_once
 from .orchestration import NetworkStudySpec, StudyExecution, run_study_matrix
+from .persistence import (
+    ArtifactIntegrityError,
+    ExistingRunError,
+    StudyArtifactStore,
+)
 from .schema import (
     ARTIFACT_SCHEMA_NAME,
     ARTIFACT_SCHEMA_VERSION,
@@ -38,6 +43,9 @@ __all__ = [
     "RunStage",
     "RunStatus",
     "StudyManifest",
+    "StudyArtifactStore",
+    "ArtifactIntegrityError",
+    "ExistingRunError",
     "StudyStatus",
     "SingleRunResult",
     "NetworkStudySpec",
