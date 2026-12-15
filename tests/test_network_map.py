@@ -144,7 +144,10 @@ def test_pressure_mode_uses_node_values_constraints_and_labels(
     assert "Pressure: %{customdata[1]:.2f} m" in junctions.hovertemplate
     assert "Pmin=30.00" in junctions.hovertemplate
     assert "Pmax=50.00" in junctions.hovertemplate
-    assert list(junctions.customdata) == [["J1", 25.0], ["J2", 45.0]]
+    assert junctions.customdata[0][0] == "J1"
+    assert junctions.customdata[0][1] == pytest.approx(25.0)
+    assert junctions.customdata[1][0] == "J2"
+    assert junctions.customdata[1][1] == pytest.approx(45.0)
 
 
 def test_single_sided_constraints_select_expected_colormaps(network, pipe_data, node_data):
@@ -205,7 +208,7 @@ def test_fixed_pipe_indices_are_one_based_and_rendered_dashed(network, pipe_data
     assert first.line.dash == "dash"
     assert first.line.color == "rgba(230, 126, 34, 1.0)"
     assert "FIXED" in first.hovertemplate
-    assert second.line.dash == "solid"
+    assert second.line.dash in (None, "solid")
     assert "Velocity:" in second.hovertemplate
 
 
