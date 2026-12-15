@@ -162,3 +162,43 @@ def test_stage_b_rejects_changed_fixed_design_cost(monkeypatch):
     result = execution.get("hanoi", RunStage.FIXED_DESIGN, "demand_high", 19)
     assert result.status is RunStatus.FAILED
     assert result.error_type == "FixedDesignCostInvariantError"
+
+
+
+def test_progress_callback_factory_is_keyed_for_stage_a_and_stage_c(monkeypatch):
+    received = []
+
+    def fake_optimize(problem, network, seed, **kwargs):
+        callback = kwargs.get("progress_callback")
+        assert callback is not None
+        callback({
+            "Generation": 1,
+            "MaxGenerations": 4,
+            "BestCost": 500.0,
+            "Feasible": True,
+            "InitialFeasible": False,
+        })
+        received.append(kwargs)
+        return _result(seed, position=[0.1, 0.2])
+
+    monkeypatch.setattr(orchestration, "run_sade_once", fake_optimize)
+    keys = []
+
+    def callback_factory(key):
+        keys.append(key)
+        return lambda event: None
+
+    orchestration.run_study_matrix(
+        "progress-study",
+        {"hanoi": _spec(scenarios={"demand_low": _Network()})},
+        [29],
+        progress_callback_factory=callback_factory,
+    )
+
+    assert len(received) == 2
+    assert len(keys) == 2
+    assert keys[0].stage is RunStage.BASELINE_OPTIMIZATION
+    assert keys[0].scenario_id == "baseline"
+    assert keys[1].stage is RunStage.REOPTIMIZATION
+    assert keys[1].scenario_id == "demand_low"
+    assert all(call["progress_callback"] is not None for call in received)
