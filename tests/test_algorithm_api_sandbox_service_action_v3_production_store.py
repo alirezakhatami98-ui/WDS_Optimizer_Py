@@ -161,3 +161,62 @@ def test_production_store_reads_legacy_quarantine_as_separate_record_type(tmp_pa
     assert all_records[0].disposition is LegacyQuarantineDisposition.UNRESOLVED
     assert unresolved == all_records
     assert store.list_action_attempts("run-test-1") == ()
+    # A terminal Run must still be surfaced when independent legacy
+    # quarantine remains; do not set recovery_required to encode quarantine.
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "UPDATE runs SET state=?, recovery_required=0 WHERE run_id=?",
+        (RunState.RELEASED.value, "run-test-1"),
+    )
+    connection.commit()
+    connection.close()
+
+    candidates = store.list_recovery_candidates()
+    assert len(candidates) == 1
+    assert candidates[0].run_id == "run-test-1"
+    assert candidates[0].state is RunState.RELEASED
+    assert candidates[0].recovery_required is False
+
+
+
+def test_recovery_candidates_include_unresolved_v3_action_even_if_flag_is_clear(tmp_path):
+    path = _production_database(tmp_path)
+    store = SQLiteProductionActionV3Store(path)
+    request = ActionIntentRequest(
+        operation_id="op-unresolved-1",
+        run_id="run-test-1",
+        kind=ActionKind.CREATE_WORKSPACE,
+        primary=ResourceEndpoint(
+            "run-test-1", "workspace-unresolved-1", ResourceType.WORKSPACE
+        ),
+        correlation_id="corr-unresolved-1",
+    )
+    store.create_intent(request)
+
+    # Simulate an inconsistent/terminal snapshot: the independent action
+    # predicate must still surface it for review even if the Run flag is clear.
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "UPDATE runs SET state=?, recovery_required=0 WHERE run_id=?",
+        (RunState.FAILED.value, "run-test-1"),
+    )
+    connection.commit()
+    connection.close()
+
+    candidates = store.list_recovery_candidates()
+    assert len(candidates) == 1
+    assert candidates[0].run_id == "run-test-1"
+    assert candidates[0].state is RunState.FAILED
+    assert candidates[0].recovery_required is False
+
+
+def test_recovery_candidates_include_runs_with_recovery_flag(tmp_path):
+    path = _production_database(tmp_path)
+    store = SQLiteProductionActionV3Store(path)
+
+    candidates = store.list_recovery_candidates()
+
+    assert len(candidates) == 1
+    assert candidates[0].run_id == "run-test-1"
+    assert candidates[0].state is RunState.REQUESTED
+    assert candidates[0].recovery_required is True
