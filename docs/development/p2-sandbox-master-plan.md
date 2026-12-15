@@ -1395,3 +1395,24 @@ the exact Worker before Job assignment, and a typed Worker/Job membership
 readback bound to both exact endpoint incarnations before resume or Job
 termination. These are pure-model inputs only; no native provider or
 authentication mechanism is implemented.
+
+
+### 7.41 — Pure per-resource action-attempt sequencing model
+
+Added:
+- `service_action_sequence.py` with immutable `ActionAttempt` and
+  `ResourceSequence` records.
+- Independent, contiguous per-resource sequences starting at 1.
+- One sequence assignment for every endpoint affected by a multi-resource
+  action.
+- Unique operation-ID validation and explicit prerequisite operation-ID
+  references.
+- Closed phase-history validation and unresolved-attempt blocking for
+  `APPLIED_UNCONFIRMED` / `AMBIGUOUS`.
+- Retry allowance after `NO_EFFECT_CONFIRMED`.
+
+The validator consumes an already ordered history snapshot. It does not
+allocate durable sequence numbers transactionally, persist v3 records,
+authenticate native observations, or infer order from timestamps or
+correlation IDs. The active SQLite store remains schema v2.
+**Focused Windows execution is pending.**
