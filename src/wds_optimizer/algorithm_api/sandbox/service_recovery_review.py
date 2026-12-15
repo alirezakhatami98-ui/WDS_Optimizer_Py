@@ -116,10 +116,11 @@ def review_recovery_candidates_with_evidence(
         if set(supplied) - pending_ids:
             raise ServiceStateStoreError("Evidence references an unknown or non-pending operation.")
 
-        by_resource: dict[str, list[NativeObservation]] = {}
+        by_resource: dict[str, list[tuple[NativeObservation, object | None]]] = {}
         for operation in pending:
             item = supplied.get(operation.operation_id)
             observation = NativeObservation.AMBIGUOUS
+            native_identity = None
             if item is not None:
                 try:
                     validate_recovery_evidence_binding(
@@ -127,14 +128,23 @@ def review_recovery_candidates_with_evidence(
                         now_utc=now_utc, max_age=max_age,
                     )
                     observation = item.observation
+                    native_identity = item.native_identity
                 except (ServiceStateStoreError, TypeError, ValueError):
                     observation = NativeObservation.AMBIGUOUS
-            by_resource.setdefault(operation.resource_key, []).append(observation)
+            by_resource.setdefault(operation.resource_key, []).append(
+                (observation, native_identity)
+            )
 
-        observations_by_run[record.run_id] = {
-            key: values[0] if all(value is values[0] for value in values) else NativeObservation.AMBIGUOUS
-            for key, values in by_resource.items()
-        }
+        observations_by_run[record.run_id] = {}
+        for key, values in by_resource.items():
+            first_observation, first_identity = values[0]
+            consistent = all(
+                observation is first_observation and identity == first_identity
+                for observation, identity in values
+            )
+            observations_by_run[record.run_id][key] = (
+                first_observation if consistent else NativeObservation.AMBIGUOUS
+            )
 
     return review_recovery_candidates(store, observations_by_run)
 
