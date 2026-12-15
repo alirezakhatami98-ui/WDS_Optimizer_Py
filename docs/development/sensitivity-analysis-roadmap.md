@@ -271,15 +271,15 @@ Acceptance:
 - No ambiguity remains between algorithm sensitivity, hydraulic sensitivity, and optimal-design sensitivity.
 
 ### Phase 1 — Local hydraulic sensitivity vertical slice
-**Status: In progress**
+**Status: Complete**
 
 Tasks:
-- Implement a minimal scenario/result model.
-- Implement isolated scenario construction and a small explicit set of parameter adapters.
-- Implement baseline + OAT perturbations and finite-difference estimates.
-- Preserve raw scenario results and method metadata.
-- Add deterministic unit tests using controlled/fake solver responses.
-- Add integration tests using Hanoi and Two-loop.
+- [x] Implement a minimal scenario/result model.
+- [x] Implement isolated scenario construction and a small explicit set of parameter adapters.
+- [x] Implement baseline + OAT perturbations and finite-difference estimates.
+- [x] Preserve raw scenario results and method metadata.
+- [x] Add deterministic unit tests using controlled/fake solver responses.
+- [x] Add integration tests using Hanoi and Two-loop.
 
 Acceptance:
 - Baseline model is not mutated by scenario execution.
@@ -290,7 +290,7 @@ Acceptance:
 - Reports clearly label local OAT estimates and do not imply global sensitivity.
 
 ### Phase 2 — Robustness and physical validation
-**Status: In progress**
+**Status: Complete**
 
 Tasks:
 - [x] Add a two-scale OAT check for the selected-set minimum-pressure derivative across all three parameter families and both benchmark networks (5% relative tolerance; local consistency only).
@@ -300,7 +300,7 @@ Tasks:
 - [x] Cross-validate Fast OAT baseline/minus/plus responses and derivatives against WNTR for each physical parameter family on Hanoi and Two-loop. The six-case matrix compares pressure, signed flow, velocity, and all finite-difference derivatives.
 - [x] Add unit, parameter-bound, and identifier-alignment regression coverage exposed during validation; the runner fixture was corrected to provide explicit junction/pipe inventories while production ID validation remained strict.
 - [x] Run the pipe continuity identity and uniform-reservoir-head translation invariants on both benchmark networks and both explicit backends; the user confirmed the benchmark matrix (14 passed) and integrated focused regression set (102 passed).
-- [ ] Validate two-scale stability for every selected pressure, signed-flow, and velocity derivative, as well as both aggregate responses, on the six network/parameter combinations.
+- [x] Validate two-scale stability for every selected pressure, signed-flow, and velocity derivative, as well as both aggregate responses, on the six network/parameter combinations (user-confirmed benchmark suite: 14 passed; integrated focused regression set: 102 passed).
 - [x] Document the current support matrix, unsupported parameter classes, and interpretation limits in the Phase 1 technical contract.
 
 Acceptance:
@@ -658,3 +658,12 @@ No existing public API contract is to be changed as part of this work.
 - **Audit finding:** OAT previously treated a perturbation exactly equal to any declared roughness lower bound as unavailable. That is correct for the strict physical positivity boundary at zero, but incorrect for a caller-supplied positive inclusive lower bound.
 - **Fix committed:** A positive custom lower bound is now inclusive; the physical roughness constraint remains strictly greater than zero. Added a regression test where baseline C=130, custom minimum C=125, and the requested minus step lands exactly at C=125; expected behavior is a central stencil.
 - **Validation status:** The boundary fix and regression test are committed but have not yet been run in the user's Windows environment. Phase 2 remains open pending this focused test, the integrated regression run, and final review.
+
+### Session update — 2026-12-15 (Phase 1/2 acceptance confirmed)
+- **Phase / task:** Close the fixed-design hydraulic OAT vertical slice and robustness/physical-validation gates.
+- **Confirmed Windows validation:** The user reports `tests/test_hydraulic_sensitivity_oat.py` — **6 passed in 7.55s**; the integrated focused hydraulic/sensitivity regression set — **103 passed in 9.23s**.
+- **Boundary semantics:** The inclusive positive custom lower-bound fix is now validated. With baseline roughness C=130, minimum C=125, and a requested negative step of 5, the lower-side scenario at C=125 is retained and a central stencil is used. Physical roughness positivity remains strict.
+- **Phase 1 acceptance:** Scenario/result models, isolated typed adapters, baseline/minus/plus OAT execution, finite-difference estimation, raw scenario provenance, deterministic unit tests, and Hanoi/Two-loop integration tests are implemented. The result model explicitly labels local OAT and steady-state/backend semantics; broader report/GUI integration remains Phase 6 work.
+- **Phase 2 acceptance:** Cross-backend baseline and OAT parity, signed-flow SI extraction, exact repeatability, physical invariants, response-family two-scale stability, ID alignment, parameter-bound behavior, and failure semantics have focused regression coverage. The user-confirmed integrated set is 103 passing tests.
+- **Status:** Phase 1 and Phase 2 are marked complete for the defined scope. This does not claim EPS/time-series support, global sensitivity, untested parameter families, or NYTP parallel-pipe optimization support.
+- **Next step:** Begin Phase 3 design only: define the optimal-design scenario orchestration, matched-seed/repetition protocol, comparison metrics, and computational budget before implementing any optimizer loop.
