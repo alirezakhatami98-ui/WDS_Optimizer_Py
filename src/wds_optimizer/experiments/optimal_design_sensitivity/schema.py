@@ -223,6 +223,7 @@ class StudyManifest:
     status: StudyStatus = StudyStatus.PLANNED
     expected_run_keys: tuple[str, ...] = ()
     runs: Mapping[str, RunArtifactRecord] = field(default_factory=dict)
+    aggregate_counts: Mapping[str, int] = field(default_factory=dict)
     schema_name: str = ARTIFACT_SCHEMA_NAME
     schema_version: int = ARTIFACT_SCHEMA_VERSION
 
@@ -277,6 +278,11 @@ class StudyManifest:
             if not isinstance(name, str) or not name.strip():
                 raise ValueError("input_sha256 keys must be non-empty strings.")
             _validate_sha256(digest, field_name=f"input_sha256[{name!r}]")
+        for name, count in self.aggregate_counts.items():
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("aggregate_counts keys must be non-empty strings.")
+            if isinstance(count, bool) or not isinstance(count, Integral) or count < 0:
+                raise ValueError("aggregate_counts values must be non-negative integers.")
         # Validate JSON-compatible metadata now, before any artifact is written.
         json_safe(self.scenarios)
         json_safe(self.configuration)
