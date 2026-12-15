@@ -387,7 +387,10 @@ class SQLiteActionV3Store:
                     if item.resource_type is requirement.resource_type
                 )
             else:
-                targets = ()
+                targets = tuple(
+                    item for item in request.dependency_endpoints
+                    if item.resource_type is requirement.resource_type
+                )
             matched = False
             for action_kind, prerequisite_endpoints in supplied:
                 if action_kind != requirement.kind.value:
@@ -395,9 +398,7 @@ class SQLiteActionV3Store:
                 for item in prerequisite_endpoints:
                     if item["resource_type"] != requirement.resource_type.value:
                         continue
-                    if requirement.endpoint_role == "dependency":
-                        matched = True
-                    elif any(
+                    if any(
                         target.resource_key == item["resource_key"]
                         and target.resource_type.value == item["resource_type"]
                         for target in targets
