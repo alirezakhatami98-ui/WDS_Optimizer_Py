@@ -45,8 +45,8 @@ class ActionIntentRequest:
     run_id: str
     kind: ActionKind
     primary: ResourceEndpoint
+    correlation_id: str
     related: tuple[ResourceEndpoint, ...] = ()
-    correlation_id: str = ""
     prerequisite_operation_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
