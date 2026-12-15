@@ -300,8 +300,13 @@ class StudyArtifactStore:
             raise ValueError(f"Run key was not declared in manifest: {key.value}")
         if result.seed != key.seed:
             raise ValueError("Run result seed does not match RunKey seed.")
-        if reference_to is not None and reference_to.study_id != key.study_id:
-            raise ValueError("Reference RunKey belongs to another study.")
+        if reference_to is not None:
+            if reference_to.study_id != key.study_id:
+                raise ValueError("Reference RunKey belongs to another study.")
+            if not self.verify_run(reference_to):
+                raise ArtifactIntegrityError(
+                    f"Referenced run is missing or invalid: {reference_to.value}"
+                )
 
         previous = self.manifest.runs.get(key.value)
         attempt = 1
@@ -482,8 +487,12 @@ class StudyArtifactStore:
         for key, result in items:
             existing = self.manifest.runs.get(key.value)
             if existing is not None and self.verify_run(key):
-                saved[key.value] = existing
-                continue
+                if (
+                    existing.status in {RunStatus.SUCCESS, RunStatus.PARTIAL}
+                    or not retry_invalid
+                ):
+                    saved[key.value] = existing
+                    continue
             ids = element_ids_by_network.get(key.network_id, {})
             reference = execution.stage_b_baseline_references.get(key)
             saved[key.value] = self.save_run(
