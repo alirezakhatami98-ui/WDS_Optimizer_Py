@@ -112,15 +112,17 @@ class ActionIntentRequest:
                     "all action endpoints must belong to the same run."
                 )
 
-        dependency_requirements = tuple(
-            item for item in definition.requirements if item.endpoint_role == "dependency"
-        )
-        if len(self.dependency_endpoints) != len(dependency_requirements):
+        dependency_resource_types = tuple(dict.fromkeys(
+            item.resource_type
+            for item in definition.requirements
+            if item.endpoint_role == "dependency"
+        ))
+        if len(self.dependency_endpoints) != len(dependency_resource_types):
             raise ActionIntentError(
                 "dependency endpoint count does not match the action registry."
             )
-        for endpoint, requirement in zip(self.dependency_endpoints, dependency_requirements):
-            if endpoint.resource_type is not requirement.resource_type:
+        for endpoint, expected_type in zip(self.dependency_endpoints, dependency_resource_types):
+            if endpoint.resource_type is not expected_type:
                 raise ActionIntentError(
                     "dependency endpoint types do not match the action registry."
                 )
