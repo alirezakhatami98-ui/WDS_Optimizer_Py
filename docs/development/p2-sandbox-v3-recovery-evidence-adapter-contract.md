@@ -98,12 +98,17 @@ The adapter does not establish provider authenticity, Service-process ownership,
 - A favorable observation for one endpoint/sequence cannot satisfy another endpoint/sequence.
 - v2 legacy evidence tests and APIs remain unchanged.
 
-## 8. Implementation order and boundary
+## 8. Implementation status and boundary
 
-1. Implement the standalone v3 evidence DTO and pure binding validator.
-2. Add adversarial unit tests for every binding dimension and conservative semantic rule.
-3. Add a read-only evidence assessment adapter over `V3RecoveryAssessment`, without adding native actions or changing the v3 journal.
-4. Test no-mutation behavior and separation from legacy quarantine.
-5. Keep the known separate-transaction limitation in `SQLiteProductionV3RecoveryReviewer` open; evidence integration must not imply a consistent database snapshot. Resolve snapshot consistency before production cutover.
+Implemented components:
 
-This contract does not authorize v2→v3 migration, Service initialization cutover, native resource operations, or arbitrary Worker execution.
+- `service_action_v3_evidence.py`: immutable evidence DTO and pure exact-binding/freshness validator.
+- `service_action_v3_recovery.py`: Service identity, full journal verification, v3 attempt reads, and legacy quarantine reads from one SQLite snapshot.
+- `service_action_v3_evidence_review.py`: pure read-only adapter that requests one provider result per unresolved persisted endpoint and classifies provider absence, exceptions, multiple results, rejected evidence, and accepted-but-unverified evidence.
+- `tests/test_algorithm_api_sandbox_service_action_v3_evidence_review.py`: tests for missing/error providers, multiple results, endpoint isolation, stale/mismatched evidence, invalid journals, and v2 quarantine separation.
+
+The adapter runs after the journal snapshot has been materialized into immutable DTOs; provider calls do not hold the SQLite read transaction open. It does not write to the database. Accepted evidence always carries `V3EvidenceAuthority.UNVERIFIED`. Provider authenticity and native truth remain unresolved.
+
+The former separate-transaction limitation in `SQLiteProductionV3RecoveryReviewer` has been resolved for journal reads. Provider calls occur after that snapshot is closed, so evidence freshness is evaluated against an explicit caller-supplied `now_utc`; provider results are not represented as part of the SQLite snapshot.
+
+This implementation does not authorize v2→v3 migration, Service initialization cutover, native resource operations, or arbitrary Worker execution.
