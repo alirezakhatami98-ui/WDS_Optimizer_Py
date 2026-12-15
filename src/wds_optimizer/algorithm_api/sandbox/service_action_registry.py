@@ -119,7 +119,7 @@ class ConfirmedAction:
 class ActionRequirement:
     resource_type: ResourceType
     kind: ActionKind
-    same_as_primary: bool = False
+    endpoint_role: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +140,7 @@ class ActionRequest:
     kind: ActionKind
     primary: ResourceEndpoint
     related: tuple[ResourceEndpoint, ...] = ()
+    dependencies: tuple[ResourceEndpoint, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, ActionKind):
@@ -150,6 +151,10 @@ class ActionRequest:
             not isinstance(endpoint, ResourceEndpoint) for endpoint in self.related
         ):
             raise ActionRegistryError("related must be a tuple of ResourceEndpoint values.")
+        if not isinstance(self.dependencies, tuple) or any(
+            not isinstance(endpoint, ResourceEndpoint) for endpoint in self.dependencies
+        ):
+            raise ActionRegistryError("dependencies must be a tuple of ResourceEndpoint values.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,11 +193,15 @@ def _definition(
 
 
 def _same(resource_type: ResourceType, kind: ActionKind) -> ActionRequirement:
-    return ActionRequirement(resource_type, kind, same_as_primary=True)
+    return ActionRequirement(resource_type, kind, endpoint_role="primary")
 
 
-def _any(resource_type: ResourceType, kind: ActionKind) -> ActionRequirement:
-    return ActionRequirement(resource_type, kind)
+def _related(resource_type: ResourceType, kind: ActionKind) -> ActionRequirement:
+    return ActionRequirement(resource_type, kind, endpoint_role="related")
+
+
+def _dependency(resource_type: ResourceType, kind: ActionKind) -> ActionRequirement:
+    return ActionRequirement(resource_type, kind, endpoint_role="dependency")
 
 
 _DEFINITIONS = {
@@ -226,11 +235,11 @@ _DEFINITIONS = {
     ActionKind.CREATE_WORKER: _definition(
         ActionKind.CREATE_WORKER, ResourceType.WORKER_PROCESS,
         requirements=(
-            _any(ResourceType.WORKSPACE, ActionKind.CREATE_WORKSPACE),
-            _any(ResourceType.WORKSPACE, ActionKind.CONFIGURE_WORKSPACE_ACL),
-            _any(ResourceType.APPCONTAINER_PROFILE, ActionKind.CREATE_PROFILE),
-            _any(ResourceType.IPC_ENDPOINT, ActionKind.CREATE_IPC),
-            _any(ResourceType.JOB_OBJECT, ActionKind.CONFIGURE_JOB_LIMITS),
+            _dependency(ResourceType.WORKSPACE, ActionKind.CREATE_WORKSPACE),
+            _dependency(ResourceType.WORKSPACE, ActionKind.CONFIGURE_WORKSPACE_ACL),
+            _dependency(ResourceType.APPCONTAINER_PROFILE, ActionKind.CREATE_PROFILE),
+            _dependency(ResourceType.IPC_ENDPOINT, ActionKind.CREATE_IPC),
+            _dependency(ResourceType.JOB_OBJECT, ActionKind.CONFIGURE_JOB_LIMITS),
         ),
     ),
     ActionKind.ASSIGN_WORKER_TO_JOB: _definition(
@@ -238,7 +247,7 @@ _DEFINITIONS = {
         related=(ResourceType.JOB_OBJECT,),
         requirements=(
             _same(ResourceType.WORKER_PROCESS, ActionKind.CREATE_WORKER),
-            _any(ResourceType.JOB_OBJECT, ActionKind.CONFIGURE_JOB_LIMITS),
+            _related(ResourceType.JOB_OBJECT, ActionKind.CONFIGURE_JOB_LIMITS),
         ),
     ),
     ActionKind.RESUME_WORKER: _definition(
@@ -294,22 +303,24 @@ def get_action_definition(kind: ActionKind | str) -> ActionDefinition:
 def _has_confirmation(
     context: ActionContext,
     requirement: ActionRequirement,
-    primary: ResourceEndpoint,
-    endpoints: tuple[ResourceEndpoint, ...],
+    request: ActionRequest,
 ) -> bool:
-    for confirmed in context.confirmed_actions:
-        if confirmed.kind is not requirement.kind:
+    if requirement.endpoint_role == "primary":
+        candidates = (request.primary,)
+    elif requirement.endpoint_role == "related":
+        candidates = request.related
+    elif requirement.endpoint_role == "dependency":
+        candidates = request.dependencies
+    else:
+        raise ActionRegistryError("Registry contains an invalid endpoint role.")
+    for candidate in candidates:
+        if candidate.resource_type is not requirement.resource_type:
             continue
-        endpoint = confirmed.endpoint
-        if endpoint.run_id != primary.run_id:
-            continue
-        if endpoint.resource_type is not requirement.resource_type:
-            continue
-        if requirement.same_as_primary and endpoint != primary:
-            continue
-        if not requirement.same_as_primary and endpoint not in endpoints:
-            continue
-        return True
+        if any(
+            confirmed.kind is requirement.kind and confirmed.endpoint == candidate
+            for confirmed in context.confirmed_actions
+        ):
+            return True
     return False
 
 
@@ -337,9 +348,11 @@ def validate_action_request(
     if any(item.endpoint.run_id != request.primary.run_id for item in context.confirmed_actions):
         raise ActionRegistryError("Confirmed action context contains a cross-run endpoint.")
 
-    endpoints = (request.primary,) + request.related
+    for endpoint in request.dependencies:
+        if endpoint.run_id != request.primary.run_id:
+            raise ActionRegistryError("All dependency endpoints must belong to the same run.")
     for requirement in definition.requirements:
-        if not _has_confirmation(context, requirement, request.primary, endpoints):
+        if not _has_confirmation(context, requirement, request):
             raise ActionPreconditionError(
                 f"Missing confirmed prerequisite: {requirement.kind.value} "
                 f"for {requirement.resource_type.value}."
