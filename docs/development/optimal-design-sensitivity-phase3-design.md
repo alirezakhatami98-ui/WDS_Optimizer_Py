@@ -264,19 +264,110 @@ Run the 10-seed matrix only after Gates A–C pass. Review wall time, NFE, hydra
 ### Gate E — main study
 Run at least 30 matched seeds using the frozen configuration. Increase N if pilot variance/precision review shows 30 is insufficient. Preserve raw per-run artifacts so tables and figures can be regenerated without rerunning the optimizer.
 
-## 11. Open decisions before implementation
+## 11. Resolved protocol decisions
 
-1. Final network-specific low/high values and engineering justification for demand, Hazen–Williams C, and reservoir head.
-2. Exact SADE population/generation/restart/convergence configuration for pilot and main study.
-3. Explicit optimization backend selection and fail/fallback policy.
-4. Paired confidence-interval estimator and multiple-comparison policy.
-5. Final per-run result schema and artifact format.
-6. Whether to implement the private single-run orchestrator directly or adapt existing experiment primitives while preserving per-seed isolation.
+The following values are the controlled Phase 3 protocol for the initial benchmark study. They are **study-defined stress perturbations**, not empirical probability distributions or claims about real-world uncertainty. The benchmark sources provide nominal model values but do not provide uncertainty intervals for demand, roughness, or reservoir head.
 
-These are design decisions to close before the main experiment. They do not block implementing synthetic isolation/seed tests once the internal execution contract is approved.
+### 11.1 Physical scenario levels
 
-## 12. Current conclusion
+Use network-wide selectors: all junction demand base values, all pipes, and all reservoirs. Each benchmark has one reservoir, all pipes share Hazen–Williams C=130, and all junctions have a single base-demand entry in the supplied INP. The demand adapter must still preserve any pattern/category metadata and scale each selected base value exactly once.
 
-The reference-algorithm choice is approved: **SADE only** for the initial Phase 3 study. The three-stage design (baseline optimization, fixed-design scenario evaluation, and scenario re-optimization), matched-seed protocol, two-network/three-parameter scope, and 10/30-seed budget are proposed in this draft. Numerical scenario levels, exact optimizer settings, backend policy, and inferential statistics remain open until supported by benchmark evidence and explicit review.
+| Parameter | Hanoi baseline | Two-loop baseline | Low scenario | High scenario |
+|---|---:|---:|---:|---:|
+| Demand multiplier | 1.00 | 1.00 | 0.90 | 1.10 |
+| Hazen–Williams C | 130 | 130 | 117 | 143 |
+| Reservoir head | 100 m | 210 m | Network-specific delta below | Network-specific delta below |
 
-No implementation or local test result is claimed by this design document.
+Demand and roughness use symmetric ±10% stress levels. These are deliberately transparent, easy to reproduce, and sufficiently separated from numerical finite-difference steps. They must not be described as measured uncertainty bounds.
+
+For reservoir head, use a network-scaled perturbation equal to ±10% of the nominal static head reserve above the benchmark's Pmin requirement:
+
+H_reserve = H_reservoir - max(junction elevation) - Pmin
+
+With Pmin=30 m:
+- Hanoi: 100 - 0 - 30 = 70 m reserve; apply delta_head = ±7.0 m.
+- Two-loop: 210 - 165 - 30 = 15 m reserve; apply delta_head = ±1.5 m.
+
+This scaling avoids imposing the same absolute head shift on networks with very different static head reserves. It remains a controlled stress-test convention, not a published operating envelope. The resulting reservoir heads remain positive and above the highest junction elevation.
+
+If a future study obtains documented utility operating ranges or uncertainty distributions, those should replace these stress levels in a separately versioned study protocol; do not retroactively relabel this experiment as probabilistic uncertainty analysis.
+
+### 11.2 Constraints and benchmark model
+
+- Enable Pmin=30 m only for both networks.
+- Keep Pmax, Vmin, and Vmax disabled, consistent with the benchmark READMEs and reference formulations.
+- Capture raw pressure and velocity arrays and constraint margins for every run. Velocity remains a reported hydraulic response, not an active feasibility constraint in this experiment.
+- Keep the physical scope steady-state and Hazen–Williams only.
+- Record actual effective demand values, C values, reservoir heads, and target IDs in each scenario's provenance.
+
+### 11.3 Frozen SADE configuration
+
+Use the benchmark reproduction settings documented in the network READMEs, unchanged across all scenarios within each network:
+
+| Setting | Hanoi | Two-loop |
+|---|---:|---:|
+| Population (NS) | 200 | 100 |
+| Maximum generations | 500 | 300 |
+
+Freeze SADE-specific settings to the paper-faithful implementation defaults:
+- F range: [0.1, 0.9].
+- CR range: [0.1, 0.9].
+- Coefficient-of-variation convergence enabled.
+- Tolerance: 1e-6.
+- Stagnation safeguard: 300 generations.
+- Restart disabled.
+- Constraint policy: deb_prefers.
+- Parallel execution disabled for the initial controlled study.
+- A new empty evaluation cache for every scenario × seed run.
+
+The same network-specific configuration is used for baseline, fixed-design comparisons, and all perturbed re-optimizations. Do not tune settings after observing pilot scenario outcomes. The two benchmark READMEs recommend Hanoi NS=200/MaxGen=500 and Two-loop NS=100/MaxGen=300; the source script's shorter generation caps are not used for this study.
+
+### 11.4 Seed schedule
+
+Use master experiment seed 42, matching the existing benchmark experiment convention. Generate 30 unique run seeds once using the same deterministic NumPy generator/unique-seed procedure as run_experiment. Persist the exact ordered seed list in the study manifest before execution:
+- Pilot: first 10 seeds.
+- Main study: all 30 seeds, reusing the pilot's first 10 results and executing only the remaining 20, unless the pilot review changes the frozen protocol.
+- Reuse the same ordered seed list across both networks and every physical scenario.
+
+The seed list is a reproducibility key, not a guarantee of identical random-number consumption or trajectories across different physical models.
+
+### 11.5 Backend and failure policy
+
+Use **Fast EPANET as the sole optimization backend**, with strict per-run validation against the WNTR reference path. This is the practical choice for the 140-run pilot and 420-run minimum main matrix, while preserving the Phase 2 cross-backend validation evidence.
+
+The generic get_solver helper catches Fast Solver initialization/validation errors and silently selects WNTR. That behavior is unsuitable for this study. The private Phase 3 runner must:
+1. create a fresh scenario-specific optimization problem;
+2. call the existing strict _validated_solver(problem) path and inject the returned solver into that problem before SADE starts, so get_solver reuses the already-validated instance;
+3. treat initialization or validation failure as an explicit failed run—never fall back to WNTR;
+4. record backend identity, WNTR/EPANET version information, and validation outcome;
+5. close the solver in a finally path after optimization and final response capture.
+
+The final best-design evaluation must use the same validated Fast EPANET solver/backend. If the strict backend cannot be established, retain the failure status and error; do not replace the missing result with a different backend's output.
+
+### 11.6 Paired statistical analysis
+
+Predeclare six physical contrasts per network (low/high for each of the three parameter families).
+
+- **Feasibility:** report the complete paired feasible/infeasible transition table and paired feasibility-rate difference. Use exact McNemar tests for paired binary transitions when inferential testing is reported.
+- **Feasible objective cost:** calculate paired seed-level cost differences only for pairs where both baseline and scenario runs completed successfully and are feasible. Report the paired sample size and explicitly disclose the resulting feasible-pair selection. If no adequate paired sample exists, report cost comparison as unavailable rather than imputing a penalty.
+- **Continuous paired outcomes** (cost differences, design-distance metrics, and selected hydraulic margins): use a paired, seed-resampling bootstrap with 10,000 resamples and 95% percentile intervals. Resample complete seed pairs, not individual scenario observations.
+- **Multiplicity:** apply Holm correction across the six physical contrasts separately within each declared inferential outcome family. Report unadjusted effect estimates and intervals alongside adjusted p-values where tests are used.
+- Report mean and median paired differences, sample standard deviation, IQR, and the number of usable pairs. The 10-seed pilot remains descriptive/operational and is not used for confirmatory claims.
+
+For the main study, 30 seeds is the minimum target. Reassess interval width and missing-pair rate after the pilot; any increase above 30 must be declared before inspecting main-study outcomes.
+
+## 12. Remaining implementation decisions
+
+The main experimental choices are now fixed. The following engineering details remain to be designed during implementation:
+1. A versioned study-manifest and per-run artifact schema that preserves raw hydraulic arrays without duplicating large data unnecessarily.
+2. The private single-run orchestration boundary and deterministic cleanup behavior.
+3. How to capture per-family raw constraint margins alongside the existing aggregate check_constraints result.
+4. Synthetic isolation tests and a tiny real-network smoke-test configuration before the 10-seed pilot.
+
+These are implementation details, not reasons to alter the approved scenario levels, SADE settings, backend policy, or statistical protocol without a documented protocol revision.
+
+## 13. Current conclusion
+
+The initial Phase 3 study protocol is now specified: SADE only; Hanoi and Two-loop; network-wide demand, Hazen–Williams roughness, and reservoir-head stress scenarios; Pmin=30 m only; matched seed master 42; network-specific benchmark SADE budgets; strict Fast EPANET with no fallback; and paired bootstrap/McNemar analysis with Holm multiplicity control.
+
+The stress levels are explicitly study-defined and must not be interpreted as measured real-world uncertainty ranges. No Phase 3 implementation or local test result is claimed by this design document.
