@@ -261,7 +261,7 @@ def test_partial_coordinates_omit_only_affected_elements_and_report(network):
     )
     assert list(junctions.customdata) == ["J1"]
     assert list(reservoirs.customdata) == ["R1"]
-    assert len(_pipe_traces(fig)) == 1
+    assert sum(trace.mode == "lines" for trace in fig.data) == 1
     diagnostics = fig.layout.meta["coordinate_diagnostics"]
     assert any("J2" in item for item in diagnostics)
     assert any("P2" in item for item in diagnostics)
