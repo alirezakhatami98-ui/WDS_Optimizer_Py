@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
+from wds_optimizer.algorithm_api.sandbox.service_state_store import SQLiteServiceStateStore\nfrom wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     PRODUCTION_ACTION_SCHEMA_VERSION,
     ProductionActionSchemaV3Error,
     SQLiteProductionActionSchemaV3,
@@ -220,3 +220,34 @@ def test_constructor_requires_file_backed_database_and_existing_parent(tmp_path)
         SQLiteProductionActionSchemaV3(":memory:")
     with pytest.raises(ValueError, match="parent directory"):
         SQLiteProductionActionSchemaV3(tmp_path / "missing" / "state.sqlite3")
+
+
+
+def test_full_service_table_columns_match_the_active_v2_store_contract(tmp_path):
+    v2_store = SQLiteServiceStateStore(tmp_path / "source-v2.sqlite3")
+    v3_fixture = make_schema(tmp_path, "full-v3.sqlite3")
+    source = sqlite3.connect(v2_store.database_path)
+    target = sqlite3.connect(v3_fixture.database_path)
+    try:
+        table_map = {
+            "runs": "runs",
+            "idempotency": "idempotency",
+            "transition_journal": "transition_journal",
+            "store_metadata": "store_metadata",
+            "resource_operations": "legacy_resource_operations_v2",
+        }
+        for source_table, target_table in table_map.items():
+            source_info = tuple(
+                tuple(row[1:]) for row in source.execute(
+                    f"PRAGMA table_info({source_table})"
+                )
+            )
+            target_info = tuple(
+                tuple(row[1:]) for row in target.execute(
+                    f"PRAGMA table_info({target_table})"
+                )
+            )
+            assert target_info == source_info, (source_table, target_table)
+    finally:
+        source.close()
+        target.close()
