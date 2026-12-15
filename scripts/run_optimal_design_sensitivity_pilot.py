@@ -107,6 +107,20 @@ def _git_commit() -> str | None:
         return None
 
 
+def _git_worktree_is_clean() -> bool:
+    try:
+        status = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        return not status.strip()
+    except Exception as exc:
+        raise RuntimeError("Unable to verify Git worktree cleanliness.") from exc
+
+
 def _constraints() -> dict[str, dict[str, Any]]:
     return {
         "Pmin": {"enabled": True, "value": 30.0},
@@ -375,6 +389,12 @@ def _progress_factory(progress_by_key: dict[str, dict[str, Any]]):
             if record["first_feasible_generation"] is None:
                 if bool(event.get("InitialFeasible", False)):
                     record["first_feasible_generation"] = 0
+                    print(
+                        f"[FIRST FEASIBLE] {key.network_id} "
+                        f"{key.stage.value}/{key.scenario_id} seed={key.seed} "
+                        "generation=0 (initial population)",
+                        flush=True,
+                    )
                 elif bool(event.get("Feasible", False)):
                     record["first_feasible_generation"] = generation
                     print(
@@ -513,6 +533,11 @@ def run_pilot(
     commit = _git_commit()
     if not commit:
         raise RuntimeError("Unable to identify the current Git commit; refusing an untracked pilot.")
+    if not _git_worktree_is_clean():
+        raise RuntimeError(
+            "Git worktree is not clean. Commit or stash all source changes before "
+            "starting/resuming the pilot so the recorded commit identifies the code."
+        )
 
     manifest = _make_manifest(
         study_id, run_seeds, scenario_rows, input_hashes, config, commit
