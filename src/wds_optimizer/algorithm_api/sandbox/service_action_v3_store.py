@@ -419,17 +419,17 @@ class SQLiteActionV3Store:
                 raise ActionV3StoreError("operation_id does not identify a persisted action.")
             next_version = expected_version + 1
 
-            # Exact replay is accepted only when the journal event and snapshot agree.
-            if current["phase_version"] == next_version:
-                event = connection.execute(
-                    """SELECT from_phase, to_phase, phase_version, result_code
-                       FROM action_attempt_transitions
-                       WHERE operation_id = ? AND phase_version = ?""",
-                    (operation_id, next_version),
-                ).fetchone()
+            # Exact replay is recognized by its immutable event, even if later
+            # transitions have already advanced the current snapshot.
+            event = connection.execute(
+                """SELECT from_phase, to_phase, phase_version, result_code
+                   FROM action_attempt_transitions
+                   WHERE operation_id = ? AND phase_version = ?""",
+                (operation_id, next_version),
+            ).fetchone()
+            if event is not None:
                 if (
-                    current["phase"] == target_phase.value
-                    and event is not None
+                    current["phase_version"] >= next_version
                     and event["from_phase"] == expected_phase.value
                     and event["to_phase"] == target_phase.value
                     and event["phase_version"] == next_version
@@ -439,7 +439,7 @@ class SQLiteActionV3Store:
                     connection.rollback()
                     return result
                 raise ActionV3PhaseConflict(
-                    "action phase/version advanced with a different transition."
+                    "the requested phase/version is already journaled with different semantics."
                 )
 
             if (
@@ -532,7 +532,7 @@ class SQLiteActionV3Store:
             if (
                 row is not None
                 and row["phase"] == target_phase.value
-                and row["phase_version"] == expected_version + 1
+                and row["phase_version"] >= expected_version + 1
                 and event is not None
                 and event["from_phase"] == expected_phase.value
                 and event["to_phase"] == target_phase.value
