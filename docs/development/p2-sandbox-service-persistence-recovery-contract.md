@@ -616,3 +616,9 @@ correlation IDs are not used to infer causality. This pure model does not
 provide a transactional sequence allocator, durable SQLite tables, or
 authenticated native evidence. The v2 schema and its migration path remain
 unchanged.
+
+
+The sequence model additionally requires every attempt to start at
+`INTENT_RECORDED`, validates the action's primary/related endpoint types
+against the closed registry, and treats an attempt left at
+`INTENT_RECORDED` as unresolved for later actions on its affected resources.
