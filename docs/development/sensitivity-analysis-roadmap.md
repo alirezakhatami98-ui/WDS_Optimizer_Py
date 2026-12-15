@@ -782,3 +782,15 @@ No existing public API contract is to be changed as part of this work.
 - **Real-network smoke harness:** added `scripts/smoke_optimal_design_sensitivity.py`. It builds and persists the complete one-seed Stage A/B/C matrix for Hanoi and Two-loop using NS=8 / MaxGen=5 solely as a reduced technical smoke configuration, then repeats baseline SADE with the same seed/config and compares design, cost, feasibility, and hydraulic arrays.
 - **Classification:** smoke artifacts use the first seed from the approved 30-seed schedule but are stored under a separate `phase3-smoke-v1` study ID and are explicitly not pilot data. The 10-seed pilot remains blocked.
 - **Next gate:** pull the branch, run the six scenario tests plus all Phase 3 focused tests, then run the real-network smoke script only if the unit suite passes. Inspect the generated summary and artifact manifest before any pilot decision.
+
+
+### Session update — 2026-12-16 (10-seed Phase 3 pilot harness)
+
+- **Task:** Prepare the actual predeclared Phase 3 pilot; do not launch it before local validation.
+- **Execution script:** Added `scripts/run_optimal_design_sensitivity_pilot.py`, separate from the reduced-budget technical smoke script. It freezes the first 10 seeds from the full 30-seed schedule, uses Hanoi NS=200/MaxGen=500 and Two-loop NS=100/MaxGen=300, and declares the complete Stage A/B/C matrix before execution.
+- **Budget:** 140 SADE optimizations plus 120 additional Stage B fixed-design hydraulic evaluations across both networks. Stage B baseline aliases Stage A.
+- **Exact feasibility timing:** Added optional every-generation progress reporting for instrumented study runs only. The normal UI callback rate is unchanged. The pilot records generation 0 if the initial population already contains a feasible design; otherwise it records the exact first feasible generation.
+- **Persistence/recovery:** The pilot checkpoints only after a complete matched-seed matrix across both networks. If interrupted inside a seed, that seed is rerun on resume; verified earlier seed checkpoints are skipped. Resume validates the original commit, software/configuration identity, benchmark input hashes, seed schedule, and run-key matrix. Explicit `--retry-failed` creates new attempts rather than overwriting failed artifacts.
+- **Outputs:** The full 30-seed schedule is recorded, while the pilot expected-key matrix contains only its first 10 seeds. Per-run JSON/NPZ and manifest remain authoritative; `pilot_summary.json` is derived. Pilot is descriptive/operational only and is not confirmatory main-study data.
+- **Validation status:** New harness, keyed progress callback, and SADE progress instrumentation are committed but not yet validated in the user's Windows environment. Do not launch the pilot yet.
+- **Next step:** Pull the branch, run `git diff --check`, the complete Phase 3 focused suite plus the new SADE progress test, then review the pilot script and its CLI help before deciding whether to launch.
