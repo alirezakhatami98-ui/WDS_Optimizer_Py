@@ -47,14 +47,14 @@ def review_recovery_candidates(
         raise ServiceStateStoreError("store must be a SQLiteServiceStateStore.")
     if not isinstance(observations_by_run, Mapping):
         raise ServiceStateStoreError("observations_by_run must be a mapping.")
-    candidates = store.list_recovery_candidates()
+    candidates = store.list_legacy_recovery_candidates()
     candidate_ids = {record.run_id for record in candidates}
     if set(observations_by_run) - candidate_ids:
         raise ServiceStateStoreError("Observations reference a run that is not a recovery candidate.")
 
     assessments: list[RecoveryAssessment] = []
     for record in candidates:
-        operations = store.list_resource_operations(record.run_id)
+        operations = store.list_legacy_resource_operations(record.run_id)
         known_keys = {operation.resource_key for operation in operations}
         supplied = observations_by_run.get(record.run_id, {})
         if not isinstance(supplied, Mapping):
@@ -102,14 +102,14 @@ def review_recovery_candidates_with_evidence(
         raise ServiceStateStoreError("store must be a SQLiteServiceStateStore.")
     if not isinstance(evidence_by_run, Mapping):
         raise ServiceStateStoreError("evidence_by_run must be a mapping.")
-    candidates = store.list_recovery_candidates()
+    candidates = store.list_legacy_recovery_candidates()
     candidate_ids = {record.run_id for record in candidates}
     if set(evidence_by_run) - candidate_ids:
         raise ServiceStateStoreError("Evidence references a run that is not a recovery candidate.")
 
     observations_by_run: dict[str, dict[str, NativeObservation]] = {}
     for record in candidates:
-        operations = store.list_resource_operations(record.run_id)
+        operations = store.list_legacy_resource_operations(record.run_id)
         pending = tuple(op for op in operations if op.phase is not ResourceOperationPhase.RELEASED_CONFIRMED)
         supplied = evidence_by_run.get(record.run_id, {})
         if not isinstance(supplied, Mapping):
