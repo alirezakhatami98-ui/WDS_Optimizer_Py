@@ -434,7 +434,7 @@ class SQLiteActionV3Verifier:
                        FROM action_attempt_prerequisites p
                        JOIN action_attempts a ON a.operation_id=p.prerequisite_operation_id
                        JOIN action_attempt_endpoints e ON e.operation_id=a.operation_id
-                       WHERE p.operation_id=?""", (op,)
+                       WHERE p.operation_id=? ORDER BY p.rowid""", (op,)
                 ).fetchall()
                 for requirement in definition.requirements:
                     if requirement.endpoint_role == "primary":
@@ -498,6 +498,20 @@ class SQLiteActionV3Verifier:
                 self._issue(issues, "UNKNOWN_QUARANTINE_DISPOSITION",
                             "legacy_operation_quarantine", row["operation_id"],
                             "Quarantine disposition is not registered.")
+        blocked_runs = {
+            row["run_id"] for row in quarantines
+            if row["disposition"] == "UNRESOLVED"
+        }
+        for run_id in blocked_runs:
+            existing_action = connection.execute(
+                "SELECT 1 FROM action_attempts WHERE run_id=? LIMIT 1", (run_id,)
+            ).fetchone()
+            if existing_action is not None:
+                self._issue(
+                    issues, "ACTION_EXISTS_DURING_LEGACY_QUARANTINE",
+                    "action_attempts", run_id,
+                    "A Run with unresolved legacy quarantine also contains v3 action attempts.",
+                )
 
 
 __all__ = [
