@@ -21,6 +21,7 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_store impo
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import (
     ActionV3StoreError,
     LegacyQuarantineDisposition,
+    PersistedResourceIncarnation,
 )
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_verification import (
     ActionV3VerificationError,
@@ -220,3 +221,44 @@ def test_recovery_candidates_include_runs_with_recovery_flag(tmp_path):
     assert candidates[0].run_id == "run-test-1"
     assert candidates[0].state is RunState.REQUESTED
     assert candidates[0].recovery_required is True
+
+def test_production_store_reads_resource_incarnations_in_stable_order_and_snapshot(tmp_path):
+    path = _production_database(tmp_path)
+    store = SQLiteProductionActionV3Store(path)
+    request = ActionIntentRequest(
+        operation_id="op-workspace-reservation",
+        run_id="run-test-1",
+        kind=ActionKind.CREATE_WORKSPACE,
+        primary=ResourceEndpoint(
+            "run-test-1", "workspace-reservation", ResourceType.WORKSPACE
+        ),
+        correlation_id="corr-workspace-reservation",
+    )
+    store.create_intent(request)
+
+    expected = (
+        PersistedResourceIncarnation(
+            run_id="run-test-1",
+            resource_key="workspace-reservation",
+            resource_type=ResourceType.WORKSPACE,
+            created_by_operation_id="op-workspace-reservation",
+            created_at_utc=store.list_action_attempts("run-test-1")[0].created_at_utc,
+        ),
+    )
+    assert store.list_resource_incarnations("run-test-1") == expected
+
+    connection = sqlite3.connect(path, isolation_level=None)
+    try:
+        connection.execute("BEGIN")
+        connection.execute(
+            "SELECT run_id FROM runs WHERE run_id=?", ("run-test-1",)
+        ).fetchone()
+        assert store.list_resource_incarnations_on_connection(
+            connection, "run-test-1"
+        ) == expected
+        assert connection.in_transaction
+    finally:
+        if connection.in_transaction:
+            connection.rollback()
+        connection.close()
+
