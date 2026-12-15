@@ -12,7 +12,8 @@ import re
 from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from numbers import Integral
 from typing import Any, Mapping
 
 import numpy as np
@@ -83,7 +84,9 @@ def _validate_relative_artifact_path(value: str | None, *, field_name: str) -> N
         return
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field_name} must be a non-empty relative path.")
-    path = Path(value)
+    if chr(92) in value:
+        raise ValueError(f"{field_name} must use normalized relative POSIX paths.")
+    path = PurePosixPath(value)
     if path.is_absolute() or any(part in {".", ".."} for part in path.parts):
         raise ValueError(f"{field_name} must be a safe relative artifact path.")
 
@@ -111,7 +114,7 @@ class RunKey:
         _validate_component(self.scenario_id, field_name="scenario_id")
         if not isinstance(self.stage, RunStage):
             raise TypeError("stage must be a RunStage.")
-        if isinstance(self.seed, bool) or not isinstance(self.seed, int) or self.seed < 0:
+        if isinstance(self.seed, bool) or not isinstance(self.seed, Integral) or self.seed < 0:
             raise ValueError("seed must be a non-negative integer.")
 
     @property
@@ -224,7 +227,7 @@ class StudyManifest:
         _validate_timestamp(self.created_at_utc, field_name="created_at_utc")
         if not isinstance(self.protocol_version, str) or not self.protocol_version.strip():
             raise ValueError("protocol_version must be a non-empty string.")
-        if isinstance(self.master_seed, bool) or not isinstance(self.master_seed, int) or self.master_seed < 0:
+        if isinstance(self.master_seed, bool) or not isinstance(self.master_seed, Integral) or self.master_seed < 0:
             raise ValueError("master_seed must be a non-negative integer.")
         if not isinstance(self.status, StudyStatus):
             raise TypeError("status must be a StudyStatus.")
@@ -234,13 +237,13 @@ class StudyManifest:
             raise ValueError("Unsupported artifact schema version.")
         if not self.run_seeds:
             raise ValueError("run_seeds must not be empty.")
-        if any(isinstance(seed, bool) or not isinstance(seed, int) or seed < 0 for seed in self.run_seeds):
+        if any(isinstance(seed, bool) or not isinstance(seed, Integral) or seed < 0 for seed in self.run_seeds):
             raise ValueError("run_seeds must contain non-negative integers.")
         if len(set(self.run_seeds)) != len(self.run_seeds):
             raise ValueError("run_seeds must be unique.")
         if (
             isinstance(self.pilot_seed_count, bool)
-            or not isinstance(self.pilot_seed_count, int)
+            or not isinstance(self.pilot_seed_count, Integral)
             or not 0 <= self.pilot_seed_count <= len(self.run_seeds)
         ):
             raise ValueError("pilot_seed_count must be between zero and len(run_seeds).")
