@@ -181,7 +181,7 @@ class SQLiteProductionActionSchemaV3:
             attempt_count INTEGER NOT NULL CHECK (attempt_count >= 1),
             created_at_utc TEXT NOT NULL,
             updated_at_utc TEXT NOT NULL,
-            result_code TEXT,
+            result_code TEXT
         );
         CREATE TABLE store_metadata (
             singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
