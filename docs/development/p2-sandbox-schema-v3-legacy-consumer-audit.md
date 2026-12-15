@@ -70,3 +70,15 @@ This audit records the known in-repository dependencies that must be migrated be
 - Recovery reports distinguish v3 action attempts from unsequenced legacy operations.
 - Sequence allocation is atomic across all endpoints and is verified against the endpoint ledger.
 - No native action or security gate is claimed as implemented or verified by the persistence work.
+
+## 6. Implementation progress — legacy read boundary
+
+**Completed on 2026-12-15; schema remains v2.**
+
+- Added the explicit `LegacyResourceOperationRecord` name as a source-compatible alias for the current v2 row model.
+- Added read-only `list_legacy_resource_operations` and `list_legacy_recovery_candidates` APIs.
+- Kept `list_resource_operations` and `list_recovery_candidates` as compatibility wrappers; they continue to expose only v2 data and are not v3 APIs.
+- Routed recovery review, recovery orchestration, and typed evidence binding through the explicitly named legacy record/query boundary.
+- Added focused tests for equivalence with the compatibility wrappers, read-only behavior, and preservation of `PRAGMA user_version=2`.
+
+This is an API-boundary refactor only. The v2 writer methods, lifecycle predicates, and schema verification still use the v2 journal. No v3 action-attempt persistence or migration is implemented by this step.
