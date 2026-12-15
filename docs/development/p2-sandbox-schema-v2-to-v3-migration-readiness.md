@@ -236,3 +236,19 @@ The fixture remains isolated and fresh-database-only. These checks do not implem
 - Tests cover v3 attempt enumeration, unresolved-phase filtering after a persisted `NO_EFFECT_CONFIRMED` outcome, and separate retrieval of unresolved legacy quarantine.
 
 **Boundary:** this step introduces the read-model seam only. It does not yet enumerate Run recovery candidates across v3 attempts and legacy quarantine, adapt typed evidence to v3 action/resource identity, alter v2 lifecycle predicates, reconcile quarantine, or activate schema v3. No migration or native operation is performed.
+
+
+## 15. Read-only v3 recovery assessment — implementation status
+
+**Implemented as an isolated production-schema read model on 2026-12-15; active Service schema remains v2.**
+
+Added `service_action_v3_recovery.py` with `SQLiteProductionV3RecoveryReviewer` and immutable `V3RecoveryAssessment` results.
+
+- The reviewer requires a production-schema store and verifier targeting the same database file, and rejects unknown Run IDs.
+- It runs the full production schema and semantic journal verifier before classifying a Run. Any database-wide verification issue fails closed as `JOURNAL_INVALID`.
+- It reports unresolved v3 action attempts and unresolved v2 legacy quarantine in separate typed collections. It never merges their records or infers causal ordering between them.
+- Status values distinguish invalid journal, legacy quarantine present, v3 action attempts requiring review, and no unresolved journal records.
+- `NO_UNRESOLVED_RECORDS` is deliberately a journal classification only. It is not proof of native resource state, cleanup completion, safe release, or permission to resume/terminate a Worker.
+- The reviewer performs read-only database access only. It does not update Run state, quarantine disposition, action phases, or native resources.
+
+**Known limitation:** the verifier and per-Run read APIs use separate read transactions. The assessment is conservative, but it is not yet a single cross-query SQLite snapshot under concurrent writers. Before production cutover, combine verification and assessment reads under one read transaction or use a database snapshot/version fence. No v2→v3 migration, Service integration, lifecycle predicate change, native evidence authentication, or native operation is included.
