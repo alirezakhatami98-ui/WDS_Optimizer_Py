@@ -4,6 +4,12 @@ This package is intentionally separate from the public optimization API and
 from fixed-design hydraulic OAT utilities.
 """
 
+from .construction import (
+    ConstraintMargin,
+    build_scenario_problem,
+    calculate_constraint_margins,
+    generate_run_seeds,
+)
 from .schema import (
     ARTIFACT_SCHEMA_NAME,
     ARTIFACT_SCHEMA_VERSION,
@@ -23,6 +29,7 @@ __all__ = [
     "ARTIFACT_SCHEMA_NAME",
     "ARTIFACT_SCHEMA_VERSION",
     "ArtifactLayout",
+    "ConstraintMargin",
     "RunArtifactPaths",
     "RunArtifactRecord",
     "RunKey",
@@ -30,6 +37,9 @@ __all__ = [
     "RunStatus",
     "StudyManifest",
     "StudyStatus",
+    "build_scenario_problem",
+    "calculate_constraint_margins",
+    "generate_run_seeds",
     "manifest_to_json",
     "utc_now_iso",
 ]
