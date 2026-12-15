@@ -12,7 +12,9 @@ from .service_action_v3_production_schema import (
 )
 from .service_action_v3_store import ActionV3StoreError, SQLiteActionV3Store
 from .service_action_v3_verification import (
-    ActionV3VerificationError,\n    SQLiteActionV3Verifier,\n)
+    ActionV3VerificationError,
+    SQLiteActionV3Verifier,
+)
 
 
 class SQLiteProductionActionV3Store(SQLiteActionV3Store):
