@@ -1,6 +1,6 @@
 # P2 — Schema v3 Atomic Persistence Design Review
 
-**Status:** Design refinement; implementation not started  
+**Status:** Design baseline implemented as isolated prototypes; production migration/cutover not started  
 **Branch:** `work/p2-windows-sandbox`  
 **Parent contract:** `p2-sandbox-service-persistence-recovery-contract.md`, section 3.9  
 **Related models:** `service_action_registry.py`, `service_action_sequence.py`
@@ -217,3 +217,18 @@ It does not authorize:
 - claiming any native security gate as verified.
 
 Schema v2 remains the active implementation until a separately reviewed v3 code change and migration test suite are complete.
+
+
+## 11. Implementation status and production-schema qualification
+
+**Updated 2026-12-15.** The following isolated prototypes have since been implemented:
+
+- canonical immutable action-intent request and digest;
+- standalone schema-v3 SQLite harness;
+- atomic action-intent persistence with endpoint sequence allocation and idempotent commit recovery;
+- CAS phase-transition API with append-only transition events;
+- read-only semantic journal verifier, including adversarial corruption tests.
+
+These prototypes do not complete the production v2→v3 migration. In particular, the standalone schema harness has a reduced `runs` table and does not include the full v2 Service `idempotency`, `transition_journal`, or `store_metadata` tables. It must not be used as the production migration target.
+
+The migration-readiness review in `p2-sandbox-schema-v2-to-v3-migration-readiness.md` defines the required preservation, full-schema verification, consumer cutover, rollback, and uncertain-commit gates. The active Service database remains schema v2. No default initializer change, migration, native operation, or Service activation is authorized by the prototype work.
