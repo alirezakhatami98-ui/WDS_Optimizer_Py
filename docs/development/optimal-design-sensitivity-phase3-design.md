@@ -545,3 +545,23 @@ The persistence layer is now implemented in `optimal_design_sensitivity/persiste
 - Interrupted or incomplete studies can be reopened from the manifest. Only successful/partial runs with valid metadata, run identity, array inventory, and checksums are returned as resumable completed keys.
 
 **Persistence validation is pending.** Do not treat this layer as accepted until the focused persistence tests and the complete Phase 3 focused suite pass in the user's Windows environment. Real-network smoke tests and the 10-seed pilot remain gated.
+
+
+## 17. Real-network smoke preparation — 2026-12-16
+
+The user has now confirmed Windows validation of all previously implemented Phase 3 layers:
+
+- Persistence-only tests: **11 passed in 6.27s**.
+- Combined schema, construction, runner, orchestration, and persistence suite: **44 passed in 5.86s**.
+- `git diff --check` produced no output.
+
+The next integration gate is prepared, but has **not yet been executed**:
+
+- `scenarios.py` constructs six independent OAT physical models from an untouched baseline network. Demand scaling applies to every junction demand time-series base value; Hazen–Williams C applies to every pipe only after confirming the H-W formula and homogeneous C=130 baseline; reservoir-head shifts apply to every reservoir only after checking the network-specific documented baseline.
+- Network-specific reservoir shifts are Hanoi ±7.0 m and Two-loop ±1.5 m. Demand levels are 0.90/1.10 and roughness levels are C=117/143.
+- Unsupported headloss formulas, heterogeneous roughness baselines, missing demands/reservoirs, and unexpected reservoir heads fail closed. No adapter silently broadens its target domain.
+- `scripts/smoke_optimal_design_sensitivity.py` runs the full one-seed Stage A/B/C matrix for selected benchmark networks with an explicitly reduced technical-smoke budget (NS=8, MaxGen=5), writes a separate artifact directory, then repeats each network's baseline SADE run with the same seed/config and compares design, objective, feasibility and hydraulic arrays.
+- The smoke seed is the first seed from the approved 30-seed schedule. The smoke artifact is explicitly classified as technical-only and must not be treated as pilot data.
+- The script persists run evidence and a smoke summary. Any failed/not-started run or baseline repeatability mismatch yields a nonzero process exit while preserving the diagnostic artifacts.
+
+**Current status:** scenario-adapter unit tests and the smoke script have been committed but are awaiting local Windows validation. Do not start the 10-seed pilot. First run the scenario tests and full Phase 3 focused suite; only after those pass should the real-network smoke script be run.
