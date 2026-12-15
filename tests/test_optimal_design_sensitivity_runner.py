@@ -167,6 +167,11 @@ def test_single_run_marks_hydraulic_feasibility_disagreement_as_failed(monkeypat
     assert result.status is RunStatus.FAILED
     assert result.error_type == "ValueError"
     assert "feasibility differs" in result.error_message
+    assert result.position.tolist() == [0.1, 0.2]
+    assert result.hydraulic is not None
+    assert result.hydraulic.pressures.tolist() == [20.0]
+    assert result.optimizer_feasible is True
+    assert result.feasible is False
     assert solver.closed is True
 
 
