@@ -1,6 +1,6 @@
 # Phase 3 — Optimal-Design Sensitivity: Experimental Design
 
-**Status:** Experimental protocol and orchestration/artifact design specified; implementation pending  
+**Status:** Protocol/design specified; schema and construction layers locally validated; initial single-run SADE runner implemented, local validation pending  
 **Branch:** `feature/sensitivity-analysis`  
 **Date:** 2026-12-16  
 **Parent roadmap:** `docs/development/sensitivity-analysis-roadmap.md`
@@ -510,18 +510,19 @@ If no valid hydraulic result exists, do not fabricate an NPZ or zero arrays; rec
 
 ## 14. Implementation sequence and acceptance gates
 
-1. **Schema-only layer — implemented; local validation pending:** typed internal models/constants for manifest, run keys/statuses, artifact paths, validation and strict JSON serialization are in place. Dense NumPy arrays are rejected from JSON metadata; non-finite scalar metadata is represented as null. Focused tests are committed.
-2. Pure construction layer: implement seed generation, scenario-specific problem construction, per-family margin calculations, and stable run-key generation. Test copies, immutability, ordering and exact seed pairing.
-3. Single-run execution layer: implement strict Fast EPANET initialization/injection, SADE invocation, final response capture, status mapping and finally cleanup. Use fake networks/solvers first.
-4. Stage orchestrator: implement Stage A, Stage B baseline reuse, Stage B perturbed fixed-design evaluations, Stage C re-optimization, independent stage failures and resumability.
-5. Synthetic matrix tests: verify no network/problem/cache/solver sharing; scenario order independence; exact seed reuse; fixed-design cost invariance; pressure/velocity/flow ID alignment; aggregate feasibility parity; failure denominator correctness; atomic writes and checksum-based resume.
-6. Real-network smoke tests: run one deliberately small SADE configuration and one seed per network, then repeat the same run to check determinism and resource cleanup. This is a technical smoke test only, not a pilot result.
-7. Pilot gate: only after all previous gates pass, run the predeclared 10-seed matrix. Review wall time, NFE, simulation counts, failure modes, feasibility, and paired dispersion before deciding whether the minimum 30-seed main study is adequate.
+1. **Schema-only layer — implemented and locally validated:** typed internal models/constants for manifest, run keys/statuses, artifact paths, validation and strict JSON serialization are in place. Dense NumPy arrays are rejected from JSON metadata; non-finite scalar metadata is represented as null. The user confirmed 12 focused tests passing.
+2. **Pure construction layer — implemented and locally validated:** exact run-seed schedule reproduction, isolated scenario-specific problem construction, and ID-aligned per-family constraint margins are implemented. The user confirmed 23 combined schema/construction tests passing.
+3. **Single-run execution layer — implemented; local validation pending:** `run_sade_once` builds a fresh problem/config/cache, initializes Fast EPANET through `_validated_solver` (never the fallback-capable `get_solver`), injects the validated solver, invokes the registered SADE function, re-evaluates the final design, preserves raw pressure/flow/velocity and per-family margins, maps cancellation/failure statuses, and closes the solver in `finally`. Synthetic runner tests are committed but await local execution.
+4. **Stage orchestrator:** implement Stage A, Stage B baseline reuse, Stage B perturbed fixed-design evaluations, Stage C re-optimization, independent stage failures and resumability.
+5. **Artifact persistence:** implement atomic JSON/NPZ writes, SHA-256 integrity records, manifest updates, and checksum-validated resume/retry behavior.
+6. **Synthetic matrix tests:** verify no network/problem/cache/solver sharing; scenario order independence; exact seed reuse; fixed-design cost invariance; pressure/velocity/flow ID alignment; aggregate feasibility parity; failure denominator correctness; atomic writes and checksum-based resume.
+7. **Real-network smoke tests:** run one deliberately small SADE configuration and one seed per network, then repeat the same run to check determinism and resource cleanup. This is a technical smoke test only, not a pilot result.
+8. **Pilot gate:** only after all previous gates pass, run the predeclared 10-seed matrix. Review wall time, NFE, simulation counts, failure modes, feasibility, and paired dispersion before deciding whether the minimum 30-seed main study is adequate.
 
 No implementation may silently change the approved physical scenario levels, SADE settings, seed list, backend, or statistical plan. Any change requires a versioned protocol amendment before examining main-study outcomes.
 
 ## 15. Current conclusion
 
-The Phase 3 protocol and the private orchestration/artifact design are specified. The design reuses the existing problem builder, SADE registry entry, strict Fast EPANET validator and constraint semantics without changing public API contracts or generic run_experiment behavior. Each scenario/seed execution is isolated, every stage retains independent status, Stage B baseline work is reused from Stage A, and raw hydraulic evidence is stored separately from metadata.
+The Phase 3 protocol and private orchestration/artifact design are specified. The implementation now contains the schema layer, pure construction helpers, and an initial isolated single-run SADE runner. The runner reuses the existing problem builder, SADE registry entry, strict Fast EPANET validator and constraint semantics without changing public API contracts or generic run_experiment behavior. Each invocation gets a fresh problem/config/cache/solver; it retains raw hydraulic evidence and per-family margins, and closes the solver in a finally path. The generic fallback-capable get_solver path is not used for solver initialization.
 
-Phase 3 implementation has started with the schema-only layer. Its focused tests are committed but have not yet been run in the user's Windows environment. The pure construction layer and synthetic orchestration tests remain next; the 10-seed pilot remains gated.
+The user has locally validated the schema and construction layers (23 combined tests). The new single-run runner and synthetic runner tests are committed but have not yet been run in the user's Windows environment. Stage orchestration, artifact persistence/resume, full synthetic matrix tests and real-network smoke tests remain. The 10-seed pilot remains gated.
