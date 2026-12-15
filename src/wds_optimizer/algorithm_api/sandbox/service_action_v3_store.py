@@ -232,6 +232,81 @@ class SQLiteActionV3Store:
                 connection.rollback()
             connection.close()
 
+    @staticmethod
+    def _require_active_read_transaction(connection: sqlite3.Connection) -> None:
+        if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+            raise ActionV3StoreError(
+                "An existing SQLite connection with an active read transaction is required."
+            )
+
+    def list_unresolved_action_attempts_on_connection(
+        self, connection: sqlite3.Connection, run_id: str
+    ) -> tuple[PersistedActionIntent, ...]:
+        """Read unresolved v3 attempts from the caller's existing snapshot."""
+        self._require_active_read_transaction(connection)
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            raise ValueError("run_id must be a non-empty bounded token.")
+        original_row_factory = connection.row_factory
+        try:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                """SELECT operation_id FROM action_attempts
+                   WHERE run_id=? ORDER BY journal_order""",
+                (run_id,),
+            ).fetchall()
+            attempts = tuple(
+                self._load_intent(connection, row["operation_id"], replayed=False)
+                for row in rows
+            )
+            return tuple(
+                item for item in attempts
+                if item.phase not in {ActionPhase.CONFIRMED, ActionPhase.NO_EFFECT_CONFIRMED}
+            )
+        except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+            raise ActionV3StoreError(
+                "Could not read unresolved v3 action attempts from the recovery snapshot."
+            ) from exc
+        finally:
+            connection.row_factory = original_row_factory
+
+    def list_legacy_quarantine_on_connection(
+        self, connection: sqlite3.Connection, run_id: str, *, unresolved_only: bool = False
+    ) -> tuple[LegacyQuarantineRecord, ...]:
+        """Read legacy quarantine from the caller's existing snapshot."""
+        self._require_active_read_transaction(connection)
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            raise ValueError("run_id must be a non-empty bounded token.")
+        original_row_factory = connection.row_factory
+        try:
+            connection.row_factory = sqlite3.Row
+            sql = (
+                "SELECT operation_id, run_id, reason_code, disposition, created_at_utc "
+                "FROM legacy_operation_quarantine WHERE run_id=?"
+            )
+            parameters: tuple[str, ...] = (run_id,)
+            if unresolved_only:
+                sql += " AND disposition=?"
+                parameters += (LegacyQuarantineDisposition.UNRESOLVED.value,)
+            rows = connection.execute(
+                sql + " ORDER BY created_at_utc, operation_id", parameters
+            ).fetchall()
+            return tuple(
+                LegacyQuarantineRecord(
+                    operation_id=row["operation_id"],
+                    run_id=row["run_id"],
+                    reason_code=row["reason_code"],
+                    disposition=LegacyQuarantineDisposition(row["disposition"]),
+                    created_at_utc=row["created_at_utc"],
+                )
+                for row in rows
+            )
+        except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+            raise ActionV3StoreError(
+                "Could not read legacy quarantine from the recovery snapshot."
+            ) from exc
+        finally:
+            connection.row_factory = original_row_factory
+
     def create_intent(self, request: ActionIntentRequest) -> PersistedActionIntent:
         """Atomically persist intent, prerequisites, endpoint rows, and sequences."""
         if not isinstance(request, ActionIntentRequest):
