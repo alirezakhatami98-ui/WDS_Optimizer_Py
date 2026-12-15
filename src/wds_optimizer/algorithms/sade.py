@@ -297,7 +297,13 @@ def run_sade(problem, config,
                         "BestCost": float(Conv[G]),
                         "Feasible": bool(GlobalViol == 0.0),
                         "InitialFeasible": initial_feasible,
-                        "Convergence": Conv[: G + 1].copy(),
+                        # Per-generation study callbacks consume this view
+                        # immediately; avoid quadratic history-copy overhead.
+                        "Convergence": (
+                            Conv[: G + 1]
+                            if every_generation
+                            else Conv[: G + 1].copy()
+                        ),
                         "NFE": n_evals,
                         "Cv": cv,
                         "Restarts": len(restart_gens),
