@@ -154,7 +154,6 @@ def test_registry_disabled_or_unknown_action_is_rejected():
 def test_create_worker_requires_exact_ordered_dependency_endpoints():
     dependencies = (
         endpoint(key="workspace", kind=ResourceType.WORKSPACE),
-        endpoint(key="workspace-acl", kind=ResourceType.WORKSPACE),
         endpoint(key="profile", kind=ResourceType.APPCONTAINER_PROFILE),
         endpoint(key="ipc", kind=ResourceType.IPC_ENDPOINT),
         endpoint(key="job", kind=ResourceType.JOB_OBJECT),
@@ -167,7 +166,7 @@ def test_create_worker_requires_exact_ordered_dependency_endpoints():
     )
     assert [
         item["resource_key"] for item in request.canonical_semantic_payload()["dependencies"]
-    ] == ["workspace", "workspace-acl", "profile", "ipc", "job"]
+    ] == ["workspace", "profile", "ipc", "job"]
 
     with pytest.raises(ActionIntentError, match="dependency endpoint count"):
         ActionIntentRequest(
@@ -183,7 +182,6 @@ def test_create_worker_requires_exact_ordered_dependency_endpoints():
             correlation_id="corr-worker-3",
             dependency_endpoints=(
                 endpoint(key="workspace", kind=ResourceType.WORKSPACE),
-                endpoint(key="workspace-acl", kind=ResourceType.WORKSPACE),
                 endpoint(key="profile", kind=ResourceType.APPCONTAINER_PROFILE),
                 endpoint(key="ipc", kind=ResourceType.IPC_ENDPOINT),
                 endpoint(key="wrong-job", kind=ResourceType.WORKER_PROCESS),
@@ -200,7 +198,6 @@ def test_dependency_endpoint_changes_canonical_semantic_digest():
     )
     base = (
         endpoint(key="workspace", kind=ResourceType.WORKSPACE),
-        endpoint(key="workspace-acl", kind=ResourceType.WORKSPACE),
         endpoint(key="profile", kind=ResourceType.APPCONTAINER_PROFILE),
         endpoint(key="ipc", kind=ResourceType.IPC_ENDPOINT),
         endpoint(key="job", kind=ResourceType.JOB_OBJECT),
