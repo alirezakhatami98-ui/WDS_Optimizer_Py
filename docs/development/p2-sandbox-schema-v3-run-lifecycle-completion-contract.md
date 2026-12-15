@@ -181,17 +181,22 @@ lifecycle blockers immediately before the terminal state update.
 
 ## 8. Implementation order
 
-1. **Implemented; user-run tests pending.** Added a read-only resource-incarnation
-   query to the production v3 store, returning a distinct immutable DTO and
-   supporting caller-owned read snapshots.
-2. Implement the pure lifecycle classifier over verified attempts,
-   endpoints, resource incarnations, and quarantine.
-3. Add a production lifecycle reviewer that loads all inputs in one
-   read-only snapshot and runs the full schema/semantic verifier first.
-4. Add adversarial tests for the matrix above.
-5. Add a separate transaction-scoped lifecycle guard for future production
+1. **Implemented.** Added a read-only resource-incarnation query to the
+   production v3 store, returning a distinct immutable DTO and supporting
+   caller-owned read snapshots.
+2. **Implemented; user-run tests pending.** Added
+   `service_action_v3_lifecycle.py` with a pure lifecycle classifier and a
+   production reviewer. The reviewer pins one read-only SQLite snapshot,
+   runs full schema/semantic verification, then reads all Run attempts,
+   resource incarnations, and legacy quarantine from that same snapshot.
+3. **Initial adversarial tests added; broader matrix remains.** Tests cover
+   materialized resource closure, no-effect Create reservations, unresolved
+   attempts, and independent legacy quarantine. Extend coverage for every
+   resource type, exact Job/Worker endpoint-role mapping, confirmed closure
+   retries, malformed bindings, and concurrent writers.
+4. Add a separate transaction-scoped lifecycle guard for future production
    Run transitions; do not wire it into the active v2 store.
-6. Only after migration and consumer audit, replace the v2 lifecycle
+5. Only after migration and consumer audit, replace the v2 lifecycle
    predicates in the production cutover path.
 
 ## 9. Explicitly out of scope
