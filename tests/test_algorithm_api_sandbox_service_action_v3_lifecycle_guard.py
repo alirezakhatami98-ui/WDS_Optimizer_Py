@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox.service_action_persistence import ActionIntentRequest
+from wds_optimizer.algorithm_api.sandbox.service_action_registry import (
+    ActionKind, ActionPhase, ResourceEndpoint, ResourceType,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle import (
+    LifecycleAssessmentStatus,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle_guard import (
+    SQLiteProductionV3RunLifecycleController,
+    V3LifecycleGuardError,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
+    SQLiteProductionActionSchemaV3,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_store import (
+    SQLiteProductionActionV3Store, SQLiteProductionActionV3Verifier,
+)
+from wds_optimizer.algorithm_api.sandbox.service_ipc import RunState
+from wds_optimizer.algorithm_api.sandbox.service_state_store import TransitionReason
+
+
+def _database(tmp_path):
+    path = tmp_path / "lifecycle-guard-v3.db"
+    SQLiteProductionActionSchemaV3(path)
+    connection = sqlite3.connect(path)
+    connection.execute(
+        """INSERT INTO store_metadata
+           (singleton_id, service_instance_id, created_at_utc)
+           VALUES (1, 'service-guard-test', '2026-12-16T00:00:00Z')"""
+    )
+    connection.execute(
+        """INSERT INTO runs
+           (run_id, owner_ref, requested_profile, plugin_snapshot_sha256,
+            state, failure_code, state_version, created_at_utc, updated_at_utc,
+            expires_at_utc, recovery_required)
+           VALUES ('run-guard', 'owner', 'standard-v1', ?, ?, NULL, 3, ?, ?, NULL, 1)""",
+        ("c" * 64, RunState.CLEANUP_PENDING.value,
+         "2026-12-16T00:00:00Z", "2026-12-16T00:00:00Z"),
+    )
+    connection.commit()
+    connection.close()
+    return path
+
+
+def _controller(path, *, busy_timeout_ms=5000):
+    store = SQLiteProductionActionV3Store(path, busy_timeout_ms=busy_timeout_ms)
+    verifier = SQLiteProductionActionV3Verifier(path)
+    return store, SQLiteProductionV3RunLifecycleController(store, verifier)
+
+
+def _confirm(store, attempt):
+    applied = store.transition_phase(
+        attempt.operation_id,
+        expected_phase=ActionPhase.INTENT_RECORDED,
+        expected_version=0,
+        target_phase=ActionPhase.APPLIED_UNCONFIRMED,
+    )
+    return store.transition_phase(
+        applied.operation_id,
+        expected_phase=ActionPhase.APPLIED_UNCONFIRMED,
+        expected_version=1,
+        target_phase=ActionPhase.CONFIRMED,
+    )
+
+
+def _materialize_workspace(store):
+    created = store.create_intent(ActionIntentRequest(
+        operation_id="create-guard-ws",
+        run_id="run-guard",
+        kind=ActionKind.CREATE_WORKSPACE,
+        primary=ResourceEndpoint("run-guard", "guard-ws", ResourceType.WORKSPACE),
+        correlation_id="corr-create-guard-ws",
+    ))
+    return _confirm(store, created)
+
+
+def _close_workspace(store, created):
+    release = store.create_intent(ActionIntentRequest(
+        operation_id="release-guard-ws",
+        run_id="run-guard",
+        kind=ActionKind.RELEASE_WORKSPACE,
+        primary=ResourceEndpoint("run-guard", "guard-ws", ResourceType.WORKSPACE),
+        correlation_id="corr-release-guard-ws",
+        prerequisite_operation_ids=(created.operation_id,),
+    ))
+    return _confirm(store, release)
+
+
+def _set_failed(path):
+    connection = sqlite3.connect(path)
+    connection.execute(
+        """UPDATE runs SET state=?, failure_code=?, state_version=4,
+           recovery_required=1 WHERE run_id='run-guard'""",
+        (RunState.FAILED.value, "CLEANUP_INCOMPLETE"),
+    )
+    connection.commit()
+    connection.close()
+
+
+def _run_snapshot(path):
+    connection = sqlite3.connect(path)
+    try:
+        run = connection.execute(
+            """SELECT state, failure_code, state_version, recovery_required
+               FROM runs WHERE run_id='run-guard'"""
+        ).fetchone()
+        journal = connection.execute(
+            """SELECT COUNT(*) FROM transition_journal
+               WHERE run_id='run-guard'"""
+        ).fetchone()[0]
+        return run, journal
+    finally:
+        connection.close()
+
+
+def test_release_run_requires_all_materialized_resources_closed(tmp_path):
+    path = _database(tmp_path)
+    store, controller = _controller(path)
+    _materialize_workspace(store)
+    before = _run_snapshot(path)
+
+    with pytest.raises(V3LifecycleGuardError) as error:
+        controller.release_run(
+            "run-guard", expected_version=3,
+            reason=TransitionReason.CLEANUP_CONFIRMED,
+            now_utc="2026-12-16T01:00:00Z",
+        )
+
+    assert error.value.assessment is not None
+    assert error.value.assessment.status is LifecycleAssessmentStatus.RESOURCE_CLOSURE_REQUIRED
+    assert _run_snapshot(path) == before
+
+
+def test_release_run_atomically_updates_state_and_transition_journal(tmp_path):
+    path = _database(tmp_path)
+    store, controller = _controller(path)
+    created = _materialize_workspace(store)
+    _close_workspace(store, created)
+
+    result = controller.release_run(
+        "run-guard", expected_version=3,
+        reason=TransitionReason.CLEANUP_CONFIRMED,
+        now_utc="2026-12-16T01:00:00Z",
+    )
+
+    assert result.state is RunState.RELEASED
+    assert result.state_version == 4
+    assert result.recovery_required is False
+    run, journal_count = _run_snapshot(path)
+    assert run == (RunState.RELEASED.value, None, 4, 0)
+    assert journal_count == 1
+
+
+def test_failed_cleanup_uses_same_resource_closure_guard_and_rolls_back(tmp_path):
+    path = _database(tmp_path)
+    store, controller = _controller(path)
+    _materialize_workspace(store)
+    _set_failed(path)
+    before = _run_snapshot(path)
+
+    with pytest.raises(V3LifecycleGuardError) as error:
+        controller.mark_failed_cleanup_complete(
+            "run-guard", now_utc="2026-12-16T01:00:00Z"
+        )
+
+    assert error.value.assessment is not None
+    assert error.value.assessment.status is LifecycleAssessmentStatus.RESOURCE_CLOSURE_REQUIRED
+    assert _run_snapshot(path) == before
+
+
+def test_failed_cleanup_preserves_failed_terminal_state_after_closure(tmp_path):
+    path = _database(tmp_path)
+    store, controller = _controller(path)
+    created = _materialize_workspace(store)
+    _close_workspace(store, created)
+    _set_failed(path)
+
+    result = controller.mark_failed_cleanup_complete(
+        "run-guard", now_utc="2026-12-16T01:00:00Z"
+    )
+
+    assert result.state is RunState.FAILED
+    assert result.failure_code == "CLEANUP_INCOMPLETE"
+    assert result.state_version == 4
+    assert result.recovery_required is False
+    assert _run_snapshot(path)[1] == 0
+
+
+def test_release_rejects_stale_run_version_without_writing_journal(tmp_path):
+    path = _database(tmp_path)
+    _, controller = _controller(path)
+    before = _run_snapshot(path)
+
+    with pytest.raises(V3LifecycleGuardError, match="state/version"):
+        controller.release_run(
+            "run-guard", expected_version=2,
+            reason=TransitionReason.CLEANUP_CONFIRMED,
+            now_utc="2026-12-16T01:00:00Z",
+        )
+
+    assert _run_snapshot(path) == before
