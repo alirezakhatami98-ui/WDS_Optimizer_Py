@@ -14,6 +14,7 @@ from wds_optimizer.algorithm_api.sandbox.service_action_registry import (
     ActionRequest,
     ConfirmedAction,
     JobMembershipReadback,
+    WorkerSuspensionReadback,
     ResourceEndpoint,
     ResourceType,
     allowed_phase_transitions,
@@ -107,7 +108,7 @@ def test_create_worker_requires_all_resource_prerequisites_in_same_run():
         confirmed(profile, ActionKind.CREATE_PROFILE),
         confirmed(ipc, ActionKind.CREATE_IPC),
         confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
-    ))
+    ), runtime_integrity_verified=True)
     dependencies = (workspace, profile, ipc, job)
     request = ActionRequest(ActionKind.CREATE_WORKER, worker, dependencies=dependencies)
     assert validate_action_request(request, facts).kind is ActionKind.CREATE_WORKER
@@ -124,7 +125,7 @@ def test_create_worker_rejects_missing_acl_confirmation():
         confirmed(profile, ActionKind.CREATE_PROFILE),
         confirmed(ipc, ActionKind.CREATE_IPC),
         confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
-    ))
+    ), runtime_integrity_verified=True)
     request = ActionRequest(
         ActionKind.CREATE_WORKER, worker, dependencies=(workspace, profile, ipc, job)
     )
@@ -145,10 +146,13 @@ def test_create_worker_rejects_cross_run_prerequisite():
 def test_assignment_requires_exact_worker_and_job_endpoints():
     worker = endpoint("run-1", "x-1", ResourceType.WORKER_PROCESS)
     job = endpoint("run-1", "j-1", ResourceType.JOB_OBJECT)
-    facts = ActionContext((
-        confirmed(worker, ActionKind.CREATE_WORKER),
-        confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
-    ))
+    facts = ActionContext(
+        confirmed_actions=(
+            confirmed(worker, ActionKind.CREATE_WORKER),
+            confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
+        ),
+        worker_suspension_readbacks=(WorkerSuspensionReadback(worker, True),),
+    )
     request = ActionRequest(ActionKind.ASSIGN_WORKER_TO_JOB, worker, (job,))
     assert validate_action_request(request, facts).related_resource_types == (ResourceType.JOB_OBJECT,)
     with pytest.raises(ActionRegistryError, match="related endpoint"):
@@ -253,3 +257,34 @@ def test_membership_readback_context_rejects_another_run():
     job = endpoint("run-2", "j-1", ResourceType.JOB_OBJECT)
     with pytest.raises(ActionRegistryError, match="same run"):
         JobMembershipReadback(worker, job, True)
+
+
+def test_create_worker_requires_trusted_runtime_integrity():
+    worker = endpoint("run-1", "x-1", ResourceType.WORKER_PROCESS)
+    workspace = endpoint("run-1", "w-1", ResourceType.WORKSPACE)
+    profile = endpoint("run-1", "p-1", ResourceType.APPCONTAINER_PROFILE)
+    ipc = endpoint("run-1", "i-1", ResourceType.IPC_ENDPOINT)
+    job = endpoint("run-1", "j-1", ResourceType.JOB_OBJECT)
+    facts = ActionContext((
+        confirmed(workspace, ActionKind.CREATE_WORKSPACE),
+        confirmed(workspace, ActionKind.CONFIGURE_WORKSPACE_ACL),
+        confirmed(profile, ActionKind.CREATE_PROFILE),
+        confirmed(ipc, ActionKind.CREATE_IPC),
+        confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
+    ))
+    request = ActionRequest(
+        ActionKind.CREATE_WORKER, worker, dependencies=(workspace, profile, ipc, job)
+    )
+    with pytest.raises(ActionPreconditionError, match="runtime integrity"):
+        validate_action_request(request, facts)
+
+
+def test_assignment_requires_exact_worker_suspended_readback():
+    worker = endpoint("run-1", "x-1", ResourceType.WORKER_PROCESS)
+    job = endpoint("run-1", "j-1", ResourceType.JOB_OBJECT)
+    facts = ActionContext((
+        confirmed(worker, ActionKind.CREATE_WORKER),
+        confirmed(job, ActionKind.CONFIGURE_JOB_LIMITS),
+    ))
+    with pytest.raises(ActionPreconditionError, match="exact Worker is suspended"):
+        validate_action_request(ActionRequest(ActionKind.ASSIGN_WORKER_TO_JOB, worker, (job,)), facts)
