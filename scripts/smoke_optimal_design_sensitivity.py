@@ -244,10 +244,22 @@ def run_smoke(network_ids: tuple[str, ...], output_root: Path, study_id: str) ->
             element_ids_by_network=element_ids,
         )
         failures = [
-            (key, result.status.value, result.error_type, result.error_message)
+            (key.value, result.status.value, result.error_type, result.error_message)
             for key, result in execution.runs.items()
-            if result.status not in {RunStatus.SUCCESS}
+            if result.status is not RunStatus.SUCCESS
         ]
+        artifact_integrity_failures = [
+            key.value for key in execution.runs if not store.verify_run(key)
+        ]
+        reopened_store = StudyArtifactStore.open(layout)
+        resumable_keys = reopened_store.resumable_keys()
+        if artifact_integrity_failures:
+            failures.append((
+                "artifact_integrity",
+                "failed",
+                "ArtifactIntegrityError",
+                ", ".join(artifact_integrity_failures),
+            ))
 
         repeat_results = {}
         repeatability_errors = []
@@ -294,6 +306,8 @@ def run_smoke(network_ids: tuple[str, ...], output_root: Path, study_id: str) ->
             "seed": seed,
             "run_count": len(records),
             "status_counts": dict(store.manifest.aggregate_counts),
+            "verified_artifact_count": len(records) - len(artifact_integrity_failures),
+            "resumable_success_or_partial_count": len(resumable_keys),
             "baseline_repeatability": repeat_results,
             "failures": failures,
             "repeatability_errors": repeatability_errors,
