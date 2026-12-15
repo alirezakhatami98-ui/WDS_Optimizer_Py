@@ -152,10 +152,18 @@ def test_disabled_constraint_margins_are_reported_but_not_aggregated():
     )
     assert margins["Pmax"].enabled is False
     assert margins["Pmax"].violating_count == 0
-    assert sum(
+    # check_constraints averages each enabled family over its own
+    # element domain: the Pmin violation is 5/30 at one of two junctions.
+    calculated = sum(
         item.mean_normalized_violation
         for item in margins.values() if item.enabled
-    ) == pytest.approx(5.0 / 30.0)
+    )
+    expected, feasible = check_constraints(
+        [25.0, 40.0], [1.0], constraints, True
+    )
+    assert calculated == pytest.approx(5.0 / (30.0 * 2))
+    assert calculated == pytest.approx(expected)
+    assert feasible is False
 
 
 def test_constraint_margin_rejects_misaligned_or_nonfinite_inputs():
