@@ -93,3 +93,14 @@ This is an API-boundary refactor only. The v2 writer methods, lifecycle predicat
 - The adapter is explicitly marked legacy-only. At v3 cutover it must be replaced by separate checks for v3 resource/action lifecycle and unresolved legacy quarantine; it must not treat archived v2 rows as sequenced v3 attempts.
 
 This change isolates the remaining lifecycle dependency; it does not yet implement quarantine records, v3 lifecycle predicates, v3 persistence, or schema migration.
+
+## 8. Implementation progress — canonical action-intent request model
+
+**Completed on 2026-12-15; active database schema remains v2.**
+
+- Added `service_action_persistence.py` with immutable `ActionIntentRequest` and `ActionIntentError`.
+- The request validates the closed action registry, exact primary/related endpoint cardinality and resource types, same-run binding, bounded operation/run/correlation tokens, and unique non-self prerequisite IDs.
+- The related endpoint tuple preserves registry-defined order; canonical semantic payloads include all request semantics and produce a deterministic SHA-256 digest without timestamps or database row IDs.
+- Added focused tests for immutability, deterministic and changed-input digests, token validation, endpoint type/run binding, Worker+Job endpoint shape, prerequisite validation, and disabled action rejection.
+
+This is the pure request-validation boundary only. It does not allocate durable sequences, validate persisted prerequisite phases, inspect legacy quarantine, open SQLite transactions, resolve uncertain commits, or execute native actions. Those remain the next persistence implementation stages.
