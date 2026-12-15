@@ -105,7 +105,9 @@ Every lifecycle transition is recorded in the same transaction as the current ru
 
 The journal is append-only through the application API. Updates or deletions of historical transition rows are not exposed by the store interface.
 
-### 3.5 Resource-operation journal
+### 3.5 Resource-operation journal (initial schema-v2 draft; superseded)
+
+> Historical baseline only. Its generic release phases and mutable attempt-count description are not normative for schema v3. Use sections 3.6–3.8 for the accepted action-attempt model and v3 requirements.
 
 Every future native side effect must have a durable operation record:
 
@@ -200,6 +202,34 @@ The schema-v3 registry must describe native actions, not vague resource-lifecycl
 **Storage policy remains a hard gate:** no `APPLY_STORAGE_POLICY` record may be marked confirmed merely because CPU/memory Job limits were applied or workspace usage was measured. Hard per-run and aggregate storage enforcement remains NOT VERIFIED. The kind remains unavailable to the production action registry until a real quota/storage mechanism and its complete coverage/release contract exist.
 
 The v3 action registry must be closed and capability-specific. Each action definition must declare: subject and optional related resource types; preconditions; native side effect; independently verifiable postcondition; terminal outcomes; dependencies; retry semantics; and whether a compensating action exists. “No inverse” is an explicit valid answer for irreversible actions such as Worker-to-Job assignment.
+
+
+### 3.8 Detailed Windows action registry and dependency graph
+
+The complete design baseline is now recorded in
+`p2-sandbox-native-resource-discovery-contract.md`, sections 4.6 and 9.
+Section 4.6 is the closed v3 action catalog: it specifies action endpoints,
+preconditions, native side effects, independent postconditions, dependencies,
+retry/ambiguity behavior, compensation semantics, and which actions remain
+disabled or are local-only ownership cleanup. Section 9 defines the legal
+provisioning and cleanup dependency order and identifies the gaps in the
+current Windows prototype.
+
+The v3 action catalog includes distinct Workspace creation/ACL/release,
+AppContainer profile create/delete, IPC create/close, Job create/configure,
+Worker create/assign/resume, and Job/process termination actions. The
+Worker-to-Job assignment is a two-resource relationship. Waiting for process
+exit, verifying Job membership/emptiness, closing local HANDLEs, and freeing
+the transient AppContainer SID buffer are not interchangeable resource
+lifecycle actions. Storage policy remains disabled until hard-storage
+isolation and its readback/release contract are proven.
+
+This registry and graph are design artifacts only. The current SQLite schema
+v2, Windows adapters, and injected providers do not yet implement the v3
+invariants. The next code slice is a pure registry/data model and validation
+test suite; SQLite migration and any native executor require separate review.
+No native cleanup, Service activation, capacity release, or arbitrary Worker
+execution is authorized by this documentation.
 
 ## 4. Transaction and concurrency invariants
 
