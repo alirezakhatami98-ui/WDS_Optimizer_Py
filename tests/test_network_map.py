@@ -165,8 +165,15 @@ def test_single_sided_constraints_select_expected_colormaps(network, pipe_data, 
     pressure_junctions = next(
         trace for trace in pressure.data if trace.name == "Junctions"
     )
-    assert velocity_scale == "RdYlGn"
-    assert pressure_junctions.marker.colorscale == "RdYlGn_r"
+
+    # Plotly normalizes named colorscales to explicit RGB stop tuples.
+    # Check the endpoints to verify direction without depending on its
+    # internal representation or the number of intermediate color stops.
+    assert velocity_scale[0][1] == "rgb(165,0,38)"
+    assert velocity_scale[-1][1] == "rgb(0,104,55)"
+    pressure_scale = pressure_junctions.marker.colorscale
+    assert pressure_scale[0][1] == "rgb(0,104,55)"
+    assert pressure_scale[-1][1] == "rgb(165,0,38)"
 
 
 def test_missing_pipe_value_is_rendered_as_neutral_gray(network):
