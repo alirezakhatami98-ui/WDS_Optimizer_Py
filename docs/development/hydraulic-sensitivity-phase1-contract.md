@@ -320,3 +320,30 @@ The internal `run_oat_sensitivity` function now composes scenario construction, 
 - The result retains raw baseline/minus/plus response objects, each scenario's effective-value provenance, hydraulic warnings, parameter values, bound metadata, backend, simulation mode, and the response-key-to-estimate mapping. The baseline coordinate is anchored to the supplied physical model: demand multiplier 1.0, reservoir-head delta 0.0, and the selected pipes' common original roughness.
 
 The OAT runner is an internal Phase 1 primitive, not a public API commitment. It does not run an optimizer, does not support EPS, and does not establish global sensitivity. Benchmark integration on Hanoi and Two-loop and Windows test validation remain required before the vertical slice can be considered accepted.
+
+## 20. Current implementation support matrix and limitations
+
+This section describes the implemented internal vertical slice, not a promise that every WNTR model or hydraulic feature is supported.
+
+| Area | Supported in this phase | Explicitly unsupported or not yet validated |
+|---|---|---|
+| Simulation semantics | One steady-state hydraulic result per scenario | EPS, extended-period patterns, tank trajectories, controls, event timing, time-window extrema |
+| Demand input | A scalar multiplier applied to every base-demand entry on explicitly selected junctions; demand categories and pattern references are preserved | Direct edits to global demand multiplier, tank demand, emitter coefficients, arbitrary demand curves, time-varying sensitivity metrics |
+| Pipe roughness | Hazen–Williams C on selected pipe links | Darcy–Weisbach absolute roughness, Chezy–Manning roughness, other head-loss laws, non-pipe link roughness |
+| Roughness coordinate | One scalar OAT value for selected pipes with a common baseline C | A single scalar analysis over heterogeneous baseline C values; split targets into homogeneous groups |
+| Reservoir boundary | Additive head delta in metres on explicitly selected reservoirs; optional physical head bounds | Tank level/volume, reservoir patterns, pump curves/settings, valve settings, source quality |
+| Direct responses | Selected junction pressure; selected pipe signed flow and speed magnitude | Headloss per link, delivered demand, energy/power, water quality, cost, reliability, arbitrary custom metrics |
+| Derived responses | Minimum pressure over selected junctions and maximum speed over selected pipes, each with attaining ID | Unselected-network extrema, composite constraint margins, time-series extrema |
+| Numerical method | Local scalar OAT finite differences with explicit absolute step and labelled central/one-sided stencil | Input interactions, global screening, probability distributions, Sobol/Morris indices, confidence intervals |
+| Backends | Explicit WNTR/EPANET reference and Fast EPANET execution; cross-checked on Hanoi and Two-loop for the three implemented parameter families | Other engines, automatic fallback, untested network classes or parameter semantics |
+| Benchmark scope | Hanoi and Two-loop steady-state cases | NYTP optimization validation until its parallel-pipe decision/cost formulation is implemented and independently checked |
+
+Additional interpretation rules:
+
+- A selected-set minimum or maximum is not a network-wide claim unless the selector contains the entire eligible network element set.
+- Pipe flow is signed while velocity is reported as a non-negative speed. The independent continuity check therefore compares absolute flow with velocity multiplied by cross-sectional area.
+- Uniformly translating every selected reservoir head is a special physical invariant: for the tested steady-state cases with all reservoirs shifted equally, the pressure field should translate by the same amount while pipe flow and speed remain unchanged. This invariant must not be generalized to shifting only one reservoir or to networks with different active controls/boundaries.
+- Demand and roughness derivatives are local to the supplied baseline, selected targets, and perturbation step. Their signs are not asserted for every individual node or pipe because network topology and flow redistribution can make local responses non-monotonic.
+- Passing the two benchmark networks establishes evidence for those fixtures and tested parameter ranges only. It is not proof of universal numerical equivalence across all INP models, unit systems, topologies, or EPANET options.
+- The internal functions are not yet a stable public API. Serialization, GUI/report integration, default step policies, and broader network qualification remain separate work.
+
