@@ -1,0 +1,72 @@
+# P2 — Schema v3 Legacy Consumer Audit
+
+**Status:** Implementation prerequisite completed; schema v3 is not implemented or activated  
+**Branch:** `work/p2-windows-sandbox`  
+**Scope:** Platform-neutral SQLite persistence and recovery call sites  
+**Baseline:** Schema v2 remains active
+
+## 1. Purpose
+
+The schema-v3 design archives the v2 `resource_operations` table as immutable `legacy_resource_operations_v2` and creates a normalized action journal. This is not a table-only migration: current lifecycle and recovery code reads and writes the v2 table directly.
+
+This audit records the known in-repository dependencies that must be migrated before schema v3 can become active. It does not change runtime behavior, database schema, or native Windows behavior.
+
+## 2. Direct consumers
+
+### 2.1 `service_state_store.py`
+
+| Location / API | Current dependency | Required v3 treatment |
+|---|---|---|
+| `_initialize` | Accepts schema versions 0, 1, and 2; verifies the v2 schema | Add version 3 only when the complete v3 schema and all adapters are ready; reject mixed/partial schemas |
+| `_create_schema_v2` | Creates `resource_operations` and sets user_version=2 | Preserve as historical v2 creation path only if required for migration tests; new databases should be created directly at v3 after cutover |
+| `_migrate_v1_to_v2` | Converts v1 operations to v2 typed rows | Keep as a migration prerequisite for v1 databases, then run v2-to-v3 in the same initialization flow or an explicitly atomic migration chain |
+| `_verify_schema` | Requires `resource_operations`, validates kind/type/correlation | Split version-specific verification; v3 must verify archive immutability, quarantine, normalized journal, counters, endpoint bindings, and phase-event consistency |
+| `_verify_journal_consistency` | Parses legacy operation kind/phase and validates timestamps/count/result | Validate archived v2 rows as preserved legacy data; validate v3 action snapshots and append-only phase events independently |
+| `transition_run(... target_state=RELEASED)` | Blocks release while any v2 operation is not `RELEASED_CONFIRMED` | Replace with v3 action/resource lifecycle checks and unresolved legacy quarantine check; never infer v3 release state from legacy timestamps |
+| `mark_failed_cleanup_complete` | Clears recovery ownership after all v2 operations reach `RELEASED_CONFIRMED` | Require v3 lifecycle/recovery policy to establish completion and reject unresolved legacy quarantine; keep FAILED terminal state |
+| `begin_resource_operation` | Writes a v2 operation intent with generated operation ID | Retire as a mutating v2 API; route new callers to the atomic v3 action-intent API |
+| `advance_resource_operation` | Mutates v2 phase and attempt count | Retire as a mutating v2 API; route to compare-and-swap v3 phase transition API |
+| `list_resource_operations` | Reads v2 rows and returns `ResourceOperationRecord` | Replace internal consumers with an explicit read-only legacy archive API and v3 action-attempt query API; do not merge unlike records into a misleading common chronology |
+| `list_recovery_candidates` | Selects Runs with pending v2 operation phases | Query v3 unresolved action/recovery state and unresolved legacy quarantine as independent reasons |
+
+### 2.2 Recovery review and orchestration
+
+| File / API | Current dependency | Required v3 treatment |
+|---|---|---|
+| `service_recovery_review.py` review function | Calls `list_recovery_candidates` and `list_resource_operations`; evaluates pending legacy phases and RELEASED invariants | Report v3 attempts from the v3 journal; separately surface each legacy quarantine record; quarantine is independent of RunState.recovery_required |
+| `service_recovery_review.py` typed review path | Repeats legacy operation enumeration for evidence assessment | Define evidence assessment against v3 action/resource identities; legacy rows remain inspectable but cannot be promoted into sequenced v3 attempts |
+| `service_recovery.py` typed provider | Provider currently receives `ResourceOperationRecord` | Add a v3-specific evidence contract bound to action attempt and endpoint identities; do not reinterpret a legacy row as a v3 attempt |
+| `service_recovery.py` orchestration | Iterates recovery candidates and legacy operation records | Enumerate v3 unresolved actions and legacy quarantine separately; preserve read-only behavior and UNKNOWN capacity state |
+| `service_recovery_evidence.py` | `resource_type_for_operation` and evidence validation require `ResourceOperationRecord` | Add v3 endpoint/action evidence binding; retain legacy evidence parsing only for read-only inspection if needed, never as authority to release resources |
+
+## 3. Contract boundaries
+
+1. **Legacy archive is immutable.** Migration copies each v2 row exactly. Application APIs do not update or delete archived rows; database guards should reject mutation where practical.
+2. **Quarantine is independent of RunState.** Every archived operation receives an unresolved quarantine record. Do not set `runs.recovery_required=1` for all archived rows, because that violates the existing RELEASED invariant.
+3. **No causal reconstruction.** V2 timestamps, UUIDs, correlation IDs, and attempt_count do not establish action ordering or per-resource sequence. No v2 row is automatically converted to a v3 action attempt.
+4. **Read-only compatibility only.** Legacy inspection may continue through explicitly named archive APIs. Existing mutating v2 APIs must not silently write to the archive or emulate v3 semantics.
+5. **No mutation under quarantine.** New action intents and mutating recovery/cleanup are blocked while a run has unresolved legacy quarantine. Read-only inspection remains available.
+6. **No mixed active schema.** The active user_version remains 2 until v3 schema, persistence APIs, recovery adapters, and migration verification are complete.
+7. **Native boundary unchanged.** This work must not perform Windows API calls, native cleanup, Service activation, Worker resume, or arbitrary plugin execution.
+
+## 4. Required implementation sequence
+
+1. Introduce explicit read-only legacy archive record/query types and v3 action record/query types; avoid conflating them.
+2. Refactor recovery review, orchestration, and evidence interfaces to consume the correct record types while retaining v2 behavior.
+3. Replace Run release and failed-cleanup predicates with explicit v3 lifecycle and quarantine-aware checks.
+4. Implement atomic v3 intent persistence, per-incarnation sequence allocation, phase events, prerequisites, and integrity verification.
+5. Implement atomic v2-to-v3 migration, exact archive preservation, quarantine insertion, and database immutability guards.
+6. Cut over initialization so new databases are created at v3 and v1/v2 databases migrate atomically.
+7. Run focused migration, concurrency, rollback, recovery, and regression suites before considering v3 active.
+
+## 5. Acceptance criteria
+
+- Existing v2 databases remain readable and unchanged until the v3 migration transaction commits.
+- A failed migration leaves `PRAGMA user_version=2` and all v2 tables/data intact.
+- A successful migration has `PRAGMA user_version=3`, no active v2 write path, and complete normalized v3 tables.
+- Every legacy operation is preserved exactly and independently quarantined.
+- RELEASED legacy Runs remain RELEASED and retain their prior recovery flag.
+- Legacy quarantine blocks mutation but not inspection.
+- Recovery reports distinguish v3 action attempts from unsequenced legacy operations.
+- Sequence allocation is atomic across all endpoints and is verified against the endpoint ledger.
+- No native action or security gate is claimed as implemented or verified by the persistence work.
