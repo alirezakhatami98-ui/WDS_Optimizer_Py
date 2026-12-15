@@ -203,6 +203,32 @@ class SQLiteActionV3Store:
                 connection.rollback()
             connection.close()
 
+    def list_action_attempts_on_connection(
+        self, connection: sqlite3.Connection, run_id: str
+    ) -> tuple[PersistedActionIntent, ...]:
+        """Read all Run attempts in journal order from the caller's transaction."""
+        self._require_active_read_transaction(connection)
+        if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
+            raise ValueError("run_id must be a non-empty bounded token.")
+        original_row_factory = connection.row_factory
+        try:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                """SELECT operation_id FROM action_attempts
+                   WHERE run_id=? ORDER BY journal_order""",
+                (run_id,),
+            ).fetchall()
+            return tuple(
+                self._load_intent(connection, row["operation_id"], replayed=False)
+                for row in rows
+            )
+        except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+            raise ActionV3StoreError(
+                "Could not read v3 action attempts from the caller's transaction."
+            ) from exc
+        finally:
+            connection.row_factory = original_row_factory
+
     def list_resource_incarnations(
         self, run_id: str
     ) -> tuple[PersistedResourceIncarnation, ...]:
