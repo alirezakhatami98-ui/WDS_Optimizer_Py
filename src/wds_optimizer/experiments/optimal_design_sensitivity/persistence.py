@@ -244,6 +244,7 @@ class StudyArtifactStore:
                     arrays_sha256=value.get("arrays_sha256"),
                     error_type=value.get("error_type"),
                     error_message=value.get("error_message"),
+                    attempt_history=tuple(value.get("attempt_history", ())),
                 )
                 for key, value in raw.get("runs", {}).items()
             }
