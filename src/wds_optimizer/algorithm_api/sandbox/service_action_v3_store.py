@@ -520,6 +520,10 @@ class SQLiteActionV3Store:
             if len({endpoint.resource_key for _, _, endpoint in endpoints}) != len(endpoints):
                 raise ActionV3ResourceError("one action cannot bind the same resource twice.")
 
+            # One transaction timestamp binds the reservation and its creating
+            # action intent; both records describe the same atomic journal event.
+            now = _utc_now()
+
             # Validate or reserve each resource incarnation before allocating sequences.
             for role, ordinal, endpoint in endpoints:
                 incarnation = connection.execute(
@@ -541,7 +545,7 @@ class SQLiteActionV3Store:
                            VALUES (?, ?, ?, ?, ?)""",
                         (
                             endpoint.resource_key, request.run_id,
-                            endpoint.resource_type.value, request.operation_id, _utc_now(),
+                            endpoint.resource_type.value, request.operation_id, now,
                         ),
                     )
                 else:
@@ -573,7 +577,6 @@ class SQLiteActionV3Store:
                             )
 
             # Insert the snapshot first; deferred creator-operation FK permits reservation rows.
-            now = _utc_now()
             connection.execute(
                 """INSERT INTO action_attempts
                    (operation_id, run_id, kind, phase, phase_version, correlation_id,
