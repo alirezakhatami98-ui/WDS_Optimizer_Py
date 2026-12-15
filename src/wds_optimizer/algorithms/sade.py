@@ -129,7 +129,10 @@ def run_sade(problem, config,
         meta["epoch_bests"] = epoch_bests
 
     Conv = np.zeros(MaxGen)
-    ProgressInterval = max(1, MaxGen // 50)
+    # Study runners may request every-generation progress to capture exact
+    # first-feasible generation without changing the normal UI callback rate.
+    every_generation = bool(meta is not None and meta.get("progress_every_generation"))
+    ProgressInterval = 1 if every_generation else max(1, MaxGen // 50)
     ProgressFailed = False
 
     def _draw_params(n):
