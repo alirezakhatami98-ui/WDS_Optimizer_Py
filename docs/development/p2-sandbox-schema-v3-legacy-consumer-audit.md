@@ -117,3 +117,27 @@ This is the pure request-validation boundary only. It does not allocate durable 
 - Added focused tests for fresh creation/reopen, refusal to overwrite or migrate other schemas, endpoint/incarnation integrity, duplicate sequence rejection, legacy archive immutability, and explicit file-backed path requirements.
 
 This is a schema scaffold only. It does not yet expose an action-intent transaction, allocate sequences, validate prerequisites, enforce quarantine mutation gates, verify complete semantic journal consistency, migrate v2 data, or resolve uncertain commits. The harness must remain isolated until the complete v3 persistence and consumer migration are reviewed.
+
+
+## 10. Implementation progress — atomic v3 action-intent transaction
+
+**Implemented as an isolated persistence prototype on 2026-12-15; active Service schema remains v2.**
+
+- Added `service_action_v3_store.py` with `SQLiteActionV3Store`, which accepts only an already initialized standalone schema-v3 database.
+- `create_intent` uses `BEGIN IMMEDIATE` and commits the action snapshot, initial transition event, explicit prerequisite edges, resource-incarnation reservation (for Create actions), endpoint rows, and all affected resource sequence counters in one transaction.
+- Operation-ID idempotency is resolved before sequence allocation. An exact semantic digest returns the persisted intent; a changed digest raises an idempotency conflict.
+- New intents require an existing nonterminal Run and are blocked by unresolved legacy quarantine.
+- Explicit prerequisite operations must exist, belong to the same Run, and be in `CONFIRMED` phase. Closed-registry prerequisites are additionally checked against action kind, resource type, and exact primary/related/dependency resource identity.
+- `ActionIntentRequest` now carries explicit dependency endpoint identities for registry dependency requirements. These identities are included in the canonical semantic payload and digest; they do not receive new action sequence numbers because they are prerequisites, not resources mutated by the current action.
+- Resource incarnation keys remain permanently bound to Run and type. A Create retry is accepted only when the previous Create attempt for that incarnation is `NO_EFFECT_CONFIRMED`; every retry has a new operation ID and consumes the next sequence.
+- Multi-endpoint allocation is deterministic in registry order. Counter updates and endpoint rows share the transaction; SQLite uniqueness and foreign-key constraints provide a second integrity layer.
+- Commit/readback errors enter a reopen-and-inspect path. The store queries by operation ID and semantic digest; if no row can be established, it raises an explicit uncertain-commit error and instructs callers to retry only the exact same request, never a new operation ID.
+- Added tests for exact replay, digest conflict, sequence increments, Create retry policy, Worker+Job endpoint ordering, prerequisite checks, quarantine/terminal-Run rejection, rollback after an injected second-endpoint failure, and concurrent writers using two store instances.
+
+**Known prototype boundaries — not yet a production-ready v3 cutover:**
+
+- Phase changes are not yet exposed through a compare-and-swap API; test fixtures currently seed phase outcomes directly. The initial `INTENT_RECORDED` event is persisted atomically.
+- Full semantic journal verification (snapshot/event consistency, contiguous sequence/counter reconciliation, and archive/quarantine consistency) is not yet implemented.
+- Dependency identity is now explicit in the canonical request, but the action-attempt result DTO does not yet expose a typed dependency snapshot.
+- Registry-declared semantic prerequisites are enforced; native readbacks, SecurityGate, runtime integrity, process-tree exit, and other native assertions remain outside this SQLite persistence layer and are not authenticated or established here.
+- No v2 migration, schema activation, Service integration, native operation, or arbitrary Worker execution is included.
