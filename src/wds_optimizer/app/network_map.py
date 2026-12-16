@@ -399,12 +399,14 @@ def build_network_figure(wn, mode="preview",
     # without depending on line-segment point-index behavior.
     fig.add_trace(go.Scatter(
         x=pipe_mid_x, y=pipe_mid_y, mode="markers",
+        # Keep a visible, fixed-pixel hit target: nearly transparent
+        # markers were rendered but proved difficult to select in the browser.
         marker=dict(
-            size=9, color="rgba(70, 70, 70, 0.18)",
-            line=dict(width=1, color="rgba(40, 40, 40, 0.22)"),
+            size=16, color="rgba(80, 80, 80, 0.35)",
+            line=dict(width=2, color="rgba(25, 25, 25, 0.70)"),
         ),
         customdata=pipe_mid_customdata,
-        hoverinfo="skip",
+        hovertemplate="<b>Pipe %{customdata[1]}</b><br>Click to select<extra></extra>",
         showlegend=False,
         name="Pipe selection targets",
     ))
