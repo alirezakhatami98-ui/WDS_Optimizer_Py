@@ -84,6 +84,20 @@ def assess_service_startup(
     """
     if not isinstance(selection, (V2ServiceStoreSelection, V3ServiceStoreSelection)):
         raise TypeError("selection must be a typed v2 or v3 Service Store selection.")
+    if not isinstance(selection.service_instance_id, str) or not selection.service_instance_id:
+        raise TypeError("selection must carry a non-empty Service instance identity.")
+    selected_path = selection.database_path.resolve()
+    if selection.store.database_path.resolve() != selected_path:
+        raise TypeError("selected Store path does not match the dispatch selection.")
+    if isinstance(selection, V2ServiceStoreSelection):
+        if selection.schema_version != 2 or selection.store.service_instance_id != selection.service_instance_id:
+            raise TypeError("v2 Store selection identity or schema version is inconsistent.")
+    else:
+        if (
+            selection.schema_version != 3
+            or selection.verifier.database_path.resolve() != selected_path
+        ):
+            raise TypeError("v3 Store selection identity or schema version is inconsistent.")
     timestamp = _validate_now(now_utc)
 
     gates: dict[StartupGate, StartupGateResult] = {
@@ -131,6 +145,8 @@ def assess_service_startup(
             report: V3StartupRecoveryReport = review_v3_startup_recovery(
                 selection.store, selection.verifier, now_utc=timestamp,
             )
+            if report.service_instance_id != selection.service_instance_id:
+                raise RuntimeError("v3 startup review identity does not match the selected Service instance.")
             review_completed = True
             unresolved_run_ids = report.unresolved_run_ids
             operator_review_required = report.requires_operator_review
