@@ -1,6 +1,6 @@
 # Service Startup Readiness and Capacity Contract
 
-**Status:** Design contract with an initial pure readiness classifier implemented; no production Service startup orchestration or native readiness gates verified  
+**Status:** Pure readiness classifier and version-specific read-only startup assessment adapters implemented; target-Windows verification and GetServiceStatus wiring pending; native readiness gates remain unverified  
 **Branch:** `work/p2-windows-sandbox`  
 **Date:** 2026-12-17  
 **Related documents:**
@@ -73,22 +73,22 @@ Do not construct both Store versions, probe methods, or fall back between recove
 
 ## 6. Initial implementation boundary
 
-`service_startup_readiness.py` implements only:
-- the closed mandatory-gate enum;
-- immutable per-gate results;
-- exact-one-result validation for every gate;
-- deterministic Service-state derivation;
-- capacity-state validation, prerequisite-gate enforcement, and conservative UNKNOWN default;
-- bounded issue-code validation.
+`service_startup_readiness.py` implements the pure gate classifier. `service_startup_assessment.py` now connects the selected typed Store to its version-specific recovery reviewer:
+- v2 selections use `ServiceRecoveryOrchestrator` without a synthetic/native observation provider; pending or ambiguous journal work remains unresolved;
+- v3 selections use `review_v3_startup_recovery()` with the exact selected production Store and verifier; its one-snapshot semantics and v2 archive/quarantine separation are preserved;
+- database selection and successful schema/journal review may be marked VERIFIED for their narrow scope;
+- unresolved Run recovery work marks `RECOVERY_REVIEW` UNVERIFIED and sets operator review required;
+- reviewer exceptions or an invalid v3 journal fail the relevant gates closed;
+- all Service identity, code integrity, ACL, transport, Host authentication, native evidence, storage, resource-policy, and capacity gates remain UNVERIFIED.
 
-It does not yet orchestrate Store selection/review or supply actual gate evidence. Until that integration exists, the current system cannot truthfully report `READY`; its production capacity remains `UNKNOWN`.
+The adapter accepts no evidence-provider callbacks because the existing callbacks are not authenticated authority boundaries. It never mutates the Store, enables a native action, or supplies capacity. The current report therefore remains DEGRADED at best and capacity remains UNKNOWN. The request router still uses an injected `GetServiceStatus` reader; wiring is not yet complete.
 
 ## 7. Required next implementation steps
 
-1. Add version-specific startup review adapters that consume the exact `V2ServiceStoreSelection` or `V3ServiceStoreSelection`.
-2. Produce a complete gate-result set from actual startup observations, marking unavailable native gates `UNVERIFIED`, not `VERIFIED`.
-3. Integrate the resulting immutable readiness report with the `GetServiceStatus` reader.
-4. Test v2/v3 selection, invalid journals, unresolved recovery, reviewer exceptions, and the invariant that no current path reports `AVAILABLE`.
+1. **Completed in code; Windows verification pending:** version-specific startup adapters for exact v2/v3 selections. v2 uses the existing conservative orchestrator without native observations; v3 uses the aggregate single-snapshot startup reviewer.
+2. **Completed in code; Windows verification pending:** complete gate set with native/security gates explicitly UNVERIFIED and capacity UNKNOWN.
+3. Wire the immutable assessment into the `GetServiceStatus` reader and replace its injected provider.
+4. Run target-Windows tests for v2/v3 clean stores, unresolved recovery, invalid journals, reviewer exceptions, read-only behavior, and the invariant that no current path reports `AVAILABLE`.
 5. Only after separately verified native providers, protected Service identity, authenticated transport/Host, storage enforcement, and resource policy exist may a later implementation promote those gates to `VERIFIED`.
 
 No Service activation, native cleanup, Worker resume, resource release, capacity reuse, or arbitrary plugin execution is authorized by this contract or classifier.
