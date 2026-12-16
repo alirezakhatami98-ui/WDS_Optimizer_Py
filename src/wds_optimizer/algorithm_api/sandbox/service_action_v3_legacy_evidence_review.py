@@ -9,11 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import Enum
+import re
 from typing import Callable
 
 from .service_recovery_evidence import (
     RecoveryEvidence,
-    RecoveryEvidenceStatus,
     validate_recovery_evidence_binding,
 )
 from .service_state_store import (
@@ -80,10 +80,11 @@ def review_archived_legacy_evidence(
     occur only after that snapshot has been closed. A valid result is still
     UNVERIFIED because this module does not authenticate the provider.
     """
-    if not isinstance(run_id, str) or not run_id or len(run_id) > 128:
-        raise ServiceStateStoreError("run_id must be a non-empty bounded token.")
-    if not isinstance(service_instance_id, str) or not service_instance_id:
-        raise ServiceStateStoreError("service_instance_id must be non-empty.")
+    token_pattern = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    if not isinstance(run_id, str) or not re.fullmatch(token_pattern, run_id):
+        raise ServiceStateStoreError("run_id must be a bounded opaque token.")
+    if not isinstance(service_instance_id, str) or not re.fullmatch(token_pattern, service_instance_id):
+        raise ServiceStateStoreError("service_instance_id must be a bounded opaque token.")
     if not isinstance(operations, tuple) or any(
         not isinstance(item, LegacyResourceOperationRecord) for item in operations
     ):
