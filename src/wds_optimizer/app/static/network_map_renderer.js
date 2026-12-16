@@ -31,13 +31,31 @@ function valueText(v) {
     return v && v.status === "multiple_categories" ? "Multiple categories" : (v && v.status === "invalid" ? "Invalid" : "Unavailable");
   return new Intl.NumberFormat(undefined,{maximumFractionDigits:4}).format(v.value)+(v.unit ? " "+v.unit : "");
 }
+function colorAt(value, domain, scale) {
+  const palettes = {
+    Viridis: ["#440154","#3b528b","#21918c","#5ec962","#fde725"],
+    RdYlGn: ["#d73027","#fee08b","#1a9850"],
+    RdYlGn_r: ["#1a9850","#fee08b","#d73027"]
+  };
+  const stops=palettes[scale]||palettes.Viridis;
+  const low=Array.isArray(domain)&&finite(domain[0])?domain[0]:0;
+  const high=Array.isArray(domain)&&finite(domain[1])&&domain[1]>low?domain[1]:low+1;
+  const t=Math.max(0,Math.min(1,(value-low)/(high-low)))*(stops.length-1);
+  const i=Math.min(stops.length-2,Math.floor(t)),f=t-i;
+  const rgb=hex=>[1,3,5].map(offset=>parseInt(hex.slice(offset,offset+2),16));
+  const a=rgb(stops[i]),b=rgb(stops[i+1]);
+  return "rgb("+a.map((v,j)=>Math.round(v+(b[j]-v)*f)).join(",")+")";
+}
+function availableValue(value) {
+  return value&&value.status==="available"&&finite(value.value)?value.value:null;
+}
 function mount(root,payload) {
   if (!(root instanceof Element)) throw TypeError("mount target must be an element");
   const index=validate(payload);
   root.replaceChildren();
   const shell=document.createElement("section");
   shell.className="wds-map";
-  shell.innerHTML='<header class="wds-map__toolbar"><div><strong>Network map</strong> <span class="wds-map__meta"></span></div><div class="wds-map__actions"><button data-action="fit">Fit</button><button data-action="reset">Reset</button><button data-action="clear">Clear selection</button></div></header><div class="wds-map__workspace"><div class="wds-map__canvas"><svg class="wds-map__svg" role="img" aria-label="Water distribution network schematic"></svg><div class="wds-map__empty" hidden>No elements with valid coordinates.</div></div><aside class="wds-map__inspector" aria-live="polite"><h3>Inspector</h3><p class="wds-map__hint">Select a node or pipe to inspect its properties.</p><div class="wds-map__details"></div></aside></div><footer class="wds-map__footer"></footer>';
+  shell.innerHTML='<header class="wds-map__toolbar"><div><strong>Network map</strong> <span class="wds-map__meta"></span></div><div class="wds-map__actions"><button data-action="fit">Fit</button><button data-action="reset">Reset</button><button data-action="clear">Clear selection</button></div></header><div class="wds-map__legend" aria-live="polite"></div><div class="wds-map__workspace"><div class="wds-map__canvas"><svg class="wds-map__svg" role="img" aria-label="Water distribution network schematic"></svg><div class="wds-map__empty" hidden>No elements with valid coordinates.</div></div><aside class="wds-map__inspector" aria-live="polite"><h3>Inspector</h3><p class="wds-map__hint">Select a node or pipe to inspect its properties.</p><div class="wds-map__details"></div></aside></div><footer class="wds-map__footer"></footer>';
   root.append(shell);
   const svg=shell.querySelector("svg"), scene=el("g");
   svg.append(scene);
@@ -72,7 +90,7 @@ function mount(root,payload) {
   }
   function clear(){if(selected&&elements.has(selected))elements.get(selected).classList.remove("is-selected");selected=null;hint.hidden=false;details.replaceChildren();}
   payload.links.forEach(link=>{
-    const group=el("g",{class:"wds-map__link","data-kind":"link","data-id":link.id});
+    const fixed=link.model&&link.model.design_status==="fixed";\n    const group=el("g",{class:"wds-map__link"+(fixed?" is-fixed":""),"data-kind":"link","data-id":link.id});
     const d=link.geometry.map((p,i)=>(i?"L":"M")+p[0]+" "+(-p[1])).join(" ");
     const visible=el("path",{d,class:"wds-map__pipe-visible"});
     const hit=el("path",{d,class:"wds-map__pipe-hit","data-kind":"link","data-id":link.id});
@@ -89,6 +107,66 @@ function mount(root,payload) {
     const label=el("text",{x:x+7,y:y-7,class:"wds-map__node-label"});label.textContent=node.label||node.id;
     const title=el("title");title.textContent=node.label||node.id;group.append(hit,shape,label,title);scene.append(group);elements.set("node:"+node.id,group);
   });
+  const visual=payload.visualization||{mode:"preview"};
+  function paintVisualization(){
+    const mode=visual.mode||"preview", variable=visual.variable, unit=visual.unit||"";
+    const constraints=visual.constraints||{}, domain=visual.color_domain;
+    const isNodeMode=mode==="pressure";
+    elements.forEach((group,key)=>{
+      const parts=key.split(":");const kind=parts[0],id=parts.slice(1).join(":");
+      const record=kind==="node"?index.nodes.get(id):index.links.get(id);
+      const datum=kind==="node"?(record.run||{}).pressure:
+        mode==="velocity"?(record.run||{}).velocity:
+        mode==="diameter"?(record.run||{}).solution_diameter:null;
+      const shape=kind==="node"?group.querySelector(".wds-map__node-shape"):group.querySelector(".wds-map__pipe-visible");
+      const applies=(mode==="pressure"&&kind==="node"&&record.kind==="junction")||
+        ((mode==="velocity"||mode==="diameter")&&kind==="link");
+      const value=applies?availableValue(datum):null;
+      let color="#aeb9c4";
+      if(value!==null){
+        const lower=mode==="pressure"?constraints.pmin:constraints.vmin;
+        const upper=mode==="pressure"?constraints.pmax:constraints.vmax;
+        if((lower&&value<lower.value)||(upper&&value>upper.value))color="#d73027";
+        else if(lower||upper){
+          const lo=lower?lower.value:domain[0],hi=upper?upper.value:domain[1];
+          const span=Math.max(1e-12,hi-lo);
+          color=colorAt(Math.max(0,Math.min(1,(value-lo)/span)),[0,1],"RdYlGn_r");
+        } else color=colorAt(value,domain,visual.color_scale);
+      }
+      if(shape){
+        if(kind==="node")shape.style.fill=applies?color:"#dce8f2";
+        else shape.style.stroke=applies?color:"#8395a7";
+      }
+      group.dataset.valueState=applies?(value===null?(datum&&datum.status||"missing"):"available"):"not_applicable";
+    });
+    const legend=shell.querySelector(".wds-map__legend");legend.replaceChildren();
+    const title=document.createElement("strong");
+    title.textContent=mode==="preview"?"Preview":(variable||mode).replaceAll("_"," ")+" · "+unit;
+    legend.append(title);
+    if(mode!=="preview"){
+      const bar=document.createElement("span");bar.className="wds-map__legend-bar";
+      bar.style.background=visual.color_scale==="Viridis"
+        ?"linear-gradient(90deg,#440154,#3b528b,#21918c,#5ec962,#fde725)"
+        :"linear-gradient(90deg,#1a9850,#fee08b,#d73027)";
+      legend.append(bar);
+      const range=document.createElement("span");range.className="wds-map__legend-range";
+      range.textContent=Array.isArray(domain)?domain[0]+" – "+domain[1]+" "+unit:"No available range";
+      legend.append(range);
+      const active=Object.entries(constraints).filter(([,v])=>v!==null);
+      if(active.length){
+        const limits=document.createElement("span");limits.className="wds-map__legend-limits";
+        limits.textContent=active.map(([k,v])=>k+" "+v.value+" "+(v.unit||unit)).join(" · ");
+        legend.append(limits);
+      }
+      const missing=document.createElement("span");missing.className="wds-map__legend-missing";
+      missing.textContent="Grey: unavailable · Red: outside active constraints";
+      legend.append(missing);
+    } else {
+      const note=document.createElement("span");note.textContent="Neutral schematic · model-space XY";
+      legend.append(note);
+    }
+  }
+  paintVisualization();
   svg.addEventListener("pointerdown",event=>{
     if(event.button!==0||!view)return;
     const target=event.target.closest("[data-kind][data-id]");
