@@ -12,6 +12,7 @@ import wntr
 
 from wds_optimizer.app.network_map import (
     build_network_figure, _val_to_color, validate_map_result_alignment,
+    selection_from_plotly_event, validate_map_selection,
 )
 
 
@@ -188,10 +189,8 @@ def test_pressure_mode_uses_node_values_constraints_and_labels(
     assert "Pressure: %{customdata[1]:.2f} m" in junctions.hovertemplate
     assert "Pmin=30.00" in junctions.hovertemplate
     assert "Pmax=50.00" in junctions.hovertemplate
-    assert junctions.customdata[0][0] == "J1"
-    assert junctions.customdata[0][1] == pytest.approx(25.0)
-    assert junctions.customdata[1][0] == "J2"
-    assert junctions.customdata[1][1] == pytest.approx(45.0)
+    assert list(junctions.customdata[0]) == ["node", "J1", pytest.approx(25.0)]
+    assert list(junctions.customdata[1]) == ["node", "J2", pytest.approx(45.0)]
 
 
 def test_single_sided_constraints_select_expected_colormaps(network, pipe_data, node_data):
@@ -335,8 +334,8 @@ def test_partial_coordinates_omit_only_affected_elements_and_report(network):
     reservoirs = next(
         trace for trace in fig.data if trace.name == "Reservoir/Tank"
     )
-    assert list(junctions.customdata) == ["J1"]
-    assert list(reservoirs.customdata) == ["R1"]
+    assert list(junctions.customdata) == [["node", "J1"]]
+    assert list(reservoirs.customdata) == [["node", "R1"]]
     assert sum(trace.mode == "lines" for trace in fig.data) == 1
     diagnostics = fig.layout.meta["coordinate_diagnostics"]
     assert any("J2" in item for item in diagnostics)
@@ -383,3 +382,73 @@ def test_result_alignment_rejects_short_or_long_vectors(
             ["J1", "J2"], ["P1", "P2"],
             pressures, velocities, diameters,
         )
+
+
+def test_node_customdata_uses_stable_semantic_identity(network):
+    fig = build_network_figure(network, mode="preview")
+
+    junctions = next(trace for trace in fig.data if trace.name == "Junctions")
+    reservoirs = next(
+        trace for trace in fig.data if trace.name == "Reservoir/Tank"
+    )
+    assert list(junctions.customdata) == [["node", "J1"], ["node", "J2"]]
+    assert list(reservoirs.customdata) == [["node", "R1"]]
+
+
+def test_pipe_midpoint_targets_carry_link_identity(network):
+    fig = build_network_figure(network, mode="preview")
+    targets = next(
+        trace for trace in fig.data if trace.name == "Pipe selection targets"
+    )
+
+    assert list(targets.x) == pytest.approx([-50.0, 50.0])
+    assert list(targets.y) == pytest.approx([0.0, 25.0])
+    assert list(targets.customdata) == [["link", "P1"], ["link", "P2"]]
+    assert targets.showlegend is False
+    assert targets.hoverinfo == "skip"
+
+
+def test_validate_map_selection_accepts_current_visible_elements(network):
+    assert validate_map_selection(["node", "J1"], network) == ("node", "J1")
+    assert validate_map_selection(["node", "R1"], network) == ("node", "R1")
+    assert validate_map_selection(["link", "P2"], network) == ("link", "P2")
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        None, "J1", [], ["node"], ["pump", "P1"],
+        ["node", "missing"], ["link", "missing"], ["link", "J1"],
+    ],
+)
+def test_validate_map_selection_rejects_malformed_or_unknown_identity(
+    network, identity
+):
+    assert validate_map_selection(identity, network) is None
+
+
+def test_validate_map_selection_rejects_elements_without_valid_coordinates(
+    network,
+):
+    network.get_node("J2")._coordinates = (1.0, np.nan)
+    assert validate_map_selection(["node", "J2"], network) is None
+    assert validate_map_selection(["link", "P2"], network) is None
+
+
+def test_selection_from_plotly_event_extracts_and_validates_identity(network):
+    event = {
+        "selection": {
+            "points": [
+                {"customdata": ["node", "J1"]},
+                {"customdata": ["link", "P2"]},
+            ]
+        }
+    }
+
+    assert selection_from_plotly_event(event, network) == ("link", "P2")
+
+
+def test_selection_from_plotly_event_rejects_untrusted_customdata(network):
+    event = {"selection": {"points": [{"customdata": ["node", "not-real"]}]}}
+    assert selection_from_plotly_event(event, network) is None
+    assert selection_from_plotly_event({"selection": {"points": []}}, network) is None
