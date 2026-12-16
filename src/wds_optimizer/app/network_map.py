@@ -106,7 +106,7 @@ def add_map_selection_overlay(fig, wn, identity):
     fig.add_shape(
         type="line",
         x0=float(x0), y0=float(y0), x1=float(x1), y1=float(y1),
-        line=dict(color=accent, width=8),
+        line=dict(color="rgba(0,166,199,0.88)", width=7, dash="dot"),
         layer="above",
     )
     mid_x, mid_y = (float(x0) + float(x1)) / 2, (float(y0) + float(y1)) / 2
