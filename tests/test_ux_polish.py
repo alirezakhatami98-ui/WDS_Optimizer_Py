@@ -390,7 +390,8 @@ def test_network_map_uses_streamlit_point_selection_and_stable_key(app_source):
     map_end = app_source.index("\ndef _render_all_runs_tab():", map_start)
     map_source = app_source[map_start:map_end]
 
-    assert 'key="network_map_chart"' in map_source
+    assert 'chart_key = (' in map_source
+    assert 'key=chart_key' in map_source
     assert 'on_select="rerun"' in map_source
     assert 'selection_mode="points"' in map_source
     assert "selection_from_plotly_event(chart_event, wn)" in map_source
@@ -403,4 +404,5 @@ def test_network_map_renders_read_only_inspector_and_clear_control(app_source):
     assert "build_element_inspector(" in app_source
     assert 'key="clear_network_map_selection"' in app_source
     assert 'on_click=_clear_network_map_selection' in app_source
+    assert '_network_map_chart_generation' in app_source
     assert 'st.dataframe(' in app_source
