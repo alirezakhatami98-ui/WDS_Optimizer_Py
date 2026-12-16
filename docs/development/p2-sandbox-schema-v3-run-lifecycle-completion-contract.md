@@ -210,8 +210,9 @@ lifecycle blockers immediately before the terminal state update.
    lifecycle-guard module previously passed (8 tests). Additional tests now
    cover unresolved action attempts and legacy quarantine blocking
    `mark_failed_cleanup_complete()`, repeated failed-cleanup completion,
-   rejection from a non-FAILED state, and invalid UTC timestamps. These
-   additions are committed but await the user's local test run. The separate
+   rejection from a non-FAILED state, repeated release without duplicate
+   journal insertion, and invalid UTC timestamps. These additions are
+   committed but await the user's local test run. The separate
    production-store and v3-evidence modules were also verified by the user
    (27 passed); the preceding broad run reported 309 passed but omitted those
    two modules because of a malformed production-store path and an omitted
