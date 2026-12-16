@@ -6,6 +6,222 @@
 
 > **Important:** This document records design decisions and required work. It does not claim that unimplemented controls are present or that any Windows security boundary has been verified. A passing unit test is not proof of native Windows enforcement.
 
+
+## 0. Live execution dashboard — authoritative project status
+
+**Last updated:** 2026-12-16  
+**Active branch:** `work/p2-windows-sandbox`  
+**Latest recorded branch commit:** `00f84f75b7e7e9bb5e975890f3ac1a6796121ac4`  
+**Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
+**Current sub-phase:** v3 legacy archive read compatibility  
+**Latest developer-reported verification:** production-store tests **7 passed in 0.96s**; production-schema + production-store + migration-rename regression **24 passed in 1.74s**; `git diff --check` clean.
+
+> **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
+
+### 0.1 Overall position
+
+We are **not at production sandbox completion**. The project has made substantial progress on the trusted subprocess architecture and on the durable Service/recovery foundation. The active task is deliberately narrower: make the isolated schema-v3 persistence model ready to replace the current v2 operation journal without losing legacy recovery semantics.
+
+The active Service database and default initializer are still **schema v2**. The v3 schema/store/verifier/recovery/lifecycle components are isolated implementations and test fixtures. No v2→v3 migration has been wired into Service startup, and no production Service activation or arbitrary user-algorithm execution is enabled.
+
+### 0.2 Phase map
+
+| Phase | Purpose | Current status | Why this phase exists |
+|---|---|---|---|
+| P0 — Architecture, threat model, and governance | Establish ownership boundaries, threat scope, evidence rules, branch discipline, and release gates | **BASELINE ESTABLISHED; maintained continuously** | Prevents implementation from silently changing the security promise or legacy API behavior |
+| P1 — Trusted Worker runtime and transport | Curated runtime, trusted bootstrap, IPC, protocol, Host RPC, Supervisor mechanics | **IMPLEMENTED IN SLICES; substantial focused Windows verification recorded; integration gaps remain** | Proves a separate-process execution foundation using trusted test code, not arbitrary plugins |
+| P2 — Durable Service state and recovery foundation | Durable Run state, operation journals, recovery review, conservative ownership/cleanup semantics | **V2 FOUNDATION IMPLEMENTED; V3 REPLACEMENT MODEL ISOLATED** | A Service must survive restart and uncertainty without losing ownership or releasing resources unsafely |
+| P3 — V2→V3 migration readiness and consumer cutover | Move all consumers to normalized v3 attempts and separate immutable v2 archive/quarantine before migration | **ACTIVE — IN PROGRESS** | Prevents old v2 readers/writers/lifecycle predicates from corrupting or bypassing the new journal model |
+| P4 — Native Windows security enforcement | Protected Service identity, Host authentication, AppContainer, Job, ACL, workspace and hard-storage enforcement, native evidence | **BLOCKED / NOT VERIFIED** | Python models and mocks cannot establish Windows kernel-enforced isolation |
+| P5 — End-to-end trusted prototype and production integration | Compose the verified runtime, Coordinator, Supervisor, dispatcher, Host Evaluator and result validation behind explicit gates | **NOT COMPLETE; production wiring remains gated** | Converts components into one controlled execution path without changing the existing public in-process runner |
+| P6 — Release qualification | Adversarial tests, supported-platform matrix, performance, UX, documentation, residual-risk acceptance | **NOT STARTED AS A RELEASE PHASE** | Arbitrary user code must not be enabled until all applicable gates have evidence |
+
+### 0.3 Detailed phase checklists
+
+Status marks:
+- `[x]` Implemented and supported by the evidence stated here.
+- `[~]` Partially implemented, or implemented but required verification/integration is still pending.
+- `[ ]` Not implemented or not yet demonstrated.
+- `[!]` Blocking gate: must remain closed until independently satisfied.
+
+A checked item means only the scope written in that item is complete. It does not imply the entire phase or the production security boundary is complete.
+
+#### P0 — Architecture, threat model, and governance
+
+- [x] Define Host / Worker / Supervisor / trusted Bootstrap ownership boundaries.
+- [x] Preserve the public API v2 model and current legacy optimization route.
+- [x] Establish the trusted-code prototype boundary; no in-process fallback.
+- [x] Establish threat register, evidence vocabulary, and separation of unit, subprocess, and native Windows evidence.
+- [x] Establish branch discipline: continue on `work/p2-windows-sandbox`; no automatic merge to `main`.
+- [x] Establish explicit approval requirement for destructive, elevated, disk/VHD/quota, ACL, Service-installation, and other privileged experiments.
+- [~] Keep the master plan, service contracts, threat checklist, IPC contracts, and migration contracts reconciled as implementation evolves.
+
+**Exit condition:** no unresolved contradiction between master plan and lower-level contracts; all release blockers have explicit verification plans.
+
+#### P1 — Trusted Worker runtime, IPC, RPC, and Supervisor mechanics
+
+**P1.1 Runtime and bootstrap**
+- [x] Curated Worker runtime builder/manifest and trusted bootstrap foundations.
+- [x] Runtime self-check and controlled import-path foundations.
+- [x] NumPy runtime closure tested on the reported Windows CPython 3.12 environment.
+- [~] Complete and maintain the supported CPython/Windows packaged-runtime matrix.
+
+**P1.2 IPC and protocol**
+- [x] Two-direction anonymous-pipe transport and explicit inherited-handle launch path for the trusted prototype.
+- [x] Run-scoped preamble/handshake and strict bounded framing.
+- [x] Closed message schemas, sequencing, correlation, replay and state validation.
+- [~] Finalize transport caps from representative payload measurements; current limits remain provisional until product approval.
+- [~] Expand adversarial transport evidence where required by the detailed IPC contract.
+
+**P1.3 Host Evaluator RPC**
+- [x] Host-owned Evaluator adapter and Worker Remote Evaluator façade.
+- [x] DTO orientation, ordering, hydraulic dimension and Host-authoritative counter checks.
+- [x] Real Windows subprocess RPC self-check using repository-owned trusted test code.
+- [x] Cooperative cancellation message reception and Host/Worker RPC cancellation path verified in the recorded focused tests.
+
+**P1.4 Supervisor, dispatcher, and ownership**
+- [x] Pure Supervisor lifecycle/outcome state model.
+- [x] Injected RunSupervisor, single-reader Host dispatcher, watchdog and cleanup orchestration slices.
+- [x] Run-bound one-time resume-authorization boundary implemented and tested; synthetic issuance is not a production security verifier.
+- [x] Injected Sandbox Run Coordinator and partial-process/recovery-owner retention mechanisms implemented.
+- [~] Complete target-Windows verification for the latest resource-bundle, pipe-cleanup, ResourceFactory and subsequent recovery-owner changes where the chronological log marks tests pending.
+- [ ] Resolve remaining watchdog/reader failure and integration conditions before any end-to-end coordinator wiring.
+- [ ] Wire a production-quality resource factory and coordinator only after independent security gates are available.
+
+**P1 exit condition:** reproducible trusted-code end-to-end prototype with one authoritative Supervisor-owned lifecycle, confirmed process exit, correct Host Evaluator ownership, no in-process fallback, and unchanged legacy public route. P1 is **not yet fully exited**.
+
+#### P2 — Durable Service state and recovery foundation
+
+**P2.1 Schema-v2 durable foundation**
+- [x] Explicit-path SQLite Service state store, durable Run/idempotency state, CAS transitions and append-only transition journal.
+- [x] Resource-operation intent/phase journal and conservative recovery planner.
+- [x] Read-only recovery review/orchestration and typed legacy recovery evidence foundations.
+- [x] Schema-v2 migration and semantic integrity tests recorded in the implementation history.
+- [~] Preserve v2 compatibility until every consumer is migrated or explicitly retired.
+
+**P2.2 V3 isolated persistence model**
+- [x] Normalized v3 action/resource/endpoint/counter/event/prerequisite schema design and isolated schema builder.
+- [x] Atomic v3 intent creation, per-resource sequence allocation, idempotency/conflict semantics and uncertain-commit inspection.
+- [x] Compare-and-swap action phase transitions and append-only phase event journal.
+- [x] Full-Service v3 fixture and production-schema/store adapters; these remain isolated and do not replace the active v2 initializer.
+- [x] Semantic journal verifier, separate v3 attempt and legacy-quarantine query APIs.
+- [x] Read-only recovery reviewer using one consistent SQLite snapshot.
+- [x] Typed v3 recovery evidence and read-only evidence review; accepted evidence remains UNVERIFIED as to native truth.
+- [x] V3 recovery candidate enumeration.
+- [x] Resource-incarnation closure rules, lifecycle assessment, and atomic v3 Run lifecycle transaction guards.
+- [x] Exact resource-closure mapping and corruption/integrity test coverage.
+- [x] Transactional v2 journal archive-rename behavior tested for commit and rollback.
+- [x] Read-only typed reader for the immutable `legacy_resource_operations_v2` archive.
+- [x] Document the v3 archive-reader boundary in the migration-readiness contract.
+
+**Latest verification recorded (2026-12-16):**
+- [x] `tests/test_algorithm_api_sandbox_service_action_v3_production_store.py` — **7 passed in 0.96s**.
+- [x] Production schema + production store + migration rename contract — **24 passed in 1.74s**.
+- [x] `git diff --check` — clean.
+
+#### P3 — V2→V3 migration readiness and consumer cutover (**ACTIVE PHASE**)
+
+**P3.1 Consumer inventory and read-path separation**
+- [x] Audit legacy v2 readers and lifecycle consumers; record findings in `p2-sandbox-schema-v3-legacy-consumer-audit.md`.
+- [x] Define migration readiness order and cutover prerequisites in `p2-sandbox-schema-v2-to-v3-migration-readiness.md`.
+- [x] Preserve v2 rows in a separate immutable archive and unresolved legacy quarantine in the v3 model.
+- [x] Add an explicit v3 archive read adapter returning `LegacyResourceOperationRecord` DTOs.
+- [ ] Refactor legacy recovery review/orchestration to consume the archived v2 DTO and v3 quarantine without treating archived rows as v3 action attempts.
+- [ ] Refactor legacy evidence review and its bindings to the archive/quarantine model, preserving conservative ambiguity.
+- [ ] Audit every consumer of v2 `resource_operations`, including indirect imports, helper methods, tests, recovery predicates, and lifecycle checks; classify each as migrate, retire, or compatibility-only.
+- [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query at the service boundary, without losing legacy quarantine candidates.
+- [ ] Add cross-version tests proving that v2 archive records remain inspectable but never satisfy v3 action prerequisites, attempt completion, or resource closure.
+
+**P3.2 Writer and lifecycle boundary**
+- [ ] Define the exact v3 production write boundary and the point at which v2 mutating operation APIs become unavailable to new Service code.
+- [ ] Ensure no active code path can write new resource operations to the v2 journal after cutover.
+- [ ] Refactor Run lifecycle predicates to use v3 action attempts, resource incarnations, and legacy quarantine consistently.
+- [ ] Verify RELEASED / FAILED cleanup invariants against every materialized resource type and every unresolved legacy case.
+- [ ] Add concurrency, idempotency, crash-after-commit, uncertain-commit, and retry tests at the Service boundary.
+- [ ] Document compatibility policy for old databases and older application versions.
+
+**P3.3 Migration implementation (separate, test-only entry point first)**
+- [x] Prove SQLite transactional rename of `resource_operations` to `legacy_resource_operations_v2` on a valid v2 database, including commit/reopen and rollback/reopen paths.
+- [ ] Implement a separate test-only v2→v3 migration entry point; do not wire it into default initialization.
+- [ ] Migrate v2 records transactionally into immutable archive + explicit quarantine records; do not infer v3 action attempts or invent resource sequences from legacy timestamps/UUIDs/correlation IDs.
+- [ ] Verify preservation of every v2 row, ID, field, index/constraint requirement, Run record, idempotency record, transition journal entry, and Service instance identity.
+- [ ] Test rollback at every migration boundary and prove the source v2 schema remains fully usable after failure.
+- [ ] Test malformed/corrupt/partial v2 databases, foreign-key violations, duplicate IDs, missing metadata, and unknown enum values; fail closed without partial cutover.
+- [ ] Test uncertain commit by reopening and inspecting schema version, archive/quarantine cardinality, and semantic digests.
+- [ ] Test concurrent readers/writers and migration lock behavior.
+- [ ] Verify migrated v3 database with full schema contract and semantic verifier.
+
+**P3.4 Controlled cutover**
+- [ ] Independent review of migration code, consumer inventory, and rollback evidence.
+- [ ] Only after P3.1–P3.3 pass, wire migration into Service initialization behind an explicit schema/version gate.
+- [ ] Retire or hard-disable v2 write APIs at the active Service boundary.
+- [ ] Run the complete Service/recovery/lifecycle regression suite against the migrated database.
+- [ ] Record the exact migration version, backup/rollback strategy, and compatibility behavior.
+
+**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **We are currently in P3.1, with the archive reader implemented; the next work is to refactor the remaining legacy recovery/evidence consumers.**
+
+#### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
+
+- [ ] Define and verify protected Service identity, service SID/account, executable/dependency integrity and private data ACLs.
+- [ ] Solve Host authentication against a hostile process running as the same interactive user; user-SID ACL, PID, path, command line, parent PID, nonce, or user-readable secret alone is insufficient.
+- [ ] Verify actual Worker token and AppContainer identity/SID before any user-source import.
+- [ ] Verify Job Object assignment while suspended, applied limits by read-back, child/breakaway behavior, timeout and termination.
+- [ ] Verify exact handle inheritance and denial of unrelated Host/Service handles.
+- [ ] Define and verify restrictive ACLs for runtime, workspace, TEMP/TMP, LOCALAPPDATA and every Worker-writable location.
+- [!] Enforce hard per-run **and aggregate** storage limits covering every Worker-writable location; this remains an independent release blocker.
+- [ ] Establish authenticated, resource-specific native evidence provider construction inside a protected Service boundary.
+- [ ] Verify restart/recovery behavior for Worker, Job, anonymous IPC, AppContainer profile and Workspace; unsupported reconstruction must remain AMBIGUOUS.
+- [ ] Run adversarial tests under the intended standard-user and supported Windows configurations.
+- [ ] Record exact native evidence (OS build, identity/token, executable build, commands, results); mocked/unit tests do not close these gates.
+
+**P4 exit condition:** each accepted native control has direct Windows evidence under the intended deployment identity and supported OS matrix. Until then, production Worker resume and arbitrary user source execution remain disabled.
+
+#### P5 — End-to-end trusted prototype and controlled integration
+
+- [ ] Complete P1 exit criteria and resolve the remaining Supervisor/Coordinator/ResourceFactory verification gaps.
+- [ ] Build one explicit trusted-code run path through Coordinator → Worker owner → Supervisor → Dispatcher → Host RPC → trusted Evaluator.
+- [ ] Prove the existing public `run_algorithm()` and legacy optimization route remain unchanged.
+- [ ] Prove final Worker result validation and Host-side independent best-candidate re-evaluation.
+- [ ] Exercise cancellation, timeout, Worker crash, EOF/broken pipe, setup rollback, partial cleanup, retry and lease retention end to end.
+- [ ] Benchmark startup, IPC, serialization, evaluation throughput and representative network/algorithm workloads.
+- [ ] Keep the trusted prototype distinct from arbitrary user-plugin execution and do not expose it as a production sandbox.
+
+#### P6 — Production release qualification
+
+- [ ] Complete all applicable P1–P5 exit criteria and threat checklist controls.
+- [ ] Approve transport/resource caps and supported runtime/Windows matrix.
+- [ ] Complete adversarial and recovery testing, including Service restart and concurrent operations.
+- [ ] Complete user-facing consent, status, cancellation, failure and recovery UX.
+- [ ] Document residual risks and obtain explicit product acceptance for any out-of-scope threats.
+- [!] Keep arbitrary user-plugin execution disabled until hard-storage, Host-authentication, Service identity, ACL, Job/AppContainer and all other applicable release gates are independently verified.
+
+### 0.4 Current work: why this is the next task
+
+We are not implementing migration yet. We are first making the old and new data models coexist safely.
+
+The v3 journal represents action attempts, exact resource incarnations, endpoint roles and per-resource sequences. The v2 journal represents a different operation lifecycle and does not contain enough information to safely reconstruct v3 action attempts or sequence history. Therefore:
+
+1. The original v2 operation rows must be preserved unchanged in an immutable archive.
+2. Unresolved legacy rows must remain visible in a separate quarantine ledger.
+3. Recovery and lifecycle consumers must read both models without conflating them.
+4. Only after all consumers are migrated or retired can v2 writers be disabled and a migration function implemented.
+5. Only after migration, rollback, corruption, concurrency and uncertain-commit tests pass can Service initialization be switched.
+
+The just-completed archive reader is the first read-compatibility step in P3.1. The next slice is to adapt the legacy recovery review/orchestration read path to the archive DTO and independent quarantine records, while retaining read-only behavior and preserving the rule that no Python journal result authenticates native Windows state.
+
+### 0.5 Change control for this living plan
+
+This is a living plan, not a frozen contract. I may add, split, merge, reorder, defer, or remove checklist items when repository inspection, test results, a newly discovered dependency, or a security review justifies it.
+
+For every material plan change, update this dashboard in the same commit as the implementation or design change and record:
+- what changed;
+- why it changed;
+- which dependency, test result, risk, or design finding caused the change;
+- whether phase status or the next action changed.
+
+Do not delete completed evidence to make the plan shorter. If an item becomes obsolete, mark it **SUPERSEDED** and state what replaced it. If work is blocked, mark the blocker and its owner/exit condition rather than silently skipping it. Keep detailed test commands/results in the evidence log and summarize only the latest relevant evidence here.
+
+
 ---
 
 ## 1. Product objective and security boundary
@@ -439,7 +655,11 @@ This master plan supplements the detailed service and threat documents; it does 
 
 ---
 
-## 7. Current execution status and immediate next action
+## 7. Historical implementation and verification log
+
+> This section is retained as the chronological record of implementation slices and developer-reported evidence. Its older status statements and next-action notes are point-in-time history; use Section 0 for the current phase, checklist, blockers, and next action.
+
+## 7. Current execution status and implementation history
 
 ### 7.1 Verified repository test results
 
