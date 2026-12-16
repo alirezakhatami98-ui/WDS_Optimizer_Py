@@ -11,11 +11,11 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest aggregate-review implementation/test-fixture commit:** `4a0d3c5` (new startup-review tests are committed but await local execution)  
+**Latest verified aggregate-review commit:** `8e088bf` (startup-review tests and aggregate regression passed on Windows)  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
-**Current sub-phase:** compose v3 and archived-v2 recovery/evidence into one read-only startup report  
-**Latest developer-reported verification before aggregate review:** archived v2 evidence adapter **8 passed in 0.35s**; legacy evidence compatibility + adapter **42 passed in 0.37s**; 13-module production-schema/store/recovery/evidence/lifecycle regression **156 passed in 7.98s**; `git diff --check` clean. Aggregate startup-review tests have not yet been run locally.
+**Current sub-phase:** complete the repository-wide v2 consumer/public-API audit before defining writer retirement  
+**Latest developer-reported verification:** aggregate startup-review tests **5 passed in 1.35s**; 14-module regression **138 passed in 16.00s**; `git diff --check` clean. The 14-module command omitted `test_algorithm_api_sandbox_service_action_v3_production_store.py`; include it in the next corrected run.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
@@ -113,7 +113,7 @@ A checked item means only the scope written in that item is complete. It does no
 - [x] Exact resource-closure mapping and corruption/integrity test coverage.
 - [x] Transactional v2 journal archive-rename behavior tested for commit and rollback.
 - [x] Read-only typed reader for the immutable `legacy_resource_operations_v2` archive.
-- [x] Document the v3 archive-reader boundary in the migration-readiness contract.\n- [~] Aggregate v3 recovery, immutable v2 archive classification, and both evidence-review families in a single startup report; focused Windows verification is pending.
+- [x] Document the v3 archive-reader boundary in the migration-readiness contract.\n- [x] Aggregate v3 recovery, immutable v2 archive classification, and both evidence-review families in a single startup report; Windows verification passed (5 focused tests and the reported 14-module regression).
 
 **Latest verification recorded (2026-12-17):**
 - [x] Archived v2 evidence adapter — **8 passed in 0.35s**.
@@ -124,19 +124,19 @@ A checked item means only the scope written in that item is complete. It does no
 #### P3 — V2→V3 migration readiness and consumer cutover (**ACTIVE PHASE**)
 
 **P3.1 Consumer inventory and read-path separation**
-- [x] Audit legacy v2 readers and lifecycle consumers; record findings in `p2-sandbox-schema-v3-legacy-consumer-audit.md`.
+- [~] First-pass source inventory of v2 readers, writers, and lifecycle consumers recorded in `p2-sandbox-schema-v3-legacy-consumer-audit.md`; repository-wide test, documentation, examples, and external/public-caller audit remains open.
 - [x] Define migration readiness order and cutover prerequisites in `p2-sandbox-schema-v2-to-v3-migration-readiness.md`.
 - [x] Preserve v2 rows in a separate immutable archive and unresolved legacy quarantine in the v3 model.
 - [x] Add an explicit v3 archive read adapter returning `LegacyResourceOperationRecord` DTOs.
 - [x] Add a separate read-only legacy recovery reviewer over archived v2 DTOs and v3 quarantine; Windows tests verified.
 - [x] Add a separate read-only evidence review adapter for archived v2 DTOs, preserving exact legacy evidence binding and conservative ambiguity; Windows tests verified.
-- [~] Verify the newly implemented aggregate startup report: candidate enumeration, semantic verification, v3 attempts, archived-v2 operations, and quarantine are captured from one SQLite snapshot; evidence providers run only after the snapshot closes. Unresolved legacy quarantine suppresses archived-v2 evidence collection.
-- [ ] Audit every consumer of v2 `resource_operations`, including indirect imports, helper methods, tests, recovery predicates, and lifecycle checks; classify each as migrate, retire, or compatibility-only.
+- [x] Verify aggregate startup report: candidate enumeration, semantic verification, v3 attempts, archived-v2 operations, and quarantine are captured from one SQLite snapshot; evidence providers run only after the snapshot closes. Unresolved legacy quarantine suppresses archived-v2 evidence collection.
+- [~] Complete repository-wide consumer inventory: production source first-pass is documented; tests, scripts, notebooks, docs, and downstream/public API callers remain to be checked and classified as migrate, retire, or compatibility-only.
 - [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query at the service boundary, without losing legacy quarantine candidates.
 - [ ] Add cross-version tests proving that v2 archive records remain inspectable but never satisfy v3 action prerequisites, attempt completion, or resource closure.
 
 **P3.2 Writer and lifecycle boundary**
-- [ ] Define the exact v3 production write boundary and the point at which v2 mutating operation APIs become unavailable to new Service code.
+- [ ] Define the exact v3 production write boundary and the point at which v2 mutating operation APIs become unavailable to new Service code, using the completed caller inventory.
 - [ ] Ensure no active code path can write new resource operations to the v2 journal after cutover.
 - [ ] Refactor Run lifecycle predicates to use v3 action attempts, resource incarnations, and legacy quarantine consistently.
 - [ ] Verify RELEASED / FAILED cleanup invariants against every materialized resource type and every unresolved legacy case.
