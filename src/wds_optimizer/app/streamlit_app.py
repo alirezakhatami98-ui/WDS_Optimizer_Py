@@ -4103,6 +4103,7 @@ def _render_map_tab():
     if st.session_state.get("_network_map_model_token") != network_token:
         st.session_state["_network_map_model_token"] = network_token
         st.session_state.pop("network_map_selected_element", None)
+        st.session_state.pop("_network_map_last_event_identity", None)
 
     current_selection = st.session_state.get("network_map_selected_element")
     if current_selection is not None:
@@ -4156,7 +4157,7 @@ def _render_map_tab():
             pressures=pressures,
             velocities=velocities,
             diameters=diameters,
-            fixed_pipe_names=fixed_names,
+            fixed_pipe_names=fixed_names if snap is not None else None,
             pmin=pmin_for_map,
             pmax=pmax_for_map,
             run_label=(
