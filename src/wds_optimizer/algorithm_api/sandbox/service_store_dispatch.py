@@ -9,13 +9,12 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeAlias
+from typing import Literal, TypeAlias
 
 from .service_action_v3_lifecycle_guard import (
     SQLiteProductionV3RunLifecycleController,
 )
 from .service_action_v3_production_schema import (
-    ProductionActionSchemaV3Error,
     SQLiteProductionActionSchemaV3,
 )
 from .service_action_v3_production_store import (
@@ -45,19 +44,29 @@ class ServiceDatabaseInspection:
     service_instance_id: str | None
 
 
-ServiceStore: TypeAlias = SQLiteServiceStateStore | SQLiteProductionActionV3Store
+@dataclass(frozen=True, slots=True)
+class V2ServiceStoreSelection:
+    """Schema-v2 selection exposes only the established v2 store API."""
+
+    schema_version: Literal[2]
+    database_path: Path
+    service_instance_id: str
+    store: SQLiteServiceStateStore
 
 
 @dataclass(frozen=True, slots=True)
-class ServiceStoreSelection:
-    """A single version-specific persistence stack; never a blended v2/v3 API."""
+class V3ServiceStoreSelection:
+    """Schema-v3 selection exposes only the full-Service v3 persistence stack."""
 
-    schema_version: int
+    schema_version: Literal[3]
     database_path: Path
     service_instance_id: str
-    store: ServiceStore
-    verifier: SQLiteProductionActionV3Verifier | None = None
-    lifecycle_controller: SQLiteProductionV3RunLifecycleController | None = None
+    store: SQLiteProductionActionV3Store
+    verifier: SQLiteProductionActionV3Verifier
+    lifecycle_controller: SQLiteProductionV3RunLifecycleController
+
+
+ServiceStoreSelection: TypeAlias = V2ServiceStoreSelection | V3ServiceStoreSelection
 
 
 _V1_REQUIRED_TABLES = frozenset({
@@ -157,7 +166,7 @@ def inspect_service_database(
                 SQLiteProductionActionSchemaV3.verify_connection(connection)
                 verifier = SQLiteProductionActionV3Verifier(path)
                 report = verifier.verify_connection(connection)
-            except (ProductionActionSchemaV3Error, RuntimeError) as exc:
+            except RuntimeError as exc:
                 raise ServiceStoreDispatchError(
                     "Version-3 database does not satisfy the full-Service schema contract."
                 ) from exc
@@ -219,7 +228,7 @@ def open_service_store(
             raise ServiceStoreDispatchError(
                 "Could not open the selected schema-v2 Service store."
             ) from exc
-        return ServiceStoreSelection(
+        return V2ServiceStoreSelection(
             schema_version=STORE_SCHEMA_VERSION,
             database_path=store.database_path.resolve(),
             service_instance_id=store.service_instance_id,
@@ -252,7 +261,7 @@ def open_service_store(
             raise ServiceStoreDispatchError(
                 "Could not open the selected full-Service schema-v3 store."
             ) from exc
-        return ServiceStoreSelection(
+        return V3ServiceStoreSelection(
             schema_version=3,
             database_path=store.database_path.resolve(),
             service_instance_id=inspection.service_instance_id or "",
@@ -268,7 +277,8 @@ def open_service_store(
 __all__ = [
     "ServiceStoreDispatchError",
     "ServiceDatabaseInspection",
-    "ServiceStore",
+    "V2ServiceStoreSelection",
+    "V3ServiceStoreSelection",
     "ServiceStoreSelection",
     "inspect_service_database",
     "open_service_store",
