@@ -1,6 +1,6 @@
 # Network Map Frontend Component — Architecture and Prototype Plan
 
-**Status:** Stage 1 payload contract verified on Windows; Stage 2 standalone SVG renderer and browser harness committed, awaiting local syntax and manual browser verification.  
+**Status:** Stage 1 payload contract verified on Windows. Stage 2 standalone SVG interaction is manually accepted by the user (selection, inspector, pan/zoom, fit/reset); real WNTR-payload verification remains open. Stage 3 hydraulic color encodings and legend are implemented in the browser prototype and await local validation.  
 **Work branch:** `feature/ui-map`  
 **Scope:** Replace the current rerun-driven Streamlit/Plotly network-map interaction with a browser-owned interactive map component, while retaining Streamlit as the application shell.
 
@@ -73,7 +73,7 @@ A future, separately justified integration may send a semantic selection to Pyth
 
 The first bounded prototype uses native browser SVG with no frontend framework or runtime dependency. This is the simplest way to render the existing WNTR polyline geometry exactly, retain semantic IDs, and test browser-local interaction without adding a package manager, CDN, or framework. This is an explicit prototype choice, not a claim that SVG will meet every large-network performance target.
 
-The standalone implementation is in `src/wds_optimizer/app/static/network_map_renderer.js` and its stylesheet. It currently provides schema-v1 validation, model-space node/pipe rendering, semantic single selection, a local read-only inspector, clear selection, pan, wheel zoom, fit/reset, and a small offline browser harness. It does not yet implement hydraulic color modes, viewport-preserving payload replacement, keyboard navigation, or Streamlit integration.
+The standalone implementation is in `src/wds_optimizer/app/static/network_map_renderer.js` and its stylesheet. It currently provides schema-v1 validation, model-space node/pipe rendering, semantic single selection, a local read-only inspector, clear selection, pan, wheel zoom, fit/reset, and a small offline browser harness. Hydraulic color modes and legends are now implemented from the validated payload metadata. Viewport-preserving payload replacement, keyboard navigation, and Streamlit integration remain deferred.
 
 Verify before accepting the renderer:
 - Accurate placement and polyline geometry using model-space coordinates.
