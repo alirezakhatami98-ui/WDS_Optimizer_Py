@@ -4140,7 +4140,9 @@ def _render_map_tab():
 
     persisted_selection = st.session_state.get("network_map_selected_element")
 
-    if persisted_selection is not None:
+    if persisted_selection is None:
+        st.caption("Select a junction, reservoir, tank, or pipe on the map to inspect its attributes.")
+    else:
         fixed_names = set()
         if snap is not None:
             snapshot_pipe_names = list(snap.get("pipe_names", []))
