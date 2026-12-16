@@ -468,8 +468,8 @@ def build_network_figure(wn, mode="preview",
         # Keep a visible, fixed-pixel hit target: nearly transparent
         # markers were rendered but proved difficult to select in the browser.
         marker=dict(
-            size=16, color="rgba(80, 80, 80, 0.35)",
-            line=dict(width=2, color="rgba(25, 25, 25, 0.70)"),
+            size=16, color="rgba(0, 105, 125, 0.16)",
+            line=dict(width=2, color="rgba(0, 90, 110, 0.68)"),
         ),
         customdata=pipe_mid_customdata,
         hovertemplate="<b>Pipe %{customdata[1]}</b><br>Click to select<extra></extra>",
@@ -521,6 +521,7 @@ def build_network_figure(wn, mode="preview",
 
     fig.update_layout(
         meta={"coordinate_diagnostics": coordinate_diagnostics},
+        uirevision="network-map-viewport-v1",
         height=550,
         margin=dict(l=10, r=10, t=40, b=10),
         xaxis=xaxis,
