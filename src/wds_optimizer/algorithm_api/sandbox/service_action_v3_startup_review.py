@@ -11,9 +11,6 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import Enum
-from typing import Callable
-
-from .service_action_v3_evidence import V3RecoveryEvidence
 from .service_action_v3_evidence_review import (
     EvidenceProvider,
     V3RecoveryEvidenceAssessment,
