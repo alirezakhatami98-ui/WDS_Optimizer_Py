@@ -205,38 +205,51 @@ Raw exception text, filesystem paths, SIDs, account names, security descriptors,
 8. Idempotency records must survive Service restart for at least as long as their corresponding run/resource records can survive. If persistence cannot be trusted after restart, the Service must mark affected runs for conservative recovery rather than reconstructing success.
 9. No caller-supplied timestamp, sequence reset, or request replay can override Service-owned state.
 
-## 7. Authorization model — unresolved mandatory gate
+## 7. Authorization model — authenticated user/session client
 
-Authentication is not solved by this protocol document.
+The accepted current threat posture is defined in `p2-ipc-threat-model.md` and
+`p2-sandbox-client-authentication-decision.md): the Service authenticates an
+approved local Windows user/logon-session client, not the exact WDS Host
+executable. A same-user non-Host process may request only its own strictly
+bounded sandbox allocation. The Service must remain safe if such a process
+invokes the interface.
 
-A Named Pipe DACL granting the interactive user's SID is insufficient to distinguish the genuine WDS Host from another process running as the same user. A PID, process image path, command line, parent PID, or client-supplied hash is not, by itself, a secure proof of Host identity.
+A Named Pipe DACL and token check authenticate a Windows security context; they
+do not prove which executable is connected. PID, image path, command line,
+parent PID, client-supplied hash, user-scoped DPAPI material, and a client-known
+nonce are not accepted as proof of the Host binary.
 
-Before privileged Service implementation, a separate design and native test must establish:
+Before privileged Service implementation, native design and tests must
+establish:
 
-- How the Service authenticates the intended Host executable and installation identity.
-- How it resists a hostile process running under the same interactive user.
-- How it prevents pipe squatting, endpoint substitution, remote-client access, and impersonation confusion.
-- How it binds an authenticated connection to the exact client process and prevents handle transfer or confused-deputy behavior.
-- Whether code-signing, protected installation state, service-side process verification, a brokered launch handshake, or another mechanism is required and actually sufficient.
-- Which operations require per-run authorization in addition to connection authentication.
-- How authorization is revoked when the Host exits, its process identity changes, or the connection is lost.
+- Service-created Named Pipe with an explicit reviewed DACL and remote-client rejection.
+- Successful client-token impersonation and inspection; any failure immediately rejects the request.
+- Intended user/logon-session binding, Worker/AppContainer client rejection, and guaranteed revert to the Service identity before privileged work.
+- Pipe squatting, endpoint substitution, handle-transfer, reconnect, replay, and Service-instance behavior.
+- Per-operation authorization, Service-derived owner binding, no cross-owner Run enumeration, and per-session plus aggregate rate/capacity/storage limits.
+- Authorization revocation on disconnect, logoff, session change, and Service restart.
 
-Do not use a user-profile DPAPI secret or a file protected only by the interactive user's SID as the sole same-user authentication factor: another process under that same user may be able to access equivalent protection.
+Do not treat this as authentication of the genuine Host executable. If the
+product requires that stronger property, stop for a separate trust-boundary
+review; the current accepted model does not provide it.
 
-Until this gate passes, the Service must not perform privileged provisioning, start, cancellation, or release operations on behalf of a connected client. Protocol conformance tests with a fake transport do not satisfy this gate.
+Until the native user/session transport and authorization gates pass, the
+Service must not perform privileged provisioning, start, cancellation, or
+release operations. Protocol conformance tests with a fake transport do not
+satisfy this gate.
 
 ## 8. Lifecycle authorization matrix
 
 | Operation | Required Service-owned state | Additional authorization |
 |---|---|---|
-| `CreateRun` | Capacity available; Service healthy | Authenticated Host; user consent/source identity validated by Host; approved profile |
-| `StartRun` | `PREPARED` | Authenticated Host; every mandatory native gate positively read back |
-| `GetRunStatus` | Run exists and belongs to authenticated Host session/owner | Authenticated Host; no cross-owner enumeration |
-| `CancelRun` | Run exists and is not `RELEASED` | Authenticated Host; run ownership verified |
-| `ReleaseRun` | `CLEANUP_PENDING` or already `RELEASED` | Authenticated Host; process-tree exit and resource cleanup confirmed |
-| `GetServiceStatus` | Service running | Authenticated Host; bounded public status only |
+| `CreateRun` | Capacity available; Service healthy | Authenticated user/session client; Service-derived owner; bounded immutable source ingress; approved profile |
+| `StartRun` | `PREPARED` | Same authenticated owner/session; every mandatory native gate positively read back |
+| `GetRunStatus` | Run exists and belongs to authenticated session owner | Same owner/session; no cross-owner enumeration |
+| `CancelRun` | Run exists and is not `RELEASED` | Same authenticated owner/session; Run ownership verified |
+| `ReleaseRun` | `CLEANUP_PENDING` or already `RELEASED` | Same authenticated owner/session; process-tree exit and resource cleanup confirmed |
+| `GetServiceStatus` | Service running | Authenticated user/session client; bounded public status only |
 
-Host-side plugin consent does not authorize the Service to bypass its own resource policy. Service authentication does not replace Host-side plugin consent.
+Host UI consent remains a Host UX boundary and is not independently authenticated by the Service under this threat model. The Service must treat all client input as untrusted, enforce its own resource policy, and must not accept a caller-supplied consent assertion as proof of consent.
 
 ## 9. State transition constraints
 
