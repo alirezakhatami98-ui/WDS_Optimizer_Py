@@ -32,7 +32,7 @@ Therefore, the reservation record cannot be projected directly into a successful
 
 1. **Reservation is not preparation.** A committed Run/idempotency row is an admission reservation only.
 2. **No fabricated success.** The handler must never return the existing `CreateRun` success payload until the exact Run has reached `PREPARED` through the complete preparation contract.
-3. **Authenticate before owner binding.** The owner identity must be derived from an independently authenticated peer context. A request field, connection UUID, nonce, PID, or user-SID-only identity is not sufficient.
+3. **Authenticate before owner binding.** The owner identity must be derived from an independently authenticated peer context. A request field, connection UUID, nonce, or caller-supplied PID is not an identity source. The accepted owner is derived from the authenticated Windows user/logon-session context; this authenticates the session, not the exact Host executable.
 4. **Idempotency is durable and semantic.** Same key + same canonical request + same authenticated owner resolves to the same Run. Same key with changed semantic input or owner returns `IDEMPOTENCY_CONFLICT`.
 5. **No duplicate provisioning on retry.** A replay must inspect the durable Run and operation journal, then resume only from a separately authorized and verified recovery decision. It must not blindly repeat resource creation.
 6. **Snapshot identity is exact.** The requested source digest must resolve to an immutable Host-controlled source snapshot. A digest string by itself does not prove that the source exists, is trusted, or remains available.
@@ -51,18 +51,18 @@ The future handler must implement the following logical stages. Each stage must 
 
 - Authenticate the peer using the approved OS-backed trust boundary.
 - Derive the stable owner identity from the authenticated session.
-- Authorize that owner for the requested registered profile and source snapshot.
+- Authorize that session owner for the requested registered profile and bounded source-ingress policy.
 - Reject before any durable reservation if authentication or authorization fails.
 
-The same-user Host authentication problem is currently unresolved. This stage is therefore a hard blocker.
+The selected model authenticates an approved local user/logon-session client, not the genuine Host executable. Native transport/token/session enforcement is not implemented or verified and remains a hard blocker. A hostile same-user process may request only its own strictly bounded allocation; Service policy must prevent privilege escalation, cross-owner access, arbitrary paths/commands, and unbounded resource consumption.
 
 ### 4.2 Resolve the immutable request
 
 - Validate the closed protocol request.
 - Resolve `standard-v1` through a versioned profile registry.
-- Resolve `plugin_snapshot_sha256` to an immutable, Host-controlled source snapshot.
+- Resolve `plugin_snapshot_sha256` to an immutable Service-controlled source snapshot created through a bounded ingress protocol. Do not trust a client-supplied path or mutable Host-side reference.
 - Compute/verify the canonical semantic request digest using the authenticated owner.
-- Reject missing, mutable, untrusted, or digest-mismatched source material.
+- Treat all client-supplied source as untrusted; reject missing, mutable, unbounded, or digest-mismatched material. The Service must copy accepted bytes into protected storage and calculate the digest itself.
 
 ### 4.3 Reserve idempotently
 
@@ -81,7 +81,7 @@ This stage is already modeled for schema v2 by `reserve_create_run()`. It is not
 - Collect authenticated, exact-resource postcondition evidence.
 - On any failure or uncertainty, retain resource ownership and recovery requirements; do not mark the Run `PREPARED`.
 
-No production resource factory, authenticated native evidence provider, verified SecurityGate, complete hard-storage enforcement, or same-user Host authentication currently exists. This stage is not implementable as a production path yet.
+No production resource factory, authenticated native evidence provider, verified SecurityGate, complete hard-storage enforcement, protected immutable source-ingress path, or native user/session transport currently exists. This stage is not implementable as a production path yet.
 
 ### 4.5 Commit preparation and respond
 
@@ -128,7 +128,7 @@ The exact expiry policy, source snapshot retention policy, and v3 transaction sh
 The route remains disabled until all applicable gates are independently verified, including:
 
 - protected Service identity and code/data integrity;
-- authenticated Host peer identity and owner authorization;
+- authenticated user/logon-session transport and Service-derived owner authorization (not genuine Host executable identity);
 - authenticated native evidence authority;
 - immutable source snapshot custody and profile registry;
 - Workspace ACL and complete hard-storage quotas;
@@ -158,3 +158,21 @@ failure window.
 It must not be described as proof of recovery from power loss, storage or
 filesystem durability faults, or an ambiguous SQLite `COMMIT` error. Those
 conditions require distinct fault-injection and target-platform evidence.
+
+
+### Authentication-boundary decision alignment
+
+The current accepted threat model authenticates a bounded local Windows
+user/logon-session client, not the genuine WDS Host executable. A hostile
+same-user process may request work only for its own owner/session and within
+Service-enforced per-session and aggregate limits. This does not independently
+prove a Host UI consent action.
+
+All client-supplied algorithm source is untrusted. A future Service ingress
+must copy bounded source bytes into Service-controlled immutable storage and
+calculate/verify the digest itself; arbitrary client paths and mutable source
+references are prohibited. See
+`p2-sandbox-client-authentication-decision.md`.
+
+Native user/session transport, immutable source ingress, per-session limits,
+and all preparation/security gates remain unimplemented and unverified.
