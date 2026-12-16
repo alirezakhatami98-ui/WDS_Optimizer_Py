@@ -18,6 +18,7 @@ from .service_ipc import (
     validate_response,
 )
 from .service_run_status import RunStatusNotFound
+from .service_startup_assessment import assess_service_startup
 from .service_store_dispatch import (
     ServiceStoreSelection,
     V2ServiceStoreSelection,
@@ -26,30 +27,26 @@ from .service_store_dispatch import (
 
 
 RunStatusReader = Callable[[ServiceStoreSelection, str], Mapping[str, Any]]
-ServiceStatusReader = Callable[[ServiceStoreSelection], Mapping[str, Any]]
-
-
 @dataclass(frozen=True, slots=True)
 class ReadOnlyServiceRequestRouter:
-    """Route validated requests to injected read-only status projections.
+    """Route requests to read-only, version-specific status projections.
 
-    The provider functions are trusted in-process adapters and must perform
-    read-only queries only. They receive the exact discriminated Store
-    selection made at Service startup; the router never probes or falls back
-    between v2 and v3 APIs.
+    Run status uses the supplied read-only reader. Service status is derived
+    from a fresh startup assessment of the exact selected Store on every
+    request; no injected provider or cached readiness snapshot is used.
+    Unproven native gates remain UNVERIFIED and capacity remains UNKNOWN.
     """
 
     selection: ServiceStoreSelection
     read_run_status: RunStatusReader
-    read_service_status: ServiceStatusReader
 
     def __post_init__(self) -> None:
         if not isinstance(
             self.selection, (V2ServiceStoreSelection, V3ServiceStoreSelection)
         ):
             raise TypeError("selection must be a typed v2 or v3 Service Store selection.")
-        if not callable(self.read_run_status) or not callable(self.read_service_status):
-            raise TypeError("read-only status providers must be callable.")
+        if not callable(self.read_run_status):
+            raise TypeError("read_run_status must be callable.")
 
     def route(self, request: Mapping[str, Any]) -> dict[str, Any]:
         """Return a protocol-valid response; never perform a state mutation."""
@@ -79,7 +76,13 @@ class ReadOnlyServiceRequestRouter:
 
         if operation is ServiceOperation.GET_SERVICE_STATUS:
             try:
-                payload = dict(self.read_service_status(self.selection))
+                assessment = assess_service_startup(self.selection)
+                readiness = assessment.readiness
+                payload = {
+                    "service_state": readiness.service_state.value,
+                    "capacity_state": readiness.capacity_state.value,
+                    "protocol_version": readiness.protocol_version,
+                }
                 return self._success(validated, payload)
             except Exception:
                 return self._error(
@@ -133,4 +136,4 @@ class ReadOnlyServiceRequestRouter:
         return validate_response(response, request=request)
 
 
-__all__ = ["ReadOnlyServiceRequestRouter", "RunStatusReader", "ServiceStatusReader"]
+__all__ = ["ReadOnlyServiceRequestRouter", "RunStatusReader"]
