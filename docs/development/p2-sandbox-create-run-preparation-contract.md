@@ -146,3 +146,15 @@ This contract does not change the `CreateRun` response schema to accept `REQUEST
 ## 8. Acceptance condition
 
 The CreateRun route may be enabled only when the authenticated request is bound to an immutable source snapshot and registered profile, durable idempotency is atomic, every resource is prepared and independently verified, expiry is persisted, and the handler can truthfully return `PREPARED` after the durable commit. Until then, `CreateRun` remains disabled and the reservation API remains an internal persistence primitive.
+
+### Verification clarification — post-commit response loss
+
+A deterministic Store test may model the caller losing its response after the
+transaction has successfully committed, then verify that reopening the Store
+and retrying the same semantic request returns the existing reservation rather
+than creating a duplicate. This validates idempotent replay for that specific
+failure window.
+
+It must not be described as proof of recovery from power loss, storage or
+filesystem durability faults, or an ambiguous SQLite `COMMIT` error. Those
+conditions require distinct fault-injection and target-platform evidence.
