@@ -90,7 +90,8 @@ function mount(root,payload) {
   }
   function clear(){if(selected&&elements.has(selected))elements.get(selected).classList.remove("is-selected");selected=null;hint.hidden=false;details.replaceChildren();}
   payload.links.forEach(link=>{
-    const fixed=link.model&&link.model.design_status==="fixed";\n    const group=el("g",{class:"wds-map__link"+(fixed?" is-fixed":""),"data-kind":"link","data-id":link.id});
+    const fixed=link.model&&link.model.design_status==="fixed";
+    const group=el("g",{class:"wds-map__link"+(fixed?" is-fixed":""),"data-kind":"link","data-id":link.id});
     const d=link.geometry.map((p,i)=>(i?"L":"M")+p[0]+" "+(-p[1])).join(" ");
     const visible=el("path",{d,class:"wds-map__pipe-visible"});
     const hit=el("path",{d,class:"wds-map__pipe-hit","data-kind":"link","data-id":link.id});
@@ -111,7 +112,6 @@ function mount(root,payload) {
   function paintVisualization(){
     const mode=visual.mode||"preview", variable=visual.variable, unit=visual.unit||"";
     const constraints=visual.constraints||{}, domain=visual.color_domain;
-    const isNodeMode=mode==="pressure";
     elements.forEach((group,key)=>{
       const parts=key.split(":");const kind=parts[0],id=parts.slice(1).join(":");
       const record=kind==="node"?index.nodes.get(id):index.links.get(id);
