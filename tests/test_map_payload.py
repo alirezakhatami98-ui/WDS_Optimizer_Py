@@ -199,7 +199,7 @@ def test_model_revision_is_independent_of_mode_units_and_run(network, units):
 
 def test_model_revision_changes_when_network_definition_changes(network, units):
     baseline = build_network_map_payload(network, units=units)
-    network.get_node("J1")._elevation = 6.0
+    network.get_node("J1").elevation = 6.0
     changed = build_network_map_payload(network, units=units)
 
     assert baseline["model_revision"] != changed["model_revision"]
@@ -257,6 +257,10 @@ def test_invalid_constraints_and_units_are_rejected(network, units):
     with pytest.raises(ValueError, match="Unsupported display length unit"):
         build_network_map_payload(
             network, units={**units, "LengthUnit": "yards"}
+        )
+    with pytest.raises(ValueError, match="Unsupported display unit for DiameterUnit"):
+        build_network_map_payload(
+            network, units={**units, "DiameterUnit": "yards"}
         )
 
 
