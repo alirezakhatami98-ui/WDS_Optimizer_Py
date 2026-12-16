@@ -58,9 +58,10 @@ By default, the tool writes into
 - Paired feasibility transition categories relative to Stage A:
   feasible-to-feasible, feasible-to-infeasible, infeasible-to-feasible, and
   infeasible-to-infeasible.
-- Objective cost, absolute cost difference, and percentage cost difference
-  relative to the same-network, same-seed Stage A score.
-- Stage B cost invariance is observable in the paired cost delta; physical
+- Objective cost across all runs, plus a separate feasible-only cost summary.
+- Absolute and percentage cost differences relative to the same-network,
+  same-seed Stage A score, with a separate feasible-only delta summary.
+- Stage B cost invariance is checked as an analysis gate; physical
   perturbations must not change the pipe-sizing objective for a fixed design.
 
 ### Hydraulic response
@@ -99,7 +100,9 @@ unverified external data during this analysis.
 ## Statistical interpretation
 
 The tool reports descriptive means, medians, sample standard deviations,
-minima, maxima, and counts. It does not compute pilot p-values, confidence
+minima, maxima, and counts. All-run objective costs and feasible-only costs are
+reported separately because conditioning on feasibility can induce selection
+bias. It does not compute pilot p-values, confidence
 claims, or significance rankings. The 10-seed pilot is intended to expose
 operational behavior, feasibility patterns, effect magnitudes, data quality,
 and variance for planning the main study.
