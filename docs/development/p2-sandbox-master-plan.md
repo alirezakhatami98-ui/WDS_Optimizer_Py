@@ -11,11 +11,11 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest verified dispatcher commit:** `89e1894` (12 focused dispatcher tests, v2 regression, and v3/dispatcher regression passed on Windows)  
+**Latest verified Service status commit:** `f09ccd6` plus user-verified Run status readers (6 focused tests) and router/production schema regression (31 tests) on Windows  
 **Dashboard lineage:** see the Git history for this file.  
-**Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
-**Current sub-phase:** target-Windows verification of version-specific Run status readers and router integration  
-**Latest user-reported Windows verification (2026-12-17):** dispatcher **12 passed in 1.10s**; seven-module v2 compatibility/recovery regression **136 passed in 6.62s**; 15-module v3 + dispatcher regression **159 passed in 9.76s**. These results verify the initial dispatcher and the tested isolated persistence/recovery paths, not a production Service cutover or native enforcement.
+**Current workstream:** Service startup orchestration and readiness — version-specific recovery integration  
+**Current sub-phase:** implement and verify version-specific startup review adapters and GetServiceStatus readiness projection  
+**Latest user-reported Windows verification (2026-12-17):** Run status readers **6 passed in 0.91s**; request router + production v3 store + production schema **31 passed in 1.60s**. Earlier dispatcher results remain recorded below. These results do not verify production Service startup, native enforcement, or capacity availability.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
@@ -140,7 +140,10 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query in the future Service request/startup handler, without losing legacy quarantine candidates.
 - [x] Add and target-Windows verify cross-version tests proving archived v2 records cannot satisfy v3 action prerequisites or resource closure (10 lifecycle tests passed in 0.99s).
 - [x] Implement the pure read-only request router for GetRunStatus/GetServiceStatus; target-Windows verification passed (10 router tests in 0.49s; lifecycle suite 10 passed in 1.13s).
-- [~] Implement explicit v2/v3 Run status readers and v3 full-Service Run projection; target-Windows verification pending. Missing Runs map to RUN_NOT_FOUND. GetServiceStatus remains injected until authoritative startup readiness/capacity exists.
+- [x] Implement explicit v2/v3 Run status readers and v3 full-Service Run projection; target-Windows verification passed (6 focused tests; router + production store/schema regression 31 passed). Missing Runs map to RUN_NOT_FOUND.
+- [x] Define the pure fail-closed Service startup readiness classifier and twelve mandatory gates in `service_startup_readiness.py` and its contract.
+- [ ] Integrate version-specific v2/v3 startup recovery review with actual gate results; no synthetic observation may be promoted to native authority.
+- [ ] Replace the injected GetServiceStatus provider with the immutable readiness report; until then no production READY/AVAILABLE claim is permitted.
 
 **P3.2 Writer and lifecycle boundary**
 - [x] Define the version-specific v3 write boundary and v2 writer-retirement invariants in `p2-sandbox-v2-writer-retirement-contract.md` (design only; implementation remains pending).
@@ -152,7 +155,9 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [x] Define explicit schema-version dispatch rules, fail-closed behavior, and version-specific store/recovery/lifecycle routing in `p2-sandbox-service-store-version-dispatch-contract.md` (design only; no runtime behavior changed).
 - [x] Implement and target-Windows verify the read-only schema inspector and discriminated v2/v3 dispatcher in `service_store_dispatch.py` (12 focused tests; v2 136-test and v3/dispatcher 159-test regressions passed). New-database default remains v2; migration-on-open is prohibited.
 - [x] Define the Service request-handling and startup-orchestration contract in `p2-sandbox-service-request-handling-contract.md`.
-- [ ] Implement a pure, typed Service request router and startup readiness model; begin with read-only status operations. Current `service_ipc.py` remains protocol-only and no production Service entrypoint exists yet.
+- [x] Implement and target-Windows verify the pure typed read-only request router and version-specific Run status readers.
+- [~] Implement the pure typed startup readiness classifier and mandatory gate contract; Windows verification and startup-review integration remain pending.
+- [ ] Wire authoritative version-specific startup review and GetServiceStatus projection. Current `service_ipc.py` remains protocol-only and no production Service entrypoint exists yet.
 
 **P3.3 Migration implementation (separate, test-only entry point first)**
 - [x] Prove SQLite transactional rename of `resource_operations` to `legacy_resource_operations_v2` on a valid v2 database, including commit/reopen and rollback/reopen paths.
@@ -172,7 +177,7 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [ ] Run the complete Service/recovery/lifecycle regression suite against the migrated database.
 - [ ] Record the exact migration version, backup/rollback strategy, and compatibility behavior.
 
-**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, and v3 read/recovery adapters are complete. P3.2 now has the writer-retirement, schema-dispatch, and Service request-handling contracts; the initial typed v2/v3 dispatcher is committed and target-Windows verified (12 focused, 136 v2 regression, 159 v3/dispatcher regression). Next: verify the version-specific Run status readers on Windows; then implement a startup readiness model. The reduced v3 harness lacks Run metadata, but the full-Service production v3 schema preserves it; only the production adapter may serve v3 status. The active database remains v2; v2→v3 migration, external API policy, production Service integration, and native trust gates remain open.**
+**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, and v3 read/recovery adapters are complete. P3.2 now has the writer-retirement, schema-dispatch, and Service request-handling contracts; the initial typed v2/v3 dispatcher is committed and target-Windows verified (12 focused, 136 v2 regression, 159 v3/dispatcher regression). Next: integrate the version-specific startup recovery reviewers into the readiness model, then replace the injected GetServiceStatus projection. The reduced v3 harness lacks Run metadata, but the full-Service production v3 schema preserves it; only the production adapter may serve v3 status. The active database remains v2; v2→v3 migration, external API policy, production Service integration, and native trust gates remain open.**
 
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
 
@@ -1659,3 +1664,14 @@ closed action registry, requires each attempt history to start at
 `INTENT_RECORDED`, and blocks later operations on a resource while an earlier
 attempt remains at `INTENT_RECORDED`, `APPLIED_UNCONFIRMED`, or
 `AMBIGUOUS`. Focused tests cover these boundaries.
+
+
+### 7.XX — Pure Service startup readiness classifier
+
+Added `service_startup_readiness.py` and the corresponding focused test module, with the full gate semantics documented in `p2-sandbox-service-startup-readiness-contract.md`.
+
+The model requires one explicit result for each of twelve gates. Any failed gate yields UNAVAILABLE; any unverified gate or operator-review requirement yields DEGRADED; READY requires every gate verified. Capacity remains UNKNOWN unless the dedicated capacity-accounting gate is verified and an authoritative AVAILABLE/AT_LIMIT value is supplied.
+
+This is a pure classifier, not startup orchestration. No Store/recovery adapter, authenticated Service transport, native evidence authority, storage enforcement, or capacity manager is implemented by this slice.
+
+**Verification:** focused tests are committed; target-Windows execution is pending. No result is claimed.
