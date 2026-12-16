@@ -41,7 +41,7 @@ def test_verified_capacity_can_report_at_limit():
 def test_any_unverified_gate_degrades_service_and_keeps_capacity_unknown():
     gates = tuple(
         StartupGateResult(gate, StartupGateStatus.UNVERIFIED)
-        if gate is StartupGate.HOST_AUTHENTICATION
+        if gate in (StartupGate.HOST_AUTHENTICATION, StartupGate.CAPACITY_ACCOUNTING)
         else StartupGateResult(gate, StartupGateStatus.VERIFIED)
         for gate in StartupGate
     )
@@ -66,6 +66,9 @@ def test_failed_gate_makes_service_unavailable():
         StartupGateResult(
             gate, StartupGateStatus.FAILED, "JOURNAL_INVALID"
         ) if gate is StartupGate.JOURNAL_INTEGRITY
+        else StartupGateResult(
+            gate, StartupGateStatus.UNVERIFIED
+        ) if gate is StartupGate.CAPACITY_ACCOUNTING
         else StartupGateResult(gate, StartupGateStatus.VERIFIED)
         for gate in StartupGate
     )
@@ -145,4 +148,18 @@ def test_capacity_state_must_be_a_registered_enum_not_a_raw_string():
         evaluate_service_startup_readiness(
             _gates(), operator_review_required=False,
             capacity_state="AVAILABLE",
+        )
+
+
+def test_capacity_accounting_cannot_be_verified_when_journal_is_unverified():
+    gates = tuple(
+        StartupGateResult(gate, StartupGateStatus.UNVERIFIED)
+        if gate is StartupGate.JOURNAL_INTEGRITY
+        else StartupGateResult(gate, StartupGateStatus.VERIFIED)
+        for gate in StartupGate
+    )
+    with pytest.raises(StartupReadinessError):
+        evaluate_service_startup_readiness(
+            gates, operator_review_required=False,
+            capacity_state=CapacityState.AVAILABLE,
         )
