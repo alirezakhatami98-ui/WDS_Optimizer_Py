@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from .service_action_v3_startup_review import (
-    StartupReviewError,
     V3StartupRecoveryReport,
     review_v3_startup_recovery,
 )
