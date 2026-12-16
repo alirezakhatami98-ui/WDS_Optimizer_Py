@@ -14,7 +14,7 @@
 **Latest verified aggregate-review commit:** `8e088bf` (startup-review tests and aggregate regression passed on Windows)  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
-**Current sub-phase:** define and implement explicit schema-version dispatch before production Service integration  
+**Current sub-phase:** verify the initial read-only schema inspector and typed v2/v3 Store dispatcher on Windows  
 **Latest developer-reported verification:** corrected 15-module v3 regression, including production-store and schema tests, **147 passed in 9.20s**; latest focused seven-module v2 compatibility/recovery regression **136 passed in 6.78s**. These verify the isolated v3 model and legacy v2 behavior, not a production Service cutover or native enforcement.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
@@ -148,7 +148,7 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [ ] Add concurrency, idempotency, crash-after-commit, uncertain-commit, and retry tests at the Service boundary.
 - [~] Decide the external compatibility/deprecation schedule for the submodule-exported v2 store methods; the contract identifies the surface but does not choose a breaking-change release.
 - [x] Define explicit schema-version dispatch rules, fail-closed behavior, and version-specific store/recovery/lifecycle routing in `p2-sandbox-service-store-version-dispatch-contract.md` (design only; no runtime behavior changed).
-- [ ] Implement a read-only schema inspector and typed v2/v3 dispatcher; keep new-database default at v2 and prohibit migration-on-open.
+- [~] Implement a read-only schema inspector and typed v2/v3 dispatcher in `service_store_dispatch.py`; focused target-Windows verification pending. New-database default remains v2; migration-on-open is prohibited.
 - [ ] Implement the production Service startup/request handler that consumes the dispatcher; current `service_ipc.py` is protocol-only and no production Service entrypoint exists yet.
 
 **P3.3 Migration implementation (separate, test-only entry point first)**
@@ -169,7 +169,7 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [ ] Run the complete Service/recovery/lifecycle regression suite against the migrated database.
 - [ ] Record the exact migration version, backup/rollback strategy, and compatibility behavior.
 
-**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, and v3 read/recovery adapters are complete. P3.2 now has both the writer-retirement and schema-dispatch design contracts; implementation of the dispatcher and a real Service startup/request handler remains open. The active database remains v2; migration, external API policy, production Service integration, and native trust gates remain open.**
+**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, and v3 read/recovery adapters are complete. P3.2 has the writer-retirement and schema-dispatch design contracts; the initial read-only inspector and typed v2/v3 dispatcher are committed, pending target-Windows verification. A real Service startup/request handler remains unimplemented. The active database remains v2; v2→v3 migration, external API policy, production Service integration, and native trust gates remain open.**
 
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
 
