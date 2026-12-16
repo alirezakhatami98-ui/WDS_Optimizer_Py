@@ -276,3 +276,50 @@ The following seven test modules were inspected for direct v2 API references:
 This inventory distinguishes test fixtures and compatibility assertions from production call sites. It does not prove that no additional test, script, example, notebook, or downstream package imports the public methods. The full test-tree search and public-surface check remain part of P3.1.
 
 **Interim conclusion:** the v2 write and lifecycle APIs remain actively covered by intentional compatibility tests. Do not delete or disable them merely because no non-sandbox application caller was found in the targeted source scan.
+
+
+## 14. Repository-wide tracked-file consumer and public-surface audit
+
+**Completed as a tracked-file lexical audit on 2026-12-17.** The user ran the corrected v3 regression set, including both the production-store and schema fixture modules: **147 passed in 9.20s**. The previously reported focused v2 compatibility/recovery set remains **136 passed in 7.12s**.
+
+### 14.1 Source call sites
+
+A repository-wide `git grep` over `src` found:
+
+- The active v2 writer implementations are defined only in `service_state_store.py`: `begin_resource_operation` and `advance_resource_operation`.
+- No other tracked production-source caller of either v2 writer was found.
+- The active v2 lifecycle predicate remains in `SQLiteServiceStateStore`; `transition_run` and `mark_failed_cleanup_complete` are the v2 methods that call it.
+- `service_recovery.py` and `service_recovery_review.py` are legacy v2 read/review consumers. `service_recovery_evidence.py` binds legacy operation records.
+- V3 legacy recovery/evidence/startup modules read the isolated v3 archive/quarantine model. Their references to legacy records and the legacy planner are intentional archive-review behavior, not writes to the active v2 journal.
+- V3 lifecycle methods with similar names belong to `SQLiteProductionV3RunLifecycleController`; they are not calls into the v2 store.
+
+### 14.2 Test call sites and fixtures
+
+The tracked test scan confirms the seven core v2 behavioral/compatibility modules listed in Section 13. It also finds v2-store references in v3 schema-parity and migration-rename tests. Those tests construct or inspect a real v2 source database to verify schema preservation and archive migration behavior; they are migration fixtures, not production consumers.
+
+Other v3 tests seed `legacy_resource_operations_v2` directly to test archive immutability, quarantine, and recovery classification. They do not call the active v2 writers.
+
+**Classification:** no tracked production-source call site of the v2 resource-operation writers was found; direct v2 writer use is concentrated in the v2 behavioral/migration tests and test-fixture setup. Keep those tests until the corresponding historical-v2 and migration contracts have replacement coverage.
+
+### 14.3 Other tracked files
+
+The third `git grep` search over tracked files outside `src` and `tests` found documentation references, but no matching writer call sites in the tracked scripts, notebooks, examples, or root configuration files. Documentation references describe the intended legacy/v3 boundary and are not executable consumers.
+
+This is a lexical audit of tracked files at the current branch revision. It cannot discover untracked local files, downstream repositories, dynamic attribute access, generated code, or callers that construct SQL/API names dynamically. It is not a guarantee about external consumers.
+
+### 14.4 Import and export surface
+
+- `wds_optimizer.__all__` exports the legacy optimization API only; it does not expose the sandbox state store.
+- `wds_optimizer.algorithm_api.__init__` and `wds_optimizer.algorithm_api.sandbox.__init__` are empty.
+- `service_state_store.__all__` explicitly exports `SQLiteServiceStateStore`, `ResourceOperationRecord`, the v2 operation enums, and `plan_restart_recovery`.
+- Consequently, `begin_resource_operation`, `advance_resource_operation`, the compatibility readers, and lifecycle methods are public methods on an exported class at the submodule import path, even though they are not root-package exports.
+- `LegacyResourceOperationRecord` is currently a source-level alias and is not included in `service_state_store.__all__`. Internal code imports it directly. `service_recovery.py` still annotates its typed provider with the generic `ResourceOperationRecord` name; make that legacy binding explicit before the v3 cutover, without changing runtime behavior.
+- Treat the submodule class and its public methods as a compatibility surface until an explicit deprecation/versioning decision is made. The absence of root-package exports does not justify silently changing their semantics.
+
+### 14.5 Audit conclusion and remaining limits
+
+The tracked in-repository inventory is sufficient to define a conservative writer-retirement contract: there are no identified internal production callers to migrate from the two v2 writers, but the methods remain exposed through an exported class and are used by historical behavioral tests. The v2 lifecycle methods also remain coupled to the v2 journal and must be replaced only as part of a versioned store/service cutover.
+
+Still out of scope: downstream package consumers, untracked local integrations, runtime plugin imports of the internal sandbox submodule, and any reflection/dynamic access. Do not claim external API usage is absent.
+
+**Decision:** proceed with a design-only V2 Writer Retirement contract. Do not modify the active v2 store, remove methods, emit deprecation warnings, change the default initializer, or implement migration in this step.
