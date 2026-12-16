@@ -73,7 +73,7 @@ def _digest(value):
 
 
 def _clean_units(units):
-    source = units or {}
+    source = {} if units is None else units
     if not isinstance(source, Mapping):
         raise TypeError("units must be a mapping")
     defaults = {
@@ -323,6 +323,8 @@ def build_network_map_payload(
     """
     if mode not in SUPPORTED_MODES:
         raise ValueError(f"Unsupported map mode {mode!r}; expected {SUPPORTED_MODES}")
+    if run_label is not None and not isinstance(run_label, str):
+        raise TypeError("run_label must be a string or None")
     units = _clean_units(units)
     diagnostics = []
 
