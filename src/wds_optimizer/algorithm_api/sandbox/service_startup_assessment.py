@@ -158,7 +158,7 @@ def assess_service_startup(
                     "V3_STARTUP_REVIEW_BLOCKED",
                 )
                 recovery_issue_code = "V3_JOURNAL_INVALID"
-        except (StartupReviewError, Exception):
+        except Exception:
             recovery_issue_code = "V3_STARTUP_REVIEW_FAILED"
             operator_review_required = True
             gates[StartupGate.JOURNAL_INTEGRITY] = StartupGateResult(
