@@ -72,7 +72,7 @@ def _make_v2_database(path, *, migrated_from_v1: bool = False):
                VALUES ('op-rename', 'run-rename', 'CREATE_WORKSPACE',
                        'workspace-rename', 'WORKSPACE', 'corr-rename',
                        'RELEASED_CONFIRMED', 2, '2026-12-16T00:00:00.000000Z',
-                       '2026-12-16T00:00:00.000000Z', 'OK')"""
+                       '2026-12-16T00:00:00.000000Z', NULL)"""
         )
         connection.commit()
     finally:
