@@ -144,6 +144,7 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
     seeds = [int(x) for x in store.manifest.run_seeds[:store.manifest.pilot_seed_count]]
     networks = list(store.manifest.network_ids)
     rows: list[dict[str, Any]] = []
+    design_changes: list[dict[str, Any]] = []
     transitions: dict[str, dict[str, dict[str, int]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
     paired_costs: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     paired_hydraulic: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
@@ -217,6 +218,29 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
                     design = _design_metrics(baseline_arrays, arrays)
                     row.update(design)
                     rows.append(row)
+                    if stage == RunStage.REOPTIMIZATION.value:
+                        base_position = baseline_arrays.get("diameter_position_m")
+                        scenario_position = arrays.get("diameter_position_m")
+                        pipe_ids = arrays.get("pipe_ids", baseline_arrays.get("pipe_ids"))
+                        if (
+                            base_position is not None
+                            and scenario_position is not None
+                            and pipe_ids is not None
+                            and base_position.shape == scenario_position.shape == pipe_ids.shape
+                        ):
+                            for pipe_id, base_diameter, scenario_diameter in zip(
+                                pipe_ids, base_position, scenario_position
+                            ):
+                                design_changes.append({
+                                    "network_id": network,
+                                    "scenario_id": scenario,
+                                    "seed": seed,
+                                    "pipe_id": str(pipe_id),
+                                    "baseline_diameter_m": float(base_diameter),
+                                    "scenario_diameter_m": float(scenario_diameter),
+                                    "diameter_delta_m": float(scenario_diameter - base_diameter),
+                                    "changed": bool(abs(float(scenario_diameter - base_diameter)) > 1e-12),
+                                })
                     if stage != RunStage.BASELINE_OPTIMIZATION.value and scenario != "baseline":
                         transitions[network][f"{stage}/{scenario}"][row["feasibility_transition"]] += 1
                         if score is not None and baseline_score is not None:
@@ -304,6 +328,7 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
             for network, by_run in transitions.items()
         },
         "run_rows": rows,
+        "per_pipe_design_changes": design_changes,
         "analysis_notes": [
             "Stage B measures the fixed Stage A design under a changed physical model; it does not re-optimize.",
             "Stage C measures re-optimization under the changed physical model.",
@@ -321,6 +346,7 @@ def write_analysis_outputs(report: dict[str, Any], output_dir: Path) -> tuple[Pa
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / "pilot_analysis.json"
     csv_path = output_dir / "pilot_run_metrics.csv"
+    design_csv_path = output_dir / "pilot_per_pipe_design_changes.csv"
     json_path.write_text(
         json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True, indent=2),
         encoding="utf-8",
@@ -333,4 +359,12 @@ def write_analysis_outputs(report: dict[str, Any], output_dir: Path) -> tuple[Pa
             writer.writerows(rows)
     else:
         csv_path.write_text("", encoding="utf-8")
-    return json_path, csv_path
+    design_rows = report.get("per_pipe_design_changes", [])
+    if design_rows:
+        with design_csv_path.open("w", newline="", encoding="utf-8-sig") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(design_rows[0]))
+            writer.writeheader()
+            writer.writerows(design_rows)
+    else:
+        design_csv_path.write_text("", encoding="utf-8")
+    return json_path, csv_path, design_csv_path
