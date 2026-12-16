@@ -7,6 +7,54 @@ import wntr
 from wds_optimizer.optimization.severity import two_sided_severity
 
 
+def validate_map_selection(identity, wn):
+    """Return a normalized (kind, name) identity if it targets a visible entity.
+
+    Client-provided Plotly customdata is untrusted. Resolve only known
+    junction/reservoir/tank nodes and pipes whose required coordinates are
+    valid for the current model.
+    """
+    if not isinstance(identity, (list, tuple)) or len(identity) < 2:
+        return None
+    kind, name = identity[0], identity[1]
+    if kind not in ("node", "link") or not isinstance(name, str) or not name:
+        return None
+
+    def _valid_xy(node_name):
+        raw = wn.get_node(node_name).coordinates
+        try:
+            if raw is None or len(raw) != 2:
+                return False
+            return bool(np.isfinite(float(raw[0])) and np.isfinite(float(raw[1])))
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return False
+
+    if kind == "node":
+        if name not in wn.node_name_list or not _valid_xy(name):
+            return None
+        return kind, name
+
+    if name not in wn.pipe_name_list:
+        return None
+    link = wn.get_link(name)
+    if not (_valid_xy(link.start_node_name) and _valid_xy(link.end_node_name)):
+        return None
+    return kind, name
+
+
+def selection_from_plotly_event(event, wn):
+    """Extract and validate one semantic identity from a Plotly selection event."""
+    def _get(value, key):
+        return value.get(key) if isinstance(value, dict) else getattr(value, key, None)
+
+    selection = _get(event, "selection")
+    points = _get(selection, "points")
+    if not points:
+        return None
+    point = points[-1]
+    return validate_map_selection(_get(point, "customdata"), wn)
+
+
 def _fit_axis_ranges(coords, padding_fraction=0.08):
     """Return padded XY ranges for valid model coordinates.
 
@@ -92,6 +140,7 @@ def build_network_figure(wn, mode="preview",
             coords[node_name] = (x, y)
 
     omitted_pipes = []
+    pipe_mid_x, pipe_mid_y, pipe_mid_customdata = [], [], []
     pipe_names = list(wn.pipe_name_list)
     fixed_set = set(fixed_pipe_indices or [])
     u = units or {}
@@ -182,6 +231,9 @@ def build_network_figure(wn, mode="preview",
             continue
         x = [start_xy[0], end_xy[0]]
         y = [start_xy[1], end_xy[1]]
+        pipe_mid_x.append((start_xy[0] + end_xy[0]) / 2.0)
+        pipe_mid_y.append((start_xy[1] + end_xy[1]) / 2.0)
+        pipe_mid_customdata.append(["link", pname])
 
         if (i + 1) in fixed_set:
             # Fixed-pipe styling must not hide the hydraulic value being
@@ -296,7 +348,7 @@ def build_network_figure(wn, mode="preview",
 
         hint = _pressure_hint()
         customdata = [
-            [n, v] if np.isfinite(v) else [n, None]
+            ["node", n, v] if np.isfinite(v) else ["node", n, None]
             for n, v in zip(junc_names, junc_vals)
         ]
         fig.add_trace(go.Scatter(
@@ -315,8 +367,8 @@ def build_network_figure(wn, mode="preview",
             textfont=dict(size=8),
             customdata=customdata,
             hovertemplate=(
-                f"<b>Junction %{{customdata[0]}}</b><br>"
-                f"Pressure: %{{customdata[1]:.2f}} {p_unit}"
+                f"<b>Junction %{{customdata[1]}}</b><br>"
+                f"Pressure: %{{customdata[2]:.2f}} {p_unit}"
                 f"{hint}<extra></extra>"
             ),
             name="Junctions",
@@ -329,8 +381,8 @@ def build_network_figure(wn, mode="preview",
                         line=dict(width=1, color="black")),
             text=junc_names if show_labels else None,
             textposition="top center", textfont=dict(size=8),
-            customdata=junc_names,
-            hovertemplate="<b>Junction %{customdata}</b><extra></extra>",
+            customdata=[["node", n] for n in junc_names],
+            hovertemplate="<b>Junction %{customdata[1]}</b><extra></extra>",
             name="Junctions",
         ))
 
@@ -338,9 +390,23 @@ def build_network_figure(wn, mode="preview",
         x=res_x, y=res_y, mode="markers",
         marker=dict(size=16, symbol="square", color="green",
                     line=dict(width=1, color="black")),
-        customdata=res_names,
-        hovertemplate="<b>%{customdata}</b><extra></extra>",
+        customdata=[["node", n] for n in res_names],
+        hovertemplate="<b>%{customdata[1]}</b><extra></extra>",
         name="Reservoir/Tank",
+    ))
+
+    # Dedicated, unobtrusive point targets make pipe identity selectable
+    # without depending on line-segment point-index behavior.
+    fig.add_trace(go.Scatter(
+        x=pipe_mid_x, y=pipe_mid_y, mode="markers",
+        marker=dict(
+            size=9, color="rgba(70, 70, 70, 0.18)",
+            line=dict(width=1, color="rgba(40, 40, 40, 0.22)"),
+        ),
+        customdata=pipe_mid_customdata,
+        hoverinfo="skip",
+        showlegend=False,
+        name="Pipe selection targets",
     ))
 
     # ---- Colorbar for pipe-based colorings (velocity, diameter) ----
