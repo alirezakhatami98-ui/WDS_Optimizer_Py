@@ -291,6 +291,8 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
                     and row["stage"] == stage
                     and row["scenario_id"] == scenario
                 ]
+                if not subset:
+                    continue
                 aggregate[network][stage][scenario] = {
                     "n": len(subset),
                     "feasible_count": sum(row["feasible"] is True for row in subset),
