@@ -15,6 +15,7 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_legacy_recovery impor
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
 )
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import ActionV3StoreError
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_store import (
     SQLiteProductionActionV3Store,
 )
@@ -190,9 +191,9 @@ def test_unknown_run_or_resource_observations_are_rejected(tmp_path):
     _seed_archive(path)
     store = SQLiteProductionActionV3Store(path)
 
-    with pytest.raises(Exception, match="not a recovery candidate"):
+    with pytest.raises(ActionV3StoreError, match="not a recovery candidate"):
         review_v3_archived_legacy_recovery(store, {"another-run": {}})
-    with pytest.raises(Exception, match="unknown archived resource key"):
+    with pytest.raises(ActionV3StoreError, match="unknown archived resource key"):
         review_v3_archived_legacy_recovery(
             store,
             {"run-test-1": {"different-resource": NativeObservation.ABSENT_CONFIRMED}},
