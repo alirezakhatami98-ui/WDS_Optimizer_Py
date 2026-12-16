@@ -142,3 +142,18 @@ The request-handling design is ready for implementation when:
 - failures preserve ambiguity and resource ownership;
 - the Service never reports PREPARED/RUNNING/RELEASED unless the corresponding end-to-end contract has actually completed.
 
+
+
+## 12. Initial read-only router implementation (2026-12-17)
+
+The first pure router implementation is committed in:
+- `src/wds_optimizer/algorithm_api/sandbox/service_request_router.py`
+- `tests/test_algorithm_api_sandbox_service_request_router.py`
+
+`ReadOnlyServiceRequestRouter` accepts exactly one discriminated `V2ServiceStoreSelection` or `V3ServiceStoreSelection` and two injected read-only projection callbacks. It routes only `GetRunStatus` and `GetServiceStatus`; response envelopes are validated against the original request. The four state-changing operations (`CreateRun`, `StartRun`, `CancelRun`, `ReleaseRun`) return a registered `SERVICE_UNAVAILABLE` error without invoking either provider. Provider failures or malformed projection payloads also fail closed with bounded generic messages.
+
+This is an in-process routing seam, not a production read adapter or trust boundary. The injected callbacks are trusted Service-owned code and must remain read-only. Authentication, authorization, transport, startup readiness, and durable idempotency are not implemented here.
+
+**Important schema limitation:** the current full-Service v3 `runs` table stores only `run_id`, `state`, and `recovery_required`; it does not yet persist the timestamps and failure code required by the existing `GetRunStatus` protocol response. Therefore a concrete v3 status projection cannot be safely implemented until the schema/DTO contract is extended through a reviewed migration. The router does not synthesize missing metadata.
+
+Target-Windows verification of this router is pending.
