@@ -471,7 +471,7 @@ def test_map_selection_event_state_distinguishes_empty_clear_from_missing_event(
 
 
 def test_map_selection_event_state_replaces_previous_pipe_with_new_node(network):
-    event = {"selection": {"points": [{"customdata": ["node", "J1"]}]}
+    event = {"selection": {"points": [{"customdata": ["node", "J1"]}]}}
 
     assert map_selection_event_state(event, network) == (True, ("node", "J1"))
 
