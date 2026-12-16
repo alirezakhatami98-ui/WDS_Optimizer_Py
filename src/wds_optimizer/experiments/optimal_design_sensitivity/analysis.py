@@ -156,8 +156,12 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
             baseline_arrays = arrays_by_key[baseline_key]
             baseline_feasible = baseline_meta.get("feasible")
             baseline_score = baseline_meta.get("score")
-            for scenario in SCENARIOS:
-                for stage in STAGES:
+            combinations = [
+                (RunStage.BASELINE_OPTIMIZATION.value, "baseline"),
+                *[(RunStage.FIXED_DESIGN.value, scenario) for scenario in SCENARIOS],
+                *[(RunStage.REOPTIMIZATION.value, scenario) for scenario in SCENARIOS if scenario != "baseline"],
+            ]
+            for stage, scenario in combinations:
                     value = keys_by_tuple[(network, stage, scenario, seed)]
                     metadata = metadata_by_key[value]
                     arrays = arrays_by_key[value]
