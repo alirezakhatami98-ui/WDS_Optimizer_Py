@@ -11,11 +11,11 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Code state verified by the latest developer-reported local test run:** `17f3e81`  
+**Latest aggregate-review implementation commit:** `20d9cfe` (new startup-review tests are committed but await local execution)  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
-**Current sub-phase:** v3 legacy recovery and typed-evidence read-path separation  
-**Latest developer-reported verification:** archived v2 evidence adapter **8 passed in 0.35s**; legacy evidence compatibility + adapter **42 passed in 0.37s**; 13-module production-schema/store/recovery/evidence/lifecycle regression **156 passed in 7.98s**; `git diff --check` clean.
+**Current sub-phase:** compose v3 and archived-v2 recovery/evidence into one read-only startup report  
+**Latest developer-reported verification before aggregate review:** archived v2 evidence adapter **8 passed in 0.35s**; legacy evidence compatibility + adapter **42 passed in 0.37s**; 13-module production-schema/store/recovery/evidence/lifecycle regression **156 passed in 7.98s**; `git diff --check` clean. Aggregate startup-review tests have not yet been run locally.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
@@ -113,7 +113,7 @@ A checked item means only the scope written in that item is complete. It does no
 - [x] Exact resource-closure mapping and corruption/integrity test coverage.
 - [x] Transactional v2 journal archive-rename behavior tested for commit and rollback.
 - [x] Read-only typed reader for the immutable `legacy_resource_operations_v2` archive.
-- [x] Document the v3 archive-reader boundary in the migration-readiness contract.
+- [x] Document the v3 archive-reader boundary in the migration-readiness contract.\n- [~] Aggregate v3 recovery, immutable v2 archive classification, and both evidence-review families in a single startup report; focused Windows verification is pending.
 
 **Latest verification recorded (2026-12-17):**
 - [x] Archived v2 evidence adapter — **8 passed in 0.35s**.
@@ -130,7 +130,7 @@ A checked item means only the scope written in that item is complete. It does no
 - [x] Add an explicit v3 archive read adapter returning `LegacyResourceOperationRecord` DTOs.
 - [x] Add a separate read-only legacy recovery reviewer over archived v2 DTOs and v3 quarantine; Windows tests verified.
 - [x] Add a separate read-only evidence review adapter for archived v2 DTOs, preserving exact legacy evidence binding and conservative ambiguity; Windows tests verified.
-- [~] Compose recovery classification and archived-v2 evidence review into a single v3 read-only startup report, keeping provider calls outside the SQLite snapshot.
+- [~] Verify the newly implemented aggregate startup report: candidate enumeration, semantic verification, v3 attempts, archived-v2 operations, and quarantine are captured from one SQLite snapshot; evidence providers run only after the snapshot closes. Unresolved legacy quarantine suppresses archived-v2 evidence collection.
 - [ ] Audit every consumer of v2 `resource_operations`, including indirect imports, helper methods, tests, recovery predicates, and lifecycle checks; classify each as migrate, retire, or compatibility-only.
 - [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query at the service boundary, without losing legacy quarantine candidates.
 - [ ] Add cross-version tests proving that v2 archive records remain inspectable but never satisfy v3 action prerequisites, attempt completion, or resource closure.
@@ -161,7 +161,7 @@ A checked item means only the scope written in that item is complete. It does no
 - [ ] Run the complete Service/recovery/lifecycle regression suite against the migrated database.
 - [ ] Record the exact migration version, backup/rollback strategy, and compatibility behavior.
 
-**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **We are currently in P3.1: the archive reader is verified; the separate legacy recovery reviewer is implemented but awaits local verification; then we proceed to the legacy evidence adapter.**
+**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **We are currently in P3.1: the individual legacy recovery/evidence adapters have been verified; the aggregate startup-review implementation is committed and awaits local verification.**
 
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
 
