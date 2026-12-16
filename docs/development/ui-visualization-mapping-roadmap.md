@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** The legacy Plotly map's coordinate validation, hydraulic alignment, fixed-pipe hover, and viewport controls are verified. Slice A/B semantic selection and inspector remain useful as domain requirements. The user rejected the Slice C/Streamlit selection experience after severe browser loading delays. A browser-owned map component architecture is documented. Stage 1 payload adapter is verified on Windows; Stage 2 standalone SVG renderer and offline browser harness are committed, awaiting local/browser verification. See `docs/development/network-map-frontend-component-architecture.md`.  
+**Status:** Stage 1 payload adapter is verified on Windows. Stage 2 standalone SVG rendering and browser interactions (node/pipe selection, Inspector, pan/zoom, fit/reset) have been manually accepted by the user. Real WNTR-payload validation remains open. Stage 3 preview/pressure/velocity/diameter color encodings, fixed-pipe styling, and legends are implemented and awaiting local browser validation. See `docs/development/network-map-frontend-component-architecture.md`.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -148,10 +148,10 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 - [x] Run payload contract tests on Windows: 17 passed.
 - [x] Run legacy map/Inspector tests: 65 passed; UI regression tests: 51 passed.
 - [x] Add a dependency-free SVG renderer, CSS, and offline demo harness under `app/static/`.
-- [ ] Run JavaScript syntax validation and manually verify the browser harness on Windows.
-- [ ] Connect a real Python-generated payload to the harness and verify node/pipe selection, inspector, pan/zoom, and fit/reset.
+- [x] Run JavaScript syntax validation and manually verify core interaction in the browser on Windows; user acceptance received 16 December 2026.
+- [ ] Connect a real Python-generated WNTR payload to the harness and verify geometry, inspector values, and interaction.
 - [ ] Compare SVG against the existing Plotly baseline on representative and synthetic networks; evaluate Canvas/Cytoscape.js only if needed.
-- [ ] Add pressure, velocity, diameter, fixed-pipe, unit, and missing-value encodings only after basic interaction is stable.
+- [x] Implement pressure, velocity, diameter, fixed-pipe, unit/legend, and missing/invalid-value encodings from schema-v1 payload metadata.\n- [ ] Validate all visual modes and constraint behavior in the Windows browser.
 - [ ] Integrate behind a temporary fallback switch; retain Plotly until browser acceptance and performance criteria pass.
 
 **Exit criteria:** node/link selection and inspection are immediate and browser-local; no full-page loading state on ordinary selection; rendering preserves WNTR model-space coordinates and existing hydraulic semantics; tests and manual browser checks pass on Windows.
@@ -230,4 +230,4 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 5. Compare behavior and latency on Hanoi, NYTP, TwoLoop, and deterministic synthetic networks.
 6. Keep the Plotly map as a fallback until the prototype meets the acceptance checklist.
 
-**Current implementation status:** The legacy map's coordinate validation, result-vector alignment, fixed-pipe hover, and initial viewport controls were verified in prior local test runs. The prior Plotly selection implementation and inspector were covered by automated tests, but the user reported long white loading states after selection; the `on_select="rerun"` plus explicit `st.rerun()` path is not accepted as the long-term architecture. The browser-owned component design is documented. Stage 1 payload adapter (`app/map_payload.py`, schema v1) and tests are verified on Windows (17 payload tests, 65 map/Inspector tests, 51 UI regression tests). Stage 2 standalone SVG renderer, stylesheet, and offline browser harness are committed; JavaScript syntax and manual browser verification remain pending. No hydraulic or optimization code has been changed. Hydraulic and optimization calculations remain outside this UI workstream.
+**Current implementation status:** The legacy map's coordinate validation, result-vector alignment, fixed-pipe hover, and initial viewport controls were verified in prior local test runs. The prior Plotly selection implementation and inspector were covered by automated tests, but the user reported long white loading states after selection; the `on_select="rerun"` plus explicit `st.rerun()` path is not accepted as the long-term architecture. The browser-owned component design is documented. Stage 1 payload adapter (`app/map_payload.py`, schema v1) and tests are verified on Windows (17 payload tests, 65 map/Inspector tests, 51 UI regression tests). Stage 2 standalone SVG renderer, stylesheet, and offline browser harness are committed; JavaScript syntax and core browser interactions have been verified and accepted by the user. Stage 3 visual encodings are implemented but await local validation. No hydraulic or optimization code has been changed. Hydraulic and optimization calculations remain outside this UI workstream.
