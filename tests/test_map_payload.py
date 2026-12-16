@@ -254,7 +254,7 @@ def test_unknown_result_or_fixed_pipe_names_are_rejected(network, units):
 def test_invalid_constraints_and_units_are_rejected(network, units):
     with pytest.raises(ValueError, match="pmin must be a finite number"):
         build_network_map_payload(network, units=units, pmin=np.inf)
-    with pytest.raises(ValueError, match="Unsupported display length unit"):
+    with pytest.raises(ValueError, match="Unsupported display unit for LengthUnit"):
         build_network_map_payload(
             network, units={**units, "LengthUnit": "yards"}
         )
