@@ -60,6 +60,7 @@ from wds_optimizer.hydraulics.units import (
 )
 from wds_optimizer.app.map_inspector import build_element_inspector
 from wds_optimizer.app.network_map import (
+    add_map_selection_overlay,
     build_network_figure, validate_map_result_alignment,
     selection_from_plotly_event, validate_map_selection,
 )
@@ -4117,6 +4118,9 @@ def _render_map_tab():
             st.session_state.pop("network_map_selected_element", None)
         else:
             st.session_state["network_map_selected_element"] = valid_selection
+
+    if current_selection is not None:
+        add_map_selection_overlay(fig, wn, current_selection)
 
     chart_key = (
         "network_map_chart_"
