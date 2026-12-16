@@ -395,3 +395,12 @@ def test_network_map_uses_streamlit_point_selection_and_stable_key(app_source):
     assert 'selection_mode="points"' in map_source
     assert "selection_from_plotly_event(chart_event, wn)" in map_source
     assert 'st.session_state["network_map_selected_element"]' in map_source
+
+
+
+def test_network_map_renders_read_only_inspector_and_clear_control(app_source):
+    assert "from wds_optimizer.app.map_inspector import build_element_inspector" in app_source
+    assert "build_element_inspector(" in app_source
+    assert 'key="clear_network_map_selection"' in app_source
+    assert 'on_click=_clear_network_map_selection' in app_source
+    assert 'st.dataframe(' in app_source
