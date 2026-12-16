@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Map hardening, fixed-pipe hover, viewport behavior, and Streamlit dependency floor are verified locally. Automated checks passed (32 network-map tests; 47 UI regression tests), and manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A metadata and event adapter passed local automated tests (46 map; 48 UI regression). Manual testing found the original pipe hit-target was not reliably clickable; a larger visible midpoint marker and hover hint are now implemented and await browser re-verification.  
+**Status:** Map hardening, fixed-pipe hover, viewport behavior, and Streamlit dependency floor are verified locally. Automated checks passed (32 network-map tests; 47 UI regression tests), and manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A passed local automated tests (46 map; 48 UI regression) and the user has now confirmed pipe selection works. The user considers the current selection affordance functional but not yet visually polished; refinement is tracked in Slice C. Slice B read-only inspector is implemented and awaits local test/browser verification.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -216,9 +216,10 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 
 ## 8. Immediate next actions
 
-1. Pull and verify the revised pipe midpoint hit-target styling and focused regression tests.
-2. Manually verify point selection for junctions, reservoirs/tanks, and pipes at practical zoom levels; do not mark Slice A complete until pipe selection works.
-3. Add the read-only inspector in a separate Slice B, reusing selected-run data without rerunning hydraulics.
-4. Keep GIS/CRS work outside this schematic-map sequence.
+1. Pull and verify the Slice B inspector model, UI integration, and focused regression tests.
+2. Manually inspect a junction, reservoir, tank, and pipe; verify run-derived values, explicit unavailable states, clear selection, and selecting the same element again.
+3. Switch display mode and selected run to confirm the semantic selection remains correct and values refresh without a hydraulic rerun.
+4. After Slice B is accepted, refine selection affordance and viewport persistence in Slice C.
+5. Keep GIS/CRS work outside this schematic-map sequence.
 
-**Current implementation status:** coordinate validation, result-vector alignment, fixed-pipe hover, viewport ranges, chart zoom/reset configuration, and the Streamlit 1.35+ optional-dependency floor are locally verified. Latest local results: 32 network-map tests passed; 47 UI regression tests passed; `git diff --check` clean; installed Streamlit 1.66.1; manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A automated tests passed locally (46 map; 48 UI regression), but browser verification is incomplete because the initial pipe targets were not clickable. The larger visible hit-target fix awaits local tests and browser confirmation; the read-only inspector (Slice B) has not started. Hydraulic and optimization calculations remain unchanged.
+**Current implementation status:** coordinate validation, result-vector alignment, fixed-pipe hover, viewport ranges, chart zoom/reset configuration, and the Streamlit 1.35+ optional-dependency floor are locally verified. Latest local results: 32 network-map tests passed; 47 UI regression tests passed; `git diff --check` clean; installed Streamlit 1.66.1; manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A automated tests passed locally (46 map; 48 UI regression), and the user confirmed that pipes are now selectable. The read-only inspector (Slice B) has been implemented in a pure view-model module and integrated below the map; local automated and browser verification are pending. Its selected-run values reuse the current run's already aligned display-unit mappings and do not invoke hydraulics. Hydraulic and optimization calculations remain unchanged.
