@@ -27,10 +27,13 @@ IDEMPOTENCY_KEY = "7b5c6d8e-0f21-4a32-9b43-5c6d7e8f9012"
 NOW = "2026-12-14T19:00:00Z"
 
 
-def create_request(*, digest="a" * 64, key=IDEMPOTENCY_KEY, sequence=1):
+def create_request(
+    *, digest="a" * 64, key=IDEMPOTENCY_KEY, sequence=1,
+    connection_id=CONNECTION_ID,
+):
     return {
         "protocol_version": 1,
-        "connection_id": CONNECTION_ID,
+        "connection_id": connection_id,
         "sequence": sequence,
         "request_id": str(uuid.uuid4()),
         "operation": "CreateRun",
@@ -57,11 +60,16 @@ def test_create_reservation_and_idempotency_survive_store_reopen(tmp_path):
     assert created is True
     assert first.state is RunState.REQUESTED
     assert first.state_version == 0
+    assert first.expires_at_utc is None
     assert first.recovery_required is True
 
     reopened = SQLiteServiceStateStore(store.database_path)
     created_again, second = reserve(
-        reopened, request=create_request(sequence=2)
+        reopened,
+        request=create_request(
+            sequence=1,
+            connection_id="6c7d8e9f-1021-4a32-8b43-5c6d7e8f9012",
+        ),
     )
     assert created_again is False
     assert second.run_id == first.run_id
@@ -112,13 +120,16 @@ def test_concurrent_same_key_reservation_creates_exactly_one_run(tmp_path):
     assert len({record.run_id for _, record in results}) == 1
 
 
-def test_run_and_idempotency_insert_roll_back_as_one_transaction(tmp_path):
+@pytest.mark.parametrize("reject_table", ["idempotency", "transition_journal"])
+def test_run_reservation_rolls_back_all_rows_when_any_insert_fails(
+    tmp_path, reject_table,
+):
     store = make_store(tmp_path)
     connection = sqlite3.connect(store.database_path)
     try:
-        connection.execute("""
-            CREATE TRIGGER reject_idempotency_insert
-            BEFORE INSERT ON idempotency
+        connection.execute(f"""
+            CREATE TRIGGER reject_reservation_insert
+            BEFORE INSERT ON {reject_table}
             BEGIN
                 SELECT RAISE(ABORT, 'injected transaction failure');
             END
@@ -134,6 +145,7 @@ def test_run_and_idempotency_insert_roll_back_as_one_transaction(tmp_path):
     try:
         assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM idempotency").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM transition_journal").fetchone()[0] == 0
     finally:
         connection.close()
 
