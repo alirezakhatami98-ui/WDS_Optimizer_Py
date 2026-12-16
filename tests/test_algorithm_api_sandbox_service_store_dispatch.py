@@ -96,6 +96,44 @@ def test_nonempty_unversioned_database_is_rejected_without_modification(tmp_path
     assert _file_digest(path) == before
 
 
+def test_v1_dispatch_uses_only_the_existing_v1_to_v2_migration(tmp_path):
+    path = tmp_path / "legacy-v1.sqlite3"
+    SQLiteServiceStateStore(path)
+    connection = sqlite3.connect(path)
+    connection.execute("""
+        CREATE TABLE resource_operations_v1 (
+            operation_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(run_id),
+            kind TEXT NOT NULL,
+            resource_key TEXT NOT NULL,
+            phase TEXT NOT NULL,
+            attempt_count INTEGER NOT NULL CHECK (attempt_count >= 1),
+            created_at_utc TEXT NOT NULL,
+            updated_at_utc TEXT NOT NULL,
+            result_code TEXT
+        )
+    """)
+    connection.execute("DROP TABLE resource_operations")
+    connection.execute("ALTER TABLE resource_operations_v1 RENAME TO resource_operations")
+    connection.execute("DROP TABLE store_metadata")
+    connection.execute("PRAGMA user_version=1")
+    connection.commit()
+    connection.close()
+
+    inspection = inspect_service_database(path)
+    assert inspection.schema_version == 1
+
+    selection = open_service_store(path)
+
+    assert selection.schema_version == 2
+    assert isinstance(selection.store, SQLiteServiceStateStore)
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+    finally:
+        connection.close()
+
+
 def test_v2_inspection_is_read_only_and_dispatches_only_v2(tmp_path):
     path = tmp_path / "service-v2.sqlite3"
     store = SQLiteServiceStateStore(path, service_instance_id="service-dispatch-v2")
