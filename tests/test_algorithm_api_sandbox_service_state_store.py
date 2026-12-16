@@ -200,6 +200,69 @@ def test_reservation_retry_recovers_when_response_is_lost_after_commit(
         connection.close()
 
 
+def test_reservation_retry_recovers_when_commit_reports_error_after_commit(
+    tmp_path, monkeypatch,
+):
+    store = make_store(tmp_path)
+    original_connect = store._connect
+    failure = {"armed": True}
+
+    class CommitErrorAfterDurableCommit:
+        """Connection proxy that injects an error after the real commit returns."""
+
+        def __init__(self, connection):
+            self._connection = connection
+
+        def commit(self):
+            self._connection.commit()
+            if failure["armed"]:
+                failure["armed"] = False
+                raise sqlite3.OperationalError(
+                    "injected COMMIT error after underlying commit returned"
+                )
+
+        def rollback(self):
+            return self._connection.rollback()
+
+        def close(self):
+            return self._connection.close()
+
+        def __getattr__(self, name):
+            return getattr(self._connection, name)
+
+    monkeypatch.setattr(
+        store, "_connect",
+        lambda: CommitErrorAfterDurableCommit(original_connect()),
+    )
+
+    with pytest.raises(ServiceStateStoreError, match="Atomic state-store transaction failed"):
+        reserve(store)
+
+    reopened = SQLiteServiceStateStore(store.database_path)
+    created_again, recovered = reserve(
+        reopened,
+        request=create_request(
+            sequence=1,
+            connection_id="6c7d8e9f-1021-4a32-8b43-5c6d7e8f9012",
+        ),
+    )
+
+    assert created_again is False
+    assert recovered.state is RunState.REQUESTED
+    assert recovered.state_version == 0
+    assert recovered.expires_at_utc is None
+    assert recovered.recovery_required is True
+    assert reopened.get_run(recovered.run_id) == recovered
+
+    connection = sqlite3.connect(reopened.database_path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM idempotency").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM transition_journal").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
 def test_state_transition_uses_compare_and_swap_and_journals_atomically(tmp_path):
     store = make_store(tmp_path)
     _, run = reserve(store)
