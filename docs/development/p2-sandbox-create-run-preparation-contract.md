@@ -178,3 +178,10 @@ references are prohibited. See
 
 Native user/session transport, immutable source ingress, per-session limits,
 and all preparation/security gates remain unimplemented and unverified.
+
+
+## 9. Run-bound source-transfer handshake — open protocol amendment
+
+The current durable Store and accepted T8.2-C1 data plane create a sequencing requirement: reserve REQUESTED, transition to PROVISIONING, transfer the source over the separate Run-bound pipe, then continue preparation. The existing CreateRun wire contract still permits success only as PREPARED. The proposed protocol-v2 progress-frame solution is documented in `p2-sandbox-create-run-progress-handshake-proposal.md`.
+
+This is a proposal only. The current protocol-v1 response schema remains unchanged. Do not return REQUESTED/PROVISIONING as CreateRun success, and do not implement a new reservation operation or progress frame until the wire handshake and retry/recovery semantics are accepted.
