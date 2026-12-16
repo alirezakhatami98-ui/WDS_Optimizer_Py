@@ -12,7 +12,8 @@ import wntr
 
 from wds_optimizer.app.network_map import (
     build_network_figure, add_map_selection_overlay, _val_to_color, validate_map_result_alignment,
-    selection_from_plotly_event, validate_map_selection,
+    selection_from_plotly_event, map_selection_event_state,
+    validate_map_selection,
 )
 
 
@@ -457,6 +458,30 @@ def test_selection_from_plotly_event_rejects_untrusted_customdata(network):
     event = {"selection": {"points": [{"customdata": ["node", "not-real"]}]}}
     assert selection_from_plotly_event(event, network) is None
     assert selection_from_plotly_event({"selection": {"points": []}}, network) is None
+
+
+def test_map_selection_event_state_distinguishes_empty_clear_from_missing_event(
+    network,
+):
+    assert map_selection_event_state(None, network) == (False, None)
+    assert map_selection_event_state({}, network) == (False, None)
+    assert map_selection_event_state(
+        {"selection": {"points": []}}, network
+    ) == (True, None)
+
+
+def test_map_selection_event_state_replaces_previous_pipe_with_new_node(network):
+    event = {"selection": {"points": [{"customdata": ["node", "J1"]}]}
+
+    assert map_selection_event_state(event, network) == (True, ("node", "J1"))
+
+
+def test_map_selection_event_state_clears_invalid_client_identity(network):
+    event = {
+        "selection": {"points": [{"customdata": ["node", "not-real"]}]}
+    }
+
+    assert map_selection_event_state(event, network) == (True, None)
 
 
 
