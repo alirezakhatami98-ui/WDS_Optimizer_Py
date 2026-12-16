@@ -147,8 +147,6 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
     design_changes: list[dict[str, Any]] = []
     transitions: dict[str, dict[str, dict[str, int]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
     paired_costs: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    paired_hydraulic: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    design_rows: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
 
     for network in networks:
         for seed in seeds:
@@ -157,6 +155,15 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
             baseline_arrays = arrays_by_key[baseline_key]
             baseline_feasible = baseline_meta.get("feasible")
             baseline_score = baseline_meta.get("score")
+            baseline_pressure_min = _array_extreme(
+                baseline_arrays, "pressures_m", "junction_ids", minimum=True
+            )[0]
+            baseline_velocity_max = _array_extreme(
+                baseline_arrays, "velocities_m_s", "pipe_ids", minimum=False
+            )[0]
+            baseline_pmin_margin = baseline_meta.get("margins", {}).get("Pmin", {}).get(
+                "minimum_margin_si"
+            )
             combinations = [
                 (RunStage.BASELINE_OPTIMIZATION.value, "baseline"),
                 *[(RunStage.FIXED_DESIGN.value, scenario) for scenario in SCENARIOS],
@@ -206,6 +213,19 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
                         "velocity_max_m_s": velocity_max,
                         "velocity_max_pipe_id": velocity_max_id,
                         "pmin_minimum_margin_m": pmin_margin.get("minimum_margin_si"),
+                        "pmin_margin_delta_vs_baseline_m": (
+                            None if pmin_margin.get("minimum_margin_si") is None
+                            or baseline_pmin_margin is None
+                            else float(pmin_margin["minimum_margin_si"]) - float(baseline_pmin_margin)
+                        ),
+                        "pressure_min_delta_vs_baseline_m": (
+                            None if pressure_min is None or baseline_pressure_min is None
+                            else float(pressure_min) - float(baseline_pressure_min)
+                        ),
+                        "velocity_max_delta_vs_baseline_m_s": (
+                            None if velocity_max is None or baseline_velocity_max is None
+                            else float(velocity_max) - float(baseline_velocity_max)
+                        ),
                         "pmin_attaining_junction_id": pmin_margin.get("attaining_element_id"),
                         "pmin_violating_junction_count": pmin_margin.get("violating_count"),
                         "execution_time_seconds": metadata.get("execution_time_seconds"),
@@ -247,18 +267,6 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
                             paired_costs[network][f"{stage}/{scenario}"].append(
                                 float(score) - float(baseline_score)
                             )
-                        if pressure_min is not None:
-                            base_pressure = _array_extreme(
-                                baseline_arrays, "pressures_m", "junction_ids", minimum=True
-                            )[0]
-                            if base_pressure is not None:
-                                paired_hydraulic[network][f"{stage}/{scenario}"].append(
-                                    float(pressure_min) - float(base_pressure)
-                                )
-                        if design["sum_absolute_diameter_change_m"] is not None:
-                            design_rows[network][f"{stage}/{scenario}"].append(
-                                float(design["sum_absolute_diameter_change_m"])
-                            )
 
     # Compact descriptive aggregates; no confirmatory p-values are computed.
     aggregate: dict[str, Any] = {}
@@ -285,6 +293,18 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
                     "pmin_margin_m": _finite_stats([
                         row["pmin_minimum_margin_m"] for row in subset
                         if row["pmin_minimum_margin_m"] is not None
+                    ]),
+                    "pmin_margin_delta_vs_baseline_m": _finite_stats([
+                        row["pmin_margin_delta_vs_baseline_m"] for row in subset
+                        if row["pmin_margin_delta_vs_baseline_m"] is not None
+                    ]),
+                    "pressure_min_delta_vs_baseline_m": _finite_stats([
+                        row["pressure_min_delta_vs_baseline_m"] for row in subset
+                        if row["pressure_min_delta_vs_baseline_m"] is not None
+                    ]),
+                    "velocity_max_delta_vs_baseline_m_s": _finite_stats([
+                        row["velocity_max_delta_vs_baseline_m_s"] for row in subset
+                        if row["velocity_max_delta_vs_baseline_m_s"] is not None
                     ]),
                     "pressure_min_m": _finite_stats([
                         row["pressure_min_m"] for row in subset
