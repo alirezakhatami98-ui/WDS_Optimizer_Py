@@ -341,7 +341,7 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
     }
 
 
-def write_analysis_outputs(report: dict[str, Any], output_dir: Path) -> tuple[Path, Path]:
+def write_analysis_outputs(report: dict[str, Any], output_dir: Path) -> tuple[Path, Path, Path]:
     """Write strict JSON report and flat per-run CSV table."""
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / "pilot_analysis.json"
