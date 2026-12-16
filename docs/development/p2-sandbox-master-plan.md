@@ -3277,3 +3277,25 @@ Updated `service_request_router.py` so `GetServiceStatus` no longer accepts an i
 The route maps assessment exceptions or malformed projections to the existing generic retryable `SERVICE_UNAVAILABLE` response. The protocol payload is intentionally unchanged. Since native identity, code integrity, ACL, transport, Host authentication, native evidence, storage, resource policy, and capacity gates remain UNVERIFIED, the current model cannot report READY or AVAILABLE/AT_LIMIT.
 
 **Verification:** user ran the focused router suite on Windows: 12 passed in 0.36s. A combined run reported 95 passed and one failure in the older Run-status test because it still supplied the removed third callback argument. The stale test constructor is being corrected; the broader suite must be rerun before this slice is fully verified.
+
+### CreateRun Store verification refinement — committed response-loss replay
+
+Added a focused Store test that commits the complete reservation transaction, then
+injects a one-time exception at the transaction-context boundary to model the
+caller losing the response after the durable commit. The test reopens the
+database and retries the same semantic request with a different connection ID.
+It requires the retry to return the existing `REQUESTED` Run (not create a
+second Run), with exactly one Run row, one idempotency row, and one initial
+transition-journal row.
+
+This is a deterministic **post-commit response-loss** test. It does not simulate
+power loss, storage-controller behavior, filesystem durability failure, or an
+SQLite `COMMIT` call that reports an ambiguous error after possibly committing.
+Those cases remain separate fault-injection / platform-verification work. It
+also does not change the router: `CreateRun` remains disabled, and a reservation
+is not a prepared Run.
+
+**Latest user-verified results before this test was added:** the Store suite
+reported **36 passed**, and the Store + Request Router + IPC group reported
+**81 passed**. The new response-loss test is committed but awaits local
+Windows execution.
