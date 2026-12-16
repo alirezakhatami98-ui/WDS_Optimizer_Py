@@ -3975,8 +3975,11 @@ def _render_design_hydraulics_tab():
     )
 
 def _clear_network_map_selection():
-    """Clear the semantic map selection without touching the network model."""
+    """Clear semantic and Plotly selection state without touching the model."""
     st.session_state.pop("network_map_selected_element", None)
+    st.session_state["_network_map_chart_generation"] = (
+        int(st.session_state.get("_network_map_chart_generation", 0)) + 1
+    )
 
 
 def _render_map_tab():
@@ -4103,7 +4106,9 @@ def _render_map_tab():
     if st.session_state.get("_network_map_model_token") != network_token:
         st.session_state["_network_map_model_token"] = network_token
         st.session_state.pop("network_map_selected_element", None)
-        st.session_state.pop("_network_map_last_event_identity", None)
+        st.session_state["_network_map_chart_generation"] = (
+            int(st.session_state.get("_network_map_chart_generation", 0)) + 1
+        )
 
     current_selection = st.session_state.get("network_map_selected_element")
     if current_selection is not None:
@@ -4113,10 +4118,14 @@ def _render_map_tab():
         else:
             st.session_state["network_map_selected_element"] = valid_selection
 
+    chart_key = (
+        "network_map_chart_"
+        f"{int(st.session_state.get('_network_map_chart_generation', 0))}"
+    )
     chart_event = st.plotly_chart(
         fig,
         width="stretch",
-        key="network_map_chart",
+        key=chart_key,
         on_select="rerun",
         selection_mode="points",
         config={
@@ -4126,15 +4135,8 @@ def _render_map_tab():
         },
     )
     selected_element = selection_from_plotly_event(chart_event, wn)
-    # Streamlit may return the same chart-selection payload on unrelated
-    # reruns. Apply only a newly changed semantic identity so Clear remains
-    # effective without persisting the Plotly event object.
-    last_event_identity = st.session_state.get(
-        "_network_map_last_event_identity"
-    )
-    if selected_element is not None and selected_element != last_event_identity:
+    if selected_element is not None:
         st.session_state["network_map_selected_element"] = selected_element
-        st.session_state["_network_map_last_event_identity"] = selected_element
 
     persisted_selection = st.session_state.get("network_map_selected_element")
 
