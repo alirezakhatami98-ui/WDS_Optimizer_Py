@@ -141,6 +141,7 @@ The first adapter is implemented in `src/wds_optimizer/app/map_payload.py`:
 - Schema version: `1`.
 - Output is plain JSON-compatible dictionaries, lists, strings, finite numbers, booleans, and nulls.
 - Node and link identities are semantic names, never renderer indices.
+- Pipe records include source/target identities and the ordered model-space polyline geometry (start point, valid intermediate WNTR vertices, end point).
 - Supported visible nodes are junctions, reservoirs, and tanks; supported links are pipes.
 - Coordinates are explicitly model-space XY. Invalid-coordinate nodes and incident pipes are omitted with diagnostics.
 - Numeric model/run values carry `value`, `unit`, and a status of `available`, `missing`, or `invalid`. Multi-category junction demand is represented explicitly rather than collapsed to an arbitrary scalar.
@@ -152,7 +153,7 @@ The first adapter is implemented in `src/wds_optimizer/app/map_payload.py`:
 - `model_revision` is a SHA-256 digest of the raw model-space network definition and is independent of display mode, run values, and display units.
 - `view_revision` changes with display units, visualization mode/constraints, run values, run label, and fixed/variable design state.
 
-Contract tests are in `tests/test_map_payload.py`. They cover schema/JSON serialization, semantic identities/endpoints, model attributes, run values, missing/invalid values, partial coordinates, revision behavior, unknown identities, and unit/constraint validation. These tests have been authored but still require execution in the user's Windows environment before Stage 1 is marked verified.
+Contract tests are in `tests/test_map_payload.py`. They cover schema/JSON serialization, semantic identities/endpoints, pipe intermediate vertices, model attributes, run values, missing/invalid values, partial coordinates, revision behavior, unknown identities, and unit/constraint validation. These tests have been authored but still require execution in the user's Windows environment before Stage 1 is marked verified.
 
 ## 7. Browser-side interaction contract
 
