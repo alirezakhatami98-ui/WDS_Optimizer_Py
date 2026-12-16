@@ -154,6 +154,19 @@ The first pure router implementation is committed in:
 
 This is an in-process routing seam, not a production read adapter or trust boundary. The injected callbacks are trusted Service-owned code and must remain read-only. Authentication, authorization, transport, startup readiness, and durable idempotency are not implemented here.
 
-**Important schema limitation:** the current full-Service v3 `runs` table stores only `run_id`, `state`, and `recovery_required`; it does not yet persist the timestamps and failure code required by the existing `GetRunStatus` protocol response. Therefore a concrete v3 status projection cannot be safely implemented until the schema/DTO contract is extended through a reviewed migration. The router does not synthesize missing metadata.
+**Schema distinction:** the isolated v3 test harness has a deliberately reduced `runs` table containing only `run_id`, `state`, and `recovery_required`. The full-Service production v3 schema already preserves the complete v2 Run columns, including `failure_code`, `created_at_utc`, and `updated_at_utc`. Read-only v3 status projection is therefore permitted only through the full-Service production store; the reduced harness is never selected by the Service dispatcher.
 
 Target-Windows verification of this router is pending.
+
+
+## 13. Version-specific Run status readers (2026-12-17)
+
+Implemented:
+- `service_action_v3_production_store.py` now exposes `get_run_status()`, a read-transaction-only projection from the full-Service v3 `runs` table.
+- `service_run_status.py` defines `read_run_status(selection, run_id)`, branching only on the explicit `V2ServiceStoreSelection` or `V3ServiceStoreSelection`.
+- Missing Runs raise `RunStatusNotFound`; the request router maps this to the registered non-retryable `RUN_NOT_FOUND` response.
+- The projection returns only the fields required by the existing protocol: `run_id`, `state`, `failure_code`, `created_at_utc`, and `updated_at_utc`.
+- The v3 reader does not consult the reduced isolated schema, legacy v2 archive, action-attempt timestamps, or inferred timestamps.
+- Focused tests are committed in `test_algorithm_api_sandbox_service_run_status.py`; target-Windows execution is pending.
+
+The Service status projection remains injected because authoritative readiness/capacity state has not yet been implemented. Do not report READY or AVAILABLE based on database health alone.
