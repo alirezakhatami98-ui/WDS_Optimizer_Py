@@ -119,3 +119,17 @@ The v2 store is exported from its submodule and may have downstream callers not 
 ## 10. Acceptance condition
 
 The version-dispatch design is accepted when the future implementation selects exactly one fully verified schema-specific store, never mutates during inspection, never falls back across versions, preserves v2 as the default until explicit cutover, and exposes no mixed v2/v3 writer or lifecycle API. Production Service integration remains incomplete until a real Service startup/request handler consumes this boundary.
+
+
+## 11. Initial dispatcher implementation (2026-12-17)
+
+Implemented on `work/p2-windows-sandbox`:
+- `service_store_dispatch.py` adds `inspect_service_database()`, which opens existing files through SQLite read-only URI mode, enables `query_only`, begins a read transaction, and never creates a missing path.
+- Version 2 inspection reuses the active v2 store's semantic/schema verifier on the read-only connection.
+- Version 3 inspection requires the complete full-Service schema contract and a valid semantic v3 journal; the reduced isolated v3 fixture is not accepted.
+- `open_service_store()` dispatches missing/empty/v1/v2 databases only to the existing v2 store path, and full-Service v3 only to the production v3 store/verifier/lifecycle-controller stack.
+- V1 is routed only through the existing v1→v2 migration. No v2→v3 migration or migration-on-open exists.
+- Cross-version direct construction remains guarded by each store's own schema checks.
+- Added focused tests for missing paths, empty version 0, non-empty unversioned files, v1→v2 routing, v2 read-only inspection, full-Service v3 routing, reduced-v3 rejection, identity mismatch, unknown versions, corruption, and wrong-store rejection.
+
+**Verification status:** implementation and test files are committed; target-Windows execution is pending. This is a persistence-selection component only. It is not a production Service server, request handler, authenticated Host boundary, or Service activation.
