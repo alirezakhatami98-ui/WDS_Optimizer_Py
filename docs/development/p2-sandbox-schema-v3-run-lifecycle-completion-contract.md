@@ -1,6 +1,6 @@
 # Schema-v3 Run Lifecycle Completion Contract
 
-**Status:** design contract; resource-incarnation read API implemented, user-run tests pending  
+**Status:** isolated v3 lifecycle assessment and transaction guard implemented; focused guard tests verified by user  
 **Scope:** isolated/full-Service schema-v3 lifecycle policy only  
 **Date:** 2026-12-16
 
@@ -129,6 +129,12 @@ At the v3 cutover boundary:
   by a later write is vulnerable to a concurrent action intent or phase change.
 - The transition must not mutate quarantine disposition or invent a v3 action
   to absorb an archived v2 row.
+- The isolated `SQLiteProductionV3RunLifecycleController` implements these
+  guards without changing the active v2 Service store. `release_run()` permits
+  only `CLEANUP_PENDING` → `RELEASED`; `mark_failed_cleanup_complete()` applies
+  the same lifecycle assessment to a `FAILED` Run while preserving its failure
+  result. Both operations assess, verify, compare-and-swap, and append the
+  transition journal within one `BEGIN IMMEDIATE` transaction.
 - The active v2 implementation remains unchanged until migration, production
   adapters, and all consumer cutovers are complete.
 
@@ -170,12 +176,20 @@ lifecycle blockers immediately before the terminal state update.
 ### Integrity and atomicity
 - Invalid action journal or endpoint binding fails closed.
 - The assessment uses one consistent SQLite snapshot.
+- `release_run()` rejects any source state other than `CLEANUP_PENDING`,
+  and `mark_failed_cleanup_complete()` rejects any state other than `FAILED`.
+- Stale expected state versions are rejected without transition-journal
+  mutation.
 - Terminal Run transition and lifecycle check are atomic under one
   `BEGIN IMMEDIATE` transaction.
-- Concurrent intent creation/phase transition cannot slip between check and
-  terminal Run update.
+- A competing writer cannot acquire a write reservation between lifecycle
+  assessment and terminal Run update.
 - Failure at any lifecycle check leaves Run state/version and transition
   journal unchanged.
+- Successful release increments the state version, clears
+  `recovery_required`, and appends the transition journal; successful failed
+  cleanup clears `recovery_required` while preserving `FAILED` and its
+  `failure_code`.
 - No test or implementation treats journal completion as authenticated
   native-state proof.
 
@@ -189,13 +203,19 @@ lifecycle blockers immediately before the terminal state update.
    production reviewer. The reviewer pins one read-only SQLite snapshot,
    runs full schema/semantic verification, then reads all Run attempts,
    resource incarnations, and legacy quarantine from that same snapshot.
-3. **Initial adversarial tests added; broader matrix remains.** Tests cover
-   materialized resource closure, no-effect Create reservations, unresolved
-   attempts, and independent legacy quarantine. Extend coverage for every
-   resource type, exact Job/Worker endpoint-role mapping, confirmed closure
-   retries, malformed bindings, and concurrent writers.
-4. Add a separate transaction-scoped lifecycle guard for future production
-   Run transitions; do not wire it into the active v2 store.
+3. **Implemented and partially verified.** Tests cover materialized
+   Workspace closure, no-effect Create reservations, unresolved action
+   attempts, independent legacy quarantine, stale-version rejection, and
+   successful/blocked release and failed-cleanup transitions. The user ran
+   the focused lifecycle-guard module successfully (8 passed). A broader
+   user-run regression command reported 309 passed, but its production-store
+   test path contained a typo, so that module was not included in that run.
+   Extend coverage for every resource type, exact Job/Worker endpoint-role
+   mapping, confirmed closure retries, malformed bindings, and failed-cleanup
+   blocker/idempotency edge cases.
+4. **Implemented and focused-test verified.** Added the separate
+   `SQLiteProductionV3RunLifecycleController` transaction guard for future
+   production Run transitions; it is not wired into the active v2 store.
 5. Only after migration and consumer audit, replace the v2 lifecycle
    predicates in the production cutover path.
 
