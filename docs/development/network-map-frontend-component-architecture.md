@@ -133,6 +133,27 @@ The initial schema should be versioned and conceptually contain:
 - A model revision change clears selection and resets the viewport to the new network fit.
 - Selection and viewport changes must not mutate the payload or WNTR model.
 
+### 6.1 Stage 1 adapter implementation
+
+The first adapter is implemented in `src/wds_optimizer/app/map_payload.py`:
+
+- Public entry point: `build_network_map_payload(...)`.
+- Schema version: `1`.
+- Output is plain JSON-compatible dictionaries, lists, strings, finite numbers, booleans, and nulls.
+- Node and link identities are semantic names, never renderer indices.
+- Supported visible nodes are junctions, reservoirs, and tanks; supported links are pipes.
+- Coordinates are explicitly model-space XY. Invalid-coordinate nodes and incident pipes are omitted with diagnostics.
+- Numeric model/run values carry `value`, `unit`, and a status of `available`, `missing`, or `invalid`. Multi-category junction demand is represented explicitly rather than collapsed to an arbitrary scalar.
+- Pipe model diameter and optimized solution diameter are separate fields.
+- Fixed/variable design status is explicit when a fixed-pipe set is supplied; otherwise it remains null.
+- Hydraulic mappings are expected to be keyed by WNTR element name and expressed in display units. The caller must first validate positional vector alignment with `validate_map_result_alignment`.
+- Unknown result/fixed-pipe names, unsupported display modes/units, and invalid constraints fail closed with `ValueError`.
+- Non-finite result values are represented as invalid and reported in diagnostics; they are never serialized as NaN or silently converted to zero.
+- `model_revision` is a SHA-256 digest of the raw model-space network definition and is independent of display mode, run values, and display units.
+- `view_revision` changes with display units, visualization mode/constraints, run values, run label, and fixed/variable design state.
+
+Contract tests are in `tests/test_map_payload.py`. They cover schema/JSON serialization, semantic identities/endpoints, model attributes, run values, missing/invalid values, partial coordinates, revision behavior, unknown identities, and unit/constraint validation. These tests have been authored but still require execution in the user's Windows environment before Stage 1 is marked verified.
+
 ## 7. Browser-side interaction contract
 
 The component owns:
