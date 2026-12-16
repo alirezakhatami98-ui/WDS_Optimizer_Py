@@ -11,11 +11,11 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest user-verified commit:** `de00915` — version-specific startup assessment adapters; focused adapter and recovery/readiness regression: 57 tests passed on Windows  
+**Latest user-verified commit:** `75566e5` — GetServiceStatus assessment wiring; focused router tests: 12 passed on Windows  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service startup orchestration and readiness — version-specific recovery integration  
-**Current sub-phase:** GetServiceStatus derives status from a fresh version-specific startup assessment; target-Windows verification of router wiring is next  
-**Latest user-reported Windows verification (2026-12-17):** version-specific startup assessment **5 passed in 0.89s**; startup readiness + v3 startup review + v2 recovery + Store dispatcher regression **52 passed in 2.51s**. GetServiceStatus wiring is implemented but awaits target-Windows verification. These results do not verify production Service startup, native enforcement, or capacity availability.
+**Current sub-phase:** reconcile and verify the legacy Run-status test constructor against the new router signature, then rerun the complete status/readiness regression  
+**Latest user-reported Windows verification (2026-12-17):** GetServiceStatus router tests **12 passed in 0.36s**. The broader run reported **95 passed, 1 failed** because a pre-existing Run-status test still called the router with the removed third callback argument. The focused router tests passed; the compatibility test is being updated. These results do not verify production Service startup, native enforcement, or capacity availability.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
@@ -145,7 +145,8 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [x] Implement `service_startup_assessment.py`: exact v2/v3 Store dispatch to the matching read-only recovery reviewer; unresolved work requires operator review; native/security gates remain UNVERIFIED; capacity remains UNKNOWN.
 - [x] Target-Windows verify the startup assessment adapter and its v2/v3 recovery/error cases (5 focused tests; 52-test readiness/recovery/dispatch regression).
 - [x] Replace the injected GetServiceStatus provider with a fresh immutable readiness assessment on every request; native gates remain UNVERIFIED and capacity UNKNOWN.
-- [ ] Target-Windows verify GetServiceStatus router integration, assessment exception handling, and no-mutation behavior.
+- [x] Target-Windows verify GetServiceStatus router integration and assessment exception handling (12 focused router tests passed).
+- [ ] Update the legacy Run-status test to the current two-argument router constructor and rerun the combined status/readiness regression.
 
 **P3.2 Writer and lifecycle boundary**
 - [x] Define the version-specific v3 write boundary and v2 writer-retirement invariants in `p2-sandbox-v2-writer-retirement-contract.md` (design only; implementation remains pending).
@@ -1697,4 +1698,4 @@ Updated `service_request_router.py` so `GetServiceStatus` no longer accepts an i
 
 The route maps assessment exceptions or malformed projections to the existing generic retryable `SERVICE_UNAVAILABLE` response. The protocol payload is intentionally unchanged. Since native identity, code integrity, ACL, transport, Host authentication, native evidence, storage, resource policy, and capacity gates remain UNVERIFIED, the current model cannot report READY or AVAILABLE/AT_LIMIT.
 
-**Verification:** implementation and updated router tests committed; target-Windows execution is pending. The latest user-verified results apply to the preceding startup assessment adapter (5 focused tests and 52-test recovery/readiness/dispatch regression), not this router change.
+**Verification:** user ran the focused router suite on Windows: 12 passed in 0.36s. A combined run reported 95 passed and one failure in the older Run-status test because it still supplied the removed third callback argument. The stale test constructor is being corrected; the broader suite must be rerun before this slice is fully verified.
