@@ -11,11 +11,11 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest user-verified commit:** `2f75df1` — Run-status router constructor compatibility fix and dashboard update; focused Run-status tests: 6 passed, combined regression: 96 passed on Windows  
+**Latest user-verified commit:** `4444e54` — CreateRun preparation-contract clarification and response-loss verification tracking; Store suite: 37 passed, Store + Request Router + IPC: 82 passed on Windows  
 **Dashboard lineage:** see the Git history for this file.  
-**Current workstream:** Service startup orchestration and readiness — version-specific recovery integration  
-**Current sub-phase:** P3.2 mutation-boundary preparation — reconcile CreateRun reservation semantics with the protocol's PREPARED-only success contract before enabling any mutation route  
-**Latest user-reported Windows verification (2026-12-17):** the corrected Run-status test passed (**6 passed in 0.56s**); the complete router/startup/readiness/recovery/store-dispatch/production-schema regression passed (**96 passed in 6.18s**). The user also reports `git diff --check` clean after fast-forward to `2f75df1`. These results verify the exercised Python-level paths only; they do not verify production Service startup, native enforcement, or capacity availability.
+**Current workstream:** CreateRun admission boundary — durable reservation, retry, and uncertain-commit handling  
+**Current sub-phase:** P3.2 mutation-boundary preparation — test the Store's fail-closed behavior when COMMIT reports an error after the underlying commit has taken effect; do not enable any mutation route  
+**Latest user-reported Windows verification (2026-12-17):** after fast-forward to `4444e54`, the Store suite passed (**37 passed in 2.24s**) and the Store + Request Router + IPC regression passed (**82 passed in 3.31s**); `git diff --check` was clean. These results verify the exercised Python-level paths only; they do not verify production Service startup, native enforcement, ambiguous real-world storage durability, or capacity availability.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
@@ -123,7 +123,7 @@ A checked item means only the scope written in that item is complete. It does no
 
 Earlier adapter-specific verification remains recorded in Sections 7 and 10 of the legacy-consumer audit; it is not repeated here as the latest result.
 
-**Next implementation focus:** The first Store-level audit confirms existing coverage for same-key replay after reopen, changed-payload conflict, owner binding, concurrent duplicate requests, and rollback. New regression coverage now also injects failure at both the idempotency insert and the final transition-journal insert, asserts all three reservation tables remain empty, and retries the same semantic request over a new connection identity. The reserved record is explicitly asserted to remain `REQUESTED` with no expiry. Await target-Windows execution of these strengthened tests. Uncertain-commit-after-durable-commit behavior remains a separate fault-injection design item; do not claim it verified. Keep `CreateRun` disabled: authenticated Host identity, immutable snapshot custody, native resource factory/evidence, hard-storage enforcement, and other preparation gates remain unavailable.
+**Next implementation focus:** Target-Windows verification is now recorded for the strengthened Store suite (**37 passed**) and Store + Request Router + IPC regression (**82 passed**). The tests cover same-key replay after reopen, changed-payload/owner conflicts, concurrent duplicate requests, rollback at both idempotency and transition-journal insertion, and deterministic response loss after a successful commit. A separate fault-injection test has now been added for the distinct boundary where the underlying SQLite commit returns successfully but a connection wrapper reports an `OperationalError`; it must prove that the Store surfaces failure while reopening and retrying finds exactly one durable `REQUESTED` reservation. This wrapper test does not simulate power loss, storage-controller failure, or filesystem durability failure. Await target-Windows execution. Keep `CreateRun` disabled: authenticated Host identity, immutable snapshot custody, native resource factory/evidence, hard-storage enforcement, and other preparation gates remain unavailable.
 
 #### P3 — V2→V3 migration readiness and consumer cutover (**ACTIVE PHASE**)
 
@@ -3299,3 +3299,20 @@ is not a prepared Run.
 reported **36 passed**, and the Store + Request Router + IPC group reported
 **81 passed**. The new response-loss test is committed but awaits local
 Windows execution.
+
+
+### CreateRun Store fault-injection refinement — COMMIT reports an error after commit
+
+Added a distinct Store regression that wraps the SQLite connection and injects
+an `sqlite3.OperationalError` only after the underlying `commit()` call has
+returned successfully. This drives the real `_Transaction.__exit__` commit-error
+path, including its rollback attempt and error translation. The test then
+reopens the database and retries the same semantic request over a different
+connection identity; it requires the existing `REQUESTED` reservation and
+exactly one Run, idempotency, and initial transition-journal row.
+
+This is a deterministic wrapper-level ambiguity test, not evidence about an
+actual SQLite/VFS error after an indeterminate disk commit, power loss, storage
+controller behavior, or filesystem durability. Target-Windows execution is
+pending. The operation router remains read-only and `CreateRun` remains
+disabled.
