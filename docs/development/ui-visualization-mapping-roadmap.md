@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Map hardening, fixed-pipe hover, viewport behavior, and Streamlit dependency floor are verified locally. Automated checks passed (32 network-map tests; 47 UI regression tests), and manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A (semantic metadata, pipe hit targets, and Streamlit event adapter) is implemented on the branch and awaits local automated/browser verification.  
+**Status:** Map hardening, fixed-pipe hover, viewport behavior, and Streamlit dependency floor are verified locally. Automated checks passed (32 network-map tests; 47 UI regression tests), and manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A metadata and event adapter passed local automated tests (46 map; 48 UI regression). Manual testing found the original pipe hit-target was not reliably clickable; a larger visible midpoint marker and hover hint are now implemented and await browser re-verification.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -141,7 +141,8 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 - [x] Raise the Streamlit minimum to 1.35 in the `gui`, `dev`, and `all` optional dependency sets.
 - [x] Document the node/link selection and element-inspector design in `docs/development/network-map-selection-inspector-design.md`.
 - [x] Implement Slice A: normalized node/link identity metadata, dedicated pipe midpoint targets, and validated Streamlit point-selection event handling.
-- [ ] Verify Slice A automated tests and manually select junctions, reservoirs/tanks, and pipes in the browser.
+- [x] Verify Slice A automated tests locally (46 network-map tests; 48 UI regression tests).
+- [ ] Re-verify browser selection for junctions, reservoirs/tanks, and pipes after enlarging and increasing visibility of pipe midpoint hit targets.
 - Implement the read-only inspector as a separate Slice B.
 - Add result overlays only for compatible, validated variables and selected time indices.
 - Clearly distinguish model-space schematic coordinates from geographic coordinates.
@@ -215,9 +216,9 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 
 ## 8. Immediate next actions
 
-1. Pull and verify Slice A selection metadata, event parsing, and session-state behavior with focused tests.
-2. Manually verify point selection for junctions, reservoirs/tanks, and pipes at practical zoom levels; adjust the pipe midpoint affordance if necessary.
+1. Pull and verify the revised pipe midpoint hit-target styling and focused regression tests.
+2. Manually verify point selection for junctions, reservoirs/tanks, and pipes at practical zoom levels; do not mark Slice A complete until pipe selection works.
 3. Add the read-only inspector in a separate Slice B, reusing selected-run data without rerunning hydraulics.
 4. Keep GIS/CRS work outside this schematic-map sequence.
 
-**Current implementation status:** coordinate validation, result-vector alignment, fixed-pipe hover, viewport ranges, chart zoom/reset configuration, and the Streamlit 1.35+ optional-dependency floor are locally verified. Latest local results: 32 network-map tests passed; 47 UI regression tests passed; `git diff --check` clean; installed Streamlit 1.66.1; manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A is implemented but awaits local verification; the read-only inspector (Slice B) has not started. Hydraulic and optimization calculations remain unchanged.
+**Current implementation status:** coordinate validation, result-vector alignment, fixed-pipe hover, viewport ranges, chart zoom/reset configuration, and the Streamlit 1.35+ optional-dependency floor are locally verified. Latest local results: 32 network-map tests passed; 47 UI regression tests passed; `git diff --check` clean; installed Streamlit 1.66.1; manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A automated tests passed locally (46 map; 48 UI regression), but browser verification is incomplete because the initial pipe targets were not clickable. The larger visible hit-target fix awaits local tests and browser confirmation; the read-only inspector (Slice B) has not started. Hydraulic and optimization calculations remain unchanged.
