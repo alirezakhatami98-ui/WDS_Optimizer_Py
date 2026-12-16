@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from wds_optimizer.algorithm_api.sandbox.service_state_store import (
+    SQLiteServiceStateStore,
+)
+
+
+def _make_v2_database(path, *, migrated_from_v1: bool = False):
+    SQLiteServiceStateStore(path, service_instance_id="service-rename-contract")
+    if migrated_from_v1:
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute("PRAGMA foreign_keys=OFF")
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("""
+                CREATE TABLE resource_operations_v1 (
+                    operation_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(run_id),
+                    kind TEXT NOT NULL,
+                    resource_key TEXT NOT NULL,
+                    phase TEXT NOT NULL,
+                    attempt_count INTEGER NOT NULL CHECK (attempt_count >= 1),
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL,
+                    result_code TEXT
+                )
+            """)
+            connection.execute("""
+                INSERT INTO resource_operations_v1
+                SELECT operation_id, run_id, kind, resource_key, phase, attempt_count,
+                       created_at_utc, updated_at_utc, result_code
+                FROM resource_operations
+            """)
+            connection.execute("DROP TABLE resource_operations")
+            connection.execute(
+                "ALTER TABLE resource_operations_v1 RENAME TO resource_operations"
+            )
+            connection.execute("DROP TABLE store_metadata")
+            connection.execute("PRAGMA user_version=1")
+            connection.commit()
+        finally:
+            connection.close()
+        SQLiteServiceStateStore(path, service_instance_id="service-rename-contract")
+
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            """INSERT INTO runs
+               (run_id, owner_ref, requested_profile, plugin_snapshot_sha256,
+                state, failure_code, state_version, created_at_utc, updated_at_utc,
+                expires_at_utc, recovery_required)
+               VALUES ('run-rename', 'owner', 'standard-v1', ?, 'RELEASED',
+                       NULL, 3, 'created', 'updated', NULL, 0)""",
+            ("c" * 64,),
+        )
+        connection.execute(
+            """INSERT INTO resource_operations
+               (operation_id, run_id, kind, resource_key, resource_type,
+                correlation_id, phase, attempt_count, created_at_utc,
+                updated_at_utc, result_code)
+               VALUES ('op-rename', 'run-rename', 'CREATE_WORKSPACE',
+                       'workspace-rename', 'WORKSPACE', 'corr-rename',
+                       'RELEASED_CONFIRMED', 2, 'op-created', 'op-updated', 'OK')"""
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _normalized_table_sql(connection, table_name: str) -> str:
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        (table_name,),
+    ).fetchone()
+    assert row is not None
+    return " ".join(row[0].replace(table_name, "resource_operations").split())
+
+
+@pytest.mark.parametrize("migrated_from_v1", [False, True], ids=["fresh-v2", "v1-to-v2"])
+def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, migrated_from_v1):
+    path = tmp_path / "rename-contract.sqlite3"
+    _make_v2_database(path, migrated_from_v1=migrated_from_v1)
+
+    connection = sqlite3.connect(path)
+    try:
+        before_sql = _normalized_table_sql(connection, "resource_operations")
+        before_rows = connection.execute(
+            "SELECT * FROM resource_operations ORDER BY operation_id"
+        ).fetchall()
+        before_indexes = sorted(
+            (
+                bool(row[2]),
+                tuple(item[2] for item in connection.execute(
+                    f"PRAGMA index_info({row[1]})"
+                )),
+            )
+            for row in connection.execute("PRAGMA index_list(resource_operations)")
+        )
+
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            "ALTER TABLE resource_operations RENAME TO legacy_resource_operations_v2"
+        )
+
+        assert connection.execute(
+            "SELECT * FROM legacy_resource_operations_v2 ORDER BY operation_id"
+        ).fetchall() == before_rows
+        assert _normalized_table_sql(
+            connection, "legacy_resource_operations_v2"
+        ) == before_sql
+
+        after_indexes = sorted(
+            (
+                bool(row[2]),
+                tuple(item[2] for item in connection.execute(
+                    f"PRAGMA index_info({row[1]})"
+                )),
+            )
+            for row in connection.execute(
+                "PRAGMA index_list(legacy_resource_operations_v2)"
+            )
+        )
+        assert after_indexes == before_indexes
+        assert connection.execute(
+            "PRAGMA foreign_key_list(legacy_resource_operations_v2)"
+        ).fetchall()[0][2] == "runs"
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='resource_operations'"
+        ).fetchone() is None
+        connection.commit()
+    finally:
+        connection.close()
+
+    # The committed rename must survive a fresh connection and retain the rows.
+    reopened = sqlite3.connect(path)
+    try:
+        assert reopened.execute(
+            "SELECT operation_id, run_id, resource_type, phase FROM legacy_resource_operations_v2"
+        ).fetchall() == [
+            ("op-rename", "run-rename", "WORKSPACE", "RELEASED_CONFIRMED")
+        ]
+        assert reopened.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        reopened.close()
+
+
+def test_transactional_rename_rolls_back_to_a_valid_v2_table(tmp_path):
+    path = tmp_path / "rename-rollback.sqlite3"
+    _make_v2_database(path)
+
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            "ALTER TABLE resource_operations RENAME TO legacy_resource_operations_v2"
+        )
+        connection.rollback()
+    finally:
+        connection.close()
+
+    store = SQLiteServiceStateStore(path, service_instance_id="service-rename-contract")
+    assert store.list_legacy_resource_operations("run-rename")[0].operation_id == "op-rename"
+
+    reopened = sqlite3.connect(path)
+    try:
+        assert reopened.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert reopened.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='resource_operations'"
+        ).fetchone() is not None
+        assert reopened.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='legacy_resource_operations_v2'"
+        ).fetchone() is None
+        assert reopened.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        reopened.close()
