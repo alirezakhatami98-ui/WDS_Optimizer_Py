@@ -81,6 +81,7 @@ def test_analyze_completed_study_builds_paired_stage_metrics(tmp_path):
     from wds_optimizer.experiments.optimal_design_sensitivity.analysis import analyze_study
     from wds_optimizer.experiments.optimal_design_sensitivity.persistence import StudyArtifactStore
     from wds_optimizer.experiments.optimal_design_sensitivity.runner import SingleRunResult
+    from wds_optimizer.hydraulics.results import HydraulicResult
     from wds_optimizer.experiments.optimal_design_sensitivity.schema import (
         ArtifactLayout,
         RunKey,
@@ -135,8 +136,17 @@ def test_analyze_completed_study_builds_paired_stage_metrics(tmp_path):
         score=100.0,
         position=baseline_position,
         feasible=True,
+        hydraulic=HydraulicResult(
+            pressures=np.asarray([40.0]),
+            velocities=np.asarray([1.0, 1.2, 1.4]),
+            flows=np.asarray([0.01, 0.02, 0.03]),
+            converged=True,
+        ),
     )
-    store.save_run(baseline_key, baseline_result)
+    store.save_run(
+        baseline_key, baseline_result,
+        junction_ids=("J1",), pipe_ids=("P1", "P2", "P3"),
+    )
 
     fixed_result = SingleRunResult(
         status=RunStatus.SUCCESS,
@@ -154,7 +164,21 @@ def test_analyze_completed_study_builds_paired_stage_metrics(tmp_path):
     for scenario in scenarios[1:]:
         store.save_run(
             RunKey(study_id, "hanoi", RunStage.FIXED_DESIGN, scenario, seed),
-            fixed_result,
+            SingleRunResult(
+                status=RunStatus.SUCCESS,
+                seed=seed,
+                score=100.0,
+                position=baseline_position,
+                feasible=True,
+                hydraulic=HydraulicResult(
+                    pressures=np.asarray([39.0]),
+                    velocities=np.asarray([1.1, 1.3, 1.5]),
+                    flows=np.asarray([0.01, 0.02, 0.03]),
+                    converged=True,
+                ),
+                diagnostics={"evaluation_type": "fixed_design"},
+            ),
+            junction_ids=("J1",), pipe_ids=("P1", "P2", "P3"),
         )
         changed_position = np.asarray([0.1, 0.25, 0.3])
         store.save_run(
@@ -165,7 +189,14 @@ def test_analyze_completed_study_builds_paired_stage_metrics(tmp_path):
                 score=110.0,
                 position=changed_position,
                 feasible=True,
+                hydraulic=HydraulicResult(
+                    pressures=np.asarray([41.0]),
+                    velocities=np.asarray([1.0, 1.1, 1.2]),
+                    flows=np.asarray([0.01, 0.02, 0.03]),
+                    converged=True,
+                ),
             ),
+            junction_ids=("J1",), pipe_ids=("P1", "P2", "P3"),
         )
     store.set_study_status(StudyStatus.COMPLETED)
 
