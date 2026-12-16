@@ -301,6 +301,8 @@ class SQLiteActionV3Store:
         try:
             connection.execute("BEGIN")
             return self.list_recovery_candidates_on_connection(connection)
+        except sqlite3.Error as exc:
+            raise ActionV3StoreError("Could not enumerate v3 recovery candidates.") from exc
         finally:
             if connection.in_transaction:
                 connection.rollback()
