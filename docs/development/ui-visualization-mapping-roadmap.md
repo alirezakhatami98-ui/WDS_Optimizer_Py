@@ -143,7 +143,9 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 #### New component prototype — next work
 
 - [ ] Measure the existing Plotly map's initial render and click-to-inspector latency.
-- [ ] Define a versioned JSON payload contract and pure Python adapter.
+- [x] Define schema version 1 and implement the pure Python adapter in `app/map_payload.py`.
+- [x] Add focused payload contract tests in `tests/test_map_payload.py` (local execution pending).
+- [ ] Run the payload contract tests on Windows and resolve any fixture/API differences.
 - [ ] Build a minimal browser-side component using preset WNTR model-space coordinates.
 - [ ] Keep selection, highlighting, inspector, pan, and zoom local to the browser; ordinary clicks must not rerun Python.
 - [ ] Compare Cytoscape.js against the existing Plotly baseline on representative and synthetic networks.
@@ -226,4 +228,4 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 5. Compare behavior and latency on Hanoi, NYTP, TwoLoop, and deterministic synthetic networks.
 6. Keep the Plotly map as a fallback until the prototype meets the acceptance checklist.
 
-**Current implementation status:** The legacy map's coordinate validation, result-vector alignment, fixed-pipe hover, and initial viewport controls were verified in prior local test runs. The prior Plotly selection implementation and inspector were covered by automated tests, but the user reported long white loading states after selection. The current `on_select="rerun"` plus explicit `st.rerun()` path is therefore not accepted as the long-term map interaction architecture. The new browser-owned component design is documented but not implemented or tested yet. No hydraulic or optimization code has been changed. Hydraulic and optimization calculations remain outside this UI workstream.
+**Current implementation status:** The legacy map's coordinate validation, result-vector alignment, fixed-pipe hover, and initial viewport controls were verified in prior local test runs. The prior Plotly selection implementation and inspector were covered by automated tests, but the user reported long white loading states after selection; the `on_select="rerun"` plus explicit `st.rerun()` path is not accepted as the long-term architecture. The browser-owned component design is documented. Stage 1 payload adapter (`app/map_payload.py`, schema v1) and contract tests (`tests/test_map_payload.py`) have now been committed; local Windows execution is pending. No hydraulic or optimization code has been changed. Hydraulic and optimization calculations remain outside this UI workstream.
