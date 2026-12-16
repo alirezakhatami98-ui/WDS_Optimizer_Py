@@ -206,13 +206,17 @@ lifecycle blockers immediately before the terminal state update.
 3. **Implemented and partially verified.** Tests cover materialized
    Workspace closure, no-effect Create reservations, unresolved action
    attempts, independent legacy quarantine, stale-version rejection, and
-   successful/blocked release and failed-cleanup transitions. The user ran
-   the focused lifecycle-guard module successfully (8 passed). A broader
-   user-run regression command reported 309 passed, but its production-store
-   test path contained a typo, so that module was not included in that run.
-   Extend coverage for every resource type, exact Job/Worker endpoint-role
-   mapping, confirmed closure retries, malformed bindings, and failed-cleanup
-   blocker/idempotency edge cases.
+   successful/blocked release and failed-cleanup transitions. The focused
+   lifecycle-guard module previously passed (8 tests). Additional tests now
+   cover unresolved action attempts and legacy quarantine blocking
+   `mark_failed_cleanup_complete()`, repeated failed-cleanup completion,
+   rejection from a non-FAILED state, and invalid UTC timestamps. These
+   additions are committed but await the user's local test run. The separate
+   production-store and v3-evidence modules were also verified by the user
+   (27 passed); the preceding broad run reported 309 passed but omitted those
+   two modules because of a malformed production-store path and an omitted
+   evidence module. Extend coverage for every resource type, exact Job/Worker
+   endpoint-role mapping, confirmed closure retries, and malformed bindings.
 4. **Implemented and focused-test verified.** Added the separate
    `SQLiteProductionV3RunLifecycleController` transaction guard for future
    production Run transitions; it is not wired into the active v2 store.
