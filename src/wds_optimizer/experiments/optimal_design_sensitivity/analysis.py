@@ -295,10 +295,20 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
                     "n": len(subset),
                     "feasible_count": sum(row["feasible"] is True for row in subset),
                     "infeasible_count": sum(row["feasible"] is False for row in subset),
-                    "cost": _finite_stats([row["score"] for row in subset if row["score"] is not None]),
-                    "cost_delta_vs_baseline": _finite_stats([
+                    "objective_cost_all_runs": _finite_stats([
+                        row["score"] for row in subset if row["score"] is not None
+                    ]),
+                    "feasible_only_cost": _finite_stats([
+                        row["score"] for row in subset
+                        if row["feasible"] is True and row["score"] is not None
+                    ]),
+                    "cost_delta_vs_baseline_all_runs": _finite_stats([
                         row["cost_delta_vs_baseline"] for row in subset
                         if row["cost_delta_vs_baseline"] is not None
+                    ]),
+                    "feasible_only_cost_delta_vs_baseline": _finite_stats([
+                        row["cost_delta_vs_baseline"] for row in subset
+                        if row["feasible"] is True and row["cost_delta_vs_baseline"] is not None
                     ]),
                     "pmin_margin_m": _finite_stats([
                         row["pmin_minimum_margin_m"] for row in subset
@@ -346,6 +356,13 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
         "protocol_version": store.manifest.protocol_version,
         "repository_commit": store.manifest.repository_commit,
         "study_status": store.manifest.status.value,
+        "artifact_schema": {
+            "name": store.manifest.schema_name,
+            "version": store.manifest.schema_version,
+        },
+        "master_seed": store.manifest.master_seed,
+        "full_seed_schedule": [int(seed) for seed in store.manifest.run_seeds],
+        "input_sha256": dict(store.manifest.input_sha256),
         "verified_run_count": len(expected),
         "status_counts": dict(statuses),
         "networks": networks,
@@ -365,6 +382,7 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
             "Cost deltas are paired to the same-network, same-seed Stage A baseline.",
             "Feasibility transitions are paired to the same-network, same-seed Stage A baseline.",
             "All summaries are descriptive; no pilot p-values or confirmatory claims are produced.",
+            "Objective-cost summaries include all runs; feasible-only summaries are separately reported because feasibility-conditioned selection can bias comparisons.",
             "Diameter change metrics are unweighted because pipe lengths are not stored in the run NPZ artifacts.",
             "Stage B baseline is a metadata reference to Stage A and is not an independent run.",
         ],
