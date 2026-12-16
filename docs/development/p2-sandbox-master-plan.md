@@ -14,7 +14,7 @@
 **Latest verified dispatcher commit:** `89e1894` (12 focused dispatcher tests, v2 regression, and v3/dispatcher regression passed on Windows)  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
-**Current sub-phase:** target-Windows verification of the initial read-only Service request router  
+**Current sub-phase:** target-Windows verification of version-specific Run status readers and router integration  
 **Latest user-reported Windows verification (2026-12-17):** dispatcher **12 passed in 1.10s**; seven-module v2 compatibility/recovery regression **136 passed in 6.62s**; 15-module v3 + dispatcher regression **159 passed in 9.76s**. These results verify the initial dispatcher and the tested isolated persistence/recovery paths, not a production Service cutover or native enforcement.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
@@ -139,7 +139,8 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [x] Make the legacy typed-evidence provider annotation explicit (`LegacyResourceOperationRecord`); seven-module v2 compatibility/recovery regression passed (**136 passed in 6.78s**, 2026-12-17).
 - [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query in the future Service request/startup handler, without losing legacy quarantine candidates.
 - [x] Add and target-Windows verify cross-version tests proving archived v2 records cannot satisfy v3 action prerequisites or resource closure (10 lifecycle tests passed in 0.99s).
-- [~] Implement the initial pure read-only request router for GetRunStatus/GetServiceStatus; target-Windows verification pending. State-changing operations fail closed.
+- [x] Implement the pure read-only request router for GetRunStatus/GetServiceStatus; target-Windows verification passed (10 router tests in 0.49s; lifecycle suite 10 passed in 1.13s).
+- [~] Implement explicit v2/v3 Run status readers and v3 full-Service Run projection; target-Windows verification pending. Missing Runs map to RUN_NOT_FOUND. GetServiceStatus remains injected until authoritative startup readiness/capacity exists.
 
 **P3.2 Writer and lifecycle boundary**
 - [x] Define the version-specific v3 write boundary and v2 writer-retirement invariants in `p2-sandbox-v2-writer-retirement-contract.md` (design only; implementation remains pending).
@@ -171,7 +172,7 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [ ] Run the complete Service/recovery/lifecycle regression suite against the migrated database.
 - [ ] Record the exact migration version, backup/rollback strategy, and compatibility behavior.
 
-**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, and v3 read/recovery adapters are complete. P3.2 now has the writer-retirement, schema-dispatch, and Service request-handling contracts; the initial typed v2/v3 dispatcher is committed and target-Windows verified (12 focused, 136 v2 regression, 159 v3/dispatcher regression). Next: verify the initial read-only router on Windows; then define concrete version-specific read adapters and the startup readiness model. The current v3 Run schema lacks the timestamp/failure metadata required by GetRunStatus, so do not synthesize it. The active database remains v2; v2→v3 migration, external API policy, production Service integration, and native trust gates remain open.**
+**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, and v3 read/recovery adapters are complete. P3.2 now has the writer-retirement, schema-dispatch, and Service request-handling contracts; the initial typed v2/v3 dispatcher is committed and target-Windows verified (12 focused, 136 v2 regression, 159 v3/dispatcher regression). Next: verify the version-specific Run status readers on Windows; then implement a startup readiness model. The reduced v3 harness lacks Run metadata, but the full-Service production v3 schema preserves it; only the production adapter may serve v3 status. The active database remains v2; v2→v3 migration, external API policy, production Service integration, and native trust gates remain open.**
 
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
 
