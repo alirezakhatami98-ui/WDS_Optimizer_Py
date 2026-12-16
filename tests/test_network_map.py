@@ -486,7 +486,8 @@ def test_selected_pipe_gets_line_and_midpoint_highlight(network):
     assert pipe_line.type == "line"
     assert (pipe_line.x0, pipe_line.y0) == (0.0, 0.0)
     assert (pipe_line.x1, pipe_line.y1) == (100.0, 50.0)
-    assert pipe_line.line.width == 8
+    assert pipe_line.line.width == 7
+    assert pipe_line.line.dash == 'dot'
     assert midpoint_ring.type == "circle"
 
 
