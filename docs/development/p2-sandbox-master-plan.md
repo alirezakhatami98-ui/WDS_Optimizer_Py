@@ -11,11 +11,11 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest user-verified commit:** `4444e54` — CreateRun preparation-contract clarification and response-loss verification tracking; Store suite: 37 passed, Store + Request Router + IPC: 82 passed on Windows  
+**Latest user-verified commit:** `9c78e26` — CreateRun ambiguous-commit test and authentication-boundary documentation follow-up; Store suite: 38 passed, Store + Request Router + IPC: 83 passed on Windows  
 **Dashboard lineage:** see the Git history for this file.  
-**Current workstream:** CreateRun admission boundary — durable reservation, retry, and uncertain-commit handling  
-**Current sub-phase:** P3.2 mutation-boundary preparation — test the Store's fail-closed behavior when COMMIT reports an error after the underlying commit has taken effect; do not enable any mutation route  
-**Latest user-reported Windows verification (2026-12-17):** after fast-forward to `4444e54`, the Store suite passed (**37 passed in 2.24s**) and the Store + Request Router + IPC regression passed (**82 passed in 3.31s**); `git diff --check` was clean. These results verify the exercised Python-level paths only; they do not verify production Service startup, native enforcement, ambiguous real-world storage durability, or capacity availability.
+**Current workstream:** Service client authorization and CreateRun admission prerequisites  
+**Current sub-phase:** P4 design-to-native feasibility handoff — align all contracts on the accepted user/logon-session client model, then prepare native verification for the Named Pipe/token/session boundary; do not install or activate a production Service  
+**Latest user-reported Windows verification (2026-12-17):** after fast-forward to `9c78e26`, the Store suite passed (**38 passed in 2.55s**) and the Store + Request Router + IPC regression passed (**83 passed in 1.98s**); `git diff --check` was clean. These results verify Python-level persistence/router/IPC paths only; they do not verify native authentication, Service deployment, immutable source ingress, hard quotas, native evidence authority, or capacity availability.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
@@ -33,7 +33,7 @@ The active Service database and default initializer are still **schema v2**. The
 | P1 — Trusted Worker runtime and transport | Curated runtime, trusted bootstrap, IPC, protocol, Host RPC, Supervisor mechanics | **IMPLEMENTED IN SLICES; substantial focused Windows verification recorded; integration gaps remain** | Proves a separate-process execution foundation using trusted test code, not arbitrary plugins |
 | P2 — Durable Service state and recovery foundation | Durable Run state, operation journals, recovery review, conservative ownership/cleanup semantics | **V2 FOUNDATION IMPLEMENTED; V3 REPLACEMENT MODEL ISOLATED** | A Service must survive restart and uncertainty without losing ownership or releasing resources unsafely |
 | P3 — V2→V3 migration readiness and consumer cutover | Move all consumers to normalized v3 attempts and separate immutable v2 archive/quarantine before migration | **ACTIVE — IN PROGRESS** | Prevents old v2 readers/writers/lifecycle predicates from corrupting or bypassing the new journal model |
-| P4 — Native Windows security enforcement | Protected Service identity, Host authentication, AppContainer, Job, ACL, workspace and hard-storage enforcement, native evidence | **BLOCKED / NOT VERIFIED** | Python models and mocks cannot establish Windows kernel-enforced isolation |
+| P4 — Native Windows security enforcement | Protected Service identity, authenticated user/session IPC, AppContainer, Job, ACL, workspace and hard-storage enforcement, native evidence | **BLOCKED / NOT VERIFIED** | Python models and mocks cannot establish Windows kernel-enforced isolation |
 | P5 — End-to-end trusted prototype and production integration | Compose the verified runtime, Coordinator, Supervisor, dispatcher, Host Evaluator and result validation behind explicit gates | **NOT COMPLETE; production wiring remains gated** | Converts components into one controlled execution path without changing the existing public in-process runner |
 | P6 — Release qualification | Adversarial tests, supported-platform matrix, performance, UX, documentation, residual-risk acceptance | **NOT STARTED AS A RELEASE PHASE** | Arbitrary user code must not be enabled until all applicable gates have evidence |
 
@@ -123,7 +123,7 @@ A checked item means only the scope written in that item is complete. It does no
 
 Earlier adapter-specific verification remains recorded in Sections 7 and 10 of the legacy-consumer audit; it is not repeated here as the latest result.
 
-**Next implementation focus:** Target-Windows verification is now recorded for the strengthened Store suite (**37 passed**) and Store + Request Router + IPC regression (**82 passed**). The tests cover same-key replay after reopen, changed-payload/owner conflicts, concurrent duplicate requests, rollback at both idempotency and transition-journal insertion, and deterministic response loss after a successful commit. A separate fault-injection test has now been added for the distinct boundary where the underlying SQLite commit returns successfully but a connection wrapper reports an `OperationalError`; it must prove that the Store surfaces failure while reopening and retrying finds exactly one durable `REQUESTED` reservation. This wrapper test does not simulate power loss, storage-controller failure, or filesystem durability failure. Await target-Windows execution. Keep `CreateRun` disabled: authenticated Host identity, immutable snapshot custody, native resource factory/evidence, hard-storage enforcement, and other preparation gates remain unavailable.
+**Next implementation focus:** The user has now verified the Store fault-injection refinement: **38 Store tests passed**, and **83 Store + Request Router + IPC tests passed**. Coverage includes atomic reservation, same-key replay, rollback, post-commit response loss, and the wrapper-injected COMMIT-error path. These deterministic tests do not model real power loss or storage-device durability faults. The authentication contracts have also been reconciled with the accepted T8.2-A threat posture: authenticate a bounded local Windows user/logon-session client, not the exact Host executable. A hostile same-session process is an accepted caller class only if the Service constrains it to its own strictly bounded allocation and prevents privilege escalation, cross-owner access, arbitrary paths/commands, and unbounded resource consumption. Next, prepare and review the native Named Pipe/token/session verification plan and bounded immutable source-ingress design. Keep `CreateRun` disabled: native transport/session enforcement, protected Service deployment, immutable source ingress, native resource factory/evidence, hard-storage enforcement, and other preparation gates remain unavailable.
 
 #### P3 — V2→V3 migration readiness and consumer cutover (**ACTIVE PHASE**)
 
@@ -188,7 +188,7 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
 
 - [ ] Define and verify protected Service identity, service SID/account, executable/dependency integrity and private data ACLs.
-- [ ] Solve Host authentication against a hostile process running as the same interactive user; user-SID ACL, PID, path, command line, parent PID, nonce, or user-readable secret alone is insufficient.
+- [ ] Implement and natively verify the accepted user/logon-session client boundary: explicit local Named Pipe DACL, remote-client rejection, token impersonation/inspection, session binding, guaranteed revert, Worker/AppContainer rejection, and hostile same-session confinement. Do not claim exact Host executable authentication.
 - [ ] Verify actual Worker token and AppContainer identity/SID before any user-source import.
 - [ ] Verify Job Object assignment while suspended, applied limits by read-back, child/breakaway behavior, timeout and termination.
 - [ ] Verify exact handle inheritance and denial of unrelated Host/Service handles.
@@ -3316,3 +3316,28 @@ actual SQLite/VFS error after an indeterminate disk commit, power loss, storage
 controller behavior, or filesystem durability. Target-Windows execution is
 pending. The operation router remains read-only and `CreateRun` remains
 disabled.
+
+
+### Service client-authentication decision and CreateRun alignment — 2026-12-17
+
+Added `p2-sandbox-client-authentication-decision.md` and reconciled the
+Service IPC, CreateRun preparation, and native evidence trust-boundary
+contracts. The accepted architecture authenticates a bounded local Windows
+user/logon-session client, not the exact WDS Host executable. This matches the
+T8.2-A threat model: a hostile same-session process may request only its own
+strictly bounded Run allocation, while the Service must independently enforce
+per-session/aggregate limits, resource policy, owner isolation, and no
+arbitrary paths or commands.
+
+Host UI consent is not independently authenticated by the Service under this
+model. Client-supplied source remains untrusted and must eventually enter
+through a bounded transfer path into Service-controlled immutable storage,
+where the Service computes/verifies its digest. Native pipe/token/session
+enforcement and immutable ingress are not implemented or verified. If product
+requirements demand proof of the exact Host executable or independently
+authenticated consent, this decision must be reopened as a stronger trust
+boundary.
+
+Latest user-verified Windows results at this update: Store **38 passed**;
+Store + Request Router + IPC **83 passed**; `git diff --check` clean.
+`CreateRun` and all mutation routes remain disabled.
