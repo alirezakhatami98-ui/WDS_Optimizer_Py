@@ -26,6 +26,8 @@ from wds_optimizer.algorithm_api.sandbox.service_state_store import (
 )
 from wds_optimizer.algorithm_api.sandbox.service_store_dispatch import (
     ServiceStoreDispatchError,
+    V2ServiceStoreSelection,
+    V3ServiceStoreSelection,
     inspect_service_database,
     open_service_store,
 )
@@ -147,11 +149,10 @@ def test_v2_inspection_is_read_only_and_dispatches_only_v2(tmp_path):
 
     selection = open_service_store(path)
 
+    assert isinstance(selection, V2ServiceStoreSelection)
     assert selection.schema_version == 2
     assert isinstance(selection.store, SQLiteServiceStateStore)
     assert selection.service_instance_id == "service-dispatch-v2"
-    assert selection.verifier is None
-    assert selection.lifecycle_controller is None
 
 
 def test_full_service_v3_inspection_is_read_only_and_dispatches_v3_stack(tmp_path):
@@ -166,6 +167,7 @@ def test_full_service_v3_inspection_is_read_only_and_dispatches_v3_stack(tmp_pat
 
     selection = open_service_store(path)
 
+    assert isinstance(selection, V3ServiceStoreSelection)
     assert selection.schema_version == 3
     assert isinstance(selection.store, SQLiteProductionActionV3Store)
     assert isinstance(selection.verifier, SQLiteProductionActionV3Verifier)
