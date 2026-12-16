@@ -135,7 +135,8 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [x] Add a separate read-only evidence review adapter for archived v2 DTOs, preserving exact legacy evidence binding and conservative ambiguity; Windows tests verified.
 - [x] Verify aggregate startup report: candidate enumeration, semantic verification, v3 attempts, archived-v2 operations, and quarantine are captured from one SQLite snapshot; evidence providers run only after the snapshot closes. Unresolved legacy quarantine suppresses archived-v2 evidence collection.
 - [x] Complete repository-wide tracked-file consumer inventory and public import/export review; no internal production-source call site of the two v2 writers was found outside their definitions. Historical v2 behavior tests and v2 migration fixtures remain intentional consumers.
-- [x] Define the design-only V2 Writer Retirement contract in `p2-sandbox-v2-writer-retirement-contract.md`; no runtime API or schema behavior changed.
+- [x] Define the design-only V2 Writer Retirement contract in `p2-sandbox-v2-writer-retirement-contract.md`; no schema behavior or writer semantics changed.
+- [~] Make the legacy typed-evidence provider annotation explicit (`LegacyResourceOperationRecord`); code committed, focused Windows regression pending.
 - [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query at the service boundary, without losing legacy quarantine candidates.
 - [ ] Add cross-version tests proving that v2 archive records remain inspectable but never satisfy v3 action prerequisites, attempt completion, or resource closure.
 
