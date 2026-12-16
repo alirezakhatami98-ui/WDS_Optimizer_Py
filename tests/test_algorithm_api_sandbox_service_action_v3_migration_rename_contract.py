@@ -54,7 +54,7 @@ def _make_v2_database(path, *, migrated_from_v1: bool = False):
                 state, failure_code, state_version, created_at_utc, updated_at_utc,
                 expires_at_utc, recovery_required)
                VALUES ('run-rename', 'owner', 'standard-v1', ?, 'RELEASED',
-                       NULL, 3, 'created', 'updated', NULL, 0)""",
+                       NULL, 3, '2026-12-16T00:00:00.000000Z', '2026-12-16T00:00:00.000000Z', NULL, 0)""",
             ("c" * 64,),
         )
         connection.execute(
@@ -64,7 +64,8 @@ def _make_v2_database(path, *, migrated_from_v1: bool = False):
                 updated_at_utc, result_code)
                VALUES ('op-rename', 'run-rename', 'CREATE_WORKSPACE',
                        'workspace-rename', 'WORKSPACE', 'corr-rename',
-                       'RELEASED_CONFIRMED', 2, 'op-created', 'op-updated', 'OK')"""
+                       'RELEASED_CONFIRMED', 2, '2026-12-16T00:00:00.000000Z',
+                       '2026-12-16T00:00:00.000000Z', 'OK')"""
         )
         connection.commit()
     finally:
