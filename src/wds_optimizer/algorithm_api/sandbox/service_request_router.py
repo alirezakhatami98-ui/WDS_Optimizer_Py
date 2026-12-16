@@ -1,0 +1,131 @@
+"""Read-only Service request routing over an explicit schema-specific Store.
+
+This module is a pure in-process router. It is not a transport server, peer
+authenticator, authorization boundary, durable idempotency implementation, or
+native-operation authority. Only the two status operations are routable;
+state-changing operations fail closed without invoking providers.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from .service_ipc import (
+    PROTOCOL_VERSION,
+    ServiceOperation,
+    ServiceProtocolError,
+    validate_request,
+    validate_response,
+)
+from .service_store_dispatch import ServiceStoreSelection
+
+
+RunStatusReader = Callable[[ServiceStoreSelection, str], Mapping[str, Any]]
+ServiceStatusReader = Callable[[ServiceStoreSelection], Mapping[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class ReadOnlyServiceRequestRouter:
+    """Route validated requests to injected read-only status projections.
+
+    The provider functions are trusted in-process adapters and must perform
+    read-only queries only. They receive the exact discriminated Store
+    selection made at Service startup; the router never probes or falls back
+    between v2 and v3 APIs.
+    """
+
+    selection: ServiceStoreSelection
+    read_run_status: RunStatusReader
+    read_service_status: ServiceStatusReader
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.selection, ()):
+            # The concrete union is checked below without duck-typed probing.
+            from .service_store_dispatch import (
+                V2ServiceStoreSelection,
+                V3ServiceStoreSelection,
+            )
+            if not isinstance(
+                self.selection, (V2ServiceStoreSelection, V3ServiceStoreSelection)
+            ):
+                raise TypeError("selection must be a typed v2 or v3 Service Store selection.")
+        if not callable(self.read_run_status) or not callable(self.read_service_status):
+            raise TypeError("read-only status providers must be callable.")
+
+    def route(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """Return a protocol-valid response; never perform a state mutation."""
+        validated = validate_request(dict(request))
+        operation = ServiceOperation(validated["operation"])
+
+        if operation is ServiceOperation.GET_RUN_STATUS:
+            try:
+                payload = dict(self.read_run_status(
+                    self.selection, validated["run_id"]
+                ))
+                return self._success(validated, payload)
+            except Exception:
+                return self._error(
+                    validated,
+                    "SERVICE_UNAVAILABLE",
+                    retryable=True,
+                    message="Run status is temporarily unavailable.",
+                )
+
+        if operation is ServiceOperation.GET_SERVICE_STATUS:
+            try:
+                payload = dict(self.read_service_status(self.selection))
+                return self._success(validated, payload)
+            except Exception:
+                return self._error(
+                    validated,
+                    "SERVICE_UNAVAILABLE",
+                    retryable=True,
+                    message="Service status is temporarily unavailable.",
+                )
+
+        return self._error(
+            validated,
+            "SERVICE_UNAVAILABLE",
+            retryable=False,
+            message="This Service operation is not enabled by the read-only request router.",
+        )
+
+    @staticmethod
+    def _success(request: Mapping[str, Any], payload: Mapping[str, Any]) -> dict[str, Any]:
+        response = {
+            "protocol_version": PROTOCOL_VERSION,
+            "connection_id": request["connection_id"],
+            "sequence": request["sequence"],
+            "request_id": request["request_id"],
+            "status": "ok",
+            "payload": dict(payload),
+            "error": None,
+        }
+        return validate_response(response, request=request)
+
+    @staticmethod
+    def _error(
+        request: Mapping[str, Any],
+        code: str,
+        *,
+        retryable: bool,
+        message: str,
+    ) -> dict[str, Any]:
+        response = {
+            "protocol_version": PROTOCOL_VERSION,
+            "connection_id": request["connection_id"],
+            "sequence": request["sequence"],
+            "request_id": request["request_id"],
+            "status": "error",
+            "payload": {},
+            "error": {
+                "code": code,
+                "retryable": retryable,
+                "message": message,
+            },
+        }
+        return validate_response(response, request=request)
+
+
+__all__ = ["ReadOnlyServiceRequestRouter", "RunStatusReader", "ServiceStatusReader"]
