@@ -78,7 +78,9 @@ class V3StartupRecoveryReport:
 
     @property
     def requires_operator_review(self) -> bool:
-        return any(item.requires_operator_review for item in self.run_reviews)
+        return (not self.journal_valid) or any(
+            item.requires_operator_review for item in self.run_reviews
+        )
 
     @property
     def unresolved_run_ids(self) -> tuple[str, ...]:
