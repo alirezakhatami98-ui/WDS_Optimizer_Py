@@ -1,6 +1,6 @@
 # Service Store Schema-Version Dispatch Contract
 
-**Status:** Design contract; no runtime behavior changed  
+**Status:** Initial inspector/dispatcher implemented and target-Windows verified; production Service integration remains unimplemented  
 **Branch:** `work/p2-windows-sandbox`  
 **Date:** 2026-12-17  
 **Related documents:**
@@ -133,3 +133,16 @@ Implemented on `work/p2-windows-sandbox`:
 - Added focused tests for missing paths, empty version 0, non-empty unversioned files, v1→v2 routing, v2 read-only inspection, full-Service v3 routing, reduced-v3 rejection, identity mismatch, unknown versions, corruption, and wrong-store rejection.
 
 **Verification status:** implementation and test files are committed; target-Windows execution is pending. This is a persistence-selection component only. It is not a production Service server, request handler, authenticated Host boundary, or Service activation.
+
+
+## 12. Target-Windows verification of the initial dispatcher (2026-12-17)
+
+The user pulled the dispatcher implementation through commit `89e1894` and reported:
+
+- Focused dispatcher suite: **12 passed in 1.10s**.
+- Seven-module v2 compatibility/recovery regression: **136 passed in 6.62s**.
+- Fifteen-module v3 + dispatcher regression, including production schema/store, startup review, recovery, lifecycle, migration-rename, and dispatcher tests: **159 passed in 9.76s**.
+
+The dispatcher acceptance scope is therefore verified on the user's Windows environment for the tested cases. The results do not establish native Service identity, Host authentication, OS resource enforcement, migration, Service server/request handling, or arbitrary Worker execution.
+
+The next integration design is recorded in `p2-sandbox-service-request-handling-contract.md`. The next code task is cross-version testing that archived v2 records cannot satisfy v3 action prerequisites, resource closure, or lifecycle completion.
