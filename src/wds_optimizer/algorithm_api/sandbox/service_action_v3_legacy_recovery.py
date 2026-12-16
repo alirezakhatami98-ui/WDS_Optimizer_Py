@@ -6,6 +6,7 @@ v3 legacy-quarantine ledger; it never mutates either journal or native state.
 """
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from enum import Enum
 from typing import Mapping
@@ -150,6 +151,7 @@ def review_v3_archived_legacy_recovery(
 ) -> tuple[V3LegacyRecoveryAssessment, ...]:
     """Review v2 archive history for all v3 recovery candidates, without writes.
 
+    All candidate, archive, and quarantine reads share one SQLite snapshot.
     A Run selected only because it has an unresolved v3 action attempt can have
     NO_LEGACY_WORK here; its v3 action journal is reviewed by the separate v3
     recovery reviewer and is never folded into the archived-v2 operation list.
@@ -161,24 +163,41 @@ def review_v3_archived_legacy_recovery(
     if not isinstance(observations_by_run, Mapping):
         raise ActionV3StoreError("observations_by_run must be a mapping.")
 
-    candidates = store.list_recovery_candidates()
-    candidate_ids = {item.run_id for item in candidates}
-    if set(observations_by_run) - candidate_ids:
-        raise ActionV3StoreError("Observations reference a Run that is not a recovery candidate.")
-
-    assessments = []
-    for candidate in candidates:
-        supplied = observations_by_run.get(candidate.run_id, {})
-        if not isinstance(supplied, Mapping):
-            raise ActionV3StoreError("Per-Run observations must be a mapping.")
-        operations = store.list_legacy_resource_operations(candidate.run_id)
-        quarantine = store.list_legacy_quarantine(candidate.run_id)
-        assessments.append(
-            classify_archived_legacy_recovery(
-                candidate, operations, quarantine, supplied,
+    connection = store._connect()
+    try:
+        connection.execute("BEGIN")
+        candidates = store.list_recovery_candidates_on_connection(connection)
+        candidate_ids = {item.run_id for item in candidates}
+        if set(observations_by_run) - candidate_ids:
+            raise ActionV3StoreError(
+                "Observations reference a Run that is not a recovery candidate."
             )
-        )
-    return tuple(assessments)
+
+        assessments = []
+        for candidate in candidates:
+            supplied = observations_by_run.get(candidate.run_id, {})
+            if not isinstance(supplied, Mapping):
+                raise ActionV3StoreError("Per-Run observations must be a mapping.")
+            operations = store.list_legacy_resource_operations_on_connection(
+                connection, candidate.run_id,
+            )
+            quarantine = store.list_legacy_quarantine_on_connection(
+                connection, candidate.run_id,
+            )
+            assessments.append(
+                classify_archived_legacy_recovery(
+                    candidate, operations, quarantine, supplied,
+                )
+            )
+        return tuple(assessments)
+    except sqlite3.Error as exc:
+        raise ActionV3StoreError(
+            "Could not review archived v2 recovery state from one v3 database snapshot."
+        ) from exc
+    finally:
+        if connection.in_transaction:
+            connection.rollback()
+        connection.close()
 
 
 __all__ = [
