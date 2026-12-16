@@ -120,7 +120,22 @@ def evaluate_service_startup_readiness(
         service_state = ServiceState.READY
 
     capacity_gate = by_gate[StartupGate.CAPACITY_ACCOUNTING]
+    capacity_prerequisites = (
+        StartupGate.DATABASE_SELECTION,
+        StartupGate.JOURNAL_INTEGRITY,
+        StartupGate.RECOVERY_REVIEW,
+        StartupGate.NATIVE_EVIDENCE_AUTHORITY,
+        StartupGate.STORAGE_ENFORCEMENT,
+        StartupGate.RESOURCE_POLICY_VERIFICATION,
+    )
     if capacity_gate.status is StartupGateStatus.VERIFIED:
+        if any(
+            by_gate[gate].status is not StartupGateStatus.VERIFIED
+            for gate in capacity_prerequisites
+        ):
+            raise StartupReadinessError(
+                "Capacity accounting cannot be VERIFIED while a prerequisite gate is not VERIFIED."
+            )
         if not isinstance(capacity_state, CapacityState) or capacity_state not in (
             CapacityState.AVAILABLE, CapacityState.AT_LIMIT
         ):
