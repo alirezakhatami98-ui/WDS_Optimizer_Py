@@ -1,6 +1,6 @@
 # Network Map Selection and Element Inspector — Technical Design
 
-**Status:** Design/audit complete; implementation not started.  
+**Status:** Design/audit complete. Slice A (semantic selection metadata, pipe midpoint hit targets, and validated Streamlit event adapter) is implemented on `feature/ui-map` and awaits local verification. Slice B (read-only inspector) has not started.  
 **Work branch:** `feature/ui-map`  
 **Scope:** Select one currently rendered network element from the schematic map and inspect its model attributes and, when available, values from the selected experiment run.
 
