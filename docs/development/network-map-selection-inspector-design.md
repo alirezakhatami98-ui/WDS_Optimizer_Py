@@ -1,6 +1,6 @@
 # Network Map Selection and Element Inspector — Technical Design
 
-**Status:** Slice A selection metadata/event adapter is implemented; the user confirmed that pipe selection now works after the visible midpoint-target correction. The user noted that the selection affordance is functional but not yet visually polished; that refinement remains in Slice C. Slice B read-only inspector implementation is now committed and awaits local automated and browser verification.  
+**Status:** Slice A and Slice B are verified. The user confirmed pipe selection works and manually accepted the read-only inspector; local verification passed 46 map tests, 12 inspector tests, and 49 UI regression tests. Slice C is in progress: non-interactive selected-element overlays, softer pipe hit-target styling, and stable Plotly `uirevision` have been implemented and await local/browser verification.  
 **Work branch:** `feature/ui-map`  
 **Scope:** Select one currently rendered network element from the schematic map and inspect its model attributes and, when available, values from the selected experiment run.
 
@@ -138,13 +138,14 @@ Missing or unsupported attributes must be shown as unavailable, not guessed or s
 - [x] Add selected-run pressure/velocity/solution-diameter values using the already aligned, display-unit mappings; no hydraulic rerun is performed.
 - [x] Render selected-state sections and explicit unavailable values below the map.
 - [x] Add model-change invalidation and a clear-selection control. Clearing remounts the Plotly chart to reset its read-only selection state; viewport preservation is deferred to Slice C.
-- [ ] Verify automated tests and browser behavior locally.
+- [x] Verify automated tests and browser behavior locally (46 map, 12 inspector, 49 UI regression; user manual check successful).
 
 ### Slice C — Selection polish and regression
 
-- Highlight the selected element without altering map semantics.
-- Refine the pipe-selection affordance based on the user's manual feedback; current midpoint target is functional but not yet visually polished.
-- Verify selection-triggered reruns and clear-selection chart remounts do not unexpectedly reset the viewport; add stable Plotly `uirevision` only if required and test its reset behavior.
+- [x] Add non-interactive layout-shape highlights for selected nodes and pipes; underlying hydraulic traces and selection hit targets remain unchanged.
+- [x] Soften the pipe midpoint target fill/outline while retaining its 16 px hit area and hover hint.
+- [x] Add a stable Plotly `uirevision` for same-chart reruns and display-mode changes.
+- [ ] Verify viewport preservation during selection and mode/run changes in the browser; Clear currently remounts the chart and may reset the viewport.
 - Test switching display mode, selected run, and loaded network.
 - Manually test normal click selection, hover, scroll zoom, pan, and reset in the supported browser.
 - Run the focused map tests and the established UI regression suite.
@@ -166,5 +167,5 @@ Missing or unsupported attributes must be shown as unavailable, not guessed or s
 - Static model attributes remain available in preview mode.
 - Missing values and unsupported attributes are explicit.
 - Switching network/run/mode cannot leave a stale or misidentified selection.
-- Existing map coloring, hover content, fixed-pipe styling, viewport behavior, and offline operation remain intact.
+- Existing map coloring, hover content, fixed-pipe styling, and offline operation remain intact; viewport persistence across same-key updates and chart remounts must be manually verified.
 - All focused tests pass and manual browser interaction is recorded separately from automated test results.
