@@ -205,3 +205,43 @@ def test_release_rejects_stale_run_version_without_writing_journal(tmp_path):
         )
 
     assert _run_snapshot(path) == before
+
+
+def test_release_holds_write_reservation_across_assessment_and_terminalization(
+    tmp_path, monkeypatch
+):
+    path = _database(tmp_path)
+    store = SQLiteProductionActionV3Store(path, busy_timeout_ms=5000)
+    verifier = SQLiteProductionActionV3Verifier(path)
+    controller = SQLiteProductionV3RunLifecycleController(store, verifier)
+    original_verify = verifier.verify_connection
+    competing_writer_results = []
+
+    def verify_while_competing_writer_attempts(connection):
+        competing = sqlite3.connect(path, timeout=0.05, isolation_level=None)
+        try:
+            competing.execute("PRAGMA busy_timeout = 50")
+            try:
+                competing.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                competing_writer_results.append(str(exc))
+            else:
+                competing.rollback()
+                pytest.fail("A competing writer acquired the database during lifecycle assessment.")
+        finally:
+            competing.close()
+        return original_verify(connection)
+
+    monkeypatch.setattr(verifier, "verify_connection", verify_while_competing_writer_attempts)
+
+    result = controller.release_run(
+        "run-guard",
+        expected_version=3,
+        reason=TransitionReason.CLEANUP_CONFIRMED,
+        now_utc="2026-12-16T01:00:00Z",
+    )
+
+    assert result.state is RunState.RELEASED
+    assert len(competing_writer_results) == 1
+    assert "locked" in competing_writer_results[0].lower()
+    assert _run_snapshot(path)[0] == (RunState.RELEASED.value, None, 4, 0)
