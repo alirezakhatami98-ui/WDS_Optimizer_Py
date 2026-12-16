@@ -209,3 +209,29 @@ def test_review_does_not_mutate_archive_quarantine_or_run_state(tmp_path):
     review_v3_archived_legacy_recovery(store)
 
     assert _snapshot(path) == before
+
+
+
+def test_snapshot_scoped_candidate_archive_and_quarantine_reads_require_active_transaction(tmp_path):
+    path = _database(tmp_path)
+    _seed_archive(path, disposition="UNRESOLVED")
+    store = SQLiteProductionActionV3Store(path)
+    connection = store._connect()
+    try:
+        with pytest.raises(ActionV3StoreError, match="active read transaction"):
+            store.list_recovery_candidates_on_connection(connection)
+        connection.execute("BEGIN")
+        candidates = store.list_recovery_candidates_on_connection(connection)
+        archived = store.list_legacy_resource_operations_on_connection(
+            connection, "run-test-1",
+        )
+        quarantine = store.list_legacy_quarantine_on_connection(
+            connection, "run-test-1",
+        )
+        assert len(candidates) == 1
+        assert len(archived) == 1
+        assert len(quarantine) == 1
+    finally:
+        if connection.in_transaction:
+            connection.rollback()
+        connection.close()
