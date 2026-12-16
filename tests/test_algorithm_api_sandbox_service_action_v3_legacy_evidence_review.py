@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from dataclasses import replace
 
 import pytest
 
@@ -132,9 +133,7 @@ def test_duplicate_ids_cross_run_rows_and_invalid_inputs_are_rejected():
     item = operation()
     with pytest.raises(ServiceStateStoreError, match="unique"):
         review((item, item), lambda _: evidence(item))
-    foreign = LegacyResourceOperationRecord(
-        **{**item.__dict__, "run_id": "run-other-01"}
-    )
+    foreign = replace(item, run_id="run-other-01")
     with pytest.raises(ServiceStateStoreError, match="another Run"):
         review((foreign,), lambda _: None)
 
