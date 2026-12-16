@@ -8,6 +8,7 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
 )
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import ActionV3StoreError
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_store import (
     SQLiteProductionActionV3Store,
     SQLiteProductionActionV3Verifier,
@@ -21,6 +22,7 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_schema import (
 from wds_optimizer.algorithm_api.sandbox.service_state_store import (
     STORE_SCHEMA_VERSION,
     SQLiteServiceStateStore,
+    ServiceStateStoreSchemaError,
 )
 from wds_optimizer.algorithm_api.sandbox.service_store_dispatch import (
     ServiceStoreDispatchError,
@@ -189,7 +191,7 @@ def test_corrupt_database_is_rejected_without_replacement(tmp_path):
 def test_v2_store_does_not_open_a_v3_database(tmp_path):
     path = _production_v3_database(tmp_path / "service-v3.sqlite3")
 
-    with pytest.raises(Exception):
+    with pytest.raises(ServiceStateStoreSchemaError):
         SQLiteServiceStateStore(path)
 
     assert inspect_service_database(path).schema_version == 3
@@ -199,7 +201,7 @@ def test_v3_production_store_does_not_open_a_v2_database(tmp_path):
     path = tmp_path / "service-v2.sqlite3"
     SQLiteServiceStateStore(path)
 
-    with pytest.raises(Exception):
+    with pytest.raises(ActionV3StoreError):
         SQLiteProductionActionV3Store(path)
 
     assert inspect_service_database(path).schema_version == 2
