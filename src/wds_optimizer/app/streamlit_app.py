@@ -58,6 +58,7 @@ from wds_optimizer.hydraulics.units import (
     velocity_from_si, velocity_to_si,
     diameter_to_display,
 )
+from wds_optimizer.app.map_inspector import build_element_inspector
 from wds_optimizer.app.network_map import (
     build_network_figure, validate_map_result_alignment,
     selection_from_plotly_event, validate_map_selection,
@@ -3973,6 +3974,11 @@ def _render_design_hydraulics_tab():
         + ("✓ Converged" if conv_ok else "⚠ Not converged")
     )
 
+def _clear_network_map_selection():
+    """Clear the semantic map selection without touching the network model."""
+    st.session_state.pop("network_map_selected_element", None)
+
+
 def _render_map_tab():
     if st.session_state.inp_path is None:
         st.info("Load an .inp file first.")
@@ -3985,6 +3991,8 @@ def _render_map_tab():
     pos = None
     Pj_si = None
     Vp_si = None
+    algo = None
+    run_index = None
 
     if experiment is not None and snap is not None:
         st.subheader("Select a run to display")
@@ -4117,17 +4125,67 @@ def _render_map_tab():
         },
     )
     selected_element = selection_from_plotly_event(chart_event, wn)
-    if selected_element is not None:
+    # Streamlit may return the same chart-selection payload on unrelated
+    # reruns. Apply only a newly changed semantic identity so Clear remains
+    # effective without persisting the Plotly event object.
+    last_event_identity = st.session_state.get(
+        "_network_map_last_event_identity"
+    )
+    if selected_element is not None and selected_element != last_event_identity:
         st.session_state["network_map_selected_element"] = selected_element
+        st.session_state["_network_map_last_event_identity"] = selected_element
 
-    # Keep the semantic identity across display-mode reruns; Slice B adds
-    # the explicit clear-selection control alongside the inspector.
     persisted_selection = st.session_state.get("network_map_selected_element")
+
     if persisted_selection is not None:
-        selected_kind, selected_name = persisted_selection
-        st.caption(
-            f"Selected on map: {selected_kind.title()} {selected_name}"
+        fixed_names = set()
+        if snap is not None:
+            snapshot_pipe_names = list(snap.get("pipe_names", []))
+            for index in snap.get("FixedPipes", []):
+                try:
+                    fixed_index = int(index)
+                    if 0 <= fixed_index < len(snapshot_pipe_names):
+                        fixed_names.add(snapshot_pipe_names[fixed_index])
+                except (TypeError, ValueError):
+                    continue
+
+        inspector = build_element_inspector(
+            wn,
+            persisted_selection,
+            units=units,
+            pressures=pressures,
+            velocities=velocities,
+            diameters=diameters,
+            fixed_pipe_names=fixed_names,
+            pmin=pmin_for_map,
+            pmax=pmax_for_map,
+            run_label=(
+                f"{algo} / run {run_index}"
+                if algo is not None and run_index is not None
+                else "Selected run"
+            ),
         )
+        if inspector is not None:
+            st.divider()
+            header_col, clear_col = st.columns([5, 1])
+            with header_col:
+                st.subheader(f"Selected element · {inspector['title']}")
+            with clear_col:
+                st.button(
+                    "Clear selection",
+                    key="clear_network_map_selection",
+                    on_click=_clear_network_map_selection,
+                    width="stretch",
+                )
+            for section in inspector["sections"]:
+                st.markdown(f"**{section['title']}**")
+                st.dataframe(
+                    pd.DataFrame(section["fields"]),
+                    width="stretch",
+                    hide_index=True,
+                )
+        else:
+            st.session_state.pop("network_map_selected_element", None)
 
     diagnostics = (fig.layout.meta or {}).get(
         "coordinate_diagnostics", []
