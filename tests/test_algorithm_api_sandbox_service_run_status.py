@@ -132,8 +132,9 @@ def test_v3_run_status_reader_uses_full_service_run_metadata(tmp_path):
 def test_missing_run_is_classified_as_run_not_found(tmp_path, selection_factory):
     selection = selection_factory(tmp_path / "missing.sqlite3")
 
+    absent_run_id = "11111111-2222-4333-8444-555555555555"
     with pytest.raises(RunStatusNotFound):
-        read_run_status(selection, RUN_ID)
+        read_run_status(selection, absent_run_id)
 
 
 def test_router_returns_run_not_found_for_missing_run(tmp_path):
