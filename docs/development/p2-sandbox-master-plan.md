@@ -11,11 +11,11 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Code state verified by the latest developer-reported local test run:** `5cac8ff`  
+**Code state verified by the latest developer-reported local test run:** `17f3e81`  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
 **Current sub-phase:** v3 legacy recovery and typed-evidence read-path separation  
-**Latest developer-reported verification:** archived v2 recovery tests **8 passed in 1.95s**; 11-module production-schema/store/recovery/evidence/lifecycle regression **114 passed in 7.67s**; `git diff --check` clean. Archived v2 typed-evidence adapter has been added but is awaiting local verification.
+**Latest developer-reported verification:** archived v2 evidence adapter **8 passed in 0.35s**; legacy evidence compatibility + adapter **42 passed in 0.37s**; 13-module production-schema/store/recovery/evidence/lifecycle regression **156 passed in 7.98s**; `git diff --check` clean.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
@@ -115,9 +115,10 @@ A checked item means only the scope written in that item is complete. It does no
 - [x] Read-only typed reader for the immutable `legacy_resource_operations_v2` archive.
 - [x] Document the v3 archive-reader boundary in the migration-readiness contract.
 
-**Latest verification recorded (2026-12-16):**
-- [x] `tests/test_algorithm_api_sandbox_service_action_v3_production_store.py` — **7 passed in 0.96s**.
-- [x] Production schema + production store + migration rename contract — **24 passed in 1.74s**.
+**Latest verification recorded (2026-12-17):**
+- [x] Archived v2 evidence adapter — **8 passed in 0.35s**.
+- [x] Legacy evidence compatibility + adapter — **42 passed in 0.37s**.
+- [x] 13-module production-schema/store/recovery/evidence/lifecycle regression — **156 passed in 7.98s**.
 - [x] `git diff --check` — clean.
 
 #### P3 — V2→V3 migration readiness and consumer cutover (**ACTIVE PHASE**)
@@ -127,8 +128,9 @@ A checked item means only the scope written in that item is complete. It does no
 - [x] Define migration readiness order and cutover prerequisites in `p2-sandbox-schema-v2-to-v3-migration-readiness.md`.
 - [x] Preserve v2 rows in a separate immutable archive and unresolved legacy quarantine in the v3 model.
 - [x] Add an explicit v3 archive read adapter returning `LegacyResourceOperationRecord` DTOs.
-- [~] Add a separate read-only legacy recovery reviewer over archived v2 DTOs and v3 quarantine; implementation is committed, local test verification is pending.
-- [ ] Refactor legacy evidence review and its bindings to the archive/quarantine model, preserving conservative ambiguity. This is the next P3.1 slice after the recovery reviewer is verified.
+- [x] Add a separate read-only legacy recovery reviewer over archived v2 DTOs and v3 quarantine; Windows tests verified.
+- [x] Add a separate read-only evidence review adapter for archived v2 DTOs, preserving exact legacy evidence binding and conservative ambiguity; Windows tests verified.
+- [~] Compose recovery classification and archived-v2 evidence review into a single v3 read-only startup report, keeping provider calls outside the SQLite snapshot.
 - [ ] Audit every consumer of v2 `resource_operations`, including indirect imports, helper methods, tests, recovery predicates, and lifecycle checks; classify each as migrate, retire, or compatibility-only.
 - [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query at the service boundary, without losing legacy quarantine candidates.
 - [ ] Add cross-version tests proving that v2 archive records remain inspectable but never satisfy v3 action prerequisites, attempt completion, or resource closure.
