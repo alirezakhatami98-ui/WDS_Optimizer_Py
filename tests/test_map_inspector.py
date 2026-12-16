@@ -22,7 +22,7 @@ R1  50
 T1  100  10  0  20  30  0
 
 [PIPES]
-P1  R1  J1  1000  0.2  100  0  Open
+P1  R1  J1  1000  200  100  0  Open
 
 [COORDINATES]
 R1  0  0
@@ -141,3 +141,22 @@ def test_pipe_missing_run_values_are_explicit(network):
 @pytest.mark.parametrize("identity", [None, ("node", "missing"), ("link", "missing")])
 def test_stale_or_invalid_identity_returns_none(network, identity):
     assert build_element_inspector(network, identity) is None
+
+def test_pipe_design_status_is_unknown_without_optimization_snapshot(network):
+    model = build_element_inspector(network, ("link", "P1"))
+    assert _fields(model)["Design status"] == "Not available (no optimization snapshot)"
+
+
+@pytest.mark.parametrize(
+    "pressure, expected",
+    [(10.0, "Below Pmin"), (35.0, "Above Pmax")],
+)
+def test_junction_pressure_constraint_status(network, pressure, expected):
+    model = build_element_inspector(
+        network,
+        ("node", "J1"),
+        pressures={"J1": pressure},
+        pmin=20.0,
+        pmax=30.0,
+    )
+    assert _fields(model, 1)["Pressure constraint status"] == expected
