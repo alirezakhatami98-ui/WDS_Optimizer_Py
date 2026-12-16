@@ -406,6 +406,7 @@ def test_pipe_midpoint_targets_carry_link_identity(network):
     assert list(targets.customdata) == [["link", "P1"], ["link", "P2"]]
     assert targets.marker.size == 16
     assert targets.marker.line.width == 2
+    assert targets.marker.color == "rgba(0, 105, 125, 0.16)"
     assert targets.hovertemplate == (
         "<b>Pipe %{customdata[1]}</b><br>Click to select<extra></extra>"
     )
@@ -495,3 +496,9 @@ def test_invalid_selection_does_not_add_overlay(network):
     add_map_selection_overlay(fig, network, ("link", "not-a-pipe"))
 
     assert len(fig.layout.shapes) == 0
+
+
+
+def test_network_map_has_stable_viewport_revision(network):
+    fig = build_network_figure(network, mode="preview")
+    assert fig.layout.uirevision == "network-map-viewport-v1"
