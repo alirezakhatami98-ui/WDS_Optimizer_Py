@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Map hardening, fixed-pipe hover, and viewport-range tests verified locally. Plotly scroll zoom/reset configuration is now wired into the network-map chart, and GUI extras require Streamlit 1.35+ for the planned selection API; these latest changes await local verification. Selection/inspector design is documented; implementation has not started.  
+**Status:** Map hardening, fixed-pipe hover, viewport behavior, and Streamlit dependency floor are verified locally. Automated checks passed (32 network-map tests; 47 UI regression tests), and manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection/inspector design is documented; selection implementation is the next slice.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -136,8 +136,8 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 - [x] Verify fixed-pipe hover tests locally (28 map tests; 45 UI regression tests passed).
 - [x] Calculate padded initial viewport ranges from valid model-space coordinates, including degenerate and partial-coordinate cases.
 - [x] Wire scroll zoom and an explicit viewport reset control into the network-map Streamlit render call.
-- [x] Verify viewport-range unit tests and UI regression suite locally (32 map tests; 45 UI regression tests passed).
-- [ ] Manually verify browser zoom, pan, reset, and viewport behavior.
+- [x] Verify viewport-range unit tests and UI regression suite locally (32 map tests; 47 UI regression tests passed).
+- [x] Manually verify browser initial fit, scroll zoom, pan, and reset behavior.
 - [x] Raise the Streamlit minimum to 1.35 in the `gui`, `dev`, and `all` optional dependency sets.
 - [x] Document the node/link selection and element-inspector design in `docs/development/network-map-selection-inspector-design.md`.
 - Implement node/link selection and element inspection as separate, testable slices.
@@ -213,9 +213,9 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 
 ## 8. Immediate next actions
 
-1. Pull and locally verify the latest viewport interaction and dependency-floor changes; manually test scroll zoom, pan, and reset in the browser.
-2. Implement selection metadata and the Streamlit selection-event adapter according to `docs/development/network-map-selection-inspector-design.md`.
+1. Implement selection metadata and the Streamlit selection-event adapter according to `docs/development/network-map-selection-inspector-design.md` (Slice A only).
+2. Verify semantic selection identity, event validation, and session-state reset behavior with focused tests and a browser check.
 3. Add the read-only inspector in a separate slice, reusing selected-run data without rerunning hydraulics.
 4. Keep GIS/CRS work outside this schematic-map sequence.
 
-**Current implementation status:** coordinate validation, result-vector alignment, fixed-pipe hover, and viewport-range unit tests are locally verified (32 map tests; 45 UI regression tests on the previous revision). The network-map chart now has explicit scroll-zoom and reset configuration, and `gui`/`dev`/`all` require Streamlit 1.35+. New regression guards cover both changes; their local execution and manual browser interaction are pending. The selection/inspector design is documented but not implemented. Hydraulic and optimization calculations remain unchanged.
+**Current implementation status:** coordinate validation, result-vector alignment, fixed-pipe hover, viewport ranges, chart zoom/reset configuration, and the Streamlit 1.35+ optional-dependency floor are locally verified. Latest local results: 32 network-map tests passed; 47 UI regression tests passed; `git diff --check` clean; installed Streamlit 1.66.1; manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection/inspector design is documented; implementation has not started. Hydraulic and optimization calculations remain unchanged.
