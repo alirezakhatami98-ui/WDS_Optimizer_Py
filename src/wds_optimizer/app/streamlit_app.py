@@ -4119,9 +4119,15 @@ def _render_map_tab():
     selected_element = selection_from_plotly_event(chart_event, wn)
     if selected_element is not None:
         st.session_state["network_map_selected_element"] = selected_element
-    elif not getattr(getattr(chart_event, "selection", None), "points", None):
-        # An empty point selection represents an explicit deselection.
-        st.session_state.pop("network_map_selected_element", None)
+
+    # Keep the semantic identity across display-mode reruns; Slice B adds
+    # the explicit clear-selection control alongside the inspector.
+    persisted_selection = st.session_state.get("network_map_selected_element")
+    if persisted_selection is not None:
+        selected_kind, selected_name = persisted_selection
+        st.caption(
+            f"Selected on map: {selected_kind.title()} {selected_name}"
+        )
 
     diagnostics = (fig.layout.meta or {}).get(
         "coordinate_diagnostics", []
