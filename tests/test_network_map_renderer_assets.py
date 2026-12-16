@@ -24,6 +24,7 @@ def test_network_map_renderer_assets_are_present_and_linked():
     assert 'href="network_map_renderer.css"' in html
     assert 'src="network_map_renderer.js"' in html
     assert "WDSNetworkMap.mount" in html
+    assert all(("data-mode=\"" + mode + "\"") in html for mode in ("preview", "pressure", "velocity", "diameter"))
 
 
 def test_renderer_exposes_schema_validation_and_browser_local_mount():
@@ -39,6 +40,10 @@ def test_renderer_exposes_schema_validation_and_browser_local_mount():
     assert "setSelection" not in source
     assert "st.rerun" not in source
     assert "streamlit" not in source.lower()
+    assert "function paintVisualization()" in source
+    assert "data-value-state" in source
+    assert "is-fixed" in source
+    assert "wds-map__legend" in source
 
 
 def test_renderer_assets_do_not_require_a_runtime_cdn():
