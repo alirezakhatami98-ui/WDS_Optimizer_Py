@@ -68,7 +68,7 @@ def build_element_inspector(
     pressures=None,
     velocities=None,
     diameters=None,
-    fixed_pipe_names=(),
+    fixed_pipe_names=None,
     pmin=None,
     pmax=None,
     run_label=None,
@@ -105,7 +105,8 @@ def build_element_inspector(
             add("Elevation", _length(getattr(node, "elevation", None), units))
             demands = list(getattr(node, "demand_timeseries_list", []) or [])
             if len(demands) == 1:
-                add("Base demand", f"{_number(getattr(demands[0], 'base_value', None), 6)} m³/s")
+                demand_value = _number(getattr(demands[0], "base_value", None), 6)
+                add("Base demand", f"{demand_value} m³/s" if demand_value != "Not available" else demand_value)
             elif len(demands) > 1:
                 add("Base demand", f"Multiple demand categories ({len(demands)})")
             else:
@@ -157,7 +158,8 @@ def build_element_inspector(
                 f"{_number(diameter_to_display(tank_diameter, units))} {diameter_unit}"
                 if _finite(tank_diameter) is not None else "Not available",
             )
-            add("Minimum volume", f"{_number(getattr(node, 'min_vol', None))} m³")
+            min_volume = _number(getattr(node, "min_vol", None))
+            add("Minimum volume", f"{min_volume} m³" if min_volume != "Not available" else min_volume)
             return {
                 "kind": kind, "name": name, "title": f"Tank · {name}",
                 "sections": [_section("Model attributes", model_fields)],
@@ -179,7 +181,12 @@ def build_element_inspector(
         add("Minor-loss coefficient", _number(getattr(link, "minor_loss", None), 6))
         status = getattr(link, "initial_status", None)
         add("Initial status", getattr(status, "name", status) if status is not None else "Not available")
-        add("Design status", "Fixed" if name in set(fixed_pipe_names or ()) else "Variable")
+        design_status = (
+            "Not available (no optimization snapshot)"
+            if fixed_pipe_names is None
+            else ("Fixed" if name in set(fixed_pipe_names) else "Variable")
+        )
+        add("Design status", design_status)
 
         run_fields = [
             _field("Simulated velocity", _run_value(velocities, name, velocity_unit)),
