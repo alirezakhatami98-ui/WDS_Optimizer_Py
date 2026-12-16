@@ -1,15 +1,15 @@
 """Run or resume the predeclared 30-seed Phase 3 optimal-design main study.
 
 This is the predeclared confirmatory main study. It uses all 30 frozen matched seeds.
-It uses the frozen first 10 seeds from the 30-seed schedule and the approved
-network-specific SADE budgets. Results are checkpointed after each complete
+It uses all 30 seeds from the frozen schedule and the approved network-specific
+SADE budgets. Results are checkpointed after each complete
 matched seed across both networks. If interrupted inside a seed, that seed is
 re-run on resume; previously checkpointed seeds are integrity-verified.
 
 Examples:
     python scripts/run_optimal_design_sensitivity_main.py
     python scripts/run_optimal_design_sensitivity_main.py --resume --study-id main_study_20261216T120000Z
-    python scripts/run_optimal_design_sensitivity_main.py --resume --retry-failed --study-id pilot_20261216T120000Z
+    python scripts/run_optimal_design_sensitivity_main.py --resume --retry-failed --study-id main_20261217T120000Z
 """
 from __future__ import annotations
 
@@ -304,7 +304,7 @@ def _make_manifest(
         protocol_version=PROTOCOL_VERSION,
         master_seed=MASTER_SEED,
         run_seeds=run_seeds,
-        main_study_seed_count=MAIN_STUDY_SEEDS,
+        pilot_seed_count=MAIN_STUDY_SEEDS,
         network_ids=NETWORK_IDS,
         scenarios=tuple(scenario_rows),
         configuration=config,
@@ -436,7 +436,7 @@ def _attach_progress(execution, progress_by_key: dict[str, dict[str, Any]]) -> N
             result,
             diagnostics={
                 **dict(result.diagnostics),
-                "main_study_progress": dict(progress),
+                "pilot_progress": dict(progress),
             },
         )
 
@@ -540,7 +540,7 @@ def run_main_study(
     config = _configuration()
     commit = _git_commit()
     if not commit:
-        raise RuntimeError("Unable to identify the current Git commit; refusing an untracked pilot.")
+        raise RuntimeError("Unable to identify the current Git commit; refusing an untracked main study.")
     if not _git_worktree_is_clean():
         raise RuntimeError(
             "Git worktree is not clean. Commit or stash all source changes before "
