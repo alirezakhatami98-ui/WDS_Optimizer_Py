@@ -1,6 +1,6 @@
 # Network Map Selection and Element Inspector — Technical Design
 
-**Status:** Design/audit complete. Slice A (semantic selection metadata, pipe midpoint hit targets, and validated Streamlit event adapter) is implemented on `feature/ui-map` and awaits local verification. Slice B (read-only inspector) has not started.  
+**Status:** Design/audit complete. Slice A metadata and event adapter are implemented and automated tests passed locally (46 network-map tests; 48 UI regression tests). Manual testing found pipe midpoint targets were not reliably clickable; the hit-target styling has been made more visible and is awaiting another browser check. Slice B (read-only inspector) has not started.  
 **Work branch:** `feature/ui-map`  
 **Scope:** Select one currently rendered network element from the schematic map and inspect its model attributes and, when available, values from the selected experiment run.
 
@@ -45,9 +45,9 @@ The Streamlit event adapter must validate the returned kind/name against the cur
 
 A pipe is currently represented by a two-vertex line trace. Streamlit's Plotly selection API reports selected points; relying on line-segment hit testing or endpoint indices would make link identity ambiguous.
 
-Proposed approach: add a dedicated selectable hit-target at each valid pipe's geometric midpoint. The target carries `["link", pipe_name]` in `customdata`, has no visible legend entry, and must not replace or alter the existing pipe line, color, hover, or fixed styling. Its marker must remain interactable in the browser while being visually unobtrusive.
+Proposed approach: add a dedicated selectable hit-target at each valid pipe's geometric midpoint. The target carries `["link", pipe_name]` in `customdata`, has no visible legend entry, and must not replace or alter the existing pipe line, color, hover, or fixed styling. Use a clearly discoverable, fixed-pixel marker (currently 16 px with a visible outline) and a hover hint; do not make the hit target nearly transparent or suppress its hover.
 
-This browser interaction is a release gate: verify that the hit-target can be selected with a normal point-selection click at practical zoom levels. If transparent markers prove unreliable, use a deliberately subtle visible midpoint affordance rather than silently falling back to endpoint selection.
+This browser interaction is a release gate: verify that the hit-target can be selected with a normal point-selection click at practical zoom levels. Browser testing showed the initial near-transparent 9 px marker was not reliably clickable. The implementation now uses a 16 px marker with a visible outline and a click-to-select hover hint; verify this revised affordance before accepting Slice A.
 
 ### 3.3 Node targets
 
