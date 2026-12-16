@@ -231,6 +231,20 @@ def _validated_pipe_geometry(pipe, source_xy, target_xy, name, diagnostics):
     return points
 
 
+def _raw_pipe_vertices(pipe):
+    result = []
+    for vertex in (getattr(pipe, "vertices", []) or []):
+        try:
+            if vertex is None or len(vertex) != 2:
+                raise ValueError("expected an XY pair")
+            result.append([
+                _finite_number(vertex[0]), _finite_number(vertex[1])
+            ])
+        except (TypeError, ValueError, IndexError, OverflowError):
+            result.append(None)
+    return result
+
+
 def _raw_model_projection(wn, coords, node_kinds):
     nodes = []
     for name in wn.node_name_list:
@@ -277,13 +291,7 @@ def _raw_model_projection(wn, coords, node_kinds):
             "roughness": _finite_number(getattr(pipe, "roughness", None)),
             "minor_loss": _finite_number(getattr(pipe, "minor_loss", None)),
             "initial_status": str(getattr(status, "name", status)),
-            "vertices": [
-                (
-                    [_finite_number(vertex[0]), _finite_number(vertex[1])]
-                    if vertex is not None and len(vertex) == 2 else None
-                )
-                for vertex in (getattr(pipe, "vertices", []) or [])
-            ],
+            "vertices": _raw_pipe_vertices(pipe),
         })
     return {"nodes": nodes, "links": links, "coordinate_space": "model_xy"}
 
