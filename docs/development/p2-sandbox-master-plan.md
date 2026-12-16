@@ -1666,7 +1666,7 @@ attempt remains at `INTENT_RECORDED`, `APPLIED_UNCONFIRMED`, or
 `AMBIGUOUS`. Focused tests cover these boundaries.
 
 
-### 7.XX — Pure Service startup readiness classifier
+### New implementation slice — Pure Service startup readiness classifier
 
 Added `service_startup_readiness.py` and the corresponding focused test module, with the full gate semantics documented in `p2-sandbox-service-startup-readiness-contract.md`.
 
