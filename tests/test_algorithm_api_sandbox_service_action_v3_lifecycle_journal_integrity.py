@@ -87,6 +87,15 @@ def test_lifecycle_reviewer_rejects_endpoint_type_that_disagrees_with_registry_a
                SET resource_type='IPC_ENDPOINT'
                WHERE operation_id='create-integrity-ws'"""
         )
+        # Keep the composite endpoint -> incarnation foreign key internally
+        # consistent so the production store can open the database. The
+        # incarnation now disagrees with its CREATE_WORKSPACE creator and the
+        # immutable action payload, which is the semantic corruption under test.
+        connection.execute(
+            """UPDATE resource_incarnations
+               SET resource_type='IPC_ENDPOINT'
+               WHERE resource_key='workspace-integrity'"""
+        )
 
     assessment = _reviewer(path).assess_run("run-integrity")
 
