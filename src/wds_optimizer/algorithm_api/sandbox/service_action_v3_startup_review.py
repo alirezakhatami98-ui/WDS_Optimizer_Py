@@ -53,6 +53,7 @@ class StartupRunStatus(str, Enum):
     LEGACY_QUARANTINE_PRESENT = "LEGACY_QUARANTINE_PRESENT"
     ACTION_ATTEMPTS_REQUIRE_REVIEW = "ACTION_ATTEMPTS_REQUIRE_REVIEW"
     LEGACY_RECOVERY_REQUIRES_REVIEW = "LEGACY_RECOVERY_REQUIRES_REVIEW"
+    RECOVERY_FLAG_REQUIRES_REVIEW = "RECOVERY_FLAG_REQUIRES_REVIEW"
     NO_UNRESOLVED_RECORDS = "NO_UNRESOLVED_RECORDS"
 
 
@@ -245,6 +246,8 @@ def review_v3_startup_recovery(
             status = StartupRunStatus.ACTION_ATTEMPTS_REQUIRE_REVIEW
         elif snapshot.legacy_recovery.decision is not None:
             status = StartupRunStatus.LEGACY_RECOVERY_REQUIRES_REVIEW
+        elif snapshot.candidate.recovery_required:
+            status = StartupRunStatus.RECOVERY_FLAG_REQUIRES_REVIEW
         else:
             status = StartupRunStatus.NO_UNRESOLVED_RECORDS
 
