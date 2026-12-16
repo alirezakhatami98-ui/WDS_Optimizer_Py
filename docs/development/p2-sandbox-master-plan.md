@@ -113,13 +113,15 @@ A checked item means only the scope written in that item is complete. It does no
 - [x] Exact resource-closure mapping and corruption/integrity test coverage.
 - [x] Transactional v2 journal archive-rename behavior tested for commit and rollback.
 - [x] Read-only typed reader for the immutable `legacy_resource_operations_v2` archive.
-- [x] Document the v3 archive-reader boundary in the migration-readiness contract.\n- [x] Aggregate v3 recovery, immutable v2 archive classification, and both evidence-review families in a single startup report; Windows verification passed (5 focused tests and the reported 14-module regression).
+- [x] Document the v3 archive-reader boundary in the migration-readiness contract.
+- [x] Aggregate v3 recovery, immutable v2 archive classification, and both evidence-review families in a single startup report; Windows verification passed (5 focused tests and the reported 14-module regression).
 
 **Latest verification recorded (2026-12-17):**
-- [x] Archived v2 evidence adapter — **8 passed in 0.35s**.
-- [x] Legacy evidence compatibility + adapter — **42 passed in 0.37s**.
-- [x] 13-module production-schema/store/recovery/evidence/lifecycle regression — **156 passed in 7.98s**.
+- [x] Aggregate startup-review tests — **5 passed in 1.35s**.
+- [x] 14-module production-schema/store/recovery/evidence/lifecycle regression — **138 passed in 16.00s**; the production-store test module was omitted and must be included in the next corrected run.
 - [x] `git diff --check` — clean.
+
+Earlier adapter-specific verification remains recorded in Sections 7 and 10 of the legacy-consumer audit; it is not repeated here as the latest result.
 
 #### P3 — V2→V3 migration readiness and consumer cutover (**ACTIVE PHASE**)
 
