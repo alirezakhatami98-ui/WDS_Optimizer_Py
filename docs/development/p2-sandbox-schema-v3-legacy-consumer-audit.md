@@ -197,3 +197,20 @@ This is a schema scaffold only. It does not yet expose an action-intent transact
 - Windows verification reported: adapter tests **8 passed in 0.35s**; legacy evidence compatibility + adapter tests **42 passed in 0.37s**; 13-module production-schema/store/recovery/evidence/lifecycle regression **156 passed in 7.98s**; `git diff --check` clean.
 
 **Remaining P3.1 gap:** these two adapters are not yet composed into a single v3 startup-recovery report. The existing `ServiceRecoveryOrchestrator` remains bound to `SQLiteServiceStateStore` and active v2 tables. Do not describe the adapters as a production Service cutover or as a replacement for the active orchestrator.
+
+
+## 11. Implementation progress — aggregate v3 startup recovery report
+
+**Implemented on 2026-12-17; local Windows verification is pending.**
+
+- Added `service_action_v3_startup_review.py` with a read-only aggregate report for every Run returned by the v3 recovery-candidate query.
+- Candidate enumeration, Service-instance identity, semantic journal verification, unresolved v3 action attempts, archived v2 operation DTOs, and legacy quarantine records are captured from one SQLite read snapshot.
+- The snapshot is rolled back and its connection closed before either v3 endpoint evidence providers or archived-v2 evidence providers are invoked.
+- V3 action attempts and archived-v2 operations remain separate record families in the report. Archived v2 rows are never converted into sequenced v3 attempts.
+- Unresolved legacy quarantine takes precedence in the Run classification and suppresses archived-v2 evidence-provider calls. No evidence result can reconcile or override the quarantine ledger.
+- An invalid v3 journal suppresses both evidence-provider families. A Run with `recovery_required=1` remains an operator-review candidate even if no unresolved journal rows are found.
+- Accepted evidence remains unverified; the report does not authorize cleanup, termination, release, capacity reuse, Worker resume, Service activation, or arbitrary user-code execution.
+
+**Verification status:** aggregate implementation and focused tests are committed; the user has not yet run them on Windows. The earlier 156-test regression result applies to the individual adapters and their dependencies, not this new aggregate layer.
+
+**Remaining P3.1 work:** run the focused startup-review tests and the corrected combined regression suite; then perform the complete direct/indirect audit of v2 `resource_operations` readers, writers, and lifecycle predicates before any writer retirement or migration implementation.
