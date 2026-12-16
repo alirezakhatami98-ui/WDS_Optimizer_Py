@@ -105,6 +105,32 @@ def test_payload_contains_typed_inspector_model_attributes(network, units):
     assert links["P1"]["model"]["initial_status"] == "Open"
 
 
+def test_pipe_payload_preserves_intermediate_model_space_vertices(network, units):
+    network.get_link("P1").vertices = [(25.0, 12.0)]
+
+    payload = build_network_map_payload(network, units=units)
+    pipe = _by_id(payload["links"])["P1"]
+
+    assert pipe["geometry"] == [
+        [-100.0, 0.0], [25.0, 12.0], [0.0, 0.0]
+    ]
+
+
+def test_invalid_pipe_vertices_are_omitted_with_diagnostics(network, units):
+    network.get_link("P1").vertices = [(np.nan, 12.0)]
+
+    payload = build_network_map_payload(network, units=units)
+    pipe = _by_id(payload["links"])["P1"]
+
+    assert pipe["geometry"] == [[-100.0, 0.0], [0.0, 0.0]]
+    assert any(
+        item["code"] == "invalid_pipe_vertex_coordinates"
+        and item["elements"] == ["P1"]
+        and item["vertex_indices"] == [0]
+        for item in payload["diagnostics"]
+    )
+
+
 def test_payload_carries_run_values_and_visualization_metadata(network, units):
     payload = build_network_map_payload(
         network,
