@@ -27,6 +27,9 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_verification import (
     ActionV3VerificationError,
 )
 from wds_optimizer.algorithm_api.sandbox.service_ipc import RunState
+from wds_optimizer.algorithm_api.sandbox.service_state_store import (
+    LegacyResourceOperationRecord,
+)
 
 
 def _production_database(tmp_path):
@@ -153,6 +156,14 @@ def test_production_store_reads_legacy_quarantine_as_separate_record_type(tmp_pa
     connection.close()
 
     store = SQLiteProductionActionV3Store(path)
+    archived_operations = store.list_legacy_resource_operations("run-test-1")
+    assert len(archived_operations) == 1
+    assert isinstance(archived_operations[0], LegacyResourceOperationRecord)
+    assert archived_operations[0].operation_id == "legacy-op-1"
+    assert archived_operations[0].resource_key == "legacy-workspace"
+    assert archived_operations[0].phase.value == "INTENT_RECORDED"
+    assert store.list_legacy_resource_operations("unknown-run") == ()
+
     all_records = store.list_legacy_quarantine("run-test-1")
     unresolved = store.list_legacy_quarantine("run-test-1", unresolved_only=True)
 
