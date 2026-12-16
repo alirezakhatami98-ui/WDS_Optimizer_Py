@@ -55,6 +55,72 @@ def selection_from_plotly_event(event, wn):
     return validate_map_selection(_get(point, "customdata"), wn)
 
 
+
+def add_map_selection_overlay(fig, wn, identity):
+    """Add a non-interactive visual highlight for one validated map entity.
+
+    The overlay uses layout shapes rather than data traces, so it cannot
+    intercept Plotly point-selection events or alter hydraulic trace data.
+    """
+    normalized = validate_map_selection(identity, wn)
+    if normalized is None:
+        return fig
+
+    kind, name = normalized
+    coords = []
+    for node_name in wn.node_name_list:
+        raw = wn.get_node(node_name).coordinates
+        try:
+            if raw is not None and len(raw) == 2:
+                x, y = float(raw[0]), float(raw[1])
+                if np.isfinite(x) and np.isfinite(y):
+                    coords.append((x, y))
+        except (TypeError, ValueError, IndexError, OverflowError):
+            continue
+
+    if not coords:
+        return fig
+    span = max(
+        max(x for x, _ in coords) - min(x for x, _ in coords),
+        max(y for _, y in coords) - min(y for _, y in coords),
+        1.0,
+    )
+    radius = span * 0.012
+    accent = "#00A6C7"
+
+    if kind == "node":
+        x, y = wn.get_node(name).coordinates
+        fig.add_shape(
+            type="circle",
+            x0=float(x) - radius, x1=float(x) + radius,
+            y0=float(y) - radius, y1=float(y) + radius,
+            line=dict(color=accent, width=3),
+            fillcolor="rgba(0,166,199,0.10)",
+            layer="above",
+        )
+        return fig
+
+    link = wn.get_link(name)
+    x0, y0 = wn.get_node(link.start_node_name).coordinates
+    x1, y1 = wn.get_node(link.end_node_name).coordinates
+    fig.add_shape(
+        type="line",
+        x0=float(x0), y0=float(y0), x1=float(x1), y1=float(y1),
+        line=dict(color=accent, width=8),
+        layer="above",
+    )
+    mid_x, mid_y = (float(x0) + float(x1)) / 2, (float(y0) + float(y1)) / 2
+    fig.add_shape(
+        type="circle",
+        x0=mid_x - radius, x1=mid_x + radius,
+        y0=mid_y - radius, y1=mid_y + radius,
+        line=dict(color=accent, width=3),
+        fillcolor="rgba(255,255,255,0.92)",
+        layer="above",
+    )
+    return fig
+
+
 def _fit_axis_ranges(coords, padding_fraction=0.08):
     """Return padded XY ranges for valid model coordinates.
 
