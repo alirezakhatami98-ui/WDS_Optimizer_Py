@@ -121,5 +121,5 @@ function mount(root,payload) {
   fit();
   return {getSelection:()=>selected,clearSelection:clear,fit,destroy:()=>root.replaceChildren()};
 }
-global.WDSNetworkMap=Object.freeze({mount,validatePayload});
+global.WDSNetworkMap=Object.freeze({mount,validatePayload:validate});
 })(window);
