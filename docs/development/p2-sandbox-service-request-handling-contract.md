@@ -108,7 +108,7 @@ The production handler must not use the in-memory `CreateRunIdempotencyRegistry`
 ## 9. Implementation sequence
 
 1. **Completed:** read-only schema inspection and discriminated v2/v3 Store selection in `service_store_dispatch.py`.
-2. **Next:** add cross-version contract tests proving immutable archived v2 rows cannot satisfy v3 action prerequisites, closure, or lifecycle completion.
+2. **In progress:** cross-version lifecycle tests now cover archived-v2 prerequisite and resource-closure isolation; target-Windows execution is pending. Extend to any remaining terminal/lifecycle edge cases only if test results expose a gap.
 3. Define immutable request/response DTOs and a pure operation router over an injected typed Store selection; begin with read-only status operations.
 4. Add durable idempotency and CreateRun transaction semantics without provisioning native resources; test concurrency, replay, and uncertain commit.
 5. Add startup orchestration that selects the version-specific recovery reviewer and exposes DEGRADED/UNAVAILABLE state without automatic mutation.
