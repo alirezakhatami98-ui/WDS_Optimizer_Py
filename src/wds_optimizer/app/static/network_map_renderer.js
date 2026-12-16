@@ -89,14 +89,13 @@ function mount(root,payload) {
     const label=el("text",{x:x+7,y:y-7,class:"wds-map__node-label"});label.textContent=node.label||node.id;
     const title=el("title");title.textContent=node.label||node.id;group.append(hit,shape,label,title);scene.append(group);elements.set("node:"+node.id,group);
   });
-  svg.addEventListener("click",event=>{
-    if(moved){moved=false;return;}
-    const target=event.target.closest("[data-kind][data-id]");
-    if(target&&svg.contains(target))inspect(target.dataset.kind,target.dataset.id);
-  });
   svg.addEventListener("pointerdown",event=>{
     if(event.button!==0||!view)return;
-    drag={id:event.pointerId,x:event.clientX,y:event.clientY,view:Object.assign({},view)};moved=false;svg.setPointerCapture(event.pointerId);
+    const target=event.target.closest("[data-kind][data-id]");
+    const selection=target&&svg.contains(target)?{kind:target.dataset.kind,id:target.dataset.id}:null;
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,view:Object.assign({},view),selection};
+    moved=false;
+    svg.setPointerCapture(event.pointerId);
   });
   svg.addEventListener("pointermove",event=>{
     if(!drag||drag.id!==event.pointerId)return;
@@ -104,8 +103,18 @@ function mount(root,payload) {
     if(Math.abs(dx)+Math.abs(dy)>.003*Math.max(drag.view.width,drag.view.height))moved=true;
     if(moved){view=Object.assign({},drag.view,{x:drag.view.x-dx,y:drag.view.y-dy});applyView();}
   });
-  const end=event=>{if(drag&&drag.id===event.pointerId)drag=null;};
-  svg.addEventListener("pointerup",end);svg.addEventListener("pointercancel",end);
+  svg.addEventListener("pointerup",event=>{
+    if(!drag||drag.id!==event.pointerId)return;
+    const selection=drag.selection;
+    const shouldSelect=!moved&&selection;
+    drag=null;
+    moved=false;
+    if(shouldSelect)inspect(selection.kind,selection.id);
+  });
+  svg.addEventListener("pointercancel",event=>{
+    if(drag&&drag.id===event.pointerId)drag=null;
+    moved=false;
+  });
   svg.addEventListener("wheel",event=>{
     if(!view)return;event.preventDefault();const r=svg.getBoundingClientRect(),px=(event.clientX-r.left)/r.width,py=(event.clientY-r.top)/r.height;
     const f=Math.exp(Math.max(-1,Math.min(1,event.deltaY*.0015))),w=Math.max(1e-6,Math.min(1e12,view.width*f)),h=Math.max(1e-6,Math.min(1e12,view.height*f));
