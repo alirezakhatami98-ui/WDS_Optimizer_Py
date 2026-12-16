@@ -138,3 +138,11 @@ def test_issue_code_is_bounded_uppercase_token():
             StartupGateStatus.FAILED,
             "path leaked",
         )
+
+
+def test_capacity_state_must_be_a_registered_enum_not_a_raw_string():
+    with pytest.raises(StartupReadinessError):
+        evaluate_service_startup_readiness(
+            _gates(), operator_review_required=False,
+            capacity_state="AVAILABLE",
+        )
