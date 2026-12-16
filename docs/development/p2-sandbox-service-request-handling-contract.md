@@ -146,13 +146,13 @@ The request-handling design is ready for implementation when:
 
 ## 12. Initial read-only router implementation (2026-12-17)
 
-The first pure router implementation is committed in:
+The initial pure router implementation is committed in:
 - `src/wds_optimizer/algorithm_api/sandbox/service_request_router.py`
 - `tests/test_algorithm_api_sandbox_service_request_router.py`
 
-`ReadOnlyServiceRequestRouter` accepts exactly one discriminated `V2ServiceStoreSelection` or `V3ServiceStoreSelection` and two injected read-only projection callbacks. It routes only `GetRunStatus` and `GetServiceStatus`; response envelopes are validated against the original request. The four state-changing operations (`CreateRun`, `StartRun`, `CancelRun`, `ReleaseRun`) return a registered `SERVICE_UNAVAILABLE` error without invoking either provider. Provider failures or malformed projection payloads also fail closed with bounded generic messages.
+The initial version accepted two injected read-only projection callbacks. The current version accepts exactly one discriminated `V2ServiceStoreSelection` or `V3ServiceStoreSelection` plus the explicit Run-status reader. `GetServiceStatus` now calls the version-specific `assess_service_startup(selection)` adapter directly on every request and projects only the protocol-defined readiness, capacity, and protocol-version fields. The four state-changing operations (`CreateRun`, `StartRun`, `CancelRun`, `ReleaseRun`) return a registered `SERVICE_UNAVAILABLE` error without invoking a provider. Run-reader failures and startup-assessment failures fail closed with bounded generic messages.
 
-This is an in-process routing seam, not a production read adapter or trust boundary. The injected callbacks are trusted Service-owned code and must remain read-only. Authentication, authorization, transport, startup readiness, and durable idempotency are not implemented here.
+This remains an in-process routing seam, not a production read adapter or trust boundary. The Run-status reader and startup assessment must remain read-only. Authentication, authorization, transport, and durable idempotency are not implemented here.
 
 **Schema distinction:** the isolated v3 test harness has a deliberately reduced `runs` table containing only `run_id`, `state`, and `recovery_required`. The full-Service production v3 schema already preserves the complete v2 Run columns, including `failure_code`, `created_at_utc`, and `updated_at_utc`. Read-only v3 status projection is therefore permitted only through the full-Service production store; the reduced harness is never selected by the Service dispatcher.
 
@@ -169,7 +169,7 @@ Implemented:
 - The v3 reader does not consult the reduced isolated schema, legacy v2 archive, action-attempt timestamps, or inferred timestamps.
 - Focused tests in `test_algorithm_api_sandbox_service_run_status.py` were target-Windows verified: 6 passed in 0.91s. The combined router + production Store + production schema regression reported 31 passed in 1.60s.
 
-The Service status projection remains injected because authoritative readiness/capacity state has not yet been implemented. Do not report READY or AVAILABLE based on database health alone.
+At the time the Run readers were added, the Service-status projection remained injected. That historical arrangement has since been replaced by the fresh startup-assessment wiring documented in Section 15. Do not report READY or AVAILABLE based on database health alone.
 
 
 ## 14. Pure Service startup readiness classifier (2026-12-17)
