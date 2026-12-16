@@ -9,13 +9,13 @@
 
 ## 0. Live execution dashboard — authoritative project status
 
-**Last updated:** 2026-12-16  
+**Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Code state verified by the latest local test run:** `00f84f75b7e7e9bb5e975890f3ac1a6796121ac4`  
+**Code state verified by the latest developer-reported local test run:** `5cac8ff`  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
-**Current sub-phase:** v3 legacy recovery read-path separation  
-**Latest developer-reported verification:** production-store tests **7 passed in 0.96s**; production-schema + production-store + migration-rename regression **24 passed in 1.74s**; `git diff --check` clean.
+**Current sub-phase:** v3 legacy recovery and typed-evidence read-path separation  
+**Latest developer-reported verification:** archived v2 recovery tests **8 passed in 1.95s**; 11-module production-schema/store/recovery/evidence/lifecycle regression **114 passed in 7.67s**; `git diff --check` clean. Archived v2 typed-evidence adapter has been added but is awaiting local verification.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
