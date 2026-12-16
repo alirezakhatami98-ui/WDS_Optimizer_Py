@@ -17,6 +17,7 @@ from .service_ipc import (
     validate_request,
     validate_response,
 )
+from .service_run_status import RunStatusNotFound
 from .service_store_dispatch import (
     ServiceStoreSelection,
     V2ServiceStoreSelection,
@@ -61,6 +62,13 @@ class ReadOnlyServiceRequestRouter:
                     self.selection, validated["run_id"]
                 ))
                 return self._success(validated, payload)
+            except RunStatusNotFound:
+                return self._error(
+                    validated,
+                    "RUN_NOT_FOUND",
+                    retryable=False,
+                    message="The requested Run does not exist.",
+                )
             except Exception:
                 return self._error(
                     validated,
