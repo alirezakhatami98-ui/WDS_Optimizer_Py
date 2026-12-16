@@ -1,6 +1,6 @@
 # P2 Snapshot Data Plane Contract
 
-**Status:** T8.2-C1 design accepted; implementation and native verification not started.  
+**Status:** T8.2-C1 design accepted; implementation and native verification not started. Authentication wording aligned with the 2026-12-17 user/logon-session client decision.  
 **Branch:** `work/p2-windows-sandbox`  
 **Scope:** Host-to-Service transfer of one already-approved plugin snapshot. This document does not authorize implementation, Service installation, Worker execution, or production activation.
 
@@ -73,7 +73,8 @@ The aggregate storage cap and host/system free-space reserve remain mandatory T8
 - The data-plane pipe is distinct from the management pipe and exposes only the fixed snapshot-transfer operation.
 - Apply explicit Service-owned pipe security; do not rely on a default DACL.
 - Reject remote clients, Worker/AppContainer clients, unauthorized users/sessions, and impersonation/token-inspection failures.
-- Derive the caller identity from the OS connection token, not from caller-supplied identity fields.
+- Derive the caller identity from the OS connection token, not from caller-supplied identity fields. Bind owner authorization to user SID, logon SID, AuthenticationId LUID, and TokenSessionId; these identify the user/logon-session context, not the Host executable.
+- A hostile process in the same authenticated session may connect, but must be restricted to its own owner tuple and Service-enforced per-session and aggregate limits.
 - Bind every transfer to the authenticated principal/session and an existing Service-generated Run ID.
 - The Worker must not receive the data-plane pipe handle, pipe name as an authorization secret, Service credentials, or privileged Service handles.
 - A pipe name, PID, executable path, or caller-provided identity string is not authentication.
@@ -102,6 +103,7 @@ All items below are **NOT TESTED** until supported by repeatable native tests:
 9. Aggregate storage cap and host/system reserve under concurrent transfers and failed cleanup.
 10. Crash/restart behavior integrated with the T8.2-C2 durable journal.
 11. Supported Windows-version and filesystem matrix.
+12. Same-user non-Host client, separate logon-session, token-impersonation/reversion, and per-owner isolation tests under the accepted T8.2-A threat posture.
 
 ## 9. Explicit non-goals
 
