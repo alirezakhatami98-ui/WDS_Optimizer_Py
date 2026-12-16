@@ -14,8 +14,8 @@
 **Latest verified aggregate-review commit:** `8e088bf` (startup-review tests and aggregate regression passed on Windows)  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
-**Current sub-phase:** complete the repository-wide v2 consumer/public-API audit before defining writer retirement  
-**Latest developer-reported verification:** corrected 15-module v3 regression, including production-store and schema tests, **147 passed in 9.20s**; focused seven-module v2 compatibility/recovery regression **136 passed in 7.12s**. These verify the isolated v3 model and legacy v2 behavior, not a production Service cutover or native enforcement.
+**Current sub-phase:** define and implement explicit schema-version dispatch before production Service integration  
+**Latest developer-reported verification:** corrected 15-module v3 regression, including production-store and schema tests, **147 passed in 9.20s**; latest focused seven-module v2 compatibility/recovery regression **136 passed in 6.78s**. These verify the isolated v3 model and legacy v2 behavior, not a production Service cutover or native enforcement.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
@@ -136,8 +136,8 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [x] Verify aggregate startup report: candidate enumeration, semantic verification, v3 attempts, archived-v2 operations, and quarantine are captured from one SQLite snapshot; evidence providers run only after the snapshot closes. Unresolved legacy quarantine suppresses archived-v2 evidence collection.
 - [x] Complete repository-wide tracked-file consumer inventory and public import/export review; no internal production-source call site of the two v2 writers was found outside their definitions. Historical v2 behavior tests and v2 migration fixtures remain intentional consumers.
 - [x] Define the design-only V2 Writer Retirement contract in `p2-sandbox-v2-writer-retirement-contract.md`; no schema behavior or writer semantics changed.
-- [~] Make the legacy typed-evidence provider annotation explicit (`LegacyResourceOperationRecord`); code committed, focused Windows regression pending.
-- [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query at the service boundary, without losing legacy quarantine candidates.
+- [x] Make the legacy typed-evidence provider annotation explicit (`LegacyResourceOperationRecord`); seven-module v2 compatibility/recovery regression passed (**136 passed in 6.78s**, 2026-12-17).
+- [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query in the future Service request/startup handler, without losing legacy quarantine candidates.
 - [ ] Add cross-version tests proving that v2 archive records remain inspectable but never satisfy v3 action prerequisites, attempt completion, or resource closure.
 
 **P3.2 Writer and lifecycle boundary**
@@ -147,6 +147,9 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [ ] Verify RELEASED / FAILED cleanup invariants against every materialized resource type and every unresolved legacy case.
 - [ ] Add concurrency, idempotency, crash-after-commit, uncertain-commit, and retry tests at the Service boundary.
 - [~] Decide the external compatibility/deprecation schedule for the submodule-exported v2 store methods; the contract identifies the surface but does not choose a breaking-change release.
+- [x] Define explicit schema-version dispatch rules, fail-closed behavior, and version-specific store/recovery/lifecycle routing in `p2-sandbox-service-store-version-dispatch-contract.md` (design only; no runtime behavior changed).
+- [ ] Implement a read-only schema inspector and typed v2/v3 dispatcher; keep new-database default at v2 and prohibit migration-on-open.
+- [ ] Implement the production Service startup/request handler that consumes the dispatcher; current `service_ipc.py` is protocol-only and no production Service entrypoint exists yet.
 
 **P3.3 Migration implementation (separate, test-only entry point first)**
 - [x] Prove SQLite transactional rename of `resource_operations` to `legacy_resource_operations_v2` on a valid v2 database, including commit/reopen and rollback/reopen paths.
@@ -166,7 +169,7 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [ ] Run the complete Service/recovery/lifecycle regression suite against the migrated database.
 - [ ] Record the exact migration version, backup/rollback strategy, and compatibility behavior.
 
-**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory is complete and P3.2 retirement design is documented. The v3 startup report remains an isolated implementation; production Service integration, external API policy, migration, and native trust gates remain open.**
+**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, and v3 read/recovery adapters are complete. P3.2 now has both the writer-retirement and schema-dispatch design contracts; implementation of the dispatcher and a real Service startup/request handler remains open. The active database remains v2; migration, external API policy, production Service integration, and native trust gates remain open.**
 
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
 
