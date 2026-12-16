@@ -7,6 +7,7 @@ v3 legacy-quarantine ledger; it never mutates either journal or native state.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Mapping
 
 from .service_action_v3_production_store import SQLiteProductionActionV3Store
@@ -21,13 +22,11 @@ from .service_state_store import (
     NativeObservation,
     RecoveryDecision,
     ResourceOperationPhase,
-    RunRecord,
-    ServiceStateStoreError,
     plan_restart_recovery,
 )
 
 
-class LegacyRecoveryStatus(str):
+class LegacyRecoveryStatus(str, Enum):
     """Stable status labels for the archived-v2 read model."""
 
     LEGACY_QUARANTINE_PRESENT = "LEGACY_QUARANTINE_PRESENT"
