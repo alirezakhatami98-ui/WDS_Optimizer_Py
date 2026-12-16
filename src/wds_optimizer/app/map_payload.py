@@ -433,9 +433,14 @@ def build_network_map_payload(
     model_revision = _digest(_raw_model_projection(wn, coords, node_kinds))
     view_projection = {
         "model_revision": model_revision,
+        "units": units,
         "visualization": visualization,
         "node_run": [{"id": item["id"], "run": item["run"]} for item in nodes],
         "link_run": [{"id": item["id"], "run": item["run"]} for item in links],
+        "design_status": [
+            {"id": item["id"], "value": item["model"]["design_status"]}
+            for item in links
+        ],
         "run_label": run_label,
     }
     payload = {
