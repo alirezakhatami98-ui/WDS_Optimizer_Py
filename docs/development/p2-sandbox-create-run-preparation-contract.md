@@ -60,7 +60,7 @@ The selected model authenticates an approved local user/logon-session client, no
 
 - Validate the closed protocol request.
 - Resolve `standard-v1` through a versioned profile registry.
-- Resolve `plugin_snapshot_sha256` to an immutable Service-controlled source snapshot created through a bounded ingress protocol. Do not trust a client-supplied path or mutable Host-side reference.
+- Validate `plugin_snapshot_sha256` as the expected digest and bind it to the authenticated owner and Run reservation. The source bytes are transferred after the durable reservation through the accepted T8.2-C1 Run-bound data plane; do not require a Service snapshot to exist before reservation, and never trust a client-supplied path or mutable Host-side reference.
 - Compute/verify the canonical semantic request digest using the authenticated owner.
 - Treat all client-supplied source as untrusted; reject missing, mutable, unbounded, or digest-mismatched material. The Service must copy accepted bytes into protected storage and calculate the digest itself.
 
@@ -103,7 +103,7 @@ The exact two-phase wire handshake needed to expose the Run ID for data-plane tr
 | Same key, same request, same owner; Run REQUESTED/PROVISIONING | Reconcile durable intents and evidence; never repeat side effects blindly |
 | Same key with changed request or owner | Return `IDEMPOTENCY_CONFLICT` |
 | Authentication/authorization failure | Reject before reservation |
-| Snapshot missing or digest mismatch | Reject; do not report PREPARED |
+| Source transfer missing, incomplete, or digest-mismatched | Do not publish a snapshot or report PREPARED; retain/reconcile the Run reservation and partial-transfer ownership conservatively |
 | Startup readiness DEGRADED/UNAVAILABLE | Keep mutation disabled; capacity remains UNKNOWN |
 | Native operation outcome uncertain | Preserve unresolved ownership and require recovery review |
 | Preparation incomplete | Do not return CreateRun success |
