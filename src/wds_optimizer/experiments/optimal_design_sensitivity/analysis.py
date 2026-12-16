@@ -277,10 +277,6 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
                             })
                 if stage != RunStage.BASELINE_OPTIMIZATION.value and scenario != "baseline":
                     transitions[network][f"{stage}/{scenario}"][row["feasibility_transition"]] += 1
-                    if score is not None and baseline_score is not None:
-                        paired_costs[network][f"{stage}/{scenario}"].append(
-                            float(score) - float(baseline_score)
-                        )
 
     # Compact descriptive aggregates; no confirmatory p-values are computed.
     aggregate: dict[str, Any] = {}
