@@ -60,6 +60,7 @@ from wds_optimizer.hydraulics.units import (
 )
 from wds_optimizer.app.network_map import (
     build_network_figure, validate_map_result_alignment,
+    selection_from_plotly_event, validate_map_selection,
 )
 from wds_optimizer.app.state import init_state
 from wds_optimizer.app.uploads import read_uploaded
@@ -2768,15 +2769,48 @@ def _job_panel():
             xaxis_title="Generation / Iteration", yaxis_title="Best cost",
             showlegend=False,
         )
-        st.plotly_chart(
+        # Keep only a semantic selection identity in session state. A file
+    # replacement at the same path also invalidates the previous selection.
+    inp_file = Path(st.session_state.inp_path)
+    try:
+        file_stat = inp_file.stat()
+        network_token = (
+            str(inp_file.resolve()), file_stat.st_mtime_ns, file_stat.st_size
+        )
+    except OSError:
+        network_token = str(inp_file)
+
+    if st.session_state.get("_network_map_model_token") != network_token:
+        st.session_state["_network_map_model_token"] = network_token
+        st.session_state.pop("network_map_selected_element", None)
+
+    current_selection = st.session_state.get("network_map_selected_element")
+    if current_selection is not None:
+        valid_selection = validate_map_selection(current_selection, wn)
+        if valid_selection is None:
+            st.session_state.pop("network_map_selected_element", None)
+        else:
+            st.session_state["network_map_selected_element"] = valid_selection
+
+    chart_event = st.plotly_chart(
         fig,
         width="stretch",
+        key="network_map_chart",
+        on_select="rerun",
+        selection_mode="points",
         config={
             "scrollZoom": True,
             "displaylogo": False,
             "modeBarButtonsToAdd": ["resetScale2d"],
         },
     )
+    selected_element = selection_from_plotly_event(chart_event, wn)
+    if selected_element is not None:
+        st.session_state["network_map_selected_element"] = selected_element
+    elif not getattr(getattr(chart_event, "selection", None), "points", None):
+        # An empty point selection represents an explicit deselection.
+        st.session_state.pop("network_map_selected_element", None)
+
 
     elif job.kind == "sensitivity":
         if "Phase" not in prog:
