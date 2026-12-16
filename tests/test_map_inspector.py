@@ -77,7 +77,7 @@ def test_junction_missing_run_value_is_explicit(network):
     model = build_element_inspector(network, ("node", "J1"))
     run = _fields(model, 1)
     assert run["Simulated pressure"] == "Not available"
-    assert run["Pressure constraint status"] == "Not available"
+    assert "Pressure constraint status" not in run
 
 
 def test_reservoir_inspector_does_not_label_head_as_pressure(network):
