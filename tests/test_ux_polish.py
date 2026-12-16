@@ -394,7 +394,8 @@ def test_network_map_uses_streamlit_point_selection_and_stable_key(app_source):
     assert 'key=chart_key' in map_source
     assert 'on_select="rerun"' in map_source
     assert 'selection_mode="points"' in map_source
-    assert "selection_from_plotly_event(chart_event, wn)" in map_source
+    assert "map_selection_event_state(" in map_source
+    assert "event_received, selected_element" in map_source
     assert 'st.session_state["network_map_selected_element"]' in map_source
 
 
