@@ -1,6 +1,6 @@
 # Network Map Frontend Component — Architecture and Prototype Plan
 
-**Status:** Architecture decision approved for a bounded prototype; implementation has not started.  
+**Status:** Stage 1 payload contract verified on Windows; Stage 2 standalone SVG renderer and browser harness committed, awaiting local syntax and manual browser verification.  
 **Work branch:** `feature/ui-map`  
 **Scope:** Replace the current rerun-driven Streamlit/Plotly network-map interaction with a browser-owned interactive map component, while retaining Streamlit as the application shell.
 
@@ -69,22 +69,24 @@ A future, separately justified integration may send a semantic selection to Pyth
 
 ## 5. Renderer candidate and technology decision
 
-### Primary prototype candidate: Cytoscape.js
+### Primary prototype candidate: native SVG
 
-Cytoscape.js is the first candidate to prototype because the WDS schematic is fundamentally a node-link network. It provides browser-side node/edge interaction, semantic data fields, styling, viewport controls, and support for positioned layouts. The prototype should use a preset layout so the coordinates from WNTR are preserved rather than recalculated by a force-directed layout.
+The first bounded prototype uses native browser SVG with no frontend framework or runtime dependency. This is the simplest way to render the existing WNTR polyline geometry exactly, retain semantic IDs, and test browser-local interaction without adding a package manager, CDN, or framework. This is an explicit prototype choice, not a claim that SVG will meet every large-network performance target.
 
-The candidate is not yet approved for production. Verify:
-- Accurate placement using model-space coordinates.
-- Pipe edge rendering, including parallel links and overlapping geometry.
-- Node and pipe hit-testing without invisible oversized overlays.
-- Readable labels and hover details at multiple zoom levels.
-- Selection styling that does not conceal hydraulic result colors or fixed-pipe styling.
-- Performance on representative and synthetic network sizes.
-- Bundled/offline operation and compatibility with the repository's supported Python/Streamlit environment.
+The standalone implementation is in `src/wds_optimizer/app/static/network_map_renderer.js` and its stylesheet. It currently provides schema-v1 validation, model-space node/pipe rendering, semantic single selection, a local read-only inspector, clear selection, pan, wheel zoom, fit/reset, and a small offline browser harness. It does not yet implement hydraulic color modes, viewport-preserving payload replacement, keyboard navigation, or Streamlit integration.
 
-### Comparison candidate: Sigma.js
+Verify before accepting the renderer:
+- Accurate placement and polyline geometry using model-space coordinates.
+- Reliable node and pipe hit-testing, including close/parallel links.
+- Selection changes clear the previous highlight and do not alter the viewport.
+- Readable labels and inspector values at multiple zoom levels.
+- Pan/zoom does not accidentally select an element.
+- Responsiveness and memory on representative and synthetic network sizes.
+- Bundled/offline operation and compatibility with supported Windows browsers.
 
-Sigma.js may be evaluated if Cytoscape.js does not meet large-network performance targets. It is not the default because the first prototype needs rich node/edge semantics and a complete inspector experience, not only high-throughput graph drawing.
+### Escalation candidates: Canvas or graph libraries
+
+If SVG misses measured performance or interaction targets, profile Canvas and then a graph library such as Cytoscape.js. Do not add a renderer dependency before prototype measurements identify a concrete limitation.
 
 ### Existing Plotly map
 
@@ -209,11 +211,14 @@ Clear selection is local and must not remount the entire Streamlit chart or rese
 
 ### Stage 2 — Minimal browser component
 
-- Create the smallest custom component scaffold compatible with the supported Streamlit version.
-- Render model-space nodes and pipe edges using preset coordinates.
-- Implement local select/clear, highlight, tooltip, inspector, pan, zoom, fit, and reset.
-- Verify that ordinary clicks do not send a component value to Python and do not rerun the Streamlit app.
-- Keep all assets bundled for offline use.
+- [x] Add a dependency-free SVG renderer under `app/static/`.
+- [x] Add a standalone browser harness with a representative schema-v1 network fixture.
+- [x] Implement schema validation, model-space pipe polylines, node glyphs, semantic single selection, local inspector, clear, pan, wheel zoom, fit, and reset.
+- [ ] Run JavaScript syntax validation on Windows.
+- [ ] Manually verify node/pipe selection, previous-highlight removal, inspector accuracy, pan/zoom, and fit/reset in the browser.
+- [ ] Confirm ordinary selection stays entirely inside the renderer (no Streamlit integration exists in this stage).
+- [ ] Evaluate geometry and hit-testing on a real WNTR-generated payload before adding integration.
+- [ ] Keep all assets bundled for offline use.
 
 ### Stage 3 — Hydraulic visual encodings
 
@@ -226,8 +231,8 @@ Clear selection is local and must not remount the entire Streamlit chart or rese
 
 Benchmark:
 - Existing Plotly map baseline.
-- Cytoscape.js prototype.
-- Sigma.js only if the first candidate misses the performance or interaction requirements.
+- Native SVG prototype.
+- Canvas or Cytoscape.js only if SVG misses the measured performance or interaction requirements.
 
 Use existing benchmark networks plus deterministic synthetic networks at approximately 1k, 5k, and 10k node/link scale. Record browser, hardware, payload size, initial render time, selection latency, pan/zoom behavior, and memory observations. Do not report a performance improvement without measurements from the same environment and dataset.
 
@@ -274,4 +279,4 @@ Initial product targets (to be confirmed against the user's machine and actual n
 
 This architecture supersedes the prior assumption that Streamlit Plotly selection plus `st.rerun()` is the long-term map interaction design. The previous Slice A/B work remains useful as a source of semantic identity and inspector field requirements. The Slice C overlay approach is not accepted as the final interaction architecture.
 
-No hydraulic, optimization, sensitivity, or sandbox code is in scope. The first implementation change after this document should be the payload contract/adapter and its tests, not a broad UI rewrite.
+No hydraulic, optimization, sensitivity, or sandbox code is in scope. Keep the renderer isolated from the Streamlit entry point until its standalone browser behavior is verified.
