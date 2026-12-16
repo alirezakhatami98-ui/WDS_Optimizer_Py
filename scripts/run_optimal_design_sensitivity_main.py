@@ -247,7 +247,7 @@ def _configuration() -> dict[str, Any]:
         "total_seed_schedule_count": TOTAL_SEEDS,
         "main_study_seed_count": MAIN_STUDY_SEEDS,
         "seed_schedule": (
-            "generate_run_seeds(master_seed=42,count=30); use first 10 "
+            "generate_run_seeds(master_seed=42,count=30); use all 30 "
             "in the returned sorted unique sequence"
         ),
         "network_configuration": {
