@@ -90,7 +90,7 @@ Before any removal or deprecation:
 1. Decide whether the submodule API is supported for external callers.
 2. Decide the release/version boundary and whether deprecation warnings are required.
 3. Decide whether `LegacyResourceOperationRecord` becomes an explicitly exported legacy DTO or remains an internal alias.
-4. Update `service_recovery.py` to annotate its typed legacy provider with `LegacyResourceOperationRecord`, preserving runtime behavior.
+4. [x] Update `service_recovery.py` to annotate its typed legacy provider with `LegacyResourceOperationRecord` (commit `3160099`); target-Windows regression verification is pending.
 5. Document the replacement v3 API and migration path for any supported external consumer.
 
 No deprecation warning or API removal is introduced by this design document.
