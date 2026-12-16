@@ -42,6 +42,20 @@ class SQLiteProductionActionV3Store(SQLiteActionV3Store):
         self, run_id: str
     ) -> tuple[LegacyResourceOperationRecord, ...]:
         """Read archived v2 rows only; never reinterpret them as v3 attempts."""
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            return self.list_legacy_resource_operations_on_connection(connection, run_id)
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
+            connection.close()
+
+    def list_legacy_resource_operations_on_connection(
+        self, connection: sqlite3.Connection, run_id: str
+    ) -> tuple[LegacyResourceOperationRecord, ...]:
+        """Read immutable archived v2 rows from the caller's existing snapshot."""
+        self._require_active_read_transaction(connection)
         if (
             not isinstance(run_id, str)
             or not run_id
@@ -50,9 +64,9 @@ class SQLiteProductionActionV3Store(SQLiteActionV3Store):
             or any(character.isspace() for character in run_id)
         ):
             raise ValueError("run_id must be a non-empty bounded ASCII token.")
-        connection = self._connect()
+        original_row_factory = connection.row_factory
         try:
-            connection.execute("BEGIN")
+            connection.row_factory = sqlite3.Row
             rows = connection.execute(
                 """SELECT * FROM legacy_resource_operations_v2
                    WHERE run_id=? ORDER BY created_at_utc, operation_id""",
@@ -74,14 +88,12 @@ class SQLiteProductionActionV3Store(SQLiteActionV3Store):
                 )
                 for row in rows
             )
-        except (sqlite3.Error, ValueError, TypeError) as exc:
+        except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
             raise ActionV3StoreError(
-                "Could not read the immutable legacy v2 operation archive."
+                "Could not read the immutable legacy v2 operation archive from the caller's snapshot."
             ) from exc
         finally:
-            if connection.in_transaction:
-                connection.rollback()
-            connection.close()
+            connection.row_factory = original_row_factory
 
 
 class SQLiteProductionActionV3Verifier(SQLiteActionV3Verifier):
