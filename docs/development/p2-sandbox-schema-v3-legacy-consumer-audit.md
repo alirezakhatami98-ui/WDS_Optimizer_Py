@@ -214,3 +214,44 @@ This is a schema scaffold only. It does not yet expose an action-intent transact
 **Verification status:** aggregate implementation and focused tests are committed; the user has not yet run them on Windows. The earlier 156-test regression result applies to the individual adapters and their dependencies, not this new aggregate layer.
 
 **Remaining P3.1 work:** run the focused startup-review tests and the corrected combined regression suite; then perform the complete direct/indirect audit of v2 `resource_operations` readers, writers, and lifecycle predicates before any writer retirement or migration implementation.
+
+
+## 12. First-pass source inventory — active v2 journal ownership and consumers
+
+**Completed as a targeted source-code audit on 2026-12-17; repository-wide test and external-caller audit remains open.**
+
+### 12.1 Active v2 table owner
+
+`service_state_store.py` is the sole identified owner of the active schema-v2 `resource_operations` table and its SQLite DDL in the inspected sandbox implementation.
+
+| Concern | Current owner / call path | Classification and cutover requirement |
+|---|---|---|
+| Create / upgrade | `SQLiteServiceStateStore._initialize`, `_create_schema_v2`, `_migrate_v1_to_v2` | Keep explicit versioned historical paths for migration fixtures; do not silently make the v2 initializer accept v3 until a separate reviewed cutover. |
+| Schema / data validation | `_verify_schema`, `_verify_journal_consistency`, `_operation_from_row` | Split v2 active-schema checks from v3 archive/journal checks. Archived rows must be preserved and validated as legacy records, not reinterpreted. |
+| V2 writes | `begin_resource_operation`, `advance_resource_operation` | These are the two identified application-level mutation APIs for the v2 operation journal. Retire or make unavailable to new Service code only after call-site and compatibility audit; never redirect them to v3 implicitly. |
+| Lifecycle reads | `_require_legacy_resource_operations_released`, called by `transition_run` and `mark_failed_cleanup_complete` | Both terminalization paths still depend on v2 phases inside their write transactions. Replace them with the v3 lifecycle controller plus explicit unresolved-quarantine policy at cutover. |
+| Legacy reads | `list_legacy_resource_operations`, `list_legacy_recovery_candidates` | Explicitly named read boundary. Keep only as compatibility/archive inspection after cutover, with the backing table changed to the immutable archive. |
+| Compatibility reads | `list_resource_operations`, `list_recovery_candidates` | Deprecated wrappers still delegate to the v2 readers. They are a compatibility risk: identify tests and any downstream callers before removal or behavior change. |
+| Pure planner | `plan_restart_recovery` | Consumes `ResourceOperationRecord` values / legacy phase tuples without opening SQLite. It is still v2-shaped and must not be used to classify v3 attempts. Preserve as legacy-only or replace with an explicitly typed v3 planner. |
+
+### 12.2 Recovery and evidence consumers
+
+- `service_recovery_review.py` calls the explicit v2 candidate and operation readers in both the observation-based and typed-evidence review paths. It classifies v2 phases and retains the legacy RELEASED invariant.
+- `service_recovery.py` (`ServiceRecoveryOrchestrator`) is still constructed with `SQLiteServiceStateStore`. Both provider modes enumerate v2 candidates and v2 operations. The typed provider receives the legacy operation record shape. The orchestration path performs multiple independent reads; it is not a single-snapshot replacement for the new isolated v3 startup report.
+- `service_recovery_evidence.py` validates exact Service/Run/operation/resource/type/freshness binding against the legacy record model. It is not a v3 action/endpoint evidence validator.
+- `service_action_v3_production_store.py` reads `legacy_resource_operations_v2` from the isolated full-Service v3 fixture, not the active v2 table. Its archive reader is not a live v2-store adapter.
+- `service_action_v3_legacy_recovery.py`, `service_action_v3_legacy_evidence_review.py`, and `service_action_v3_startup_review.py` operate on the isolated v3 archive/quarantine model. They do not redirect or mutate the active v2 store.
+
+### 12.3 Scope and limitations of this audit pass
+
+The targeted inspection covered the v2 store, its recovery/review/evidence modules, the v3 archive/recovery/evidence/startup adapters, lifecycle controller, and the principal sandbox runtime entry modules. A broad scan of non-sandbox application, algorithm, CLI, optimization, reporting, and persistence source paths did not identify a direct import or call of the v2 store APIs in the inspected files.
+
+This is **not yet proof that no consumer exists**. The following remain open before retiring public methods or changing initialization:
+
+1. Scan all repository tests for direct calls to `begin_resource_operation`, `advance_resource_operation`, both compatibility wrappers, and lifecycle methods; classify fixtures versus behavioral consumers.
+2. Check documentation, examples, scripts, notebooks, and packaging/public import surfaces for downstream use of the compatibility methods.
+3. Confirm whether `ResourceOperationRecord` and `LegacyResourceOperationRecord` are part of any supported public API. The latter is currently a source-level alias, not a distinct DTO class, and is not included in the module's `__all__`.
+4. Trace all callers of `transition_run` and `mark_failed_cleanup_complete`, including indirect service adapters, before replacing their v2 lifecycle semantics.
+5. Add explicit tests proving no new v2 journal write can occur after the future cutover boundary and that archived v2 rows cannot satisfy v3 closure/prerequisite checks.
+
+**Decision:** do not retire the v2 writers, remove compatibility wrappers, alter the active initializer, or implement/wire migration yet. The next safe slice is the repository-wide test/public-call-site inventory, followed by an explicit writer-retirement contract.
