@@ -43,7 +43,7 @@ class V3LegacyRecoveryAssessment:
     archived_operation_count: int
     pending_archived_operation_count: int
     unresolved_quarantine: tuple[LegacyQuarantineRecord, ...]
-    status: str
+    status: LegacyRecoveryStatus
     decision: RecoveryDecision | None
     reasons: tuple[str, ...]
 
