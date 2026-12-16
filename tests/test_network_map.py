@@ -11,7 +11,7 @@ import pytest
 import wntr
 
 from wds_optimizer.app.network_map import (
-    build_network_figure, _val_to_color, validate_map_result_alignment,
+    build_network_figure, add_map_selection_overlay, _val_to_color, validate_map_result_alignment,
     selection_from_plotly_event, validate_map_selection,
 )
 
@@ -456,3 +456,42 @@ def test_selection_from_plotly_event_rejects_untrusted_customdata(network):
     event = {"selection": {"points": [{"customdata": ["node", "not-real"]}]}}
     assert selection_from_plotly_event(event, network) is None
     assert selection_from_plotly_event({"selection": {"points": []}}, network) is None
+
+
+
+def test_selected_junction_gets_noninteractive_visual_overlay(network):
+    fig = build_network_figure(network, mode="pressure")
+    trace_count = len(fig.data)
+
+    add_map_selection_overlay(fig, network, ("node", "J1"))
+
+    assert len(fig.data) == trace_count
+    assert len(fig.layout.shapes) == 1
+    shape = fig.layout.shapes[0]
+    assert shape.type == "circle"
+    assert shape.line.color == "#00A6C7"
+    assert shape.layer == "above"
+
+
+def test_selected_pipe_gets_line_and_midpoint_highlight(network):
+    fig = build_network_figure(network, mode="velocity")
+    trace_count = len(fig.data)
+
+    add_map_selection_overlay(fig, network, ("link", "P2"))
+
+    assert len(fig.data) == trace_count
+    assert len(fig.layout.shapes) == 2
+    pipe_line, midpoint_ring = fig.layout.shapes
+    assert pipe_line.type == "line"
+    assert (pipe_line.x0, pipe_line.y0) == (0.0, 0.0)
+    assert (pipe_line.x1, pipe_line.y1) == (100.0, 50.0)
+    assert pipe_line.line.width == 8
+    assert midpoint_ring.type == "circle"
+
+
+def test_invalid_selection_does_not_add_overlay(network):
+    fig = build_network_figure(network, mode="preview")
+
+    add_map_selection_overlay(fig, network, ("link", "not-a-pipe"))
+
+    assert len(fig.layout.shapes) == 0
