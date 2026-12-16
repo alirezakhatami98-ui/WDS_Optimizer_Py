@@ -1,0 +1,332 @@
+"""Deterministic descriptive analysis of persisted Phase 3 pilot artifacts.
+
+This module reads only the versioned JSON/NPZ evidence. It never loads benchmark
+INP files, constructs hydraulic models, or executes an optimizer.
+"""
+from __future__ import annotations
+
+import csv
+import json
+from collections import Counter, defaultdict
+from pathlib import Path
+from statistics import mean, median, stdev
+from typing import Any
+
+import numpy as np
+
+from .persistence import ArtifactIntegrityError, StudyArtifactStore, _run_key_from_value
+from .schema import ArtifactLayout, RunStage, RunStatus, StudyStatus
+
+
+SCENARIOS = (
+    "baseline",
+    "demand_low", "demand_high",
+    "roughness_low", "roughness_high",
+    "reservoir_head_low", "reservoir_head_high",
+)
+STAGES = (
+    RunStage.BASELINE_OPTIMIZATION.value,
+    RunStage.FIXED_DESIGN.value,
+    RunStage.REOPTIMIZATION.value,
+)
+
+
+def _read_metadata(store: StudyArtifactStore, value: str) -> dict[str, Any]:
+    record = store.manifest.runs[value]
+    if record.metadata_path is None:
+        raise ArtifactIntegrityError(f"Run has no metadata artifact: {value}")
+    path = store.layout.root / record.metadata_path
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _resolve_arrays(
+    store: StudyArtifactStore,
+    value: str,
+    *,
+    _seen: set[str] | None = None,
+) -> dict[str, np.ndarray]:
+    seen = set() if _seen is None else _seen
+    if value in seen:
+        raise ArtifactIntegrityError(f"Artifact reference cycle at {value}")
+    seen.add(value)
+    metadata = _read_metadata(store, value)
+    reference = metadata.get("reference_to")
+    if reference:
+        return _resolve_arrays(store, reference, _seen=seen)
+    relative = metadata.get("arrays_path")
+    if not relative:
+        return {}
+    path = store.layout.root / relative
+    with np.load(path, allow_pickle=False) as archive:
+        return {name: archive[name].copy() for name in archive.files}
+
+
+def _array_extreme(
+    arrays: dict[str, np.ndarray],
+    array_name: str,
+    ids_name: str,
+    *,
+    minimum: bool,
+) -> tuple[float | None, str | None]:
+    values = arrays.get(array_name)
+    ids = arrays.get(ids_name)
+    if values is None or ids is None or values.size == 0:
+        return None, None
+    index = int(np.argmin(values) if minimum else np.argmax(values))
+    return float(values[index]), str(ids[index])
+
+
+def _finite_stats(values: list[float]) -> dict[str, float | int | None]:
+    finite = [float(x) for x in values if np.isfinite(x)]
+    if not finite:
+        return {"n": 0, "mean": None, "median": None, "sd": None, "min": None, "max": None}
+    return {
+        "n": len(finite),
+        "mean": float(mean(finite)),
+        "median": float(median(finite)),
+        "sd": float(stdev(finite)) if len(finite) > 1 else 0.0,
+        "min": float(min(finite)),
+        "max": float(max(finite)),
+    }
+
+
+def _design_metrics(
+    baseline: dict[str, np.ndarray],
+    candidate: dict[str, np.ndarray],
+) -> dict[str, float | int | None]:
+    a = baseline.get("diameter_position_m")
+    b = candidate.get("diameter_position_m")
+    if a is None or b is None or a.shape != b.shape:
+        return {
+            "changed_pipe_count": None,
+            "changed_pipe_fraction": None,
+            "hamming_distance": None,
+            "sum_absolute_diameter_change_m": None,
+        }
+    delta = np.abs(np.asarray(b, dtype=float) - np.asarray(a, dtype=float))
+    changed = delta > 1e-12
+    count = int(np.count_nonzero(changed))
+    return {
+        "changed_pipe_count": count,
+        "changed_pipe_fraction": float(count / delta.size) if delta.size else 0.0,
+        "hamming_distance": count,
+        "sum_absolute_diameter_change_m": float(np.sum(delta)),
+    }
+
+
+def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
+    """Verify and analyze every expected run in a completed pilot."""
+    store = StudyArtifactStore.open(layout)
+    if store.manifest.status not in {StudyStatus.COMPLETED, StudyStatus.FINALIZED}:
+        raise ValueError(f"Study must be completed before analysis; got {store.manifest.status.value}.")
+    expected = set(store.manifest.expected_run_keys)
+    recorded = set(store.manifest.runs)
+    if expected != recorded:
+        raise ArtifactIntegrityError(
+            f"Run-key inventory mismatch: expected={len(expected)}, recorded={len(recorded)}."
+        )
+    invalid = [value for value in sorted(expected) if not store.verify_run(_run_key_from_value(value))]
+    if invalid:
+        raise ArtifactIntegrityError(
+            f"{len(invalid)} run artifacts failed checksum/schema verification; first={invalid[0]}"
+        )
+    statuses = Counter(record.status.value for record in store.manifest.runs.values())
+    if statuses != Counter({RunStatus.SUCCESS.value: len(expected)}):
+        raise ValueError(f"Pilot analysis requires all-success runs; got {dict(statuses)}.")
+
+    metadata_by_key = {value: _read_metadata(store, value) for value in sorted(expected)}
+    arrays_by_key = {value: _resolve_arrays(store, value) for value in sorted(expected)}
+    keys_by_tuple: dict[tuple[str, str, str, int], str] = {}
+    for value in expected:
+        key = _run_key_from_value(value)
+        keys_by_tuple[(key.network_id, key.stage.value, key.scenario_id, int(key.seed))] = value
+
+    seeds = [int(x) for x in store.manifest.run_seeds[:store.manifest.pilot_seed_count]]
+    networks = list(store.manifest.network_ids)
+    rows: list[dict[str, Any]] = []
+    transitions: dict[str, dict[str, dict[str, int]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    paired_costs: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    paired_hydraulic: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    design_rows: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+
+    for network in networks:
+        for seed in seeds:
+            baseline_key = keys_by_tuple[(network, RunStage.BASELINE_OPTIMIZATION.value, "baseline", seed)]
+            baseline_meta = metadata_by_key[baseline_key]
+            baseline_arrays = arrays_by_key[baseline_key]
+            baseline_feasible = baseline_meta.get("feasible")
+            baseline_score = baseline_meta.get("score")
+            for scenario in SCENARIOS:
+                for stage in STAGES:
+                    value = keys_by_tuple[(network, stage, scenario, seed)]
+                    metadata = metadata_by_key[value]
+                    arrays = arrays_by_key[value]
+                    score = metadata.get("score")
+                    feasible = metadata.get("feasible")
+                    pressure_min, pressure_min_id = _array_extreme(
+                        arrays, "pressures_m", "junction_ids", minimum=True
+                    )
+                    velocity_max, velocity_max_id = _array_extreme(
+                        arrays, "velocities_m_s", "pipe_ids", minimum=False
+                    )
+                    pmin_margin = metadata.get("margins", {}).get("Pmin", {})
+                    row: dict[str, Any] = {
+                        "network_id": network,
+                        "stage": stage,
+                        "scenario_id": scenario,
+                        "seed": seed,
+                        "status": metadata.get("status"),
+                        "result_kind": metadata.get("result_kind"),
+                        "feasible": feasible,
+                        "score": score,
+                        "baseline_score": baseline_score,
+                        "cost_delta_vs_baseline": (
+                            None if score is None or baseline_score is None
+                            else float(score) - float(baseline_score)
+                        ),
+                        "cost_pct_vs_baseline": (
+                            None if score is None or not baseline_score
+                            else 100.0 * (float(score) - float(baseline_score)) / float(baseline_score)
+                        ),
+                        "baseline_feasible": baseline_feasible,
+                        "feasibility_transition": (
+                            "unknown" if baseline_feasible is None or feasible is None
+                            else ("feasible_to_feasible" if baseline_feasible and feasible
+                                  else "feasible_to_infeasible" if baseline_feasible and not feasible
+                                  else "infeasible_to_feasible" if not baseline_feasible and feasible
+                                  else "infeasible_to_infeasible")
+                        ),
+                        "pressure_min_m": pressure_min,
+                        "pressure_min_junction_id": pressure_min_id,
+                        "velocity_max_m_s": velocity_max,
+                        "velocity_max_pipe_id": velocity_max_id,
+                        "pmin_minimum_margin_m": pmin_margin.get("minimum_margin_si"),
+                        "pmin_attaining_junction_id": pmin_margin.get("attaining_element_id"),
+                        "pmin_violating_junction_count": pmin_margin.get("violating_count"),
+                        "execution_time_seconds": metadata.get("execution_time_seconds"),
+                        "nfe": metadata.get("diagnostics", {}).get("nfe"),
+                        "n_sim": metadata.get("diagnostics", {}).get("n_sim"),
+                        "first_feasible_generation": metadata.get("diagnostics", {}).get(
+                            "pilot_progress", {}
+                        ).get("first_feasible_generation"),
+                    }
+                    design = _design_metrics(baseline_arrays, arrays)
+                    row.update(design)
+                    rows.append(row)
+                    if stage != RunStage.BASELINE_OPTIMIZATION.value and scenario != "baseline":
+                        transitions[network][f"{stage}/{scenario}"][row["feasibility_transition"]] += 1
+                        if score is not None and baseline_score is not None:
+                            paired_costs[network][f"{stage}/{scenario}"].append(
+                                float(score) - float(baseline_score)
+                            )
+                        if pressure_min is not None:
+                            base_pressure = _array_extreme(
+                                baseline_arrays, "pressures_m", "junction_ids", minimum=True
+                            )[0]
+                            if base_pressure is not None:
+                                paired_hydraulic[network][f"{stage}/{scenario}"].append(
+                                    float(pressure_min) - float(base_pressure)
+                                )
+                        if design["sum_absolute_diameter_change_m"] is not None:
+                            design_rows[network][f"{stage}/{scenario}"].append(
+                                float(design["sum_absolute_diameter_change_m"])
+                            )
+
+    # Compact descriptive aggregates; no confirmatory p-values are computed.
+    aggregate: dict[str, Any] = {}
+    for network in networks:
+        aggregate[network] = {}
+        for stage in STAGES:
+            aggregate[network][stage] = {}
+            for scenario in SCENARIOS:
+                subset = [
+                    row for row in rows
+                    if row["network_id"] == network
+                    and row["stage"] == stage
+                    and row["scenario_id"] == scenario
+                ]
+                aggregate[network][stage][scenario] = {
+                    "n": len(subset),
+                    "feasible_count": sum(row["feasible"] is True for row in subset),
+                    "infeasible_count": sum(row["feasible"] is False for row in subset),
+                    "cost": _finite_stats([row["score"] for row in subset if row["score"] is not None]),
+                    "cost_delta_vs_baseline": _finite_stats([
+                        row["cost_delta_vs_baseline"] for row in subset
+                        if row["cost_delta_vs_baseline"] is not None
+                    ]),
+                    "pmin_margin_m": _finite_stats([
+                        row["pmin_minimum_margin_m"] for row in subset
+                        if row["pmin_minimum_margin_m"] is not None
+                    ]),
+                    "pressure_min_m": _finite_stats([
+                        row["pressure_min_m"] for row in subset
+                        if row["pressure_min_m"] is not None
+                    ]),
+                    "velocity_max_m_s": _finite_stats([
+                        row["velocity_max_m_s"] for row in subset
+                        if row["velocity_max_m_s"] is not None
+                    ]),
+                    "changed_pipe_fraction": _finite_stats([
+                        row["changed_pipe_fraction"] for row in subset
+                        if row["changed_pipe_fraction"] is not None
+                    ]),
+                    "sum_absolute_diameter_change_m": _finite_stats([
+                        row["sum_absolute_diameter_change_m"] for row in subset
+                        if row["sum_absolute_diameter_change_m"] is not None
+                    ]),
+                    "first_feasible_generation": _finite_stats([
+                        row["first_feasible_generation"] for row in subset
+                        if row["first_feasible_generation"] is not None
+                    ]),
+                    "feasibility_transitions": dict(transitions[network].get(
+                        f"{stage}/{scenario}", {}
+                    )),
+                }
+    return {
+        "classification": "10-seed pilot; descriptive/operational only; not main-study data",
+        "study_id": store.manifest.study_id,
+        "protocol_version": store.manifest.protocol_version,
+        "repository_commit": store.manifest.repository_commit,
+        "study_status": store.manifest.status.value,
+        "verified_run_count": len(expected),
+        "status_counts": dict(statuses),
+        "networks": networks,
+        "pilot_seeds": seeds,
+        "scenario_definitions": list(store.manifest.scenarios),
+        "configuration": store.manifest.configuration,
+        "aggregates": aggregate,
+        "feasibility_transitions": {
+            network: {name: dict(counts) for name, counts in by_run.items()}
+            for network, by_run in transitions.items()
+        },
+        "run_rows": rows,
+        "analysis_notes": [
+            "Stage B measures the fixed Stage A design under a changed physical model; it does not re-optimize.",
+            "Stage C measures re-optimization under the changed physical model.",
+            "Cost deltas are paired to the same-network, same-seed Stage A baseline.",
+            "Feasibility transitions are paired to the same-network, same-seed Stage A baseline.",
+            "All summaries are descriptive; no pilot p-values or confirmatory claims are produced.",
+            "Diameter change metrics are unweighted because pipe lengths are not stored in the run NPZ artifacts.",
+            "Stage B baseline is a metadata reference to Stage A and is not an independent run.",
+        ],
+    }
+
+
+def write_analysis_outputs(report: dict[str, Any], output_dir: Path) -> tuple[Path, Path]:
+    """Write strict JSON report and flat per-run CSV table."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    json_path = output_dir / "pilot_analysis.json"
+    csv_path = output_dir / "pilot_run_metrics.csv"
+    json_path.write_text(
+        json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    rows = report["run_rows"]
+    if rows:
+        with csv_path.open("w", newline="", encoding="utf-8-sig") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+    else:
+        csv_path.write_text("", encoding="utf-8")
+    return json_path, csv_path
