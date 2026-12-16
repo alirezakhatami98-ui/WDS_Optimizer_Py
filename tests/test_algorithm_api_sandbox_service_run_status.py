@@ -142,11 +142,6 @@ def test_router_returns_run_not_found_for_missing_run(tmp_path):
     router = ReadOnlyServiceRequestRouter(
         selection,
         read_run_status,
-        lambda _: {
-            "service_state": "DEGRADED",
-            "capacity_state": "UNKNOWN",
-            "protocol_version": 1,
-        },
     )
     request = {
         "protocol_version": 1,
