@@ -113,21 +113,19 @@ def build_element_inspector(
                 add("Base demand", "Not available")
             pressure = _run_value(pressures, name, pressure_unit)
             run_fields = [_field("Simulated pressure", pressure)]
-            if pressure != "Not available":
-                p_value = _finite(pressures[name])
-                below = pmin is not None and p_value < pmin
-                above = pmax is not None and p_value > pmax
-                if below:
-                    status = "Below Pmin"
-                elif above:
-                    status = "Above Pmax"
-                elif pmin is not None or pmax is not None:
-                    status = "Within enabled pressure limits"
+            if pmin is not None or pmax is not None:
+                if pressure != "Not available":
+                    p_value = _finite(pressures[name])
+                    below = pmin is not None and p_value < pmin
+                    above = pmax is not None and p_value > pmax
+                    status = (
+                        "Below Pmin" if below
+                        else "Above Pmax" if above
+                        else "Within enabled pressure limits"
+                    )
                 else:
-                    status = "No pressure limits enabled"
+                    status = "Not available"
                 run_fields.append(_field("Pressure constraint status", status))
-            else:
-                run_fields.append(_field("Pressure constraint status", "Not available"))
             return {
                 "kind": kind, "name": name, "title": f"Junction · {name}",
                 "sections": [
