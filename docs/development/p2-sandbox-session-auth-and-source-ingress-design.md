@@ -3,7 +3,7 @@
 **Status:** Design proposal; no native implementation, Service installation, or Windows security changes authorized  
 **Date:** 2026-12-17  
 **Branch:** work/p2-windows-sandbox  
-**Related:** p2-sandbox-client-authentication-decision.md, p2-sandbox-service-ipc-contract.md, p2-sandbox-create-run-preparation-contract.md
+**Related:** p2-sandbox-client-authentication-decision.md, p2-sandbox-service-ipc-contract.md, p2-sandbox-create-run-preparation-contract.md, p2-snapshot-data-plane-contract.md
 
 > This document turns the accepted user/logon-session threat posture into a reviewable native design. It is not evidence that any Windows API, pipe ACL, token check, quota, or immutable-storage control has been implemented or verified. All mutation operations remain disabled.
 
@@ -33,13 +33,13 @@ Control messages must not carry source bytes, credentials, tokens, security desc
 
 ### 2.2 Source data plane
 
-Source bytes travel over a separate, one-upload, Service-created local Named Pipe endpoint. The data endpoint is not a general file-transfer service and is not an authorization root.
+Source bytes travel over the dedicated, one-upload, Service-created local Named Pipe already specified by the accepted T8.2-C1 contract in p2-snapshot-data-plane-contract.md. C1 is binding and is not superseded here: one transfer per existing Run; one source file; maximum source size 1 MiB; chunks no larger than 64 KiB; sequential chunks only; no parallel or resumable transfer; disconnect aborts the partial transfer and retry starts at byte zero; Service verifies exact length and SHA-256; publication is atomic; Worker access is read-only; staging, partial, and final bytes must all be charged to the hard quota for that same Run. The 1 MiB and 64 KiB values are accepted design limits, not values to be reselected.
 
-The control connection first requests a source-upload reservation. The Service authenticates and authorizes the control connection, checks source-format policy and declared length, reserves per-owner/session and aggregate upload capacity, creates a unique upload record and one-time data endpoint, and returns a Service-generated upload identifier and connection instructions. It never returns a filesystem path.
+The existing C1 sequence binds transfer to a Service-generated Run. The current Store reservation starts in REQUESTED, while the older C1 sequence describes PROVISIONING. Before implementation, the lifecycle must explicitly perform a guarded REQUESTED-to-PROVISIONING transition before accepting the transfer. The protocol also needs a reviewed handshake that lets the Host learn the Run ID and connect to the data pipe without falsely returning CreateRun success: the existing CreateRun success response remains PREPARED only. Do not invent a new BeginSourceUpload operation or return REQUESTED as CreateRun success; the exact two-phase wire handshake remains an open protocol amendment.
 
-The data endpoint has its own explicit DACL, rejects remote clients, and repeats OS-token authentication. It must bind the data connection to the same Service-derived owner/session and the specific pending upload. A pipe name, upload ID, random capability, or possession of a handle is not sufficient authentication. A capability may narrow a pending operation, but cannot replace token checks or owner authorization.
+The data endpoint has its own explicit DACL, rejects remote clients, and repeats OS-token authentication. It must bind the data connection to the same Service-derived owner/session and the specific pending Run. A pipe name, Run ID, random capability, or possession of a handle is not sufficient authentication. A capability may narrow a pending operation, but cannot replace token checks or owner authorization.
 
-A separate data endpoint preserves the control protocol's strict metadata-only framing. It accepts exactly one bounded upload, then closes. It has no read-from-arbitrary-path, write-to-arbitrary-path, directory-listing, or general-purpose filesystem operation.
+A separate data endpoint preserves the control protocol's strict metadata-only framing. It accepts exactly one bounded transfer, then closes. It has no read-from-arbitrary-path, write-to-arbitrary-path, directory-listing, or general-purpose filesystem operation.
 
 ## 3. Native client authentication
 
@@ -113,25 +113,25 @@ Host UI consent remains a product UX boundary and is not independently proven to
 
 ### 4.1 Source-format policy
 
-Before implementation, inventory the actual algorithm loader and define a closed, versioned source format. Do not assume arbitrary ZIP archives, directory trees, Python import paths, or package layouts are safe.
+The repository's current source-acquisition implementation already establishes the initial format: exactly one regular .py file, strict UTF-8 with optional UTF-8 BOM, and a hard 1 MiB maximum. plugin_metadata.py parses the single literal ALGORITHM_META assignment through AST/literal evaluation without importing or executing the module. The first Service ingress version must preserve this narrow format; ZIP archives, directories, multi-file packages, arbitrary import paths, and archive extraction are out of scope.
 
-The first ingress version should support the narrowest source shape compatible with the existing algorithm API. If one source file is sufficient, accept one source file only. If a multi-file package is required, define a closed manifest with strict maximum file count and total uncompressed byte count; normalized relative paths only; and rejection of absolute paths, drive prefixes, UNC paths, dot-dot traversal, alternate data streams, device names, reparse points, symlinks, hard-link semantics, and nested archive expansion.
+plugin_snapshot.py currently reads and hashes the Host-selected file, then PluginSnapshotStore creates a per-execution Host-side snapshot. That store is not a Service ingress implementation: on Windows it inherits the parent directory DACL and explicitly does not modify or certify that ACL. It must not be treated as protected Service storage or as proof of Worker read-only access.
 
-Do not implement archive extraction until its path and expansion rules have dedicated adversarial tests. The Service never imports or executes source during ingress.
+The Service accepts the exact single-file bytes over T8.2-C1, treats them as untrusted, independently verifies the registered digest, and never imports or executes source during ingress.
 
 ### 4.2 Begin upload and reserve capacity
 
-The control-plane BeginSourceUpload operation includes only a fixed source-format enum/version, declared total byte length, optionally a client-claimed SHA-256 digest used only as a consistency check, and a request/idempotency identifier.
+The existing Run-bound data-plane handshake carries only the Service-generated Run ID and declared source length before the body. The expected SHA-256 is already bound to the Run by the authenticated control-plane request. Do not add a separate BeginSourceUpload operation unless the control-protocol amendment explicitly adopts it.
 
-The Service validates the declaration against fixed product policy before allocating storage. It reserves a per-owner pending-upload slot, per-owner pending bytes, machine-wide pending-upload and byte capacity, a bounded staging allocation, and an upload deadline/inactivity timeout.
+The Service enforces the accepted C1 limits before and during transfer: declared size is greater than zero and no more than 1 MiB; each chunk is no more than 64 KiB; chunks are strictly sequential; at most one transfer is active for a Run; and cumulative bytes may never exceed the declared length or 1 MiB. The maximum source therefore requires at most 16 full-size chunks, with a possibly smaller final chunk. The Service also enforces finite connection, total-transfer, and idle deadlines plus per-session and machine-wide concurrency/rate limits.
 
-Limits must be explicit, finite, and versioned. Numeric values remain TBD pending loader inventory, representative algorithm sizes, storage design, and product policy; no guessed value is approved. Logical counters are not a substitute for hard filesystem/volume enforcement. If hard storage limits cannot be positively enforced, upload admission remains disabled.
+The staging, partial, and final files must be charged to the same Run's hard quota, and aggregate storage plus host/system reserve remain mandatory. Logical counters are not a substitute for hard filesystem/volume enforcement. If hard per-Run and aggregate storage limits cannot be positively enforced, upload admission remains disabled.
 
 ### 4.3 Stream into private staging
 
 The Service creates the staging object itself inside a protected Service-owned directory on the intended volume. The client never supplies a path or filename.
 
-The writer must create a new object without following reparse points or overwriting an existing object; use a server-generated opaque name; enforce exact declared length, maximum chunk size, chunk count, total bytes, deadline, and idle timeout while streaming; hash bytes incrementally inside the Service; reject early EOF, excess bytes, duplicate/out-of-order chunks, malformed framing, and digest mismatch; avoid loading the complete source into memory; close and flush the file through the platform's documented durability path before finalization; and keep the staging object inaccessible to the interactive user and Worker.
+The writer must create a new object without following reparse points or overwriting an existing object; use a server-generated opaque name; enforce the 1 MiB total and 64 KiB per-chunk limits, sequential chunk order, one-transfer-per-Run rule, exact declared length, total/idle deadlines, and cumulative byte count; hash bytes incrementally inside the Service; reject early EOF, excess bytes, duplicate/out-of-order chunks, malformed framing, and digest mismatch; avoid loading the complete source into memory; close and flush the file through the platform's documented durability path before finalization; and keep the staging object inaccessible to the interactive user and Worker.
 
 A client disconnect, timeout, malformed chunk, Service restart, or quota failure leaves an incomplete upload that is never resolvable as a valid source snapshot. It must be quarantined or reclaimed only through a separately verified, idempotent recovery process. Do not silently reuse a partial staging object.
 
@@ -163,7 +163,7 @@ No snapshot is deleted merely because a timestamp expired or a client disconnect
 
 The Service enforces per-owner/session and machine-wide ceilings for concurrent connections and pending handshakes; pending uploads and bytes; finalized snapshot count and bytes; Run concurrency and total allocated resources; upload/operation rate and CPU/time budgets; and retained staging/abandoned partials.
 
-Admission requires a durable reservation before accepting bytes. Reservation and finalization must be idempotent. A crash or uncertain commit is resolved by reopening durable state and inspecting the exact upload/snapshot record; never infer that capacity is free from a lost response.
+Admission requires the durable Run reservation and a guarded transition to PROVISIONING before accepting bytes. Reservation, transfer completion, publication, and capacity release must be idempotent. A crash or uncertain commit is resolved by reopening durable state and inspecting the exact Run/transfer/snapshot record; never infer that capacity is free from a lost response.
 
 Logical accounting must reconcile with observed on-disk usage. It does not replace hard volume/VHD quota enforcement. If the Service cannot prove the staging and snapshot volumes are bounded, ingress remains unavailable. No soft-quota fallback is permitted.
 
@@ -205,18 +205,18 @@ Tests require deterministic fault injection and target-Windows native evidence. 
 
 ## 8. Implementation sequence and explicit blockers
 
-1. Inventory the actual plugin loader and identify the narrowest compatible source artifact format; do not code an archive/package protocol before this is known.
+1. Review the existing single-file loader/source path end to end; retain the current .py/UTF-8/1 MiB contract and AST-only metadata extraction. Do not introduce package/archive support.
 2. Review exact pipe ACL principals and token policy, including user SID, logon SID, AuthenticationId, TokenSessionId, token type/level, AppContainer rejection, and fail-stop reversion handling.
-3. Define numeric frame/chunk/byte/count/deadline/concurrency/retention limits from representative inputs and an explicit resource budget.
-4. Complete storage threat review: Service-private directory ACLs, reparse-safe creation, volume identity, atomic publication, hard quota, crash recovery, and Worker read-only projection.
-5. Define durable upload/snapshot records and transaction boundaries against the selected active schema; do not silently introduce v3 writes while v2 is active.
+3. Reconcile the Run reservation handshake with the existing CreateRun PREPARED-only success contract and the REQUESTED-to-PROVISIONING lifecycle transition before implementation.
+4. Complete storage threat review: Service-private directory ACLs, reparse-safe creation, volume identity, atomic publication, per-Run hard quota, aggregate cap, crash recovery, and Worker read-only projection.
+5. Define durable transfer/snapshot records and transaction boundaries against the selected active schema; do not silently introduce v3 writes while v2 is active.
 6. Implement pure state-machine and byte-stream tests first, without installing a Service or changing machine security.
 7. Only after explicit user approval, prepare a separate target-Windows native verification plan for pipe/token behavior. Service installation, account/ACL changes, quota/VHD changes, and privileged/destructive operations require separate explicit approval.
 8. Keep CreateRun, StartRun, CancelRun, ReleaseRun, Worker resume, and arbitrary algorithm execution disabled until every independent gate is verified.
 
 ## 9. Decisions still required
 
-Unresolved: exact allowed client principals and DACL ACE set; whether control and data endpoints share a Service instance/security-descriptor template; token policy for elevation/restricted tokens/integrity/impersonation level; source artifact shape after loader inventory; numeric ingress/retention/resource limits; whether snapshot storage has a dedicated quota-controlled volume; durable upload/snapshot schema and v2/v3 migration placement; user-facing consent, retention, and deletion policy.
+Unresolved: exact allowed client principals and DACL ACE set; whether control and data endpoints share a Service instance/security-descriptor template; token policy for elevation/restricted tokens/integrity/impersonation level; exact two-phase Run-reservation/data-pipe wire handshake; finite timeout/concurrency/rate/retention policy; whether snapshot storage has a dedicated quota-controlled volume; durable upload/snapshot schema and v2/v3 migration placement; user-facing consent, retention, and deletion policy.
 
 No item above may be silently guessed during implementation.
 
