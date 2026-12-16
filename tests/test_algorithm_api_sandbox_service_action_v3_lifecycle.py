@@ -17,6 +17,9 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema imp
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_store import (
     SQLiteProductionActionV3Store, SQLiteProductionActionV3Verifier,
 )
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import (
+    ActionV3PrerequisiteError,
+)
 from wds_optimizer.algorithm_api.sandbox.service_ipc import RunState
 
 
@@ -330,3 +333,97 @@ def test_lifecycle_accepts_worker_closure_by_exact_job_worker_pair():
 
     assert result.status is LifecycleAssessmentStatus.JOURNAL_COMPLETE
     assert result.unclosed_resources == ()
+
+
+def _insert_reconciled_legacy_operation(
+    path, *, operation_id, kind, resource_key, phase,
+):
+    """Seed an archived-v2 row and its reconciled quarantine without v3 conversion."""
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("DROP TRIGGER legacy_archive_no_insert")
+        connection.execute(
+            """INSERT INTO legacy_resource_operations_v2
+               (operation_id, run_id, kind, resource_key, resource_type,
+                correlation_id, phase, attempt_count, created_at_utc,
+                updated_at_utc, result_code)
+               VALUES (?, 'run-life', ?, ?, 'WORKSPACE', ?, ?, 1, ?, ?, NULL)""",
+            (
+                operation_id, kind, resource_key, f"legacy-corr-{operation_id}",
+                phase, "2026-12-16T00:00:00Z", "2026-12-16T00:00:00Z",
+            ),
+        )
+        connection.execute(
+            """INSERT INTO legacy_operation_quarantine
+               (operation_id, run_id, reason_code, disposition, created_at_utc)
+               VALUES (?, 'run-life', 'UNSEQUENCED_V2_HISTORY',
+                       'RECONCILED', '2026-12-16T00:00:00Z')""",
+            (operation_id,),
+        )
+        connection.execute(
+            """CREATE TRIGGER legacy_archive_no_insert
+               BEFORE INSERT ON legacy_resource_operations_v2
+               BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END"""
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_archived_v2_operation_cannot_satisfy_v3_action_prerequisite(tmp_path):
+    path = _database(tmp_path)
+    store, _ = _reviewer(path)
+    _insert_reconciled_legacy_operation(
+        path,
+        operation_id="legacy-create-ws",
+        kind="CREATE_WORKSPACE",
+        resource_key="workspace-1",
+        phase="CONFIRMED",
+    )
+
+    with pytest.raises(ActionV3PrerequisiteError):
+        store.create_intent(ActionIntentRequest(
+            operation_id="v3-release-ws",
+            run_id="run-life",
+            kind=ActionKind.RELEASE_WORKSPACE,
+            primary=ResourceEndpoint(
+                "run-life", "workspace-1", ResourceType.WORKSPACE
+            ),
+            correlation_id="corr-v3-release-ws",
+            prerequisite_operation_ids=("legacy-create-ws",),
+        ))
+
+    assert store.list_action_attempts("run-life") == ()
+    assert store.list_legacy_resource_operations("run-life")[0].operation_id == (
+        "legacy-create-ws"
+    )
+
+
+def test_archived_v2_release_cannot_close_a_v3_materialized_resource(tmp_path):
+    path = _database(tmp_path)
+    store, reviewer = _reviewer(path)
+    _confirm(store, _create_workspace(store))
+    _insert_reconciled_legacy_operation(
+        path,
+        operation_id="legacy-release-ws",
+        kind="RELEASE_WORKSPACE",
+        resource_key="workspace-1",
+        phase="RELEASED_CONFIRMED",
+    )
+
+    # The archive reader can inspect the historical row, but the v3 lifecycle
+    # classifier must consume only v3 attempts and v3 resource incarnations.
+    archived = store.list_legacy_resource_operations("run-life")
+    assert len(archived) == 1
+    assert archived[0].operation_id == "legacy-release-ws"
+    assert tuple(item.operation_id for item in store.list_action_attempts("run-life")) == (
+        "create-ws",
+    )
+
+    result = reviewer.assess_run("run-life")
+
+    assert result.status is LifecycleAssessmentStatus.RESOURCE_CLOSURE_REQUIRED
+    assert tuple(item.resource_key for item in result.unclosed_resources) == (
+        "workspace-1",
+    )
