@@ -6,6 +6,13 @@ actions. The isolated v3 harness remains a separate test target.
 """
 from __future__ import annotations
 
+import sqlite3
+
+from .service_state_store import (
+    LegacyResourceOperationRecord,
+    ResourceOperationKind,
+    ResourceOperationPhase,
+)
 from .service_action_v3_production_schema import (
     ProductionActionSchemaV3Error,
     SQLiteProductionActionSchemaV3,
@@ -29,6 +36,51 @@ class SQLiteProductionActionV3Store(SQLiteActionV3Store):
                 "Production action store requires the complete verified Service schema v3."
             ) from exc
         finally:
+            connection.close()
+
+    def list_legacy_resource_operations(
+        self, run_id: str
+    ) -> tuple[LegacyResourceOperationRecord, ...]:
+        """Read archived v2 rows only; never reinterpret them as v3 attempts."""
+        if (
+            not isinstance(run_id, str)
+            or not run_id
+            or len(run_id) > 128
+            or not run_id.isascii()
+            or any(character.isspace() for character in run_id)
+        ):
+            raise ValueError("run_id must be a non-empty bounded ASCII token.")
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            rows = connection.execute(
+                """SELECT * FROM legacy_resource_operations_v2
+                   WHERE run_id=? ORDER BY created_at_utc, operation_id""",
+                (run_id,),
+            ).fetchall()
+            return tuple(
+                LegacyResourceOperationRecord(
+                    operation_id=row["operation_id"],
+                    run_id=row["run_id"],
+                    kind=ResourceOperationKind(row["kind"]),
+                    resource_key=row["resource_key"],
+                    phase=ResourceOperationPhase(row["phase"]),
+                    attempt_count=row["attempt_count"],
+                    created_at_utc=row["created_at_utc"],
+                    updated_at_utc=row["updated_at_utc"],
+                    result_code=row["result_code"],
+                    resource_type=row["resource_type"],
+                    correlation_id=row["correlation_id"],
+                )
+                for row in rows
+            )
+        except (sqlite3.Error, ValueError, TypeError) as exc:
+            raise ActionV3StoreError(
+                "Could not read the immutable legacy v2 operation archive."
+            ) from exc
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
             connection.close()
 
 
