@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 
+from wds_optimizer.algorithm_api.sandbox import service_state_store as state_store_module
 from wds_optimizer.algorithm_api.sandbox.service_state_store import (
     ConcurrentStateChange,
     IdempotencyConflict,
@@ -146,6 +147,55 @@ def test_run_reservation_rolls_back_all_rows_when_any_insert_fails(
         assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM idempotency").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM transition_journal").fetchone()[0] == 0
+    finally:
+        connection.close()
+
+
+def test_reservation_retry_recovers_when_response_is_lost_after_commit(
+    tmp_path, monkeypatch,
+):
+    store = make_store(tmp_path)
+    original_exit = state_store_module._Transaction.__exit__
+    failure = {"armed": True}
+
+    class LostResponseAfterCommit(RuntimeError):
+        pass
+
+    def commit_then_lose_response(transaction, exc_type, exc, traceback):
+        result = original_exit(transaction, exc_type, exc, traceback)
+        if exc_type is None and failure["armed"]:
+            failure["armed"] = False
+            raise LostResponseAfterCommit("simulated response loss after durable commit")
+        return result
+
+    monkeypatch.setattr(
+        state_store_module._Transaction, "__exit__", commit_then_lose_response,
+    )
+
+    with pytest.raises(LostResponseAfterCommit, match="response loss"):
+        reserve(store)
+
+    reopened = SQLiteServiceStateStore(store.database_path)
+    created_again, recovered = reserve(
+        reopened,
+        request=create_request(
+            sequence=1,
+            connection_id="6c7d8e9f-1021-4a32-8b43-5c6d7e8f9012",
+        ),
+    )
+
+    assert created_again is False
+    assert recovered.state is RunState.REQUESTED
+    assert recovered.state_version == 0
+    assert recovered.expires_at_utc is None
+    assert recovered.recovery_required is True
+    assert reopened.get_run(recovered.run_id) == recovered
+
+    connection = sqlite3.connect(reopened.database_path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM idempotency").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM transition_journal").fetchone()[0] == 1
     finally:
         connection.close()
 
