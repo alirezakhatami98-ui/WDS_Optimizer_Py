@@ -14,11 +14,14 @@ from typing import Any
 from .service_ipc import (
     PROTOCOL_VERSION,
     ServiceOperation,
-    ServiceProtocolError,
     validate_request,
     validate_response,
 )
-from .service_store_dispatch import ServiceStoreSelection
+from .service_store_dispatch import (
+    ServiceStoreSelection,
+    V2ServiceStoreSelection,
+    V3ServiceStoreSelection,
+)
 
 
 RunStatusReader = Callable[[ServiceStoreSelection, str], Mapping[str, Any]]
@@ -40,16 +43,10 @@ class ReadOnlyServiceRequestRouter:
     read_service_status: ServiceStatusReader
 
     def __post_init__(self) -> None:
-        if not isinstance(self.selection, ()):
-            # The concrete union is checked below without duck-typed probing.
-            from .service_store_dispatch import (
-                V2ServiceStoreSelection,
-                V3ServiceStoreSelection,
-            )
-            if not isinstance(
-                self.selection, (V2ServiceStoreSelection, V3ServiceStoreSelection)
-            ):
-                raise TypeError("selection must be a typed v2 or v3 Service Store selection.")
+        if not isinstance(
+            self.selection, (V2ServiceStoreSelection, V3ServiceStoreSelection)
+        ):
+            raise TypeError("selection must be a typed v2 or v3 Service Store selection.")
         if not callable(self.read_run_status) or not callable(self.read_service_status):
             raise TypeError("read-only status providers must be callable.")
 
