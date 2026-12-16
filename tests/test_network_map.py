@@ -186,7 +186,7 @@ def test_pressure_mode_uses_node_values_constraints_and_labels(
     assert junctions.mode == "markers+text"
     assert list(junctions.text) == ["J1", "J2"]
     assert junctions.marker.showscale is True
-    assert "Pressure: %{customdata[1]:.2f} m" in junctions.hovertemplate
+    assert "Pressure: %{customdata[2]:.2f} m" in junctions.hovertemplate
     assert "Pmin=30.00" in junctions.hovertemplate
     assert "Pmax=50.00" in junctions.hovertemplate
     assert list(junctions.customdata[0]) == ["node", "J1", pytest.approx(25.0)]
@@ -353,7 +353,7 @@ def test_invalid_coordinates_are_skipped_without_failing(network, coordinates):
     fig = build_network_figure(network, mode="preview")
 
     junctions = next(trace for trace in fig.data if trace.name == "Junctions")
-    assert list(junctions.customdata) == ["J1"]
+    assert list(junctions.customdata) == [["node", "J1"]]
     assert fig.layout.meta["coordinate_diagnostics"]
 
 
