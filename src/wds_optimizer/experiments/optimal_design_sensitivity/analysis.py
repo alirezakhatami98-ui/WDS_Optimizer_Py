@@ -72,6 +72,10 @@ def _array_extreme(
     ids = arrays.get(ids_name)
     if values is None or ids is None or values.size == 0:
         return None, None
+    if values.ndim != 1 or ids.ndim != 1 or values.size != ids.size:
+        raise ArtifactIntegrityError(
+            f"Hydraulic array {array_name!r} is not aligned with {ids_name!r}."
+        )
     index = int(np.argmin(values) if minimum else np.argmax(values))
     return float(values[index]), str(ids[index])
 
@@ -237,6 +241,17 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
                     }
                     design = _design_metrics(baseline_arrays, arrays)
                     row.update(design)
+                    if stage == RunStage.FIXED_DESIGN.value:
+                        if score is None or baseline_score is None or not np.isclose(
+                            float(score), float(baseline_score), rtol=1e-12, atol=1e-10
+                        ):
+                            raise ArtifactIntegrityError(
+                                f"Stage B fixed-design cost invariant failed: {value}"
+                            )
+                        if design["changed_pipe_count"] != 0:
+                            raise ArtifactIntegrityError(
+                                f"Stage B changed the fixed Stage A design: {value}"
+                            )
                     rows.append(row)
                     if stage == RunStage.REOPTIMIZATION.value:
                         base_position = baseline_arrays.get("diameter_position_m")
