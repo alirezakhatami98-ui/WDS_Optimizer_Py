@@ -11,17 +11,17 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest user-verified commit:** `36ce224` — startup readiness classifier (17 tests) plus Run status/router/production schema regression (37 tests) on Windows  
+**Latest user-verified commit:** `de00915` — version-specific startup assessment adapters; focused adapter and recovery/readiness regression: 57 tests passed on Windows  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service startup orchestration and readiness — version-specific recovery integration  
-**Current sub-phase:** target-Windows verification of version-specific startup assessment adapters, then GetServiceStatus readiness wiring  
-**Latest user-reported Windows verification (2026-12-17):** startup readiness classifier **17 passed in 0.72s**; Run status + router + production v3 store/schema regression **37 passed in 2.21s**. The version-specific startup assessment adapter is the next unverified code slice; these results do not verify production Service startup, native enforcement, or capacity availability.
+**Current sub-phase:** GetServiceStatus derives status from a fresh version-specific startup assessment; target-Windows verification of router wiring is next  
+**Latest user-reported Windows verification (2026-12-17):** version-specific startup assessment **5 passed in 0.89s**; startup readiness + v3 startup review + v2 recovery + Store dispatcher regression **52 passed in 2.51s**. GetServiceStatus wiring is implemented but awaits target-Windows verification. These results do not verify production Service startup, native enforcement, or capacity availability.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
 ### 0.1 Overall position
 
-We are **not at production sandbox completion**. The project has made substantial progress on the trusted subprocess architecture and on the durable Service/recovery foundation. The active task is now the Service startup/readiness layer over the existing version-specific persistence and recovery models. Schema-v2 remains the active default; schema-v3 remains an isolated production-schema path. The current slice connects their read-only recovery reviewers to one conservative readiness report before wiring that report into GetServiceStatus.
+We are **not at production sandbox completion**. The project has made substantial progress on the trusted subprocess architecture and on the durable Service/recovery foundation. The active task is now the Service startup/readiness layer over the existing version-specific persistence and recovery models. Schema-v2 remains the active default; schema-v3 remains an isolated production-schema path. The current slice connects their read-only recovery reviewers to one conservative readiness report, and the router now recomputes that assessment for each GetServiceStatus request.
 
 The active Service database and default initializer are still **schema v2**. The v3 schema/store/verifier/recovery/lifecycle components are isolated implementations and test fixtures. No v2→v3 migration has been wired into Service startup, and no production Service activation or arbitrary user-algorithm execution is enabled.
 
@@ -143,8 +143,9 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [x] Implement explicit v2/v3 Run status readers and v3 full-Service Run projection; target-Windows verification passed (6 focused tests; router + production store/schema regression 31 passed). Missing Runs map to RUN_NOT_FOUND.
 - [x] Define the pure fail-closed Service startup readiness classifier and twelve mandatory gates in `service_startup_readiness.py` and its contract; target-Windows verification passed (17 tests).
 - [x] Implement `service_startup_assessment.py`: exact v2/v3 Store dispatch to the matching read-only recovery reviewer; unresolved work requires operator review; native/security gates remain UNVERIFIED; capacity remains UNKNOWN.
-- [ ] Target-Windows verify the new startup assessment adapter and its v2/v3 recovery/error cases.
-- [ ] Replace the injected GetServiceStatus provider with the immutable readiness assessment; until then no production READY/AVAILABLE claim is permitted.
+- [x] Target-Windows verify the startup assessment adapter and its v2/v3 recovery/error cases (5 focused tests; 52-test readiness/recovery/dispatch regression).
+- [x] Replace the injected GetServiceStatus provider with a fresh immutable readiness assessment on every request; native gates remain UNVERIFIED and capacity UNKNOWN.
+- [ ] Target-Windows verify GetServiceStatus router integration, assessment exception handling, and no-mutation behavior.
 
 **P3.2 Writer and lifecycle boundary**
 - [x] Define the version-specific v3 write boundary and v2 writer-retirement invariants in `p2-sandbox-v2-writer-retirement-contract.md` (design only; implementation remains pending).
@@ -1688,3 +1689,12 @@ The adapter accepts only the discriminated v2/v3 Store selection. For v2 it invo
 The adapter does not accept a provider callback, perform writes, authorize cleanup, or claim that a successful journal review proves native state. It is not yet connected to the router's GetServiceStatus provider.
 
 **Verification:** implementation and focused tests committed; target-Windows execution pending. The prior 17 + 37 test results apply to the readiness classifier and existing status/router code, not this new adapter.
+
+
+### New implementation slice — GetServiceStatus startup-assessment wiring
+
+Updated `service_request_router.py` so `GetServiceStatus` no longer accepts an injected Service-status callback. Each validated request recomputes `assess_service_startup()` from the exact typed v2/v3 Store selection and projects only the existing protocol fields: `service_state`, `capacity_state`, and `protocol_version`. No cached readiness snapshot is reused. `GetRunStatus` keeps its explicit read-only reader, and all state-changing operations remain disabled.
+
+The route maps assessment exceptions or malformed projections to the existing generic retryable `SERVICE_UNAVAILABLE` response. The protocol payload is intentionally unchanged. Since native identity, code integrity, ACL, transport, Host authentication, native evidence, storage, resource policy, and capacity gates remain UNVERIFIED, the current model cannot report READY or AVAILABLE/AT_LIMIT.
+
+**Verification:** implementation and updated router tests committed; target-Windows execution is pending. The latest user-verified results apply to the preceding startup assessment adapter (5 focused tests and 52-test recovery/readiness/dispatch regression), not this router change.
