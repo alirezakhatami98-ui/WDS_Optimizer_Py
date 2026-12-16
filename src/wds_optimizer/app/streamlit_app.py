@@ -4080,7 +4080,15 @@ def _render_map_tab():
         show_labels=show_labels,
         units=units,
     )
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(
+        fig,
+        width="stretch",
+        config={
+            "scrollZoom": True,
+            "displaylogo": False,
+            "modeBarButtonsToAdd": ["resetScale2d"],
+        },
+    )
     diagnostics = (fig.layout.meta or {}).get(
         "coordinate_diagnostics", []
     )

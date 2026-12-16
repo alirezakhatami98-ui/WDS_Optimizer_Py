@@ -62,7 +62,7 @@ report = ["matplotlib>=3.7,<4.0"]
 # GUI extras: the full Streamlit stack.  The API and CLI never import
 # these, so a headless deployment does not need them.
 gui = [
-    "streamlit>=1.30",
+    "streamlit>=1.35",
     "plotly>=5.18",
 ]
 
@@ -71,7 +71,7 @@ dev = [
     "pytest>=7.4",
     "tqdm>=4.66",
     "matplotlib>=3.7,<4.0",
-    "streamlit>=1.30",
+    "streamlit>=1.35",
     "plotly>=5.18",
 ]
 
@@ -80,7 +80,7 @@ dev = [
 all = [
     "tqdm>=4.66",
     "matplotlib>=3.7,<4.0",
-    "streamlit>=1.30",
+    "streamlit>=1.35",
     "plotly>=5.18",
 ]
 

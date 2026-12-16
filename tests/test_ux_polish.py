@@ -354,3 +354,31 @@ def test_sensitivity_validator_checks_parameter_ranges(app_source):
     assert 'minimum = info.get("min")' in app_source
     assert 'maximum = info.get("max")' in app_source
     assert "math.isfinite(value)" in app_source
+
+
+def test_network_map_enables_scroll_zoom_and_reset(app_source):
+    """The schematic map exposes Plotly zoom and an explicit reset control."""
+    map_start = app_source.index("def _render_map_tab():")
+    map_end = app_source.index("\ndef _render_all_runs_tab():", map_start)
+    map_source = app_source[map_start:map_end]
+
+    assert '"scrollZoom": True' in map_source
+    assert '"displaylogo": False' in map_source
+    assert '"modeBarButtonsToAdd": ["resetScale2d"]' in map_source
+    assert 'st.plotly_chart(' in map_source
+
+
+def test_gui_dependency_sets_require_streamlit_135_or_newer():
+    import tomllib
+    from pathlib import Path
+
+    project_file = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    project = tomllib.loads(project_file.read_text(encoding="utf-8"))
+    optional = project["project"]["optional-dependencies"]
+
+    for extra in ("gui", "dev", "all"):
+        assert "streamlit>=1.35" in optional[extra]
+        assert not any(
+            requirement == "streamlit>=1.30"
+            for requirement in optional[extra]
+        )
