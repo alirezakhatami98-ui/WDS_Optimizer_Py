@@ -126,14 +126,14 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 #### P3 — V2→V3 migration readiness and consumer cutover (**ACTIVE PHASE**)
 
 **P3.1 Consumer inventory and read-path separation**
-- [~] First-pass source inventory of v2 readers, writers, and lifecycle consumers recorded in `p2-sandbox-schema-v3-legacy-consumer-audit.md`; repository-wide test, documentation, examples, and external/public-caller audit remains open.
+- [~] First-pass source inventory and focused classification of seven core v2 state-store/recovery test modules recorded in `p2-sandbox-schema-v3-legacy-consumer-audit.md`; full test-tree, scripts, notebooks, docs, and external/public-caller audit remains open.
 - [x] Define migration readiness order and cutover prerequisites in `p2-sandbox-schema-v2-to-v3-migration-readiness.md`.
 - [x] Preserve v2 rows in a separate immutable archive and unresolved legacy quarantine in the v3 model.
 - [x] Add an explicit v3 archive read adapter returning `LegacyResourceOperationRecord` DTOs.
 - [x] Add a separate read-only legacy recovery reviewer over archived v2 DTOs and v3 quarantine; Windows tests verified.
 - [x] Add a separate read-only evidence review adapter for archived v2 DTOs, preserving exact legacy evidence binding and conservative ambiguity; Windows tests verified.
 - [x] Verify aggregate startup report: candidate enumeration, semantic verification, v3 attempts, archived-v2 operations, and quarantine are captured from one SQLite snapshot; evidence providers run only after the snapshot closes. Unresolved legacy quarantine suppresses archived-v2 evidence collection.
-- [~] Complete repository-wide consumer inventory: production source first-pass is documented; tests, scripts, notebooks, docs, and downstream/public API callers remain to be checked and classified as migrate, retire, or compatibility-only.
+- [~] Complete repository-wide consumer inventory: targeted production-source scan and seven core test-module classifications are documented; remaining tests, scripts, notebooks, docs, and downstream/public API callers remain to be checked and classified as migrate, retire, or compatibility-only.
 - [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query at the service boundary, without losing legacy quarantine candidates.
 - [ ] Add cross-version tests proving that v2 archive records remain inspectable but never satisfy v3 action prerequisites, attempt completion, or resource closure.
 
