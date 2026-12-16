@@ -150,7 +150,6 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     design_changes: list[dict[str, Any]] = []
     transitions: dict[str, dict[str, dict[str, int]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
-    paired_costs: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
 
     for network in networks:
         for seed in seeds:
@@ -174,114 +173,114 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
                 *[(RunStage.REOPTIMIZATION.value, scenario) for scenario in SCENARIOS if scenario != "baseline"],
             ]
             for stage, scenario in combinations:
-                    value = keys_by_tuple[(network, stage, scenario, seed)]
-                    metadata = metadata_by_key[value]
-                    arrays = arrays_by_key[value]
-                    score = metadata.get("score")
-                    feasible = metadata.get("feasible")
-                    pressure_min, pressure_min_id = _array_extreme(
-                        arrays, "pressures_m", "junction_ids", minimum=True
-                    )
-                    velocity_max, velocity_max_id = _array_extreme(
-                        arrays, "velocities_m_s", "pipe_ids", minimum=False
-                    )
-                    pmin_margin = metadata.get("margins", {}).get("Pmin", {})
-                    row: dict[str, Any] = {
-                        "network_id": network,
-                        "stage": stage,
-                        "scenario_id": scenario,
-                        "seed": seed,
-                        "status": metadata.get("status"),
-                        "result_kind": metadata.get("result_kind"),
-                        "feasible": feasible,
-                        "score": score,
-                        "baseline_score": baseline_score,
-                        "cost_delta_vs_baseline": (
-                            None if score is None or baseline_score is None
-                            else float(score) - float(baseline_score)
-                        ),
-                        "cost_pct_vs_baseline": (
-                            None if score is None or not baseline_score
-                            else 100.0 * (float(score) - float(baseline_score)) / float(baseline_score)
-                        ),
-                        "baseline_feasible": baseline_feasible,
-                        "feasibility_transition": (
-                            "unknown" if baseline_feasible is None or feasible is None
-                            else ("feasible_to_feasible" if baseline_feasible and feasible
-                                  else "feasible_to_infeasible" if baseline_feasible and not feasible
-                                  else "infeasible_to_feasible" if not baseline_feasible and feasible
-                                  else "infeasible_to_infeasible")
-                        ),
-                        "pressure_min_m": pressure_min,
-                        "pressure_min_junction_id": pressure_min_id,
-                        "velocity_max_m_s": velocity_max,
-                        "velocity_max_pipe_id": velocity_max_id,
-                        "pmin_minimum_margin_m": pmin_margin.get("minimum_margin_si"),
-                        "pmin_margin_delta_vs_baseline_m": (
-                            None if pmin_margin.get("minimum_margin_si") is None
-                            or baseline_pmin_margin is None
-                            else float(pmin_margin["minimum_margin_si"]) - float(baseline_pmin_margin)
-                        ),
-                        "pressure_min_delta_vs_baseline_m": (
-                            None if pressure_min is None or baseline_pressure_min is None
-                            else float(pressure_min) - float(baseline_pressure_min)
-                        ),
-                        "velocity_max_delta_vs_baseline_m_s": (
-                            None if velocity_max is None or baseline_velocity_max is None
-                            else float(velocity_max) - float(baseline_velocity_max)
-                        ),
-                        "pmin_attaining_junction_id": pmin_margin.get("attaining_element_id"),
-                        "pmin_violating_junction_count": pmin_margin.get("violating_count"),
-                        "execution_time_seconds": metadata.get("execution_time_seconds"),
-                        "nfe": metadata.get("diagnostics", {}).get("nfe"),
-                        "n_sim": metadata.get("diagnostics", {}).get("n_sim"),
-                        "first_feasible_generation": metadata.get("diagnostics", {}).get(
-                            "pilot_progress", {}
-                        ).get("first_feasible_generation"),
-                    }
-                    design = _design_metrics(baseline_arrays, arrays)
-                    row.update(design)
-                    if stage == RunStage.FIXED_DESIGN.value:
-                        if score is None or baseline_score is None or not np.isclose(
-                            float(score), float(baseline_score), rtol=1e-12, atol=1e-10
+                value = keys_by_tuple[(network, stage, scenario, seed)]
+                metadata = metadata_by_key[value]
+                arrays = arrays_by_key[value]
+                score = metadata.get("score")
+                feasible = metadata.get("feasible")
+                pressure_min, pressure_min_id = _array_extreme(
+                    arrays, "pressures_m", "junction_ids", minimum=True
+                )
+                velocity_max, velocity_max_id = _array_extreme(
+                    arrays, "velocities_m_s", "pipe_ids", minimum=False
+                )
+                pmin_margin = metadata.get("margins", {}).get("Pmin", {})
+                row: dict[str, Any] = {
+                    "network_id": network,
+                    "stage": stage,
+                    "scenario_id": scenario,
+                    "seed": seed,
+                    "status": metadata.get("status"),
+                    "result_kind": metadata.get("result_kind"),
+                    "feasible": feasible,
+                    "score": score,
+                    "baseline_score": baseline_score,
+                    "cost_delta_vs_baseline": (
+                        None if score is None or baseline_score is None
+                        else float(score) - float(baseline_score)
+                    ),
+                    "cost_pct_vs_baseline": (
+                        None if score is None or not baseline_score
+                        else 100.0 * (float(score) - float(baseline_score)) / float(baseline_score)
+                    ),
+                    "baseline_feasible": baseline_feasible,
+                    "feasibility_transition": (
+                        "unknown" if baseline_feasible is None or feasible is None
+                        else ("feasible_to_feasible" if baseline_feasible and feasible
+                              else "feasible_to_infeasible" if baseline_feasible and not feasible
+                              else "infeasible_to_feasible" if not baseline_feasible and feasible
+                              else "infeasible_to_infeasible")
+                    ),
+                    "pressure_min_m": pressure_min,
+                    "pressure_min_junction_id": pressure_min_id,
+                    "velocity_max_m_s": velocity_max,
+                    "velocity_max_pipe_id": velocity_max_id,
+                    "pmin_minimum_margin_m": pmin_margin.get("minimum_margin_si"),
+                    "pmin_margin_delta_vs_baseline_m": (
+                        None if pmin_margin.get("minimum_margin_si") is None
+                        or baseline_pmin_margin is None
+                        else float(pmin_margin["minimum_margin_si"]) - float(baseline_pmin_margin)
+                    ),
+                    "pressure_min_delta_vs_baseline_m": (
+                        None if pressure_min is None or baseline_pressure_min is None
+                        else float(pressure_min) - float(baseline_pressure_min)
+                    ),
+                    "velocity_max_delta_vs_baseline_m_s": (
+                        None if velocity_max is None or baseline_velocity_max is None
+                        else float(velocity_max) - float(baseline_velocity_max)
+                    ),
+                    "pmin_attaining_junction_id": pmin_margin.get("attaining_element_id"),
+                    "pmin_violating_junction_count": pmin_margin.get("violating_count"),
+                    "execution_time_seconds": metadata.get("execution_time_seconds"),
+                    "nfe": metadata.get("diagnostics", {}).get("nfe"),
+                    "n_sim": metadata.get("diagnostics", {}).get("n_sim"),
+                    "first_feasible_generation": metadata.get("diagnostics", {}).get(
+                        "pilot_progress", {}
+                    ).get("first_feasible_generation"),
+                }
+                design = _design_metrics(baseline_arrays, arrays)
+                row.update(design)
+                if stage == RunStage.FIXED_DESIGN.value:
+                    if score is None or baseline_score is None or not np.isclose(
+                        float(score), float(baseline_score), rtol=1e-12, atol=1e-10
+                    ):
+                        raise ArtifactIntegrityError(
+                            f"Stage B fixed-design cost invariant failed: {value}"
+                        )
+                    if design["changed_pipe_count"] != 0:
+                        raise ArtifactIntegrityError(
+                            f"Stage B changed the fixed Stage A design: {value}"
+                        )
+                rows.append(row)
+                if stage == RunStage.REOPTIMIZATION.value:
+                    base_position = baseline_arrays.get("diameter_position_m")
+                    scenario_position = arrays.get("diameter_position_m")
+                    pipe_ids = arrays.get("pipe_ids", baseline_arrays.get("pipe_ids"))
+                    if (
+                        base_position is not None
+                        and scenario_position is not None
+                        and pipe_ids is not None
+                        and base_position.shape == scenario_position.shape == pipe_ids.shape
+                    ):
+                        for pipe_id, base_diameter, scenario_diameter in zip(
+                            pipe_ids, base_position, scenario_position
                         ):
-                            raise ArtifactIntegrityError(
-                                f"Stage B fixed-design cost invariant failed: {value}"
-                            )
-                        if design["changed_pipe_count"] != 0:
-                            raise ArtifactIntegrityError(
-                                f"Stage B changed the fixed Stage A design: {value}"
-                            )
-                    rows.append(row)
-                    if stage == RunStage.REOPTIMIZATION.value:
-                        base_position = baseline_arrays.get("diameter_position_m")
-                        scenario_position = arrays.get("diameter_position_m")
-                        pipe_ids = arrays.get("pipe_ids", baseline_arrays.get("pipe_ids"))
-                        if (
-                            base_position is not None
-                            and scenario_position is not None
-                            and pipe_ids is not None
-                            and base_position.shape == scenario_position.shape == pipe_ids.shape
-                        ):
-                            for pipe_id, base_diameter, scenario_diameter in zip(
-                                pipe_ids, base_position, scenario_position
-                            ):
-                                design_changes.append({
-                                    "network_id": network,
-                                    "scenario_id": scenario,
-                                    "seed": seed,
-                                    "pipe_id": str(pipe_id),
-                                    "baseline_diameter_m": float(base_diameter),
-                                    "scenario_diameter_m": float(scenario_diameter),
-                                    "diameter_delta_m": float(scenario_diameter - base_diameter),
-                                    "changed": bool(abs(float(scenario_diameter - base_diameter)) > 1e-12),
-                                })
-                    if stage != RunStage.BASELINE_OPTIMIZATION.value and scenario != "baseline":
-                        transitions[network][f"{stage}/{scenario}"][row["feasibility_transition"]] += 1
-                        if score is not None and baseline_score is not None:
-                            paired_costs[network][f"{stage}/{scenario}"].append(
-                                float(score) - float(baseline_score)
-                            )
+                            design_changes.append({
+                                "network_id": network,
+                                "scenario_id": scenario,
+                                "seed": seed,
+                                "pipe_id": str(pipe_id),
+                                "baseline_diameter_m": float(base_diameter),
+                                "scenario_diameter_m": float(scenario_diameter),
+                                "diameter_delta_m": float(scenario_diameter - base_diameter),
+                                "changed": bool(abs(float(scenario_diameter - base_diameter)) > 1e-12),
+                            })
+                if stage != RunStage.BASELINE_OPTIMIZATION.value and scenario != "baseline":
+                    transitions[network][f"{stage}/{scenario}"][row["feasibility_transition"]] += 1
+                    if score is not None and baseline_score is not None:
+                        paired_costs[network][f"{stage}/{scenario}"].append(
+                            float(score) - float(baseline_score)
+                        )
 
     # Compact descriptive aggregates; no confirmatory p-values are computed.
     aggregate: dict[str, Any] = {}
