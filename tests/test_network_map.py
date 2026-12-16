@@ -404,8 +404,12 @@ def test_pipe_midpoint_targets_carry_link_identity(network):
     assert list(targets.x) == pytest.approx([-50.0, 50.0])
     assert list(targets.y) == pytest.approx([0.0, 25.0])
     assert list(targets.customdata) == [["link", "P1"], ["link", "P2"]]
+    assert targets.marker.size == 16
+    assert targets.marker.line.width == 2
+    assert targets.hovertemplate == (
+        "<b>Pipe %{customdata[1]}</b><br>Click to select<extra></extra>"
+    )
     assert targets.showlegend is False
-    assert targets.hoverinfo == "skip"
 
 
 def test_validate_map_selection_accepts_current_visible_elements(network):
