@@ -62,7 +62,7 @@ from wds_optimizer.app.map_inspector import build_element_inspector
 from wds_optimizer.app.network_map import (
     add_map_selection_overlay,
     build_network_figure, validate_map_result_alignment,
-    selection_from_plotly_event, validate_map_selection,
+    map_selection_event_state, validate_map_selection,
 )
 from wds_optimizer.app.state import init_state
 from wds_optimizer.app.uploads import read_uploaded
@@ -4138,9 +4138,17 @@ def _render_map_tab():
             "modeBarButtonsToAdd": ["resetScale2d"],
         },
     )
-    selected_element = selection_from_plotly_event(chart_event, wn)
-    if selected_element is not None:
-        st.session_state["network_map_selected_element"] = selected_element
+    event_received, selected_element = map_selection_event_state(
+        chart_event, wn
+    )
+    if event_received and selected_element != current_selection:
+        if selected_element is None:
+            st.session_state.pop("network_map_selected_element", None)
+        else:
+            st.session_state["network_map_selected_element"] = selected_element
+        # The figure was built using the previous selection. Rerun now so
+        # the overlay and inspector are rendered from the same new identity.
+        st.rerun()
 
     persisted_selection = st.session_state.get("network_map_selected_element")
 
