@@ -12,9 +12,9 @@
 **Last updated:** 2026-12-16  
 **Active branch:** `work/p2-windows-sandbox`  
 **Code state verified by the latest local test run:** `00f84f75b7e7e9bb5e975890f3ac1a6796121ac4`  
-**Dashboard update commit:** `a5e7c01a65a524312182d72c1d3a120f885de5b8`  
+**Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
-**Current sub-phase:** v3 legacy archive read compatibility  
+**Current sub-phase:** v3 legacy recovery read-path separation  
 **Latest developer-reported verification:** production-store tests **7 passed in 0.96s**; production-schema + production-store + migration-rename regression **24 passed in 1.74s**; `git diff --check` clean.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
@@ -127,8 +127,8 @@ A checked item means only the scope written in that item is complete. It does no
 - [x] Define migration readiness order and cutover prerequisites in `p2-sandbox-schema-v2-to-v3-migration-readiness.md`.
 - [x] Preserve v2 rows in a separate immutable archive and unresolved legacy quarantine in the v3 model.
 - [x] Add an explicit v3 archive read adapter returning `LegacyResourceOperationRecord` DTOs.
-- [ ] Refactor legacy recovery review/orchestration to consume the archived v2 DTO and v3 quarantine without treating archived rows as v3 action attempts.
-- [ ] Refactor legacy evidence review and its bindings to the archive/quarantine model, preserving conservative ambiguity.
+- [~] Add a separate read-only legacy recovery reviewer over archived v2 DTOs and v3 quarantine; implementation is committed, local test verification is pending.
+- [ ] Refactor legacy evidence review and its bindings to the archive/quarantine model, preserving conservative ambiguity. This is the next P3.1 slice after the recovery reviewer is verified.
 - [ ] Audit every consumer of v2 `resource_operations`, including indirect imports, helper methods, tests, recovery predicates, and lifecycle checks; classify each as migrate, retire, or compatibility-only.
 - [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query at the service boundary, without losing legacy quarantine candidates.
 - [ ] Add cross-version tests proving that v2 archive records remain inspectable but never satisfy v3 action prerequisites, attempt completion, or resource closure.
@@ -159,7 +159,7 @@ A checked item means only the scope written in that item is complete. It does no
 - [ ] Run the complete Service/recovery/lifecycle regression suite against the migrated database.
 - [ ] Record the exact migration version, backup/rollback strategy, and compatibility behavior.
 
-**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **We are currently in P3.1, with the archive reader implemented; the next work is to refactor the remaining legacy recovery/evidence consumers.**
+**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **We are currently in P3.1: the archive reader is verified; the separate legacy recovery reviewer is implemented but awaits local verification; then we proceed to the legacy evidence adapter.**
 
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
 
