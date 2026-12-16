@@ -172,3 +172,28 @@ This is a schema scaffold only. It does not yet expose an action-intent transact
 - Follow-up adversarial tests now deliberately tamper with the append-only event ledger (after dropping its guard trigger in the test fixture), introduce a resource-sequence gap/counter disagreement, and remove a required registry prerequisite edge. These cases verify that the report identifies semantic corruption rather than only accepting store-generated happy paths.
 
 **Boundaries:** this is a consistency verifier, not an evidence authenticator. It does not repair or mutate records, prove native resource state, validate OS handles/ACLs/Job membership, authorize cleanup or Worker resume, migrate v2, activate schema v3, or integrate with the Service. A successful report means only that the checked SQLite invariants are internally consistent.
+
+
+## 9. Implementation progress — v3 archived-v2 recovery read model
+
+**Implemented and locally verified on 2026-12-17; active Service schema remains v2.**
+
+- Added `service_action_v3_legacy_recovery.py` with a read-only reviewer over the immutable v2 archive and the independent v3 legacy-quarantine ledger.
+- Candidate, archive, and quarantine reads share one SQLite snapshot.
+- Archived v2 rows remain `LegacyResourceOperationRecord` values and are never converted into sequenced v3 action attempts.
+- Unresolved quarantine is surfaced independently and takes precedence over legacy observation classification.
+- Runs selected solely for unresolved v3 action attempts may correctly report no legacy archive work; the v3 action recovery reviewer remains responsible for those attempts.
+- Windows verification reported: focused legacy recovery **8 passed in 1.95s**; 11-module production-schema/store/recovery/evidence/lifecycle regression **114 passed in 7.67s**.
+
+## 10. Implementation progress — v3 archived-v2 evidence review adapter
+
+**Implemented and locally verified on 2026-12-17; active Service schema remains v2.**
+
+- Added `service_action_v3_legacy_evidence_review.py`, accepting only archived `LegacyResourceOperationRecord` values.
+- Reuses the existing legacy evidence schema and exact binding validator for Service instance, Run, operation, resource key/type, and freshness.
+- Reviews only non-`RELEASED_CONFIRMED` archive rows. Missing provider/results, provider exceptions, multiple results, stale or mismatched evidence are classified conservatively.
+- Structurally accepted results remain `ACCEPTED_UNVERIFIED`; no provider authentication, native truth, cleanup, termination, release, or Worker-resume authority is implied.
+- The adapter is pure and database-independent. The caller must supply archive rows from the same immutable snapshot used for recovery classification and invoke the provider after closing that snapshot.
+- Windows verification reported: adapter tests **8 passed in 0.35s**; legacy evidence compatibility + adapter tests **42 passed in 0.37s**; 13-module production-schema/store/recovery/evidence/lifecycle regression **156 passed in 7.98s**; `git diff --check` clean.
+
+**Remaining P3.1 gap:** these two adapters are not yet composed into a single v3 startup-recovery report. The existing `ServiceRecoveryOrchestrator` remains bound to `SQLiteServiceStateStore` and active v2 tables. Do not describe the adapters as a production Service cutover or as a replacement for the active orchestrator.
