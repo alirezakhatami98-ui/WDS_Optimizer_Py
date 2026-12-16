@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WDS Network Map Renderer Prototype</title><link rel="stylesheet" href="network_map_renderer.css"></head>
+<body><div id="network-map"></div>
+<script>
+window.WDS_MAP_DEMO_PAYLOAD={
+schema_version:1,model_revision:"demo-model",view_revision:"demo-view",coordinate_space:"model_xy",
+units:{LengthUnit:"m",DiameterUnit:"mm",PressureUnit:"m",VelocityUnit:"m/s"},run_label:"Renderer prototype",
+visualization:{mode:"preview",variable:null,unit:null},diagnostics:[],
+nodes:[
+{id:"R1",kind:"reservoir",label:"R1",x:0,y:0,model:{base_head:{value:120,unit:"m",status:"available"}},run:{}},
+{id:"J1",kind:"junction",label:"J1",x:90,y:15,model:{elevation:{value:35,unit:"m",status:"available"},base_demand:{value:.012,unit:"m^3/s",status:"available"}},run:{pressure:{value:62.4,unit:"m",status:"available"}}},
+{id:"J2",kind:"junction",label:"J2",x:180,y:65,model:{elevation:{value:38,unit:"m",status:"available"},base_demand:{value:.009,unit:"m^3/s",status:"available"}},run:{pressure:{value:58.1,unit:"m",status:"available"}}},
+{id:"T1",kind:"tank",label:"T1",x:265,y:-5,model:{elevation:{value:28,unit:"m",status:"available"},diameter:{value:30000,unit:"mm",status:"available"}},run:{}}],
+links:[
+{id:"P1",kind:"pipe",label:"P1",source:"R1",target:"J1",geometry:[[0,0],[35,0],[55,12],[90,15]],model:{length:{value:92,unit:"m",status:"available"},configured_diameter:{value:200,unit:"mm",status:"available"},roughness:{value:120,status:"available"},minor_loss:{value:0,status:"available"},initial_status:"Open",design_status:"variable"},run:{velocity:{value:.8,unit:"m/s",status:"available"},solution_diameter:{value:200,unit:"mm",status:"available"}}},
+{id:"P2",kind:"pipe",label:"P2",source:"J1",target:"J2",geometry:[[90,15],[120,45],[150,50],[180,65]],model:{length:{value:105,unit:"m",status:"available"},configured_diameter:{value:150,unit:"mm",status:"available"},roughness:{value:110,status:"available"},minor_loss:{value:0,status:"available"},initial_status:"Open",design_status:"fixed"},run:{velocity:{value:1.1,unit:"m/s",status:"available"},solution_diameter:{value:150,unit:"mm",status:"available"}}},
+{id:"P3",kind:"pipe",label:"P3",source:"J2",target:"T1",geometry:[[180,65],[220,30],[265,-5]],model:{length:{value:110,unit:"m",status:"available"},configured_diameter:{value:250,unit:"mm",status:"available"},roughness:{value:120,status:"available"},minor_loss:{value:0,status:"available"},initial_status:"Open",design_status:"variable"},run:{velocity:{value:.6,unit:"m/s",status:"available"},solution_diameter:{value:250,unit:"mm",status:"available"}}}]
+};
+</script><script src="network_map_renderer.js"></script><script>window.WDSNetworkMap.mount(document.getElementById("network-map"),window.WDS_MAP_DEMO_PAYLOAD);</script></body></html>
