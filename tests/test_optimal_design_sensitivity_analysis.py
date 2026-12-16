@@ -75,3 +75,107 @@ def test_finite_stats_empty_input_has_explicit_null_statistics():
         "min": None,
         "max": None,
     }
+
+
+def test_analyze_completed_study_builds_paired_stage_metrics(tmp_path):
+    from wds_optimizer.experiments.optimal_design_sensitivity.analysis import analyze_study
+    from wds_optimizer.experiments.optimal_design_sensitivity.persistence import StudyArtifactStore
+    from wds_optimizer.experiments.optimal_design_sensitivity.runner import SingleRunResult
+    from wds_optimizer.experiments.optimal_design_sensitivity.schema import (
+        ArtifactLayout,
+        RunKey,
+        RunStage,
+        RunStatus,
+        StudyManifest,
+        StudyStatus,
+        utc_now_iso,
+    )
+
+    study_id = "analysis_test"
+    seed = 7
+    scenarios = (
+        "baseline",
+        "demand_low", "demand_high",
+        "roughness_low", "roughness_high",
+        "reservoir_head_low", "reservoir_head_high",
+    )
+    stages = (
+        (RunStage.BASELINE_OPTIMIZATION, ("baseline",)),
+        (RunStage.FIXED_DESIGN, scenarios),
+        (RunStage.REOPTIMIZATION, scenarios[1:]),
+    )
+    expected = tuple(
+        RunKey(study_id, "hanoi", stage, scenario, seed).value
+        for stage, scenario_ids in stages
+        for scenario in scenario_ids
+    )
+    manifest = StudyManifest(
+        study_id=study_id,
+        created_at_utc=utc_now_iso(),
+        protocol_version="analysis-test-v1",
+        master_seed=42,
+        run_seeds=(seed,),
+        pilot_seed_count=1,
+        network_ids=("hanoi",),
+        scenarios=(),
+        configuration={},
+        input_sha256={},
+        status=StudyStatus.PLANNED,
+        expected_run_keys=expected,
+    )
+    layout = ArtifactLayout(tmp_path / study_id, study_id)
+    store = StudyArtifactStore.create(layout, manifest)
+    baseline_position = np.asarray([0.1, 0.2, 0.3])
+    baseline_key = RunKey(
+        study_id, "hanoi", RunStage.BASELINE_OPTIMIZATION, "baseline", seed
+    )
+    baseline_result = SingleRunResult(
+        status=RunStatus.SUCCESS,
+        seed=seed,
+        score=100.0,
+        position=baseline_position,
+        feasible=True,
+    )
+    store.save_run(baseline_key, baseline_result)
+
+    fixed_result = SingleRunResult(
+        status=RunStatus.SUCCESS,
+        seed=seed,
+        score=100.0,
+        position=baseline_position,
+        feasible=True,
+        diagnostics={"evaluation_type": "fixed_design"},
+    )
+    store.save_run(
+        RunKey(study_id, "hanoi", RunStage.FIXED_DESIGN, "baseline", seed),
+        fixed_result,
+        reference_to=baseline_key,
+    )
+    for scenario in scenarios[1:]:
+        store.save_run(
+            RunKey(study_id, "hanoi", RunStage.FIXED_DESIGN, scenario, seed),
+            fixed_result,
+        )
+        changed_position = np.asarray([0.1, 0.25, 0.3])
+        store.save_run(
+            RunKey(study_id, "hanoi", RunStage.REOPTIMIZATION, scenario, seed),
+            SingleRunResult(
+                status=RunStatus.SUCCESS,
+                seed=seed,
+                score=110.0,
+                position=changed_position,
+                feasible=True,
+            ),
+        )
+    store.set_study_status(StudyStatus.COMPLETED)
+
+    report = analyze_study(layout)
+
+    assert report["verified_run_count"] == 14
+    assert len(report["run_rows"]) == 14
+    assert len(report["per_pipe_design_changes"]) == 6 * 3
+    stage_b = report["aggregates"]["hanoi"][RunStage.FIXED_DESIGN.value]["demand_low"]
+    assert stage_b["cost_delta_vs_baseline"]["mean"] == pytest.approx(0.0)
+    stage_c = report["aggregates"]["hanoi"][RunStage.REOPTIMIZATION.value]["demand_low"]
+    assert stage_c["cost_delta_vs_baseline"]["mean"] == pytest.approx(10.0)
+    assert stage_c["changed_pipe_fraction"]["mean"] == pytest.approx(1 / 3)
