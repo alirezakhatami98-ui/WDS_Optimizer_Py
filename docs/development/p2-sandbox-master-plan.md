@@ -14,7 +14,7 @@
 **Latest verified dispatcher commit:** `89e1894` (12 focused dispatcher tests, v2 regression, and v3/dispatcher regression passed on Windows)  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
-**Current sub-phase:** cross-version archive isolation tests, followed by pure Service request routing and startup orchestration  
+**Current sub-phase:** verify cross-version v2 archive isolation from v3 prerequisites and lifecycle closure  
 **Latest user-reported Windows verification (2026-12-17):** dispatcher **12 passed in 1.10s**; seven-module v2 compatibility/recovery regression **136 passed in 6.62s**; 15-module v3 + dispatcher regression **159 passed in 9.76s**. These results verify the initial dispatcher and the tested isolated persistence/recovery paths, not a production Service cutover or native enforcement.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
@@ -138,7 +138,7 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [x] Define the design-only V2 Writer Retirement contract in `p2-sandbox-v2-writer-retirement-contract.md`; no schema behavior or writer semantics changed.
 - [x] Make the legacy typed-evidence provider annotation explicit (`LegacyResourceOperationRecord`); seven-module v2 compatibility/recovery regression passed (**136 passed in 6.78s**, 2026-12-17).
 - [ ] Replace v2-only recovery candidate enumeration with an explicit combined v3 Run recovery query in the future Service request/startup handler, without losing legacy quarantine candidates.
-- [ ] Add cross-version tests proving that v2 archive records remain inspectable but never satisfy v3 action prerequisites, attempt completion, or resource closure.
+- [~] Add cross-version tests proving archived v2 records cannot satisfy v3 action prerequisites or resource closure; tests are committed, target-Windows execution pending.
 
 **P3.2 Writer and lifecycle boundary**
 - [x] Define the version-specific v3 write boundary and v2 writer-retirement invariants in `p2-sandbox-v2-writer-retirement-contract.md` (design only; implementation remains pending).
@@ -170,7 +170,7 @@ Earlier adapter-specific verification remains recorded in Sections 7 and 10 of t
 - [ ] Run the complete Service/recovery/lifecycle regression suite against the migrated database.
 - [ ] Record the exact migration version, backup/rollback strategy, and compatibility behavior.
 
-**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, and v3 read/recovery adapters are complete. P3.2 now has the writer-retirement, schema-dispatch, and Service request-handling contracts; the initial typed v2/v3 dispatcher is committed and target-Windows verified (12 focused, 136 v2 regression, 159 v3/dispatcher regression). Next: cross-version archive-isolation tests, then a pure typed request router and startup readiness model. The active database remains v2; v2→v3 migration, external API policy, production Service integration, and native trust gates remain open.**
+**P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, and v3 read/recovery adapters are complete. P3.2 now has the writer-retirement, schema-dispatch, and Service request-handling contracts; the initial typed v2/v3 dispatcher is committed and target-Windows verified (12 focused, 136 v2 regression, 159 v3/dispatcher regression). Next: run the committed cross-version archive-isolation tests; then add a pure typed request router and startup readiness model. The active database remains v2; v2→v3 migration, external API policy, production Service integration, and native trust gates remain open.**
 
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
 
