@@ -77,7 +77,8 @@ def _normalized_table_sql(connection, table_name: str) -> str:
         (table_name,),
     ).fetchone()
     assert row is not None
-    return " ".join(row[0].replace(table_name, "resource_operations").split())
+    normalized = row[0].replace(table_name, "resource_operations").replace(chr(34), "")
+    return " ".join(normalized.split())
 
 
 @pytest.mark.parametrize("migrated_from_v1", [False, True], ids=["fresh-v2", "v1-to-v2"])
