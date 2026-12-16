@@ -346,3 +346,36 @@ active `SQLiteServiceStateStore` schema and writer APIs remain v2; no migration,
 quarantine reconciliation, lifecycle mutation, native operation, Service
 activation, or Worker execution is included. User-run tests are required before
 marking this slice verified.
+
+
+## 21. Archived v2 typed-evidence review adapter — implementation status
+
+**Implementation added on 2026-12-17; local Windows verification pending.**
+
+Added `service_action_v3_legacy_evidence_review.py` with
+`review_archived_legacy_evidence()` and immutable result DTOs.
+
+- The adapter accepts only `LegacyResourceOperationRecord` values and uses
+  the existing v2 `RecoveryEvidence` binding validator. It does not accept
+  v3 action-attempt records or translate archive rows into v3 sequences.
+- It reviews only archived operations whose legacy phase is not
+  `RELEASED_CONFIRMED`; completed archive rows do not trigger provider calls.
+- Each provider result is checked against the exact Service instance, Run,
+  operation ID, resource key, resource type, and freshness window.
+- Missing providers/results, provider exceptions, multiple results, stale or
+  mismatched evidence, and malformed evidence receive non-favorable statuses.
+- A structurally valid legacy evidence result is labelled
+  `ACCEPTED_UNVERIFIED`. Provider authenticity and native-state truth remain
+  unproven; no cleanup, termination, release, or Worker-resume action is
+  exposed.
+- The adapter is pure with respect to the database. Callers must supply the
+  archived operation tuple obtained from the same immutable database snapshot
+  used for legacy recovery classification; provider calls occur after the
+  snapshot is closed.
+
+**Boundary:** this is an evidence-review seam, not an integration into the
+legacy `ServiceRecoveryOrchestrator` or startup. The active v2 store, v2
+writer APIs, and default initializer remain unchanged. No migration,
+quarantine reconciliation, Service activation, native operation, or arbitrary
+Worker execution is included. User-run Windows tests are required before
+marking this slice verified.
