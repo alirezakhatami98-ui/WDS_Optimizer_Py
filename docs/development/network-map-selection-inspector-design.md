@@ -8,12 +8,14 @@
 
 The current map is built by `build_network_figure()` in `src/wds_optimizer/app/network_map.py` and rendered by `_render_map_tab()` in `streamlit_app.py`.
 
-- Pipe geometry is emitted as one Plotly line trace per pipe. Pipe traces do not currently carry a stable element identifier in `customdata`.
-- Junctions are emitted as a marker trace. Their `customdata` shape differs between preview and pressure modes.
-- Reservoirs and tanks share one marker trace and currently expose their names in `customdata`.
-- The current renderer does not render pumps or valves. They are therefore outside the first selection slice.
-- The map is hover-only today. The current `st.plotly_chart()` call does not specify `key`, `on_select`, or `selection_mode`.
-- The project declares `streamlit>=1.30` for GUI/dev extras. Streamlit chart-selection events were introduced in Streamlit 1.35.0. The installed environment reported for this workstream is Streamlit 1.66.1.
+- Pipe geometry remains one Plotly line trace per pipe. A separate 16 px midpoint marker provides semantic pipe selection.
+- Junctions, reservoirs, and tanks expose normalized `customdata` identities; pipe targets use the same `["link", name]` contract.
+- The Streamlit chart uses `on_select="rerun"` and point selection. The app persists only the validated semantic identity.
+- A pure read-only inspector in `app/map_inspector.py` renders model attributes and selected-run values below the map.
+- Selected nodes/pipes receive non-interactive Plotly layout-shape overlays; hydraulic data traces are not rewritten.
+- Plotly `uirevision` is stable across same-chart updates. Clearing selection remounts the chart to reset Streamlit's read-only selection state and may reset the viewport.
+- Pumps and valves remain outside the current map because they are not rendered.
+- The GUI optional dependency floor is Streamlit 1.35+, required for chart-selection events; headless dependencies remain Streamlit-free.
 
 ## 2. Proposed user experience
 
@@ -45,9 +47,9 @@ The Streamlit event adapter must validate the returned kind/name against the cur
 
 A pipe is currently represented by a two-vertex line trace. Streamlit's Plotly selection API reports selected points; relying on line-segment hit testing or endpoint indices would make link identity ambiguous.
 
-Proposed approach: add a dedicated selectable hit-target at each valid pipe's geometric midpoint. The target carries `["link", pipe_name]` in `customdata`, has no visible legend entry, and must not replace or alter the existing pipe line, color, hover, or fixed styling. Use a clearly discoverable, fixed-pixel marker (currently 16 px with a visible outline) and a hover hint; do not make the hit target nearly transparent or suppress its hover.
+Proposed approach: add a dedicated selectable hit-target at each valid pipe's geometric midpoint. The target carries `["link", pipe_name]` in `customdata`, has no visible legend entry, and must not replace or alter the existing pipe line, color, hover, or fixed styling. Use a clearly discoverable, fixed-pixel marker (currently 16 px with a softened teal fill/outline) and a hover hint; do not make the hit target nearly transparent or suppress its hover.
 
-This browser interaction is a release gate: verify that the hit-target can be selected with a normal point-selection click at practical zoom levels. Browser testing showed the initial near-transparent 9 px marker was not reliably clickable. The implementation now uses a 16 px marker with a visible outline and a click-to-select hover hint; verify this revised affordance before accepting Slice A.
+This browser interaction is a release gate: verify that the hit-target can be selected with a normal point-selection click at practical zoom levels. Browser testing showed the initial near-transparent 9 px marker was not reliably clickable. The implementation uses a 16 px marker with a softened teal fill/outline and a click-to-select hover hint; the user confirmed that this target is selectable.
 
 ### 3.3 Node targets
 
@@ -142,7 +144,7 @@ Missing or unsupported attributes must be shown as unavailable, not guessed or s
 
 ### Slice C — Selection polish and regression
 
-- [x] Add non-interactive layout-shape highlights for selected nodes and pipes; underlying hydraulic traces and selection hit targets remain unchanged.
+- [x] Add non-interactive layout-shape highlights for selected nodes and pipes; the pipe highlight is dotted/translucent so the configured pipe styling remains visible beneath it.
 - [x] Soften the pipe midpoint target fill/outline while retaining its 16 px hit area and hover hint.
 - [x] Add a stable Plotly `uirevision` for same-chart reruns and display-mode changes.
 - [ ] Verify viewport preservation during selection and mode/run changes in the browser; Clear currently remounts the chart and may reset the viewport.
