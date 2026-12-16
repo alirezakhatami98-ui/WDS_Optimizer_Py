@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Map hardening, fixed-pipe hover, viewport behavior, and Streamlit dependency floor are verified locally. Automated checks passed (32 network-map tests; 47 UI regression tests), and manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A passed local automated tests (46 map; 48 UI regression) and the user has now confirmed pipe selection works. The user considers the current selection affordance functional but not yet visually polished; refinement is tracked in Slice C. Slice B read-only inspector is implemented and awaits local test/browser verification.  
+**Status:** Map hardening, fixed-pipe hover, viewport behavior, and Streamlit dependency floor are verified. Slice A pipe selection is manually confirmed. Slice B inspector passed local tests (46 map, 12 inspector, 49 UI regression) and the user confirmed manual behavior is good. Slice C initial selection overlays, refined pipe target styling, and stable Plotly `uirevision` are implemented and await local/browser verification.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -216,10 +216,10 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 
 ## 8. Immediate next actions
 
-1. Pull and verify the Slice B inspector model, UI integration, and focused regression tests.
-2. Manually inspect a junction, reservoir, tank, and pipe; verify run-derived values, explicit unavailable states, clear selection, and selecting the same element again.
-3. Switch display mode and selected run to confirm the semantic selection remains correct and values refresh without a hydraulic rerun.
-4. After Slice B is accepted, refine selection affordance and viewport persistence in Slice C.
+1. Pull and verify Slice C selected-element overlays, softened pipe hit targets, and viewport revision tests.
+2. Manually select a junction and a pipe in preview and hydraulic modes; verify the cyan highlight does not hide hydraulic colors or fixed-pipe styling.
+3. Zoom and pan, then select an element and switch display mode/run; verify the viewport remains stable.
+4. Test Clear selection, noting whether the chart remount resets the viewport, then select the same element again.
 5. Keep GIS/CRS work outside this schematic-map sequence.
 
-**Current implementation status:** coordinate validation, result-vector alignment, fixed-pipe hover, viewport ranges, chart zoom/reset configuration, and the Streamlit 1.35+ optional-dependency floor are locally verified. Latest local results: 32 network-map tests passed; 47 UI regression tests passed; `git diff --check` clean; installed Streamlit 1.66.1; manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A automated tests passed locally (46 map; 48 UI regression), and the user confirmed that pipes are now selectable. The read-only inspector (Slice B) has been implemented in a pure view-model module and integrated below the map; local automated and browser verification are pending. Its selected-run values reuse the current run's already aligned display-unit mappings and do not invoke hydraulics. Hydraulic and optimization calculations remain unchanged.
+**Current implementation status:** coordinate validation, result-vector alignment, fixed-pipe hover, viewport ranges, chart zoom/reset configuration, and the Streamlit 1.35+ optional-dependency floor are locally verified. Latest local results: 32 network-map tests passed; 47 UI regression tests passed; `git diff --check` clean; installed Streamlit 1.66.1; manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A was manually confirmed. Slice B is accepted: the user reported a successful manual check, with 46 map tests, 12 inspector tests, and 49 UI regression tests passing. Slice C implementation adds non-interactive selected-element shape overlays, a softer 16 px pipe midpoint target, and stable Plotly `uirevision`; local tests and browser verification are pending. No hydraulic or optimization code was changed. Hydraulic and optimization calculations remain unchanged.
