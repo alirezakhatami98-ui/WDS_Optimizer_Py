@@ -11,7 +11,8 @@
 
 **Last updated:** 2026-12-16  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest recorded branch commit:** `00f84f75b7e7e9bb5e975890f3ac1a6796121ac4`  
+**Code state verified by the latest local test run:** `00f84f75b7e7e9bb5e975890f3ac1a6796121ac4`  
+**Dashboard update commit:** `a5e7c01a65a524312182d72c1d3a120f885de5b8`  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
 **Current sub-phase:** v3 legacy archive read compatibility  
 **Latest developer-reported verification:** production-store tests **7 passed in 0.96s**; production-schema + production-store + migration-rename regression **24 passed in 1.74s**; `git diff --check` clean.
