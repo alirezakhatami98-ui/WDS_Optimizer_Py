@@ -389,12 +389,13 @@ def analyze_study(layout: ArtifactLayout) -> dict[str, Any]:
     }
 
 
-def write_analysis_outputs(report: dict[str, Any], output_dir: Path) -> tuple[Path, Path, Path]:
+def write_analysis_outputs(report: dict[str, Any], output_dir: Path) -> tuple[Path, Path, Path, Path]:
     """Write strict JSON report and flat per-run CSV table."""
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / "pilot_analysis.json"
     csv_path = output_dir / "pilot_run_metrics.csv"
     design_csv_path = output_dir / "pilot_per_pipe_design_changes.csv"
+    scenario_csv_path = output_dir / "pilot_scenario_summary.csv"
     json_path.write_text(
         json.dumps(report, ensure_ascii=False, allow_nan=False, sort_keys=True, indent=2),
         encoding="utf-8",
@@ -415,4 +416,39 @@ def write_analysis_outputs(report: dict[str, Any], output_dir: Path) -> tuple[Pa
             writer.writerows(design_rows)
     else:
         design_csv_path.write_text("", encoding="utf-8")
-    return json_path, csv_path, design_csv_path
+
+    scenario_rows: list[dict[str, Any]] = []
+    for network, stages in report["aggregates"].items():
+        for stage, scenarios in stages.items():
+            for scenario, metrics in scenarios.items():
+                cost = metrics["objective_cost_all_runs"]
+                feasible_cost = metrics["feasible_only_cost"]
+                cost_delta = metrics["cost_delta_vs_baseline_all_runs"]
+                margin = metrics["pmin_margin_m"]
+                scenario_rows.append({
+                    "network_id": network,
+                    "stage": stage,
+                    "scenario_id": scenario,
+                    "n": metrics["n"],
+                    "feasible_count": metrics["feasible_count"],
+                    "infeasible_count": metrics["infeasible_count"],
+                    "objective_cost_mean_all_runs": cost["mean"],
+                    "objective_cost_median_all_runs": cost["median"],
+                    "feasible_cost_mean": feasible_cost["mean"],
+                    "cost_delta_mean_vs_baseline": cost_delta["mean"],
+                    "pmin_margin_mean_m": margin["mean"],
+                    "pmin_margin_delta_mean_m": metrics["pmin_margin_delta_vs_baseline_m"]["mean"],
+                    "pressure_min_delta_mean_m": metrics["pressure_min_delta_vs_baseline_m"]["mean"],
+                    "velocity_max_delta_mean_m_s": metrics["velocity_max_delta_vs_baseline_m_s"]["mean"],
+                    "changed_pipe_fraction_mean": metrics["changed_pipe_fraction"]["mean"],
+                    "sum_abs_diameter_change_mean_m": metrics["sum_absolute_diameter_change_m"]["mean"],
+                    "first_feasible_generation_mean": metrics["first_feasible_generation"]["mean"],
+                })
+    if scenario_rows:
+        with scenario_csv_path.open("w", newline="", encoding="utf-8-sig") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(scenario_rows[0]))
+            writer.writeheader()
+            writer.writerows(scenario_rows)
+    else:
+        scenario_csv_path.write_text("", encoding="utf-8")
+    return json_path, csv_path, design_csv_path, scenario_csv_path
