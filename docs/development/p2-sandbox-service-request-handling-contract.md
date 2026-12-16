@@ -109,7 +109,7 @@ The production handler must not use the in-memory `CreateRunIdempotencyRegistry`
 
 1. **Completed:** read-only schema inspection and discriminated v2/v3 Store selection in `service_store_dispatch.py`.
 2. **In progress:** cross-version lifecycle tests now cover archived-v2 prerequisite and resource-closure isolation; target-Windows execution is pending. Extend to any remaining terminal/lifecycle edge cases only if test results expose a gap.
-3. Define immutable request/response DTOs and a pure operation router over an injected typed Store selection; begin with read-only status operations.
+3. **Initial read-only router implemented and target-Windows verified:** typed Store selection, protocol-validated GetRunStatus/GetServiceStatus envelopes, and fail-closed state-changing operations. Version-specific Run status projection is implemented; its target-Windows verification is pending.
 4. Add durable idempotency and CreateRun transaction semantics without provisioning native resources; test concurrency, replay, and uncertain commit.
 5. Add startup orchestration that selects the version-specific recovery reviewer and exposes DEGRADED/UNAVAILABLE state without automatic mutation.
 6. Implement state-changing request operations only after native Service identity, Host authentication, storage enforcement, native evidence, and SecurityGate gates are independently verified.
@@ -156,7 +156,7 @@ This is an in-process routing seam, not a production read adapter or trust bound
 
 **Schema distinction:** the isolated v3 test harness has a deliberately reduced `runs` table containing only `run_id`, `state`, and `recovery_required`. The full-Service production v3 schema already preserves the complete v2 Run columns, including `failure_code`, `created_at_utc`, and `updated_at_utc`. Read-only v3 status projection is therefore permitted only through the full-Service production store; the reduced harness is never selected by the Service dispatcher.
 
-Target-Windows verification of this router is pending.
+Target-Windows verification reported by the user: 10 router tests passed in 0.49s; the related v3 lifecycle suite passed 10 tests in 1.13s.
 
 
 ## 13. Version-specific Run status readers (2026-12-17)
