@@ -255,3 +255,24 @@ This is **not yet proof that no consumer exists**. The following remain open bef
 5. Add explicit tests proving no new v2 journal write can occur after the future cutover boundary and that archived v2 rows cannot satisfy v3 closure/prerequisite checks.
 
 **Decision:** do not retire the v2 writers, remove compatibility wrappers, alter the active initializer, or implement/wire migration yet. The next safe slice is the repository-wide test/public-call-site inventory, followed by an explicit writer-retirement contract.
+
+
+## 13. Focused legacy test-call-site inventory
+
+**Completed for the core v2 state-store and recovery test modules on 2026-12-17; broader repository test scan remains open.**
+
+The following seven test modules were inspected for direct v2 API references:
+
+| Test module | Observed references | Classification |
+|---|---|---|
+| `test_algorithm_api_sandbox_service_state_store.py` | `begin_resource_operation`, `advance_resource_operation`, compatibility readers, `transition_run`, `mark_failed_cleanup_complete`, `plan_restart_recovery` | Core behavioral contract tests for v2 writes, lifecycle guards, and legacy planner. These tests must remain against the v2 implementation until migration tests explicitly replace or split their fixtures. |
+| `test_algorithm_api_sandbox_service_state_store_legacy_reads.py` | Explicit legacy readers, compatibility wrappers, and both record names | Compatibility/equivalence tests. Retain while wrappers are supported; later replace with archive-reader compatibility tests without conflating v2 and v3 DTOs. |
+| `test_algorithm_api_sandbox_service_state_store_migration.py` | V2 writer setup and compatibility reads | V1→v2 migration regression. Preserve as historical migration coverage; do not silently repurpose it as v2→v3 migration coverage. |
+| `test_algorithm_api_sandbox_service_recovery.py` | V2 operation setup, compatibility reader, and lifecycle APIs | Legacy orchestrator behavior tests. Keep until a separately tested replacement/cutover contract exists. |
+| `test_algorithm_api_sandbox_service_recovery_review.py` | V2 operation setup and lifecycle APIs | Legacy read-only review and lifecycle regression. |
+| `test_algorithm_api_sandbox_service_recovery_evidence.py` | Legacy `ResourceOperationRecord` binding | Legacy evidence contract tests; do not change their record semantics to v3 action endpoints. |
+| `test_algorithm_api_sandbox_service_recovery_typed_integration.py` | V2 operation setup and compatibility reader | Legacy typed-evidence/orchestrator integration tests. |
+
+This inventory distinguishes test fixtures and compatibility assertions from production call sites. It does not prove that no additional test, script, example, notebook, or downstream package imports the public methods. The full test-tree search and public-surface check remain part of P3.1.
+
+**Interim conclusion:** the v2 write and lifecycle APIs remain actively covered by intentional compatibility tests. Do not delete or disable them merely because no non-sandbox application caller was found in the targeted source scan.
