@@ -108,7 +108,7 @@ The production handler must not use the in-memory `CreateRunIdempotencyRegistry`
 ## 9. Implementation sequence
 
 1. **Completed:** read-only schema inspection and discriminated v2/v3 Store selection in `service_store_dispatch.py`.
-2. **In progress:** cross-version lifecycle tests now cover archived-v2 prerequisite and resource-closure isolation; target-Windows execution is pending. Extend to any remaining terminal/lifecycle edge cases only if test results expose a gap.
+2. **Completed and target-Windows verified:** cross-version lifecycle tests cover archived-v2 prerequisite and resource-closure isolation.
 3. **Read-only router and Run status readers implemented and target-Windows verified:** typed Store selection, protocol-validated GetRunStatus/GetServiceStatus envelopes, exact v2/v3 Run projection, explicit RUN_NOT_FOUND, and fail-closed state-changing operations. User-reported verification: Run status tests 6 passed; router + production Store + production schema tests 31 passed.
 4. Add durable idempotency and CreateRun transaction semantics without provisioning native resources; test concurrency, replay, and uncertain commit.
 5. **In progress:** implement startup orchestration that selects the version-specific recovery reviewer, produces every mandatory readiness gate from actual evidence, and exposes DEGRADED/UNAVAILABLE without automatic mutation. A pure fail-closed readiness classifier and contract now exist; Store/recovery integration and GetServiceStatus wiring remain.
@@ -167,7 +167,7 @@ Implemented:
 - Missing Runs raise `RunStatusNotFound`; the request router maps this to the registered non-retryable `RUN_NOT_FOUND` response.
 - The projection returns only the fields required by the existing protocol: `run_id`, `state`, `failure_code`, `created_at_utc`, and `updated_at_utc`.
 - The v3 reader does not consult the reduced isolated schema, legacy v2 archive, action-attempt timestamps, or inferred timestamps.
-- Focused tests are committed in `test_algorithm_api_sandbox_service_run_status.py`; target-Windows execution is pending.
+- Focused tests in `test_algorithm_api_sandbox_service_run_status.py` were target-Windows verified: 6 passed in 0.91s. The combined router + production Store + production schema regression reported 31 passed in 1.60s.
 
 The Service status projection remains injected because authoritative readiness/capacity state has not yet been implemented. Do not report READY or AVAILABLE based on database health alone.
 
