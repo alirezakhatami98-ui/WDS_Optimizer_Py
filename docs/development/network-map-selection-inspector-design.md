@@ -1,8 +1,10 @@
 # Network Map Selection and Element Inspector — Technical Design
 
-**Status:** Slice A and Slice B are verified. The user confirmed pipe selection works and manually accepted the read-only inspector; local verification passed 46 map tests, 12 inspector tests, and 49 UI regression tests. Slice C is in progress: non-interactive selected-element overlays, softer pipe hit-target styling, and stable Plotly `uirevision` have been implemented and await local/browser verification.  
+**Status:** Historical design for the legacy Streamlit/Plotly implementation. The semantic node/link identity rules and read-only inspector field requirements remain valid inputs to the new browser-owned component. The user rejected the Slice C interaction experience after long white loading states. Do not extend the `st.plotly_chart(on_select="rerun")` / `st.rerun()` selection path. The replacement architecture is documented in `docs/development/network-map-frontend-component-architecture.md`.  
 **Work branch:** `feature/ui-map`  
 **Scope:** Select one currently rendered network element from the schematic map and inspect its model attributes and, when available, values from the selected experiment run.
+
+> **Superseded implementation note:** Sections describing Plotly event plumbing, Streamlit session-state selection, and layout-shape overlays describe the legacy implementation, not the approved target architecture. Reuse the semantic identity and inspector data requirements; implement browser-local selection and inspection in the dedicated map component.
 
 ## 1. Current-state findings
 
