@@ -217,6 +217,23 @@ def test_view_revision_changes_when_run_values_change(network, units):
     assert first["view_revision"] != second["view_revision"]
 
 
+def test_view_revision_changes_when_display_units_or_design_state_change(
+    network, units
+):
+    baseline = build_network_map_payload(network, units=units)
+    imperial = build_network_map_payload(
+        network, units={**units, "LengthUnit": "ft", "DiameterUnit": "in"}
+    )
+    fixed = build_network_map_payload(
+        network, units=units, fixed_pipe_names={"P1"}
+    )
+
+    assert baseline["model_revision"] == imperial["model_revision"]
+    assert baseline["model_revision"] == fixed["model_revision"]
+    assert baseline["view_revision"] != imperial["view_revision"]
+    assert baseline["view_revision"] != fixed["view_revision"]
+
+
 @pytest.mark.parametrize("mode", ["invalid", "", None])
 def test_unsupported_mode_is_rejected(network, units, mode):
     with pytest.raises(ValueError, match="Unsupported map mode"):
