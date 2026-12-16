@@ -41,7 +41,7 @@ def test_renderer_exposes_schema_validation_and_browser_local_mount():
     assert "st.rerun" not in source
     assert "streamlit" not in source.lower()
     assert "function paintVisualization()" in source
-    assert "data-value-state" in source
+    assert "valueState" in source
     assert "is-fixed" in source
     assert "wds-map__legend" in source
 
