@@ -50,6 +50,9 @@ By default, the tool writes into
   approved two-network, ten-seed pilot).
 - `pilot_per_pipe_design_changes.csv`: per-pipe Stage C diameter differences
   against the paired Stage A design.
+- `pilot_scenario_summary.csv`: compact network × stage × scenario table for
+  feasibility, cost, hydraulic response, design change, and convergence
+  progress.
 
 ## Metrics and definitions
 
