@@ -14,6 +14,7 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle import (
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle_guard import (
     SQLiteProductionV3RunLifecycleController,
     V3LifecycleGuardError,
+    V3LifecycleTransitionConflict,
 )
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
