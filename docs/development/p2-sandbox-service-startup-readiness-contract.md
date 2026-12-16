@@ -58,7 +58,7 @@ A gate's issue code is a bounded uppercase token, not raw exception text, paths,
 
 Capacity is independent of Service readiness and is conservative:
 - If `CAPACITY_ACCOUNTING` is not `VERIFIED`, capacity MUST be `UNKNOWN`.
-- If it is `VERIFIED`, the capacity authority must explicitly supply `AVAILABLE` or `AT_LIMIT`.
+- If it is `VERIFIED`, the capacity authority must explicitly supply `AVAILABLE` or `AT_LIMIT`, and `DATABASE_SELECTION`, `JOURNAL_INTEGRITY`, `RECOVERY_REVIEW`, `NATIVE_EVIDENCE_AUTHORITY`, `STORAGE_ENFORCEMENT`, and `RESOURCE_POLICY_VERIFICATION` must also be `VERIFIED`.
 - Never infer `AVAILABLE` from zero visible Runs, a clean journal, a healthy database, no current Worker PID, or absence of recovery candidates.
 - A quarantined, ambiguous, partially observed, or not-yet-released resource remains unavailable for reuse unless a separately verified capacity policy proves otherwise.
 
@@ -78,7 +78,7 @@ Do not construct both Store versions, probe methods, or fall back between recove
 - immutable per-gate results;
 - exact-one-result validation for every gate;
 - deterministic Service-state derivation;
-- capacity-state validation and conservative UNKNOWN default;
+- capacity-state validation, prerequisite-gate enforcement, and conservative UNKNOWN default;
 - bounded issue-code validation.
 
 It does not yet orchestrate Store selection/review or supply actual gate evidence. Until that integration exists, the current system cannot truthfully report `READY`; its production capacity remains `UNKNOWN`.
