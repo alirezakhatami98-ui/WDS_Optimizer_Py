@@ -46,6 +46,10 @@ class SQLiteProductionActionV3Store(SQLiteActionV3Store):
         try:
             connection.execute("BEGIN")
             return self.list_legacy_resource_operations_on_connection(connection, run_id)
+        except sqlite3.Error as exc:
+            raise ActionV3StoreError(
+                "Could not read the immutable legacy v2 operation archive."
+            ) from exc
         finally:
             if connection.in_transaction:
                 connection.rollback()
