@@ -203,6 +203,34 @@ def _pipe_model(pipe, name, units, fixed_names):
     }
 
 
+def _validated_pipe_geometry(pipe, source_xy, target_xy, name, diagnostics):
+    points = [list(source_xy)]
+    invalid_indices = []
+    for index, vertex in enumerate(getattr(pipe, "vertices", []) or []):
+        try:
+            if vertex is None or len(vertex) != 2:
+                raise ValueError("expected an XY pair")
+            x, y = float(vertex[0]), float(vertex[1])
+            if not (math.isfinite(x) and math.isfinite(y)):
+                raise ValueError("coordinates must be finite")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            invalid_indices.append(index)
+            continue
+        points.append([x, y])
+    points.append(list(target_xy))
+    if invalid_indices:
+        diagnostics.append({
+            "code": "invalid_pipe_vertex_coordinates",
+            "message": (
+                f"Pipe {name!r} has invalid intermediate vertex coordinates; "
+                "those vertices were omitted from its display geometry."
+            ),
+            "elements": [str(name)],
+            "vertex_indices": invalid_indices,
+        })
+    return points
+
+
 def _raw_model_projection(wn, coords, node_kinds):
     nodes = []
     for name in wn.node_name_list:
@@ -249,6 +277,13 @@ def _raw_model_projection(wn, coords, node_kinds):
             "roughness": _finite_number(getattr(pipe, "roughness", None)),
             "minor_loss": _finite_number(getattr(pipe, "minor_loss", None)),
             "initial_status": str(getattr(status, "name", status)),
+            "vertices": [
+                (
+                    [_finite_number(vertex[0]), _finite_number(vertex[1])]
+                    if vertex is not None and len(vertex) == 2 else None
+                )
+                for vertex in (getattr(pipe, "vertices", []) or [])
+            ],
         })
     return {"nodes": nodes, "links": links, "coordinate_space": "model_xy"}
 
@@ -408,6 +443,9 @@ def build_network_map_payload(
         links.append({
             "id": str(name), "kind": "pipe", "label": str(name),
             "source": str(source), "target": str(target),
+            "geometry": _validated_pipe_geometry(
+                pipe, coords[source], coords[target], name, diagnostics
+            ),
             "model": _pipe_model(pipe, name, units, fixed_names),
             "run": {
                 "velocity": {**velocity, "unit": units["VelocityUnit"]},
