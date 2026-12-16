@@ -42,17 +42,33 @@ def validate_map_selection(identity, wn):
     return kind, name
 
 
-def selection_from_plotly_event(event, wn):
-    """Extract and validate one semantic identity from a Plotly selection event."""
+def map_selection_event_state(event, wn):
+    """Return (received, identity) for a Plotly selection event.
+
+    An empty points list is an explicit clear-selection event. A missing
+    event/selection payload is not an instruction to change persisted state.
+    """
     def _get(value, key):
         return value.get(key) if isinstance(value, dict) else getattr(value, key, None)
 
+    if event is None:
+        return False, None
     selection = _get(event, "selection")
+    if selection is None:
+        return False, None
     points = _get(selection, "points")
+    if points is None:
+        return False, None
     if not points:
-        return None
+        return True, None
     point = points[-1]
-    return validate_map_selection(_get(point, "customdata"), wn)
+    return True, validate_map_selection(_get(point, "customdata"), wn)
+
+
+def selection_from_plotly_event(event, wn):
+    """Extract and validate one semantic identity from a Plotly selection event."""
+    received, identity = map_selection_event_state(event, wn)
+    return identity if received else None
 
 
 
