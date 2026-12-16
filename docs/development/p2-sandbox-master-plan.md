@@ -11,7 +11,7 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest aggregate-review implementation commit:** `20d9cfe` (new startup-review tests are committed but await local execution)  
+**Latest aggregate-review implementation/test-fixture commit:** `4a0d3c5` (new startup-review tests are committed but await local execution)  
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** Service persistence and recovery — schema-v2 to schema-v3 migration readiness  
 **Current sub-phase:** compose v3 and archived-v2 recovery/evidence into one read-only startup report  
