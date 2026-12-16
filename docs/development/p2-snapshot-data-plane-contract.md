@@ -120,3 +120,8 @@ This contract does not authorize:
 - Treating Host UI consent as independently authenticated by the Service.
 
 T8.2-C1 is a design contract only. Implementation requires a separately approved scope after T8.2-C2 and the native feasibility gates are resolved. Production Service/Worker activation remains prohibited until all P2 security gates pass and the user explicitly authorizes activation.
+
+
+## 10. Run-reservation handshake dependency
+
+The durable Store currently reserves a Run in REQUESTED, whereas the original C1 sequence describes a PROVISIONING Run before data-plane transfer. The Service must use a guarded REQUESTED-to-PROVISIONING transition before accepting source bytes. Because CreateRun wire success remains PREPARED only, the Host needs a non-terminal way to learn the Service-generated Run ID and open the data pipe. The proposed protocol-v2 progress-frame approach is recorded in `p2-sandbox-create-run-progress-handshake-proposal.md`; it is not yet adopted. Protocol v1 and its ok/error response schema remain unchanged until an explicit decision.
