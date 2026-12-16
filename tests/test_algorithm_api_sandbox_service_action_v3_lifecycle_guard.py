@@ -315,3 +315,133 @@ def test_release_is_blocked_by_unresolved_legacy_quarantine(tmp_path):
     assert error.value.assessment.status is LifecycleAssessmentStatus.LEGACY_QUARANTINE_PRESENT
     assert error.value.assessment.unresolved_legacy_operation_ids == ("legacy-guard",)
     assert _run_snapshot(path) == before
+
+
+
+def test_failed_cleanup_is_blocked_by_unresolved_action_attempt(tmp_path):
+    path = _database(tmp_path)
+    store, controller = _controller(path)
+    pending = store.create_intent(ActionIntentRequest(
+        operation_id="pending-failed-cleanup-ws",
+        run_id="run-guard",
+        kind=ActionKind.CREATE_WORKSPACE,
+        primary=ResourceEndpoint(
+            "run-guard", "pending-failed-cleanup-ws", ResourceType.WORKSPACE
+        ),
+        correlation_id="corr-pending-failed-cleanup-ws",
+    ))
+    _set_failed(path)
+    before = _run_snapshot(path)
+
+    with pytest.raises(V3LifecycleGuardError) as error:
+        controller.mark_failed_cleanup_complete(
+            "run-guard", now_utc="2026-12-16T01:00:00Z"
+        )
+
+    assert error.value.assessment is not None
+    assert error.value.assessment.status is LifecycleAssessmentStatus.ACTION_ATTEMPTS_UNRESOLVED
+    assert error.value.assessment.unresolved_action_operation_ids == (pending.operation_id,)
+    assert _run_snapshot(path) == before
+
+
+def test_failed_cleanup_is_blocked_by_unresolved_legacy_quarantine(tmp_path):
+    path = _database(tmp_path)
+    _set_failed(path)
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("DROP TRIGGER legacy_archive_no_insert")
+    connection.execute(
+        """INSERT INTO legacy_resource_operations_v2
+           (operation_id, run_id, kind, resource_key, resource_type,
+            correlation_id, phase, attempt_count, created_at_utc,
+            updated_at_utc, result_code)
+           VALUES ('legacy-failed-cleanup', 'run-guard', 'CREATE_WORKSPACE',
+                   'old-failed-ws', 'WORKSPACE', 'old-failed-corr',
+                   'INTENT_RECORDED', 1, ?, ?, NULL)""",
+        ("2026-12-16T00:00:00Z", "2026-12-16T00:00:00Z"),
+    )
+    connection.execute(
+        """INSERT INTO legacy_operation_quarantine
+           (operation_id, run_id, reason_code, disposition, created_at_utc)
+           VALUES ('legacy-failed-cleanup', 'run-guard',
+                   'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED',
+                   '2026-12-16T00:00:00Z')"""
+    )
+    connection.execute(
+        """CREATE TRIGGER legacy_archive_no_insert
+           BEFORE INSERT ON legacy_resource_operations_v2
+           BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END"""
+    )
+    connection.commit()
+    connection.close()
+    _, controller = _controller(path)
+    before = _run_snapshot(path)
+
+    with pytest.raises(V3LifecycleGuardError) as error:
+        controller.mark_failed_cleanup_complete(
+            "run-guard", now_utc="2026-12-16T01:00:00Z"
+        )
+
+    assert error.value.assessment is not None
+    assert error.value.assessment.status is LifecycleAssessmentStatus.LEGACY_QUARANTINE_PRESENT
+    assert error.value.assessment.unresolved_legacy_operation_ids == (
+        "legacy-failed-cleanup",
+    )
+    assert _run_snapshot(path) == before
+
+
+def test_failed_cleanup_repeated_call_is_rejected_without_mutation(tmp_path):
+    path = _database(tmp_path)
+    _set_failed(path)
+    _, controller = _controller(path)
+
+    first = controller.mark_failed_cleanup_complete(
+        "run-guard", now_utc="2026-12-16T01:00:00Z"
+    )
+    after_first = _run_snapshot(path)
+
+    with pytest.raises(V3LifecycleTransitionConflict, match="already completed"):
+        controller.mark_failed_cleanup_complete(
+            "run-guard", now_utc="2026-12-16T01:01:00Z"
+        )
+
+    assert first.state is RunState.FAILED
+    assert first.recovery_required is False
+    assert _run_snapshot(path) == after_first
+
+
+def test_failed_cleanup_rejects_non_failed_run_without_mutation(tmp_path):
+    path = _database(tmp_path)
+    _, controller = _controller(path)
+    before = _run_snapshot(path)
+
+    with pytest.raises(V3LifecycleGuardError, match="Only a FAILED Run"):
+        controller.mark_failed_cleanup_complete(
+            "run-guard", now_utc="2026-12-16T01:00:00Z"
+        )
+
+    assert _run_snapshot(path) == before
+
+
+def test_lifecycle_guards_reject_invalid_utc_timestamps_before_writing(tmp_path):
+    path = _database(tmp_path)
+    _, controller = _controller(path)
+    before = _run_snapshot(path)
+
+    with pytest.raises(ValueError, match="ISO-8601 UTC timestamp"):
+        controller.release_run(
+            "run-guard",
+            expected_version=3,
+            reason=TransitionReason.CLEANUP_CONFIRMED,
+            now_utc="2026-12-16T01:00:00",
+        )
+
+    assert _run_snapshot(path) == before
+
+    _set_failed(path)
+    before_failed = _run_snapshot(path)
+    with pytest.raises(ValueError, match="ISO-8601 UTC timestamp"):
+        controller.mark_failed_cleanup_complete(
+            "run-guard", now_utc="not-a-timestamp"
+        )
+    assert _run_snapshot(path) == before_failed
