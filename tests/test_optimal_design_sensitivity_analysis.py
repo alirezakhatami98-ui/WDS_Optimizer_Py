@@ -175,7 +175,7 @@ def test_analyze_completed_study_builds_paired_stage_metrics(tmp_path):
     assert len(report["run_rows"]) == 14
     assert len(report["per_pipe_design_changes"]) == 6 * 3
     stage_b = report["aggregates"]["hanoi"][RunStage.FIXED_DESIGN.value]["demand_low"]
-    assert stage_b["cost_delta_vs_baseline"]["mean"] == pytest.approx(0.0)
+    assert stage_b["cost_delta_vs_baseline_all_runs"]["mean"] == pytest.approx(0.0)
     stage_c = report["aggregates"]["hanoi"][RunStage.REOPTIMIZATION.value]["demand_low"]
-    assert stage_c["cost_delta_vs_baseline"]["mean"] == pytest.approx(10.0)
+    assert stage_c["cost_delta_vs_baseline_all_runs"]["mean"] == pytest.approx(10.0)
     assert stage_c["changed_pipe_fraction"]["mean"] == pytest.approx(1 / 3)
