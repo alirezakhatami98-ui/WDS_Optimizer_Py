@@ -1,6 +1,6 @@
 # Network Map Selection and Element Inspector — Technical Design
 
-**Status:** Design/audit complete. Slice A metadata and event adapter are implemented and automated tests passed locally (46 network-map tests; 48 UI regression tests). Manual testing found pipe midpoint targets were not reliably clickable; the hit-target styling has been made more visible and is awaiting another browser check. Slice B (read-only inspector) has not started.  
+**Status:** Slice A selection metadata/event adapter is implemented; the user confirmed that pipe selection now works after the visible midpoint-target correction. The user noted that the selection affordance is functional but not yet visually polished; that refinement remains in Slice C. Slice B read-only inspector implementation is now committed and awaits local automated and browser verification.  
 **Work branch:** `feature/ui-map`  
 **Scope:** Select one currently rendered network element from the schematic map and inspect its model attributes and, when available, values from the selected experiment run.
 
@@ -114,9 +114,9 @@ Missing or unsupported attributes must be shown as unavailable, not guessed or s
 
 - Reuse the already selected run's hydraulic arrays and solution vector. Do not rerun EPANET or recalculate hydraulics to populate the inspector.
 - Call the existing alignment validation before associating positional result arrays with element names.
-- Keep semantic IDs (kind/name) as the only persisted selection state.
+- Keep semantic IDs (kind/name) as the only persisted selected-element state; the chart-generation counter is UI plumbing used only to reset Plotly's read-only selection state.
 - Do not persist WNTR objects, Plotly event objects, or positional indices in session state.
-- A model change invalidates the selected element. A run change may retain the selected element but must refresh its run-derived values.
+- A model change invalidates the selected element and remounts the chart to discard stale Plotly selection. A run change may retain the selected element but must refresh its run-derived values.
 - If the selected element is absent from the current map because its coordinates are invalid, do not allow it to remain selected.
 - Selection highlighting must be an overlay/style change only; it must not change hydraulic color scales or fixed-pipe semantics.
 
@@ -133,16 +133,18 @@ Missing or unsupported attributes must be shown as unavailable, not guessed or s
 
 ### Slice B — Read-only inspector
 
-- Add pure element-inspection view-model construction.
-- Populate static model attributes for junctions, reservoirs, tanks, and pipes.
-- Add selected-run values with strict alignment and unit handling.
-- Render explicit empty, unavailable, and selected states.
-- Add model-change invalidation and clear-selection behavior.
+- [x] Add pure element-inspection view-model construction in `app/map_inspector.py`.
+- [x] Populate static model attributes for junctions, reservoirs, tanks, and pipes.
+- [x] Add selected-run pressure/velocity/solution-diameter values using the already aligned, display-unit mappings; no hydraulic rerun is performed.
+- [x] Render selected-state sections and explicit unavailable values below the map.
+- [x] Add model-change invalidation and a clear-selection control. Clearing remounts the Plotly chart to reset its read-only selection state; viewport preservation is deferred to Slice C.
+- [ ] Verify automated tests and browser behavior locally.
 
 ### Slice C — Selection polish and regression
 
 - Highlight the selected element without altering map semantics.
-- Verify selection-triggered reruns do not unexpectedly reset the viewport; add stable Plotly `uirevision` only if required and test its reset behavior.
+- Refine the pipe-selection affordance based on the user's manual feedback; current midpoint target is functional but not yet visually polished.
+- Verify selection-triggered reruns and clear-selection chart remounts do not unexpectedly reset the viewport; add stable Plotly `uirevision` only if required and test its reset behavior.
 - Test switching display mode, selected run, and loaded network.
 - Manually test normal click selection, hover, scroll zoom, pan, and reset in the supported browser.
 - Run the focused map tests and the established UI regression suite.
