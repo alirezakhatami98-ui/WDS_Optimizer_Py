@@ -306,3 +306,43 @@ Added:
 - The archive remains guarded by its database-level INSERT/UPDATE/DELETE triggers. The reader adds no write path.
 
 **Boundary:** this is a read-compatibility seam for the eventual v3 store, not a cutover. The active v2 `SQLiteServiceStateStore` still owns its existing legacy readers and mutating `begin_resource_operation` / `advance_resource_operation` APIs. Those v2 writers must be retired or explicitly rejected at the v3 boundary before migration can be enabled. Existing legacy recovery/evidence orchestration remains v2-store-bound; the separate v3 reviewer/evidence adapter remains read-only and does not authenticate native observations. No migration entry point, default initializer change, Service activation, or native operation is introduced by this step.
+
+
+## 20. Archived v2 recovery read adapter — implementation status
+
+**Implementation added on 2026-12-16; local verification pending.**
+
+Added `service_action_v3_legacy_recovery.py` with the pure classifier
+`classify_archived_legacy_recovery()` and the read-only
+`review_v3_archived_legacy_recovery()` entry point.
+
+- The reviewer enumerates v3 Run recovery candidates, reads only
+  `legacy_resource_operations_v2` for archived v2 operations, and reads
+  `legacy_operation_quarantine` as a separate typed record family.
+- Candidate enumeration, archive rows, and quarantine rows are read through
+  connection-scoped APIs inside one SQLite read snapshot. The reviewer owns
+  rollback and connection close.
+- Archived v2 rows remain `LegacyResourceOperationRecord` values. They are
+  never converted into `PersistedActionIntent`, never assigned v3 resource
+  sequences, and cannot satisfy v3 action prerequisites or resource closure.
+- Unresolved quarantine has priority and produces a conservative
+  `QUARANTINE` assessment, including for a terminal RELEASED Run whose
+  `recovery_required` flag remains false.
+- Pending archived operations are classified using the existing conservative
+  recovery planner and caller-supplied observations. Missing observations fail
+  closed as `QUARANTINE`.
+- A candidate selected solely because of an unresolved v3 action attempt can
+  return `NO_LEGACY_WORK` with no legacy decision. Its v3 attempt is deliberately
+  left to `SQLiteProductionV3RecoveryReviewer`; this adapter does not report
+  the overall Run as clear.
+- The new tests cover v3-only candidate separation, unresolved and reconciled
+  quarantine, pending archive observations, missing evidence, invalid
+  observation keys, snapshot-scoped query requirements, and read-only behavior.
+
+**Boundary:** this is a separate legacy read model, not a replacement for the
+existing v2 `ServiceRecoveryOrchestrator` and not yet a production startup
+integration. The legacy typed-evidence consumer remains to be adapted. The
+active `SQLiteServiceStateStore` schema and writer APIs remain v2; no migration,
+quarantine reconciliation, lifecycle mutation, native operation, Service
+activation, or Worker execution is included. User-run tests are required before
+marking this slice verified.
