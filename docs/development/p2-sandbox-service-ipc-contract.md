@@ -345,3 +345,10 @@ resume, or arbitrary user-source execution.
 
 The same-user Host authentication model remains a separate blocking design
 gate and must not be hidden behind a mock.
+
+
+## 8. Proposed CreateRun progress handshake — NOT ADOPTED
+
+The current protocol-v1 contract remains unchanged: response status is still `ok` or `error`, and CreateRun success still means PREPARED. A proposal for a protocol-v2 non-terminal SOURCE_TRANSFER_REQUIRED progress frame is documented in `p2-sandbox-create-run-progress-handshake-proposal.md`.
+
+This proposal exists to reconcile the Run-bound T8.2-C1 data plane with the durable REQUESTED reservation and PREPARED-only success response. It is not an implementation instruction or an accepted protocol amendment. Do not add a progress status to protocol v1, return REQUESTED as CreateRun success, or implement a second reservation operation until the handshake choice and versioning are explicitly reviewed.
