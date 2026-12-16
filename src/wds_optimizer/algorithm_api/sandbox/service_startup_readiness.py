@@ -121,9 +121,11 @@ def evaluate_service_startup_readiness(
 
     capacity_gate = by_gate[StartupGate.CAPACITY_ACCOUNTING]
     if capacity_gate.status is StartupGateStatus.VERIFIED:
-        if capacity_state not in (CapacityState.AVAILABLE, CapacityState.AT_LIMIT):
+        if not isinstance(capacity_state, CapacityState) or capacity_state not in (
+            CapacityState.AVAILABLE, CapacityState.AT_LIMIT
+        ):
             raise StartupReadinessError(
-                "Verified capacity accounting requires AVAILABLE or AT_LIMIT."
+                "Verified capacity accounting requires a typed AVAILABLE or AT_LIMIT value."
             )
         resolved_capacity = capacity_state
     else:
