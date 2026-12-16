@@ -1,6 +1,6 @@
 # WDS Optimizer UI, Visualization, and Mapping Roadmap
 
-**Status:** Map hardening, fixed-pipe hover, viewport behavior, and Streamlit dependency floor are verified. Slice A pipe selection is manually confirmed. Slice B inspector passed local tests (46 map, 12 inspector, 49 UI regression) and the user confirmed manual behavior is good. Slice C initial selection overlays, refined pipe target styling, and stable Plotly `uirevision` are implemented and await local/browser verification.  
+**Status:** The legacy Plotly map's coordinate validation, hydraulic alignment, fixed-pipe hover, and viewport controls are verified. Slice A/B semantic selection and inspector remain useful as domain requirements. The user rejected the Slice C/Streamlit selection experience after severe browser loading delays. A browser-owned map component architecture is now documented; implementation has not started. See `docs/development/network-map-frontend-component-architecture.md`.  
 **Work branch:** `feature/ui-map`  
 **Base branch:** `feature/sensitivity-analysis`  
 **Baseline observed during planning:** local HEAD `500f8be` (15 December 2026).  
@@ -36,9 +36,9 @@ The current UI's single large entry-point module is a maintainability concern, b
 
 ## 3. Architectural decisions
 
-### 3.1 Retain Streamlit and Plotly for this development track
+### 3.1 Retain Streamlit as the application shell; make the network map an independent component
 
-Do not initiate a framework rewrite at this stage. Continue with Streamlit and Plotly, improving modularity and interaction incrementally. Retain Matplotlib where it already serves static reporting needs; avoid introducing a second interactive chart stack without a demonstrated requirement.
+Retain Streamlit for navigation, forms, job orchestration, run selection, dashboards, and application composition. Plotly remains suitable for ordinary charts and reporting. The network map is a special case: it is a primary engineering workspace requiring frequent, low-latency node/link interaction. Its selection, highlight, viewport, and inspector state must be browser-owned and must not trigger a full Streamlit rerun. A dedicated custom frontend component is the approved prototype direction; Cytoscape.js is the first candidate, not yet a production commitment. See `docs/development/network-map-frontend-component-architecture.md`.
 
 ### 3.2 Establish a UI-facing application boundary
 
@@ -115,7 +115,7 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 - [x] Inventory existing UI tests and representative WNTR fixtures.
 - [ ] Capture baseline smoke-test commands and current behavior for major workflows.
 - [x] Complete a read-only technical audit of the network-map rendering path and record prioritized findings.
-- [ ] Agree on the first implementation slice before broad refactoring.
+- [x] Agree on the first implementation slice: design a browser-owned map component and a validated Python-to-browser payload contract before implementation.
 
 **Exit criteria:** documented current-state inventory, agreed module boundaries, and reproducible baseline checks.
 
@@ -128,26 +128,29 @@ Do not create all these modules mechanically. Extract only when a clear responsi
 **Exit criteria:** no regression in upload, model configuration, simulation/optimization launch, results, comparison, and reporting workflows; extracted modules have focused tests where practical.
 
 ### Phase 2 — Network schematic and inspection
+
+#### Verified legacy-map foundations retained
+
 - [x] Validate schematic XY coordinates; omit affected nodes/links safely and report actionable diagnostics.
 - [x] Validate hydraulic pressure, velocity, and diameter vector lengths against snapshot element-name lists before building overlays.
-- [x] Verify the map-hardening tests and existing UI regression suite locally (26 map tests; 45 UI regression tests passed).
-- [x] Harden coordinate availability/validation and handle missing coordinates explicitly.
-- [x] Preserve fixed-pipe velocity/diameter values in hover while retaining fixed styling and adding a fixed-pipe legend entry.
-- [x] Verify fixed-pipe hover tests locally (28 map tests; 45 UI regression tests passed).
+- [x] Preserve fixed-pipe velocity/diameter values in hover while retaining fixed styling and a fixed-pipe legend entry.
 - [x] Calculate padded initial viewport ranges from valid model-space coordinates, including degenerate and partial-coordinate cases.
-- [x] Wire scroll zoom and an explicit viewport reset control into the network-map Streamlit render call.
-- [x] Verify viewport-range unit tests and UI regression suite locally (32 map tests; 47 UI regression tests passed).
-- [x] Manually verify browser initial fit, scroll zoom, pan, and reset behavior.
-- [x] Raise the Streamlit minimum to 1.35 in the `gui`, `dev`, and `all` optional dependency sets.
-- [x] Document the node/link selection and element-inspector design in `docs/development/network-map-selection-inspector-design.md`.
-- [x] Implement Slice A: normalized node/link identity metadata, dedicated pipe midpoint targets, and validated Streamlit point-selection event handling.
-- [x] Verify Slice A automated tests locally (46 network-map tests; 48 UI regression tests).
-- [ ] Re-verify browser selection for junctions, reservoirs/tanks, and pipes after enlarging and increasing visibility of pipe midpoint hit targets.
-- Implement the read-only inspector as a separate Slice B.
-- Add result overlays only for compatible, validated variables and selected time indices.
-- Clearly distinguish model-space schematic coordinates from geographic coordinates.
+- [x] Verify scroll zoom, pan, and reset behavior in the browser.
+- [x] Keep GUI dependencies optional and headless dependencies Streamlit-free.
+- [x] Implement and verify semantic node/link identity and a read-only inspector. These remain domain-contract references for the new component.
+- [x] Document the browser-owned map component architecture and prototype stages.
 
-**Exit criteria:** deterministic plots for representative networks; tests for missing/partial coordinates, node/link identity, selection, and overlay data alignment.
+#### New component prototype — next work
+
+- [ ] Measure the existing Plotly map's initial render and click-to-inspector latency.
+- [ ] Define a versioned JSON payload contract and pure Python adapter.
+- [ ] Build a minimal browser-side component using preset WNTR model-space coordinates.
+- [ ] Keep selection, highlighting, inspector, pan, and zoom local to the browser; ordinary clicks must not rerun Python.
+- [ ] Compare Cytoscape.js against the existing Plotly baseline on representative and synthetic networks.
+- [ ] Add pressure, velocity, diameter, fixed-pipe, unit, and missing-value encodings only after basic interaction is stable.
+- [ ] Integrate behind a temporary fallback switch; retain Plotly until browser acceptance and performance criteria pass.
+
+**Exit criteria:** node/link selection and inspection are immediate and browser-local; no full-page loading state on ordinary selection; rendering preserves WNTR model-space coordinates and existing hydraulic semantics; tests and manual browser checks pass on Windows.
 
 ### Phase 3 — Hydraulic results dashboard
 - Add focused views for pressure, flow, velocity, headloss, tank state, and pump/link status where the result contract provides them.
@@ -216,10 +219,11 @@ Core hydraulic/optimization calculations must remain unchanged unless a separate
 
 ## 8. Immediate next actions
 
-1. Pull and verify Slice C selected-element overlays, softened pipe hit targets, and viewport revision tests.
-2. Manually select a junction and a pipe in preview and hydraulic modes; verify the cyan highlight does not hide hydraulic colors or fixed-pipe styling.
-3. Zoom and pan, then select an element and switch display mode/run; verify the viewport remains stable.
-4. Test Clear selection, noting whether the chart remount resets the viewport, then select the same element again.
-5. Keep GIS/CRS work outside this schematic-map sequence.
+1. Freeze further visual changes to the legacy Plotly selection path; do not add more `st.rerun()` or overlay work.
+2. Capture a browser performance baseline for initial render and selection on the current implementation.
+3. Implement the versioned Python-to-browser payload adapter and its contract tests.
+4. Build the smallest Cytoscape.js custom-component prototype with local selection and inspector state.
+5. Compare behavior and latency on Hanoi, NYTP, TwoLoop, and deterministic synthetic networks.
+6. Keep the Plotly map as a fallback until the prototype meets the acceptance checklist.
 
-**Current implementation status:** coordinate validation, result-vector alignment, fixed-pipe hover, viewport ranges, chart zoom/reset configuration, and the Streamlit 1.35+ optional-dependency floor are locally verified. Latest local results: 32 network-map tests passed; 47 UI regression tests passed; `git diff --check` clean; installed Streamlit 1.66.1; manual browser verification of initial fit, zoom, pan, and reset succeeded. Selection Slice A was manually confirmed. Slice B is accepted: the user reported a successful manual check, with 46 map tests, 12 inspector tests, and 49 UI regression tests passing. Slice C implementation adds non-interactive selected-element shape overlays, a softer 16 px pipe midpoint target, and stable Plotly `uirevision`; local tests and browser verification are pending. No hydraulic or optimization code was changed. Hydraulic and optimization calculations remain unchanged.
+**Current implementation status:** The legacy map's coordinate validation, result-vector alignment, fixed-pipe hover, and initial viewport controls were verified in prior local test runs. The prior Plotly selection implementation and inspector were covered by automated tests, but the user reported long white loading states after selection. The current `on_select="rerun"` plus explicit `st.rerun()` path is therefore not accepted as the long-term map interaction architecture. The new browser-owned component design is documented but not implemented or tested yet. No hydraulic or optimization code has been changed. Hydraulic and optimization calculations remain outside this UI workstream.
