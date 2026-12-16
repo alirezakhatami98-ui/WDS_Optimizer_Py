@@ -27,6 +27,8 @@ from .service_store_dispatch import (
 
 
 RunStatusReader = Callable[[ServiceStoreSelection, str], Mapping[str, Any]]
+
+
 @dataclass(frozen=True, slots=True)
 class ReadOnlyServiceRequestRouter:
     """Route requests to read-only, version-specific status projections.
