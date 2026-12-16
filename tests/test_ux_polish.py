@@ -406,3 +406,9 @@ def test_network_map_renders_read_only_inspector_and_clear_control(app_source):
     assert 'on_click=_clear_network_map_selection' in app_source
     assert '_network_map_chart_generation' in app_source
     assert 'st.dataframe(' in app_source
+
+
+
+def test_network_map_applies_selected_element_overlay(app_source):
+    assert "add_map_selection_overlay" in app_source
+    assert "add_map_selection_overlay(fig, wn, current_selection)" in app_source
