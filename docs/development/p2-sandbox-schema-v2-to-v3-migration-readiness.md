@@ -293,3 +293,16 @@ Added:
 - Adversarial tests ensure that an unresolved v3 action and an unresolved legacy quarantine still surface for review even if the Run flag is clear.
 
 **Boundary:** this is candidate enumeration, not a lifecycle completion predicate or recovery authorization. A candidate must still pass the full journal verifier and per-Run reviewer. The active Service schema remains v2; v3 production adapters still require a separately created full-Service v3 fixture. No migration, Service cutover, native operation, or Worker execution is authorized.
+
+
+## 19. Immutable v2 archive read adapter — implementation status
+
+**Implemented on 2026-12-16; user verification pending.**
+
+- `SQLiteProductionActionV3Store.list_legacy_resource_operations(run_id)` now reads only from `legacy_resource_operations_v2`.
+- The method returns the explicitly legacy `LegacyResourceOperationRecord` DTO and preserves the v2 operation fields; it does not convert archive rows into v3 action attempts or assign v3 sequence numbers.
+- Reads use a bounded Run identifier, an explicit read transaction, deterministic legacy ordering, and rollback/close ownership.
+- The production-store test now checks the DTO type, operation identity, resource identity, phase, and empty results for an unknown Run.
+- The archive remains guarded by its database-level INSERT/UPDATE/DELETE triggers. The reader adds no write path.
+
+**Boundary:** this is a read-compatibility seam for the eventual v3 store, not a cutover. The active v2 `SQLiteServiceStateStore` still owns its existing legacy readers and mutating `begin_resource_operation` / `advance_resource_operation` APIs. Those v2 writers must be retired or explicitly rejected at the v3 boundary before migration can be enabled. Existing legacy recovery/evidence orchestration remains v2-store-bound; the separate v3 reviewer/evidence adapter remains read-only and does not authenticate native observations. No migration entry point, default initializer change, Service activation, or native operation is introduced by this step.
