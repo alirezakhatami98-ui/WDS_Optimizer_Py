@@ -208,7 +208,7 @@ The v3 journal represents action attempts, exact resource incarnations, endpoint
 4. Only after all consumers are migrated or retired can v2 writers be disabled and a migration function implemented.
 5. Only after migration, rollback, corruption, concurrency and uncertain-commit tests pass can Service initialization be switched.
 
-The just-completed archive reader is the first read-compatibility step in P3.1. The next slice is to adapt the legacy recovery review/orchestration read path to the archive DTO and independent quarantine records, while retaining read-only behavior and preserving the rule that no Python journal result authenticates native Windows state.
+The archive reader is the first verified read-compatibility step in P3.1. A separate legacy recovery reviewer has now been added: it reads the v2 archive and v3 quarantine in one SQLite snapshot, keeps v3 action attempts in their separate reviewer, and performs no writes. Its local verification is pending. Once verified, the next slice is the legacy typed-evidence adapter, followed by the remaining v2 consumer audit. No Python journal result authenticates native Windows state.
 
 ### 0.5 Change control for this living plan
 
