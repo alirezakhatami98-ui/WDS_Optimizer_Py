@@ -1,0 +1,148 @@
+# CreateRun Admission and Preparation Contract
+
+**Status:** Design contract; no runtime behavior changed  
+**Branch:** `work/p2-windows-sandbox`  
+**Date:** 2026-12-17  
+**Related documents:**
+- `p2-sandbox-master-plan.md`
+- `p2-sandbox-service-request-handling-contract.md`
+- `p2-sandbox-service-startup-readiness-contract.md`
+- `p2-sandbox-v2-writer-retirement-contract.md`
+- `p2-native-evidence-provider-trust-boundary-review.md`
+
+## 1. Purpose
+
+Define the boundary between durably reserving a Run and truthfully reporting a successful `CreateRun` response. The existing protocol defines success as a fully prepared Run. A database reservation alone is not preparation.
+
+This contract is design-only. It does not enable `CreateRun`, change protocol schemas, add a Service handler, provision resources, or authorize native operations.
+
+## 2. Current implementation facts
+
+The current pieces have deliberately different semantics:
+
+- `SQLiteServiceStateStore.reserve_create_run()` validates a `CreateRun` request and atomically inserts the Run row, idempotency row, and initial transition-journal row.
+- A newly reserved v2 Run starts in `REQUESTED`, with `recovery_required=1` and `expires_at_utc=NULL`.
+- An idempotent replay with the same key, semantic request digest, and owner returns the existing Run record; a changed digest or owner raises `IdempotencyConflict`.
+- The current protocol success validator accepts a `CreateRun` response only when `state=PREPARED`, `accepted_profile=standard-v1`, and `expires_at_utc` is a valid UTC timestamp.
+- The read-only request router intentionally disables `CreateRun` and all other state-changing operations.
+
+Therefore, the reservation record cannot be projected directly into a successful wire response. In particular, returning `PREPARED` for a `REQUESTED` row would violate the protocol's meaning and misrepresent resource/security state.
+
+## 3. Normative invariants
+
+1. **Reservation is not preparation.** A committed Run/idempotency row is an admission reservation only.
+2. **No fabricated success.** The handler must never return the existing `CreateRun` success payload until the exact Run has reached `PREPARED` through the complete preparation contract.
+3. **Authenticate before owner binding.** The owner identity must be derived from an independently authenticated peer context. A request field, connection UUID, nonce, PID, or user-SID-only identity is not sufficient.
+4. **Idempotency is durable and semantic.** Same key + same canonical request + same authenticated owner resolves to the same Run. Same key with changed semantic input or owner returns `IDEMPOTENCY_CONFLICT`.
+5. **No duplicate provisioning on retry.** A replay must inspect the durable Run and operation journal, then resume only from a separately authorized and verified recovery decision. It must not blindly repeat resource creation.
+6. **Snapshot identity is exact.** The requested source digest must resolve to an immutable Host-controlled source snapshot. A digest string by itself does not prove that the source exists, is trusted, or remains available.
+7. **Intent precedes side effect.** Every future native resource side effect requires a durable, version-specific operation intent before the side effect.
+8. **Preparation is evidence-gated.** Workspace ACL and hard quota, AppContainer identity/profile, Job policy and membership, IPC ownership, Worker suspended state, runtime integrity, and every other required preparation postcondition must be verified by an authenticated native authority.
+9. **Expiry is explicit.** A successful response must contain a persisted, policy-derived expiry timestamp. The handler must not invent an expiry at response time or return a null expiry.
+10. **Uncertainty preserves ownership.** A crash, timeout, lost response, uncertain commit, missing evidence, or conflicting observation leaves the Run recoverable/reviewable and capacity unavailable. It never implies successful preparation or safe cleanup.
+11. **Version isolation is mandatory.** V2 admission uses only v2 APIs while schema v2 is active. V3 admission must use v3 action attempts, resource incarnations, and v3 lifecycle rules; archived v2 rows are not v3 actions.
+12. **No fallback.** A schema, authentication, evidence, or preparation failure cannot switch stores, schemas, identities, or execution paths.
+
+## 4. Required CreateRun flow
+
+The future handler must implement the following logical stages. Each stage must have an explicit failure and retry policy.
+
+### 4.1 Authenticate and authorize
+
+- Authenticate the peer using the approved OS-backed trust boundary.
+- Derive the stable owner identity from the authenticated session.
+- Authorize that owner for the requested registered profile and source snapshot.
+- Reject before any durable reservation if authentication or authorization fails.
+
+The same-user Host authentication problem is currently unresolved. This stage is therefore a hard blocker.
+
+### 4.2 Resolve the immutable request
+
+- Validate the closed protocol request.
+- Resolve `standard-v1` through a versioned profile registry.
+- Resolve `plugin_snapshot_sha256` to an immutable, Host-controlled source snapshot.
+- Compute/verify the canonical semantic request digest using the authenticated owner.
+- Reject missing, mutable, untrusted, or digest-mismatched source material.
+
+### 4.3 Reserve idempotently
+
+- In one database transaction, reserve the idempotency key and create the Run in `REQUESTED`.
+- A retry with the same key/request/owner returns the same Run identity and inspects its current state.
+- A retry with changed semantic input or owner returns `IDEMPOTENCY_CONFLICT`.
+- Resolve uncertain transaction outcomes by reopening the selected Store and querying the durable key/Run identity. Never infer rollback from a lost response.
+
+This stage is already modeled for schema v2 by `reserve_create_run()`. It is not a production request handler and does not establish a native security boundary.
+
+### 4.4 Prepare resources
+
+- Transition the Run to `PROVISIONING` through the selected schema's guarded lifecycle API.
+- Persist each resource-operation/action intent before invoking its native operation.
+- Provision only through the protected Service-owned resource factory.
+- Collect authenticated, exact-resource postcondition evidence.
+- On any failure or uncertainty, retain resource ownership and recovery requirements; do not mark the Run `PREPARED`.
+
+No production resource factory, authenticated native evidence provider, verified SecurityGate, complete hard-storage enforcement, or same-user Host authentication currently exists. This stage is not implementable as a production path yet.
+
+### 4.5 Commit preparation and respond
+
+- Revalidate that all required preparation postconditions are VERIFIED and bound to the exact Service instance, Run, operation, and resource incarnation.
+- Persist the policy-derived `expires_at_utc` and transition to `PREPARED` using one schema-specific transaction/CAS boundary.
+- Only after that commit may the handler return the protocol's existing success payload: `run_id`, `state=PREPARED`, `expires_at_utc`, and `accepted_profile=standard-v1`.
+- If the response is lost, a retry must return the already committed outcome only after re-reading and validating the same durable Run and preparation evidence.
+
+The exact expiry policy, source snapshot retention policy, and v3 transaction shape require explicit design before implementation.
+
+## 5. Retry and failure matrix
+
+| Condition | Required behavior |
+|---|---|
+| New key, valid authenticated request | Reserve once; proceed to preparation only if all startup and native gates permit |
+| Same key, same request, same owner; Run already PREPARED and evidence remains valid | Return the same prepared outcome |
+| Same key, same request, same owner; Run REQUESTED/PROVISIONING | Reconcile durable intents and evidence; never repeat side effects blindly |
+| Same key with changed request or owner | Return `IDEMPOTENCY_CONFLICT` |
+| Authentication/authorization failure | Reject before reservation |
+| Snapshot missing or digest mismatch | Reject; do not report PREPARED |
+| Startup readiness DEGRADED/UNAVAILABLE | Keep mutation disabled; capacity remains UNKNOWN |
+| Native operation outcome uncertain | Preserve unresolved ownership and require recovery review |
+| Preparation incomplete | Do not return CreateRun success |
+| Expiry missing or invalid | Do not return CreateRun success |
+| Store commit outcome uncertain | Reopen and inspect durable state; do not assume success or rollback |
+
+## 6. Required verification before enabling the route
+
+### Pure Store and request-handler tests
+
+- Atomic creation of Run + idempotency + initial transition journal.
+- Same-key/same-request/same-owner replay returns the exact existing Run.
+- Same-key/changed-request and same-key/changed-owner conflict.
+- Concurrent duplicate requests produce one Run and one durable idempotency outcome.
+- Crash/exception before commit leaves no partial reservation.
+- Uncertain commit is resolved by reopen and durable lookup.
+- Replay in REQUESTED/PROVISIONING never returns PREPARED and never repeats native side effects.
+- PREPARED transition and expiry persistence are atomic and version-specific.
+- Response is emitted only after the committed PREPARED record and required evidence are re-read.
+- V2 and v3 paths cannot cross-read or cross-write lifecycle records.
+
+### Independent security gates
+
+The route remains disabled until all applicable gates are independently verified, including:
+
+- protected Service identity and code/data integrity;
+- authenticated Host peer identity and owner authorization;
+- authenticated native evidence authority;
+- immutable source snapshot custody and profile registry;
+- Workspace ACL and complete hard-storage quotas;
+- AppContainer token/profile and Job policy/membership;
+- verified suspended Worker and runtime integrity;
+- production Service transport, startup, and request handler;
+- recovery and cleanup behavior under crash, timeout, and uncertain outcome.
+
+Unit tests and synthetic providers cannot satisfy these native gates.
+
+## 7. Explicit non-goals
+
+This contract does not change the `CreateRun` response schema to accept `REQUESTED`, expose a reservation-only success response, enable the router operation, implement native provisioning, change schema v2/v3, introduce migration, or enable arbitrary user-algorithm execution.
+
+## 8. Acceptance condition
+
+The CreateRun route may be enabled only when the authenticated request is bound to an immutable source snapshot and registered profile, durable idempotency is atomic, every resource is prepared and independently verified, expiry is persisted, and the handler can truthfully return `PREPARED` after the durable commit. Until then, `CreateRun` remains disabled and the reservation API remains an internal persistence primitive.
