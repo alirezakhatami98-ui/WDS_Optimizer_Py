@@ -412,3 +412,10 @@ def test_network_map_renders_read_only_inspector_and_clear_control(app_source):
 def test_network_map_applies_selected_element_overlay(app_source):
     assert "add_map_selection_overlay" in app_source
     assert "add_map_selection_overlay(fig, wn, current_selection)" in app_source
+
+
+def test_map_selection_change_forces_consistent_overlay_rerender(app_source):
+    assert "map_selection_event_state(" in app_source
+    assert "if event_received and selected_element != current_selection:" in app_source
+    assert "st.rerun()" in app_source
+    assert "The figure was built using the previous selection." in app_source
