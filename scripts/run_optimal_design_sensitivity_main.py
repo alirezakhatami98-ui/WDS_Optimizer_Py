@@ -477,7 +477,7 @@ def _build_summary(store: StudyArtifactStore) -> dict[str, Any]:
             continue
         metadata = json.loads(path.read_text(encoding="utf-8"))
         diagnostics = metadata.get("diagnostics", {})
-        progress = diagnostics.get("main_study_progress", {})
+        progress = diagnostics.get("pilot_progress", {})
         run_rows.append({
             "run_key": value,
             "network_id": metadata.get("network_id"),
@@ -544,7 +544,7 @@ def run_main_study(
     if not _git_worktree_is_clean():
         raise RuntimeError(
             "Git worktree is not clean. Commit or stash all source changes before "
-            "starting/resuming the pilot so the recorded commit identifies the code."
+            "starting/resuming the main study so the recorded commit identifies the code."
         )
 
     manifest = _make_manifest(
