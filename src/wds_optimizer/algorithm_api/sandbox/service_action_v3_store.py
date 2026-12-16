@@ -296,14 +296,28 @@ class SQLiteActionV3Store:
         )
 
     def list_recovery_candidates(self) -> tuple[V3RunRecoveryCandidate, ...]:
-        """Enumerate Runs requiring review under v3 and legacy-quarantine rules.
+        """Enumerate Runs requiring review under v3 and legacy-quarantine rules."""
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            return self.list_recovery_candidates_on_connection(connection)
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
+            connection.close()
+
+    def list_recovery_candidates_on_connection(
+        self, connection: sqlite3.Connection
+    ) -> tuple[V3RunRecoveryCandidate, ...]:
+        """Enumerate recovery candidates from the caller's existing snapshot.
 
         The independent quarantine predicate deliberately includes terminal
         RELEASED Runs whose recovery_required flag must remain false.
         """
-        connection = self._connect()
+        self._require_active_read_transaction(connection)
+        original_row_factory = connection.row_factory
         try:
-            connection.execute("BEGIN")
+            connection.row_factory = sqlite3.Row
             rows = connection.execute(
                 """SELECT r.run_id, r.state, r.recovery_required
                    FROM runs AS r
@@ -342,14 +356,12 @@ class SQLiteActionV3Store:
                     recovery_required=bool(row["recovery_required"]),
                 ))
             return tuple(candidates)
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, TypeError, ValueError, KeyError) as exc:
             raise ActionV3StoreError(
-                "Could not enumerate v3 recovery candidates."
+                "Could not enumerate v3 recovery candidates from the caller's snapshot."
             ) from exc
         finally:
-            if connection.in_transaction:
-                connection.rollback()
-            connection.close()
+            connection.row_factory = original_row_factory
 
     def list_legacy_quarantine(
         self, run_id: str, *, unresolved_only: bool = False
