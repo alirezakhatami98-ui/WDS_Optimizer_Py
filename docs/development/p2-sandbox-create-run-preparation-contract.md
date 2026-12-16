@@ -35,7 +35,7 @@ Therefore, the reservation record cannot be projected directly into a successful
 3. **Authenticate before owner binding.** The owner identity must be derived from an independently authenticated peer context. A request field, connection UUID, nonce, or caller-supplied PID is not an identity source. The accepted owner is derived from the authenticated Windows user/logon-session context; this authenticates the session, not the exact Host executable.
 4. **Idempotency is durable and semantic.** Same key + same canonical request + same authenticated owner resolves to the same Run. Same key with changed semantic input or owner returns `IDEMPOTENCY_CONFLICT`.
 5. **No duplicate provisioning on retry.** A replay must inspect the durable Run and operation journal, then resume only from a separately authorized and verified recovery decision. It must not blindly repeat resource creation.
-6. **Snapshot identity is exact.** The requested source digest must resolve to an immutable Service-controlled source snapshot finalized through the bounded source-ingress protocol. The Service computes and verifies the digest; a digest string by itself does not prove that bytes exist, are complete, or remain available.
+6. **Snapshot identity is exact.** The requested digest is bound to the authenticated Run reservation. The exact source bytes are transferred afterward through the accepted Run-bound T8.2-C1 data plane; the Service computes and verifies the digest before the Run can become PREPARED. A digest string by itself does not prove that bytes exist, are complete, or remain available.
 7. **Intent precedes side effect.** Every future native resource side effect requires a durable, version-specific operation intent before the side effect.
 8. **Preparation is evidence-gated.** Workspace ACL and hard quota, AppContainer identity/profile, Job policy and membership, IPC ownership, Worker suspended state, runtime integrity, and every other required preparation postcondition must be verified by an authenticated native authority.
 9. **Expiry is explicit.** A successful response must contain a persisted, policy-derived expiry timestamp. The handler must not invent an expiry at response time or return a null expiry.
@@ -77,6 +77,8 @@ This stage is already modeled for schema v2 by `reserve_create_run()`. It is not
 
 - Transition the Run to `PROVISIONING` through the selected schema's guarded lifecycle API.
 - Persist each resource-operation/action intent before invoking its native operation.
+- Before native resource preparation, receive the exact source bytes through the dedicated T8.2-C1 Run-bound Named Pipe data plane: one .py file, at most 1 MiB, sequential chunks of at most 64 KiB, one active transfer per Run, no resume, exact length and Service-computed SHA-256 verification, atomic publication, and Worker read-only access.
+- Charge staging, partial, and final snapshot bytes to the same Run's hard quota and enforce the aggregate storage cap. If this cannot be independently proven, keep admission disabled.
 - Provision only through the protected Service-owned resource factory.
 - Collect authenticated, exact-resource postcondition evidence.
 - On any failure or uncertainty, retain resource ownership and recovery requirements; do not mark the Run `PREPARED`.
@@ -90,7 +92,7 @@ No production resource factory, authenticated native evidence provider, verified
 - Only after that commit may the handler return the protocol's existing success payload: `run_id`, `state=PREPARED`, `expires_at_utc`, and `accepted_profile=standard-v1`.
 - If the response is lost, a retry must return the already committed outcome only after re-reading and validating the same durable Run and preparation evidence.
 
-The exact expiry policy, source snapshot retention policy, and v3 transaction shape require explicit design before implementation.
+The exact two-phase wire handshake needed to expose the Run ID for data-plane transfer without returning false CreateRun success, expiry policy, source snapshot retention policy, and v3 transaction shape require explicit design before implementation.
 
 ## 5. Retry and failure matrix
 
