@@ -33,6 +33,9 @@ def test_renderer_exposes_schema_validation_and_browser_local_mount():
     assert 'payload.coordinate_space !== "model_xy"' in source
     assert "global.WDSNetworkMap=Object.freeze({mount,validatePayload:validate})" in source
     assert 'data-action="clear"' in source
+    assert 'const selection=target&&svg.contains(target)?{kind:target.dataset.kind,id:target.dataset.id}:null;' in source
+    assert 'if(shouldSelect)inspect(selection.kind,selection.id);' in source
+    assert "svg.addEventListener(\"click\"" not in source
     assert "setSelection" not in source
     assert "st.rerun" not in source
     assert "streamlit" not in source.lower()
