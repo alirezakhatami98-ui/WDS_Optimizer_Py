@@ -7,6 +7,9 @@ actions. The isolated v3 harness remains a separate test target.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
+
+from .service_ipc import RunState
 
 from .service_state_store import (
     LegacyResourceOperationRecord,
@@ -24,6 +27,17 @@ from .service_action_v3_verification import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class ProductionV3RunStatus:
+    """Protocol-neutral status fields read from the full-Service v3 Run row."""
+
+    run_id: str
+    state: RunState
+    failure_code: str | None
+    created_at_utc: str
+    updated_at_utc: str
+
+
 class SQLiteProductionActionV3Store(SQLiteActionV3Store):
     """Use the v3 action transaction API only after full-Service schema checks."""
 
@@ -36,6 +50,60 @@ class SQLiteProductionActionV3Store(SQLiteActionV3Store):
                 "Production action store requires the complete verified Service schema v3."
             ) from exc
         finally:
+            connection.close()
+
+    def get_run_status(self, run_id: str) -> ProductionV3RunStatus | None:
+        """Read the protocol status projection from the full-Service v3 Run row."""
+        if (
+            not isinstance(run_id, str)
+            or not run_id
+            or len(run_id) > 128
+            or not run_id.isascii()
+            or any(character.isspace() for character in run_id)
+        ):
+            raise ValueError("run_id must be a non-empty bounded ASCII token.")
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            row = connection.execute(
+                """SELECT run_id, state, failure_code, created_at_utc, updated_at_utc
+                   FROM runs WHERE run_id=?""",
+                (run_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            try:
+                state = RunState(row["state"])
+            except (TypeError, ValueError) as exc:
+                raise ActionV3StoreError(
+                    "The v3 Run row contains an unregistered lifecycle state."
+                ) from exc
+            failure_code = row["failure_code"]
+            if failure_code is not None and (
+                not isinstance(failure_code, str) or not failure_code
+            ):
+                raise ActionV3StoreError(
+                    "The v3 Run row contains an invalid failure code."
+                )
+            timestamps = (row["created_at_utc"], row["updated_at_utc"])
+            if any(not isinstance(value, str) or not value for value in timestamps):
+                raise ActionV3StoreError(
+                    "The v3 Run row contains missing status timestamps."
+                )
+            return ProductionV3RunStatus(
+                run_id=row["run_id"],
+                state=state,
+                failure_code=failure_code,
+                created_at_utc=timestamps[0],
+                updated_at_utc=timestamps[1],
+            )
+        except sqlite3.Error as exc:
+            raise ActionV3StoreError(
+                "Could not read the v3 Run status projection."
+            ) from exc
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
             connection.close()
 
     def list_legacy_resource_operations(
@@ -114,6 +182,7 @@ class SQLiteProductionActionV3Verifier(SQLiteActionV3Verifier):
 
 
 __all__ = [
+    "ProductionV3RunStatus",
     "SQLiteProductionActionV3Store",
     "SQLiteProductionActionV3Verifier",
 ]
