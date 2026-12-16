@@ -61,7 +61,7 @@ The eventual authority chain requires all of the following:
 - Service-private database, configuration, and runtime directories whose ACLs exclude ordinary interactive-user write access.
 - A Service startup path that verifies the expected executable/dependency integrity before constructing recovery components.
 - A fixed provider factory invoked only by Service-owned startup code.
-- A Host-to-Service authentication protocol that independently distinguishes the genuine Host from another process running as the same interactive user.
+- A Host-to-Service transport that authenticates the approved Windows user/logon-session client and enforces per-operation owner authorization. Under the accepted threat model it does not prove the exact Host executable; see `p2-sandbox-client-authentication-decision.md`.
 
 A service SID or protected directory is a required building block, not proof by itself that the complete deployment is secure. The actual service configuration, token, ACLs, executable integrity, and IPC behavior must be observed and tested on Windows.
 
@@ -93,18 +93,18 @@ The provider must acquire only the minimum query rights needed. It must not requ
 
 Native provider authority and Host authentication must not be conflated.
 
-A genuine Service may be protected from the interactive user while still accepting forged requests from a hostile process running under that same user if the IPC endpoint authorizes every process with the user's SID. Conversely, an authenticated Host request does not prove that a native object belongs to a run.
+A genuine Service may be protected from the interactive user while accepting requests from another process in the same user/logon session. This is an accepted caller class only if the Service constrains it to its own bounded allocation and prevents privilege escalation and cross-owner access. Conversely, an authenticated session request does not prove that a native object belongs to a Run.
 
 The Host protocol therefore needs an independently reviewed design that answers:
 
 - What OS identity is authorized to connect?
-- How is the genuine Host process distinguished from another process under the same interactive user?
+- Which local user/logon-session contexts are authorized, and how are hostile same-session clients constrained to their own bounded allocation?
 - Who issues and protects any capability or secret?
 - How are client process identity and creation time bound to the connection?
 - How are replay, reconnect, stale instances, and concurrent clients handled?
-- What prevents a same-user process from obtaining the same capability through user-readable files, environment variables, or IPC?
+- What prevents a same-session process from obtaining Service privileges, another owner's resources, arbitrary paths/commands, or exceeding per-session and aggregate limits?
 
-If the proposed answer relies only on a user-SID ACL, a nonce known to the client, a named-pipe name, or a user-writable marker, it does not solve same-user spoofing. Do not mark the gate closed until a concrete protocol and native tests demonstrate the required property.
+A user-SID ACL, nonce, or pipe name does not distinguish the Host executable; that stronger property is not claimed by the accepted model. Do not mark the native user/session gate closed until concrete transport, impersonation, session-binding, isolation, and adversarial tests pass.
 
 ## 6. Resource-specific discovery policy
 
@@ -169,3 +169,14 @@ Proceed in this order:
 This review phase is complete when the architecture and resource-specific contracts are approved, the active-v2/v3-isolated distinction is reflected in the migration plan, and the Host-authentication and Service-deployment blockers have explicit owners and verification plans.
 
 It is not complete merely because the pure-Python evidence review tests pass. Production provider authority remains **NOT ESTABLISHED** until the Service identity, code-integrity, IPC, and resource-specific native verification gates pass on the supported Windows environment.
+
+
+### Authentication decision alignment
+
+The accepted client trust boundary is an authenticated local Windows
+user/logon-session client, not proof of the genuine WDS Host executable. The
+Service must be safe when a hostile same-session process invokes it, limiting
+that client to its own strictly bounded Run allocation. Native evidence
+provider authenticity remains an independent trust root and is not supplied
+by client authentication. See
+`p2-sandbox-client-authentication-decision.md`.
