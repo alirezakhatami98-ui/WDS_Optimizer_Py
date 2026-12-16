@@ -32,7 +32,7 @@ def test_renderer_exposes_schema_validation_and_browser_local_mount():
     assert 'payload.schema_version !== 1' in source
     assert 'payload.coordinate_space !== "model_xy"' in source
     assert "global.WDSNetworkMap=Object.freeze({mount,validatePayload})" in source
-    assert 'data-action="clear"' in (ASSET_DIR / "network_map_demo.html").read_text(encoding="utf-8")
+    assert 'data-action="clear"' in source
     assert "setSelection" not in source
     assert "st.rerun" not in source
     assert "streamlit" not in source.lower()
