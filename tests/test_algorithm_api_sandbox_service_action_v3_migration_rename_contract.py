@@ -53,9 +53,16 @@ def _make_v2_database(path, *, migrated_from_v1: bool = False):
                (run_id, owner_ref, requested_profile, plugin_snapshot_sha256,
                 state, failure_code, state_version, created_at_utc, updated_at_utc,
                 expires_at_utc, recovery_required)
-               VALUES ('run-rename', 'owner', 'standard-v1', ?, 'RELEASED',
-                       NULL, 3, '2026-12-16T00:00:00.000000Z', '2026-12-16T00:00:00.000000Z', NULL, 0)""",
+               VALUES ('run-rename', 'owner', 'standard-v1', ?, 'REQUESTED',
+                       NULL, 0, '2026-12-16T00:00:00.000000Z', '2026-12-16T00:00:00.000000Z', NULL, 1)""",
             ("c" * 64,),
+        )
+        connection.execute(
+            """INSERT INTO transition_journal
+               (run_id, from_state, to_state, from_version, to_version,
+                reason, timestamp_utc, failure_code)
+               VALUES ('run-rename', NULL, 'REQUESTED', NULL, 0,
+                       'CREATE_RESERVED', '2026-12-16T00:00:00.000000Z', NULL)"""
         )
         connection.execute(
             """INSERT INTO resource_operations
