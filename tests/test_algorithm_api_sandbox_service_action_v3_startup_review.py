@@ -194,9 +194,8 @@ def test_invalid_v3_journal_skips_both_evidence_providers(tmp_path):
     )
 
     assert not report.journal_valid
-    assert report.run_reviews[0].status is StartupRunStatus.JOURNAL_INVALID
-    assert report.run_reviews[0].recovery.endpoint_assessments == ()
-    assert report.run_reviews[0].legacy_evidence is None
+    assert report.run_reviews == ()
+    assert report.requires_operator_review
     assert calls == []
 
 
