@@ -123,7 +123,7 @@ A checked item means only the scope written in that item is complete. It does no
 
 Earlier adapter-specific verification remains recorded in Sections 7 and 10 of the legacy-consumer audit; it is not repeated here as the latest result.
 
-**Next implementation focus:** Before enabling `CreateRun`, resolve the protocol/store contract gap. The durable v2 `reserve_create_run()` operation atomically creates a Run in `REQUESTED`, while the existing wire success schema accepts only `PREPARED`. The Service must not return a fabricated PREPARED response or expose reservation as successful preparation. Specify and test the admission/preparation boundary first; keep all mutating router operations disabled until the complete preparation contract and its security prerequisites can be met.
+**Next implementation focus:** The reservation/preparation boundary is now specified in `p2-sandbox-create-run-preparation-contract.md` and linked from the Service request-handling contract. Next, audit and strengthen pure Store-level verification for atomic idempotent reservation, same-key replay/conflict, concurrent duplicates, and uncertain commit; explicitly prove that a `REQUESTED` reservation cannot produce the protocol's `PREPARED` success payload. Do not enable the `CreateRun` route: authenticated Host identity, immutable snapshot custody, native resource factory/evidence, hard-storage enforcement, and other preparation gates remain unavailable.
 
 #### P3 — V2→V3 migration readiness and consumer cutover (**ACTIVE PHASE**)
 
