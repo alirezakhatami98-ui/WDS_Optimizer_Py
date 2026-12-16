@@ -445,3 +445,28 @@ def test_lifecycle_guards_reject_invalid_utc_timestamps_before_writing(tmp_path)
             "run-guard", now_utc="not-a-timestamp"
         )
     assert _run_snapshot(path) == before_failed
+
+
+
+def test_release_repeated_call_is_rejected_without_duplicate_journal_entry(tmp_path):
+    path = _database(tmp_path)
+    _, controller = _controller(path)
+
+    first = controller.release_run(
+        "run-guard",
+        expected_version=3,
+        reason=TransitionReason.CLEANUP_CONFIRMED,
+        now_utc="2026-12-16T01:00:00Z",
+    )
+    after_first = _run_snapshot(path)
+
+    with pytest.raises(V3LifecycleGuardError, match="Only a CLEANUP_PENDING Run"):
+        controller.release_run(
+            "run-guard",
+            expected_version=4,
+            reason=TransitionReason.CLEANUP_CONFIRMED,
+            now_utc="2026-12-16T01:01:00Z",
+        )
+
+    assert first.state is RunState.RELEASED
+    assert _run_snapshot(path) == after_first
