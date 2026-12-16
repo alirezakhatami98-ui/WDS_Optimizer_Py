@@ -1,0 +1,144 @@
+# Service Request Handling and Startup Orchestration Contract
+
+**Status:** Design contract; no production request handler or Service activation  
+**Branch:** `work/p2-windows-sandbox`  
+**Date:** 2026-12-17  
+**Related documents:**
+- `p2-sandbox-master-plan.md`
+- `p2-sandbox-service-store-version-dispatch-contract.md`
+- `p2-sandbox-v2-writer-retirement-contract.md`
+- `p2-native-evidence-provider-trust-boundary-review.md`
+
+## 1. Purpose and boundary
+
+Define how a future Windows Service request handler composes the existing control-protocol codec, read-only schema inspector, version-specific persistence stack, startup recovery review, and one-run execution coordinator.
+
+This document is a design contract only. It does not create a Windows Service, named-pipe server, authenticated client session, production request handler, native evidence provider, or executable Worker path. The current Service protocol module remains a pure codec/state model. The dispatcher selects persistence; it does not authenticate a caller or authorize OS operations.
+
+## 2. Existing components and their limits
+
+| Component | Existing responsibility | Explicit non-responsibility |
+|---|---|---|
+| `service_ipc.py` | Bounded framed JSON, closed request/response schemas, connection sequencing and replay checks, in-memory protocol lifecycle helpers | OS transport, peer authentication, durable idempotency, Service server |
+| `service_store_dispatch.py` | Read-only database inspection and typed v2/v3 store selection | Request routing, client authentication, migration, Service activation |
+| V2 store | Existing durable Run/idempotency/transition and legacy operation journal | v3 action journal semantics |
+| V3 production store/verifier | Full-Service v3 persistence and semantic journal verification | Native resource truth or arbitrary Worker execution |
+| V3 startup review | One-snapshot recovery classification and post-snapshot evidence review | Mutating recovery, cleanup, process termination, Worker resume |
+| V3 lifecycle controller | Transactionally guarded v3 terminal lifecycle transitions | Native cleanup or proof that OS resources are gone |
+| `SandboxRunCoordinator` | Injected one-run orchestration with mandatory SecurityGate and Supervisor ownership | Production resource factory or a verified SecurityGate |
+
+The protocol's in-memory idempotency registry and lifecycle model are test/model helpers. They must not be used as substitutes for durable Store transactions.
+
+## 3. Required process architecture
+
+The future Service process must own the following layers in this order:
+
+1. **Transport acceptor** — accepts a connection using a separately approved Windows IPC transport.
+2. **Peer authenticator and authorizer** — derives peer identity from an OS-authenticated mechanism and applies the explicit Host trust policy. A connection UUID, nonce, PID, image path, command line, parent PID, user-SID-only ACL, or user-readable secret is not sufficient to distinguish a hostile same-user process.
+3. **Protocol session** — decodes bounded frames, validates exact schemas, enforces connection ID/sequence/request ID rules, and closes invalid or replaying sessions.
+4. **Startup gate** — completes schema inspection and version-specific startup recovery before the Service reports READY or accepts operations requiring recovered capacity.
+5. **Request router** — dispatches each validated operation to a closed, version-specific handler. It never uses method probing or fallback.
+6. **Persistence transaction boundary** — owns durable idempotency, Run state, action intent, and lifecycle changes using the selected Store's explicit API.
+7. **Native operation authority** — a separate protected component that may perform OS resource operations only after its identity, evidence, and enforcement gates are independently established.
+8. **Run execution owner** — composes the validated request, resource factory, suspended Worker factory, mandatory SecurityGate, Evaluator RPC, Supervisor, and single-reader Host dispatcher.
+
+No layer may silently assume the responsibility of another. In particular, successful protocol validation is not authentication; store selection is not authorization; journal completeness is not native-state proof.
+
+## 4. Startup sequence and readiness
+
+The Service must not report READY until all required steps succeed:
+
+1. Establish and verify the protected Service process identity, executable/dependency integrity, and private data-directory ACLs.
+2. Establish the authenticated transport listener and peer-identity policy. If same-user Host authentication is not solved, operations requiring a trusted Host must remain unavailable.
+3. Call `inspect_service_database()` before constructing a Store.
+4. Call `open_service_store()` and retain exactly one typed selection for the Service lifetime. Do not construct both stores or fall back after an error.
+5. For v2, run only the existing v2 recovery path and report its limitations honestly.
+6. For v3, run `review_v3_startup_recovery()` using the selected v3 Store and verifier. Preserve the aggregate single-snapshot read model; evidence-provider calls happen after the database snapshot closes.
+7. If any journal is invalid, quarantine is unresolved, evidence is ambiguous, or recovery review requires operator action, report DEGRADED/UNAVAILABLE and keep capacity UNKNOWN. Do not auto-clean, terminate, resume, release, or reuse capacity.
+8. Only after all mandatory startup gates pass may the Service advertise the specific capabilities actually verified.
+
+A missing database may still be initialized as v2 by the existing dispatcher. This is not permission to activate a production Service or execute user code.
+
+## 5. Request routing contract
+
+Every request must pass protocol validation, authenticated-peer authorization, connection sequencing, and operation-specific authorization before reaching persistence.
+
+| Protocol operation | Required routing | Current safe status |
+|---|---|---|
+| `GetServiceStatus` | Return Service readiness, protocol version, and capacity only from authoritative Service state | Read-only implementation may be added after startup state is defined |
+| `GetRunStatus` | Query the selected version's Run record; never mix v2 and v3 journal models | Read-only implementation may be added with exact DTO mapping |
+| `CreateRun` | Durable idempotency reservation and Run creation must be atomic; bind the request to an immutable source snapshot and registered profile; do not claim PREPARED until resource preparation and all mandatory gates succeed | Disabled for production execution until native gates and orchestration are verified |
+| `StartRun` | Require exact Run ownership/state, one-time authorization, suspended Worker, verified Job membership/limits, verified runtime and all SecurityGate evidence before resume | Disabled; no production SecurityGate |
+| `CancelRun` | Route cancellation through the authoritative Supervisor; wait for confirmed process-tree exit before cleanup or terminal state | Disabled until Service-owned execution and Supervisor lifecycle are integrated |
+| `ReleaseRun` | v2 path uses only v2 lifecycle APIs; v3 path uses only `SQLiteProductionV3RunLifecycleController`; resource closure and unresolved quarantine must block release | v3 journal guard exists in isolation; production handler routing is not implemented |
+
+The existing protocol success response for `CreateRun` reports PREPARED. The handler must not emit that success response merely because a Run row or idempotency record was created. It is valid only after the complete preparation contract has been met. Likewise, `StartRun` success must follow confirmed authorized activation, not a requested state transition.
+
+## 6. Version-specific persistence policy
+
+- Branch on the concrete `V2ServiceStoreSelection` / `V3ServiceStoreSelection` type once, at startup.
+- Keep version-specific handler implementations separate; do not create a blended facade that forwards arbitrary methods.
+- V2 retains existing v2 writers and lifecycle semantics until an explicit compatibility/cutover decision.
+- V3 uses normalized action attempts, resource incarnations, and independent legacy quarantine. Archived v2 rows are read-only and never become v3 attempts.
+- The v3 startup review and lifecycle controller must use the exact Store/verifier instances from the selected v3 stack and the same resolved database path and Service identity.
+- No v2→v3 migration occurs during startup or request handling. Migration remains a separate reviewed operation.
+
+## 7. Durable idempotency and concurrency
+
+The production handler must not use the in-memory `CreateRunIdempotencyRegistry` as its durable authority.
+
+- Persist the idempotency key, canonical semantic request digest, Run identity, and resulting outcome atomically with the Run creation decision.
+- Same key + same canonical request returns the original durable outcome.
+- Same key + changed semantic request returns `IDEMPOTENCY_CONFLICT`.
+- Concurrent duplicate requests must serialize through a database transaction and return one consistent result.
+- A lost response or uncertain commit must be resolved by reopening the Store and querying the durable key/operation identity; never assume rollback.
+- Request IDs and connection sequence numbers provide protocol correlation/replay defense, not durable idempotency across connections or Service restarts.
+
+## 8. Failure and recovery semantics
+
+- Malformed frames, duplicate keys, invalid schema, sequence gaps, replays, and mismatched response correlation close or reject the protocol session according to the codec contract.
+- Authentication or authorization failure must not create a Run or resource intent.
+- Schema inspection or semantic verification failure prevents Store selection and must not trigger fallback initialization.
+- Startup recovery uncertainty keeps capacity UNKNOWN and mutation blocked.
+- A native operation with uncertain outcome is persisted as unresolved/ambiguous; do not retry destructive operations blindly.
+- Process exit must be confirmed before releasing process-dependent resources.
+- A failed cleanup retains ownership/evidence for operator review; it must not be converted into RELEASED or available capacity.
+- Error responses must use only registered error codes and must not leak paths, secrets, or raw exception details.
+
+## 9. Implementation sequence
+
+1. **Completed:** read-only schema inspection and discriminated v2/v3 Store selection in `service_store_dispatch.py`.
+2. **Next:** add cross-version contract tests proving immutable archived v2 rows cannot satisfy v3 action prerequisites, closure, or lifecycle completion.
+3. Define immutable request/response DTOs and a pure operation router over an injected typed Store selection; begin with read-only status operations.
+4. Add durable idempotency and CreateRun transaction semantics without provisioning native resources; test concurrency, replay, and uncertain commit.
+5. Add startup orchestration that selects the version-specific recovery reviewer and exposes DEGRADED/UNAVAILABLE state without automatic mutation.
+6. Implement state-changing request operations only after native Service identity, Host authentication, storage enforcement, native evidence, and SecurityGate gates are independently verified.
+7. Add the Windows transport/server only after the peer-authentication design is approved and directly tested.
+8. Integrate the production Coordinator only after a genuine protected Service-owned resource factory and SecurityGate exist.
+
+Each step must be independently testable. Do not skip from a pure router to a production Service claim.
+
+## 10. Explicit blockers
+
+The following remain open and are not solved by the Store dispatcher or this contract:
+
+- protected Service identity and code/data integrity;
+- Host authentication against a hostile process under the same interactive user;
+- authenticated native evidence provider and resource-specific observation;
+- complete workspace and aggregate hard-storage quotas;
+- verified AppContainer token/profile and Job Object policy/readback;
+- production Service installation, transport, startup, and request handler;
+- production resource factory and SecurityGate;
+- arbitrary user-algorithm execution remains disabled.
+
+## 11. Acceptance criteria
+
+The request-handling design is ready for implementation when:
+- every protocol operation has one explicit version-specific routing rule;
+- startup readiness is based on verified startup recovery and native gates;
+- no in-memory model is mistaken for durable state;
+- no v2/v3 API blending, fallback, or implicit migration is possible;
+- mutations require authenticated caller identity and authoritative native postconditions;
+- failures preserve ambiguity and resource ownership;
+- the Service never reports PREPARED/RUNNING/RELEASED unless the corresponding end-to-end contract has actually completed.
+
