@@ -1,6 +1,6 @@
 # Service Request Handling and Startup Orchestration Contract
 
-**Status:** Design contract; pure read-only router and initial readiness classifier implemented; no production Service activation  
+**Status:** Read-only router derives GetServiceStatus from a fresh version-specific startup assessment; no production Service activation  
 **Branch:** `work/p2-windows-sandbox`  
 **Date:** 2026-12-17  
 **Related documents:**
@@ -65,7 +65,7 @@ Every request must pass protocol validation, authenticated-peer authorization, c
 
 | Protocol operation | Required routing | Current safe status |
 |---|---|---|
-| `GetServiceStatus` | Return Service readiness, protocol version, and capacity only from authoritative Service state | Read-only implementation may be added after startup state is defined |
+| `GetServiceStatus` | Recompute version-specific startup assessment from the exact selected Store and return only service readiness, capacity, and protocol version | Implemented as a read-only in-process projection; native gates remain UNVERIFIED and capacity UNKNOWN |
 | `GetRunStatus` | Query the selected version's Run record; never mix v2 and v3 journal models | Read-only implementation may be added with exact DTO mapping |
 | `CreateRun` | Durable idempotency reservation and Run creation must be atomic; bind the request to an immutable source snapshot and registered profile; do not claim PREPARED until resource preparation and all mandatory gates succeed | Disabled for production execution until native gates and orchestration are verified |
 | `StartRun` | Require exact Run ownership/state, one-time authorization, suspended Worker, verified Job membership/limits, verified runtime and all SecurityGate evidence before resume | Disabled; no production SecurityGate |
@@ -109,9 +109,9 @@ The production handler must not use the in-memory `CreateRunIdempotencyRegistry`
 
 1. **Completed:** read-only schema inspection and discriminated v2/v3 Store selection in `service_store_dispatch.py`.
 2. **Completed and target-Windows verified:** cross-version lifecycle tests cover archived-v2 prerequisite and resource-closure isolation.
-3. **Read-only router and Run status readers implemented and target-Windows verified:** typed Store selection, protocol-validated GetRunStatus/GetServiceStatus envelopes, exact v2/v3 Run projection, explicit RUN_NOT_FOUND, and fail-closed state-changing operations. User-reported verification: Run status tests 6 passed; router + production Store + production schema tests 31 passed.
+3. **Read-only router and Run status readers implemented and target-Windows verified:** typed Store selection, protocol-validated status envelopes, exact v2/v3 Run projection, explicit RUN_NOT_FOUND, and fail-closed state-changing operations. GetServiceStatus now derives its payload from a fresh version-specific startup assessment rather than an injected callback.
 4. Add durable idempotency and CreateRun transaction semantics without provisioning native resources; test concurrency, replay, and uncertain commit.
-5. **In progress:** implement startup orchestration that selects the version-specific recovery reviewer, produces every mandatory readiness gate from actual evidence, and exposes DEGRADED/UNAVAILABLE without automatic mutation. A pure fail-closed readiness classifier and contract now exist; Store/recovery integration and GetServiceStatus wiring remain.
+5. **Completed in the read-only model:** startup orchestration selects the version-specific recovery reviewer, produces the mandatory readiness assessment, and exposes conservative status without automatic mutation. The router recomputes this assessment for each GetServiceStatus request; native/security gates remain UNVERIFIED and capacity UNKNOWN.
 6. Implement state-changing request operations only after native Service identity, Host authentication, storage enforcement, native evidence, and SecurityGate gates are independently verified.
 7. Add the Windows transport/server only after the peer-authentication design is approved and directly tested.
 8. Integrate the production Coordinator only after a genuine protected Service-owned resource factory and SecurityGate exist.
@@ -186,3 +186,12 @@ It requires exactly one immutable result per gate. Any FAILED gate produces UNAV
 **Boundary:** this is a pure classifier only. It does not inspect the database, run either recovery reviewer, authenticate the Service or Host, verify native enforcement, or provide a capacity authority. Until those adapters exist, production readiness cannot truthfully be READY and capacity cannot be AVAILABLE.
 
 **Verification:** implementation and focused tests are committed; target-Windows execution is pending. No test result is claimed for this slice.
+
+
+## 15. GetServiceStatus readiness wiring (2026-12-17)
+
+`ReadOnlyServiceRequestRouter` no longer accepts an injected Service-status callback. For each validated `GetServiceStatus` request it calls `assess_service_startup(selection)` using the exact typed Store selection retained by the router, then projects only the protocol-defined fields: `service_state`, `capacity_state`, and `protocol_version`.
+
+The assessment is recomputed per request; the router does not cache a startup snapshot. Assessment exceptions or malformed projections produce the existing generic retryable `SERVICE_UNAVAILABLE` response. `GetRunStatus` retains its explicit read-only reader. State-changing operations remain disabled.
+
+The projection does not add gate details to the wire schema. Native identity, code integrity, ACL, authenticated transport, Host authentication, native evidence authority, storage enforcement, resource policy, and capacity accounting remain UNVERIFIED; therefore the current assessment cannot report READY or AVAILABLE/AT_LIMIT. This remains a pure in-process model, not an activated Windows Service or authenticated request handler.
