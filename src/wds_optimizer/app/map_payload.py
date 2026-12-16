@@ -86,8 +86,15 @@ def _clean_units(units):
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"units[{key!r}] must be a non-empty string")
         result[key] = value.strip()
-    if result["LengthUnit"] not in _LENGTH_TO_M:
-        raise ValueError(f"Unsupported display length unit: {result['LengthUnit']!r}")
+    supported_units = {
+        "LengthUnit": {"m", "ft"},
+        "DiameterUnit": {"m", "mm", "in", "ft"},
+        "PressureUnit": {"m", "ft", "psi", "kPa", "bar"},
+        "VelocityUnit": {"m/s", "ft/s", "mph"},
+    }
+    for key, allowed in supported_units.items():
+        if result[key] not in allowed:
+            raise ValueError(f"Unsupported display unit for {key}: {result[key]!r}")
     return result
 
 
@@ -280,7 +287,8 @@ def _visualization(mode, pressures, velocities, diameters, constraints, units):
         scale, domain = "RdYlGn_r", [0.0, 1.0]
     elif lower is not None:
         scale = "RdYlGn"
-        domain = _finite_domain(values, (lower["value"], lower["value"] * 2 or 1.0))
+        fallback_high = max(lower["value"] * 2, lower["value"] + 1.0)
+        domain = _finite_domain(values, (lower["value"], fallback_high))
         domain[0] = min(domain[0], lower["value"])
     elif upper is not None:
         scale = "RdYlGn_r"
