@@ -130,7 +130,7 @@ function mount(root,payload) {
         else if(lower||upper){
           const lo=lower?lower.value:domain[0],hi=upper?upper.value:domain[1];
           const span=Math.max(1e-12,hi-lo);
-          color=colorAt(Math.max(0,Math.min(1,(value-lo)/span)),[0,1],"RdYlGn_r");
+          color=colorAt(Math.max(0,Math.min(1,(value-lo)/span)),[0,1],"RdYlGn");
         } else color=colorAt(value,domain,visual.color_scale);
       }
       if(shape){
