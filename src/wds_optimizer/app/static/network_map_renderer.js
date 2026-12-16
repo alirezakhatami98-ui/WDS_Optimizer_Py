@@ -141,18 +141,20 @@ function mount(root,payload) {
     });
     const legend=shell.querySelector(".wds-map__legend");legend.replaceChildren();
     const title=document.createElement("strong");
-    title.textContent=mode==="preview"?"Preview":(variable||mode).replaceAll("_"," ")+" · "+unit;
+    title.textContent=mode==="preview"?"Preview":(mode==="diameter"?"Optimized diameter":(variable||mode).replaceAll("_"," "))+" · "+unit;
     legend.append(title);
     if(mode!=="preview"){
+      const active=Object.entries(constraints).filter(([,v])=>v!==null);
       const bar=document.createElement("span");bar.className="wds-map__legend-bar";
       bar.style.background=visual.color_scale==="Viridis"
         ?"linear-gradient(90deg,#440154,#3b528b,#21918c,#5ec962,#fde725)"
-        :"linear-gradient(90deg,#1a9850,#fee08b,#d73027)";
+        :(active.length||visual.color_scale==="RdYlGn"
+          ?"linear-gradient(90deg,#d73027,#fee08b,#1a9850)"
+          :"linear-gradient(90deg,#1a9850,#fee08b,#d73027)");
       legend.append(bar);
       const range=document.createElement("span");range.className="wds-map__legend-range";
       range.textContent=Array.isArray(domain)?domain[0]+" – "+domain[1]+" "+unit:"No available range";
       legend.append(range);
-      const active=Object.entries(constraints).filter(([,v])=>v!==null);
       if(active.length){
         const limits=document.createElement("span");limits.className="wds-map__legend-limits";
         limits.textContent=active.map(([k,v])=>k+" "+v.value+" "+(v.unit||unit)).join(" · ");
