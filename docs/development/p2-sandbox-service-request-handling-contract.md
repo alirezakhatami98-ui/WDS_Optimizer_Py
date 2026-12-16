@@ -8,6 +8,7 @@
 - `p2-sandbox-service-store-version-dispatch-contract.md`
 - `p2-sandbox-v2-writer-retirement-contract.md`
 - `p2-native-evidence-provider-trust-boundary-review.md`
+- `p2-sandbox-create-run-preparation-contract.md`
 
 ## 1. Purpose and boundary
 
@@ -104,6 +105,17 @@ The production handler must not use the in-memory `CreateRunIdempotencyRegistry`
 - Process exit must be confirmed before releasing process-dependent resources.
 - A failed cleanup retains ownership/evidence for operator review; it must not be converted into RELEASED or available capacity.
 - Error responses must use only registered error codes and must not leak paths, secrets, or raw exception details.
+
+## 8.1 CreateRun admission/preparation boundary
+
+The detailed reservation-versus-preparation invariants, idempotency replay rules,
+source-snapshot binding, expiry persistence, failure matrix, and route-enablement
+gates are specified in
+`p2-sandbox-create-run-preparation-contract.md`. The current v2 Store reservation
+creates a `REQUESTED` Run; the protocol's successful `CreateRun` response requires
+`PREPARED`. The reservation must never be projected as a successful response.
+The read-only router therefore continues to reject `CreateRun` until the complete
+preparation path and its independent security gates are available.
 
 ## 9. Implementation sequence
 
