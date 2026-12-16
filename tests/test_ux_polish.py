@@ -382,3 +382,16 @@ def test_gui_dependency_sets_require_streamlit_135_or_newer():
             requirement == "streamlit>=1.30"
             for requirement in optional[extra]
         )
+
+
+
+def test_network_map_uses_streamlit_point_selection_and_stable_key(app_source):
+    map_start = app_source.index("def _render_map_tab():")
+    map_end = app_source.index("\ndef _render_all_runs_tab():", map_start)
+    map_source = app_source[map_start:map_end]
+
+    assert 'key="network_map_chart"' in map_source
+    assert 'on_select="rerun"' in map_source
+    assert 'selection_mode="points"' in map_source
+    assert "selection_from_plotly_event(chart_event, wn)" in map_source
+    assert 'st.session_state["network_map_selected_element"]' in map_source
