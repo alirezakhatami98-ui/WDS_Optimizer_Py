@@ -73,7 +73,6 @@ def test_sequence_mismatch_closes_native_handle_once():
 
 def test_close_callback_does_not_run_while_accept_request_holds_state_lock():
     lock_inspected = threading.Event()
-    callback_observed = threading.Event()
     connection_holder = {}
 
     def close(_handle):
@@ -82,14 +81,16 @@ def test_close_callback_does_not_run_while_accept_request_holds_state_lock():
                 lock_inspected.set()
         inspector = threading.Thread(target=inspect_state_lock)
         inspector.start()
-        inspector.join(timeout=2)
-        callback_observed.set()
+        if not lock_inspected.wait(timeout=2):
+            raise AssertionError(
+                "Close callback could not complete because the "
+                "connection state lock was still held."
+            )
 
     connection = ServerNamedPipeConnection(object(), close=close)
     connection_holder["connection"] = connection
     with pytest.raises(NamedPipeTransportError, match="mismatch"):
         connection.accept_request(request("3b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d03"))
-    assert callback_observed.is_set()
     assert lock_inspected.is_set()
 
 
