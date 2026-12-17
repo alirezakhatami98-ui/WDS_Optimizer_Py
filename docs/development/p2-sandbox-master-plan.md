@@ -1788,6 +1788,7 @@ disabled rather than inventing a wire amendment. Native Ctypes caller
 inspection remains unavailable pending a dedicated OS-thread owner.
 **P4.2 transport lifecycle correction (2026-12-17):** public connection construction no longer accepts an authoritative external connection ID; the server-generated ID and handshake payload are owned by the connection. Native handle closure is owned by the connection and terminalized exactly once. Responses are validated and correlated before framing. Live Windows transport/native authentication remains unimplemented and production-unavailable.
 **P4.2 native handle state-machine remediation (2026-12-17):** logical retirement is independent from native handle closure. Protocol identity/sequence/replay retirement closes the native handle through exactly one close attempt; failed or uncertain close permanently prevents reuse. Counting-close regressions cover mismatch, replay, sequence, repeated/concurrent close, and failed cleanup. Actual Windows Named Pipe transport/native authentication remains unimplemented.
+**Latest P4.2 native cleanup code-bearing commit:** `7797c65`.
 **Latest P4.2 lifecycle code-bearing commit:** `63b76b1`.
 **Latest P4.2 transport code-bearing commit:** `1b14f40`.
 **P4.2 closure update:** native Ctypes Named Pipe caller inspection is
