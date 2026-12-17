@@ -74,6 +74,11 @@ The document is a living engineering record. New threats may be added, existing 
   it does not start or claim native implementation. Native accept/dispatch,
   server-issued handshake integration, dedicated OS-thread ownership,
   authenticated native sessions and direct Windows evidence remain pending.
+- P4.2 architecture remediation is the current task. RevertToSelf failure
+  requires Service supervisor escalation and process fail-stop policy;
+  Python quarantine flags and native-adapter helpers are not sufficient.
+- Hard per-Run and aggregate storage quota remains unresolved; Job Object,
+  AppContainer or soft accounting must not substitute for it.
 - Session Resource Ledger is lock-protected and validates initial consistency;
   concurrent-run allocation accounting is not disk/storage quota enforcement.
 
