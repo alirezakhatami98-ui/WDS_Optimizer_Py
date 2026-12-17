@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import logging
+import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -70,10 +71,12 @@ class ServerNamedPipeConnection:
         self.connection_id = str(uuid.uuid4())
         self.max_frame_bytes = max_frame_bytes
         self._handle_closed = False
+        self._close_attempted = False
         self._close_uncertain = False
         self._request_ids: set[str] = set()
         self._next_sequence = 1
         self.closed = False
+        self._lock = threading.RLock()
 
     @property
     def handshake(self) -> dict:
@@ -84,45 +87,77 @@ class ServerNamedPipeConnection:
         }
 
     def accept_request(self, message: object) -> dict:
-        if self.closed:
-            raise NamedPipeTransportError("Connection is closed.")
-        request = validate_request(message)
-        if request["connection_id"] != self.connection_id:
-            self.closed = True
-            raise NamedPipeTransportError(
-                "Connection identity mismatch."
-            )
-        if request["sequence"] != self._next_sequence:
-            self.closed = True
-            raise NamedPipeTransportError("Request sequence mismatch.")
-        if request["request_id"] in self._request_ids:
-            self.closed = True
-            raise NamedPipeTransportError("Replay detected.")
-        self._request_ids.add(request["request_id"])
-        self._next_sequence += 1
-        return request
+        with self._lock:
+            if self.closed:
+                raise NamedPipeTransportError("Connection is closed.")
+            request = validate_request(message)
+            if request["connection_id"] != self.connection_id:
+                self.closed = True
+                self.close()
+                raise NamedPipeTransportError(
+                    "Connection identity mismatch."
+                )
+            if request["sequence"] != self._next_sequence:
+                self.closed = True
+                self.close()
+                raise NamedPipeTransportError("Request sequence mismatch.")
+            if request["request_id"] in self._request_ids:
+                self.closed = True
+                self.close()
+                raise NamedPipeTransportError("Replay detected.")
+            self._request_ids.add(request["request_id"])
+            self._next_sequence += 1
+            return request
 
     def close(self) -> None:
-        if self.closed:
-            return
-        self.closed = True
-        if self._handle_closed:
-            return
+        with self._lock:
+            self.closed = True
+            if self._close_attempted:
+                return
+            self._close_attempted = True
         try:
             self._close(self.native_handle)
         except Exception:
-            self._close_uncertain = True
+            with self._lock:
+                self._close_uncertain = True
             _LOGGER.exception("Native pipe handle cleanup failed.")
         else:
-            self._handle_closed = True
+            with self._lock:
+                self._handle_closed = True
+
+    @property
+    def close_attempted(self) -> bool:
+        with self._lock:
+            return self._close_attempted
+
+    @property
+    def handle_closed(self) -> bool:
+        with self._lock:
+            return self._handle_closed
+
+    @property
+    def cleanup_uncertain(self) -> bool:
+        with self._lock:
+            return self._close_uncertain
+
+    def close_and_raise_if_uncertain(self) -> None:
+        self.close()
+        if self.cleanup_uncertain:
+            raise NamedPipeTransportError("Native handle cleanup is uncertain.")
+
+    def terminal_retire(self) -> None:
+        self.close()
 
     @property
     def reusable(self) -> bool:
-        return (
-            not self.closed
-            and not self._handle_closed
-            and not self._close_uncertain
-        )
+        with self._lock:
+            return (
+                not self.closed
+                and not self._close_attempted
+                and not self._handle_closed
+                and not self._close_uncertain
+            )
+
 
 
 def stable_auth_error(
@@ -172,8 +207,7 @@ class ServerNamedPipeDispatcher:
 
     def close_connection(self, connection: ServerNamedPipeConnection) -> None:
         connection.close()
-        if connection._close_uncertain:
-            raise NamedPipeTransportError("Native handle cleanup is uncertain.")
+        connection.close_and_raise_if_uncertain()
 
     def dispatch_one(
         self,

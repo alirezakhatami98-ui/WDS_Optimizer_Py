@@ -50,6 +50,11 @@ The document is a living engineering record. New threats may be added, existing 
   exposes an explicit handshake payload, owns native handle closure exactly
   once, and validates/correlates responses before writing. This remains
   lifecycle unit coverage, not native handle or Windows transport evidence.
+- Logical connection retirement is separate from native handle close
+  attempted/success/uncertain state. Protocol mismatch/replay/sequence
+  retirement invokes exactly-one close attempt and failed cleanup prevents
+  reuse. Counting-close tests are Python lifecycle coverage, not Windows native
+  handle evidence.
 - Session Resource Ledger is lock-protected and validates initial consistency;
   concurrent-run allocation accounting is not disk/storage quota enforcement.
 

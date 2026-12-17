@@ -33,21 +33,64 @@ def request(connection_id, request_id=None, sequence=1, operation="GetRunStatus"
 
 
 def test_server_owns_connection_identity_and_rejects_client_mismatch():
-    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    closes = []
+    connection = ServerNamedPipeConnection(
+        object(), close=lambda handle: closes.append(handle)
+    )
     assert connection.handshake["connection_id"] == connection.connection_id
-    assert connection.accept_request(request(connection.connection_id))["connection_id"] == connection.connection_id
+    connection.accept_request(request(connection.connection_id))
+    # A new mismatched request retires and closes this connection.
     with pytest.raises(NamedPipeTransportError, match="mismatch"):
         connection.accept_request(request("3b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d03"))
+    assert len(closes) == 1
 
 
 def test_connection_replay_and_disconnect_cleanup():
-    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    closes = []
+    connection = ServerNamedPipeConnection(
+        object(), close=lambda handle: closes.append(handle)
+    )
     req = request(connection.connection_id)
     connection.accept_request(req)
-    with pytest.raises(NamedPipeTransportError, match="sequence|Replay"):
-        connection.accept_request(req)
-    connection.close()
+    replay = request(connection.connection_id, request_id=req["request_id"], sequence=2)
+    with pytest.raises(NamedPipeTransportError, match="Replay"):
+        connection.accept_request(replay)
     assert connection.closed
+    assert len(closes) == 1
+
+
+def test_sequence_mismatch_closes_native_handle_once():
+    closes = []
+    connection = ServerNamedPipeConnection(
+        object(), close=lambda handle: closes.append(handle)
+    )
+    with pytest.raises(NamedPipeTransportError, match="sequence"):
+        connection.accept_request(request(connection.connection_id, sequence=2))
+    assert len(closes) == 1
+
+
+def test_concurrent_close_attempts_invoke_callback_once():
+    import concurrent.futures
+
+    closes = []
+    lock = __import__("threading").Lock()
+    def close(handle):
+        with lock:
+            closes.append(handle)
+
+    connection = ServerNamedPipeConnection(object(), close=close)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda _i: connection.close(), range(16)))
+    assert len(closes) == 1
+
+
+def test_failed_close_marks_uncertain_and_prevents_reuse():
+    connection = ServerNamedPipeConnection(
+        object(), close=lambda _handle: (_ for _ in ()).throw(RuntimeError("secret"))
+    )
+    connection.close()
+    assert connection.cleanup_uncertain
+    assert not connection.reusable
 
 
 def test_dispatch_malformed_frame_closes_connection():
