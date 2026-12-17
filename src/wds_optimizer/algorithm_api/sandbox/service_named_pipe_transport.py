@@ -53,7 +53,11 @@ class TransportDispatchResult:
 
 
 class ServerNamedPipeConnection:
-    """Native handle owner; close is terminal and exactly-once enforced."""
+    """Native handle owner; close is terminal and exactly-once enforced.
+
+    The close callback must not re-enter ``close``/``close_and_raise_if_uncertain``;
+    reentrant callback invocation would deadlock waiting for completion.
+    """
 
     def __init__(
         self,
@@ -77,6 +81,7 @@ class ServerNamedPipeConnection:
         self._next_sequence = 1
         self.closed = False
         self._lock = threading.RLock()
+        self._close_complete = threading.Event()
 
     @property
     def handshake(self) -> dict:
@@ -113,17 +118,25 @@ class ServerNamedPipeConnection:
         with self._lock:
             self.closed = True
             if self._close_attempted:
-                return
-            self._close_attempted = True
+                owns_close = False
+            else:
+                self._close_attempted = True
+                owns_close = True
+        if not owns_close:
+            self._close_complete.wait()
+            return
         try:
-            self._close(self.native_handle)
-        except Exception:
-            with self._lock:
-                self._close_uncertain = True
-            _LOGGER.exception("Native pipe handle cleanup failed.")
-        else:
-            with self._lock:
-                self._handle_closed = True
+            try:
+                self._close(self.native_handle)
+            except Exception:
+                with self._lock:
+                    self._close_uncertain = True
+                _LOGGER.exception("Native pipe handle cleanup failed.")
+            else:
+                with self._lock:
+                    self._handle_closed = True
+        finally:
+            self._close_complete.set()
 
     @property
     def close_attempted(self) -> bool:

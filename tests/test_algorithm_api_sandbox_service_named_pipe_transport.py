@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import uuid
+import concurrent.futures
+import threading
 
 import pytest
 
@@ -70,10 +72,8 @@ def test_sequence_mismatch_closes_native_handle_once():
 
 
 def test_concurrent_close_attempts_invoke_callback_once():
-    import concurrent.futures
-
     closes = []
-    lock = __import__("threading").Lock()
+    lock = threading.Lock()
     def close(handle):
         with lock:
             closes.append(handle)
@@ -82,6 +82,74 @@ def test_concurrent_close_attempts_invoke_callback_once():
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(lambda _i: connection.close(), range(16)))
     assert len(closes) == 1
+
+
+def test_concurrent_close_waits_for_successful_callback_completion():
+    callback_started = threading.Event()
+    release_callback = threading.Event()
+    closes = []
+
+    def close(handle):
+        closes.append(handle)
+        callback_started.set()
+        assert release_callback.wait(timeout=5)
+
+    connection = ServerNamedPipeConnection(object(), close=close)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(connection.close)
+        assert callback_started.wait(timeout=5)
+        second_started = threading.Event()
+
+        def close_second():
+            second_started.set()
+            connection.close()
+
+        second = pool.submit(close_second)
+        assert second_started.wait(timeout=5)
+        assert not second.done()
+        release_callback.set()
+        first.result(timeout=5)
+        second.result(timeout=5)
+
+    assert len(closes) == 1
+    assert connection.handle_closed
+    assert not connection.cleanup_uncertain
+
+
+def test_concurrent_close_waits_for_failed_callback_completion():
+    callback_started = threading.Event()
+    release_callback = threading.Event()
+    closes = []
+
+    def close(handle):
+        closes.append(handle)
+        callback_started.set()
+        assert release_callback.wait(timeout=5)
+        raise RuntimeError("secret close failure")
+
+    connection = ServerNamedPipeConnection(object(), close=close)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        first = pool.submit(connection.close)
+        assert callback_started.wait(timeout=5)
+        second_started = threading.Event()
+
+        def close_second():
+            second_started.set()
+            connection.close()
+
+        second = pool.submit(close_second)
+        assert second_started.wait(timeout=5)
+        assert not second.done()
+        uncertain = pool.submit(connection.close_and_raise_if_uncertain)
+        release_callback.set()
+        first.result(timeout=5)
+        second.result(timeout=5)
+        with pytest.raises(NamedPipeTransportError, match="uncertain"):
+            uncertain.result(timeout=5)
+
+    assert len(closes) == 1
+    assert connection.cleanup_uncertain
+    assert not connection.reusable
 
 
 def test_failed_close_marks_uncertain_and_prevents_reuse():
