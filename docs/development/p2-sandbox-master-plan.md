@@ -11,10 +11,11 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest user-verified commit:** `43d6827` — authentication-boundary documentation alignment; user confirmed fast-forward, clean working tree, and clean `git diff --check`. Latest code-test baseline remains `9c78e26`.  
+**Latest repository HEAD:** `e6d5699` — documentation: align CreateRun source resolution with Run-bound transfer. The working tree is clean at the start of this P4 documentation/test pass.
+**P4/P1 Windows-adapter baseline (2026-12-17):** broader Windows/P4 modules — **196 passed, 9 opt-in native probes skipped in 36.52s**. The 50-test focused subset previously passed in 2.68s. These are Python-level/native-adapter checks, not direct Windows security enforcement evidence.
 **Dashboard lineage:** see the Git history for this file.  
-**Current workstream:** Service session authentication design, immutable source ingress, and CreateRun admission prerequisites  
-**Current sub-phase:** P4 design-to-native feasibility handoff — specify Named Pipe/token/session authentication and the separate bounded source data plane; do not install or activate a production Service  
+**Current workstream:** P4 native-security design-to-feasibility handoff and Master Plan reconciliation
+**Current sub-phase:** P4.1-P4.5 work-package decomposition; separately distinguish implemented Python/native-adapter coverage from direct Windows evidence. Do not install or activate a production Service.
 **Latest user-reported Windows code verification (2026-12-17):** at `9c78e26`, the Store suite passed (**38 passed in 2.55s**) and the Store + Request Router + IPC regression passed (**83 passed in 1.98s**). At `43d6827`, the user confirmed a clean working tree and `git diff --check`; the documentation-only commits after `9c78e26` have not required a code-test rerun. These results verify Python-level persistence/router/IPC paths only; they do not verify native authentication, Service deployment, immutable source ingress, hard quotas, native evidence authority, or capacity availability.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
@@ -1763,17 +1764,46 @@ The route maps assessment exceptions or malformed projections to the existing ge
 
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
 
-- [ ] Define and verify protected Service identity, service SID/account, executable/dependency integrity and private data ACLs.
-- [ ] Solve Host authentication against a hostile process running as the same interactive user; user-SID ACL, PID, path, command line, parent PID, nonce, or user-readable secret alone is insufficient.
-- [ ] Verify actual Worker token and AppContainer identity/SID before any user-source import.
-- [ ] Verify Job Object assignment while suspended, applied limits by read-back, child/breakaway behavior, timeout and termination.
-- [ ] Verify exact handle inheritance and denial of unrelated Host/Service handles.
-- [ ] Define and verify restrictive ACLs for runtime, workspace, TEMP/TMP, LOCALAPPDATA and every Worker-writable location.
-- [!] Enforce hard per-run **and aggregate** storage limits covering every Worker-writable location; this remains an independent release blocker.
-- [ ] Establish authenticated, resource-specific native evidence provider construction inside a protected Service boundary.
-- [ ] Verify restart/recovery behavior for Worker, Job, anonymous IPC, AppContainer profile and Workspace; unsupported reconstruction must remain AMBIGUOUS.
-- [ ] Run adversarial tests under the intended standard-user and supported Windows configurations.
-- [ ] Record exact native evidence (OS build, identity/token, executable build, commands, results); mocked/unit tests do not close these gates.
+##### P4.1 — Protected Service Identity and Deployment Integrity
+
+- [~] Define protected Service SID/account, process-token assumptions, executable/dependency integrity, private state/journal ACLs, interactive-user/Supervisor/Worker separation, fail-closed deployment prerequisites, and recovery implications.
+- [ ] Produce native evidence for the protected deployment identity and executable/dependency boundary.
+
+Acceptance: no production Service installation or activation; [x] only for implemented and directly native-evidenced controls. Python policy/tests and deployment manifests are not native proof.
+
+##### P4.2 — Authenticated Named Pipe and Session Boundary
+
+- [~] Design the accepted local Windows user/logon-session client model; exact Host executable authentication is rejected.
+- [~] Document local-only Named Pipe configuration, restrictive DACL intent, remote rejection, impersonation/token inspection, owner/session binding, revert fail-stop behavior, AppContainer rejection, and per-operation authorization.
+- [ ] Implement and native-test control/data pipe authentication, Run ownership/cross-owner isolation, replay and ownership-confusion defenses, resource limits, and hostile same-session-process confinement.
+
+Acceptance: direct Windows token/pipe evidence, including successful revert and fail-stop behavior, is required. [!] remains until native evidence exists.
+
+##### P4.3 — Worker Token, AppContainer, Job Object, and Handle Inheritance
+
+- [~] Design suspended-process/AppContainer/Job launch and exact handle-inheritance boundaries.
+- [~] Maintain and test Python/native-adapter launch and resource-factory components.
+- [ ] Native-verify exact package SID/token, pre-import identity, suspended-to-resume ordering, applied Job settings/read-back, child/breakaway behavior, CPU/memory/process/deadline enforcement, kill-on-close, handle allowlist, and partial-launch rollback.
+
+Acceptance: configured limits are insufficient; direct applied-settings and behavior evidence is required.
+
+##### P4.4 — Runtime, Workspace, Filesystem ACL, and Hard Storage Enforcement
+
+- [~] Define runtime/workspace/TEMP/TMP/LOCALAPPDATA/source-snapshot and cross-Run ACL boundaries and accounting inputs.
+- [~] Maintain independently testable runtime/resource abstractions.
+- [!] Implement and native-verify hard per-Run **and aggregate** storage limits covering staging, partial, final and every Worker-writable location. Periodic cleanup and soft monitoring are not release gates.
+- [ ] Native-test traversal/reparse-point defenses and crash/abandoned-Run recovery.
+
+Acceptance: hard-quota feasibility or a precise infeasibility boundary must keep this gate open; no production volumes, VHDs, quotas, shared directories, personal directories or machine ACLs may be mutated.
+
+##### P4.5 — Native Evidence, Recovery, and Adversarial Qualification
+
+- [~] Define the evidence trust boundary and resource-specific/freshness/replay/restart expectations.
+- [ ] Construct authenticated evidence providers inside the protected Service boundary.
+- [ ] Native-bind evidence to exact Run/process/Job/AppContainer/workspace/Service identities and prove stale, conflicting, partial and recovery ambiguity fail closed.
+- [ ] Complete adversarial failure injection and supported-configuration qualification.
+
+Acceptance: typed evidence, mocks and Python assertions are not native proof; missing, stale, unauthenticated or inconsistent native evidence must fail closed.
 
 **P4 exit condition:** each accepted native control has direct Windows evidence under the intended deployment identity and supported OS matrix. Until then, production Worker resume and arbitrary user source execution remain disabled.
 
