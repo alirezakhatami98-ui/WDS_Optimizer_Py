@@ -11,7 +11,10 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Latest repository HEAD:** `e6d5699` — documentation: align CreateRun source resolution with Run-bound transfer. The working tree is clean at the start of this P4 documentation/test pass.
+**Latest inspected repository HEAD:** `7c9c19c` — Master Plan documentation checkpoint. **Latest implementation/code-bearing commit:** `e6d5699` — CreateRun source-resolution documentation alignment; security implementation added in this workstream is not yet committed. Synchronization was confirmed against `origin/work/p2-windows-sandbox` on 2026-12-17.
+**Current P4 implementation checkpoint (2026-12-17):** pure session-token policy, Run-owner authorization, replay/operation registry policy, session and machine allocation accounting, protected-production deployment gate policy, evidence-level classification, and explicit Named Pipe SDDL construction helper added in source. These are Python/unit-tested or native-adapter components only; no native authentication or enforcement claim is made.
+**P4 focused test baseline:** exact command `.\.venv\Scripts\python.exe -m pytest -q tests/test_algorithm_api_sandbox_service_security.py tests/test_algorithm_api_sandbox_service_deployment.py tests/test_algorithm_api_sandbox_security_evidence.py tests/test_algorithm_api_sandbox_windows_named_pipe_security.py` — **15 passed, 1 skipped in 0.64s** on the target Windows host. The skipped Windows Named Pipe SDDL conversion test is the non-Windows fail-closed-path skip.
+**P4 focused-plus-related baseline:** exact command `.\.venv\Scripts\python.exe -m pytest -q -rs tests/test_algorithm_api_sandbox_service_security.py tests/test_algorithm_api_sandbox_service_deployment.py tests/test_algorithm_api_sandbox_security_evidence.py tests/test_algorithm_api_sandbox_windows_named_pipe_security.py tests/test_algorithm_api_sandbox_windows_pipes.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_acl.py tests/test_algorithm_api_sandbox_windows_resource_factory.py tests/test_algorithm_api_sandbox_windows_run_resources.py` — **65 passed, 1 skipped in 2.98s**. The broader existing Windows/sandbox regression command reported **196 passed, 9 opt-in native probes skipped in 40.21s**.
 **P4/P1 Windows-adapter baseline (2026-12-17):** broader Windows/P4 modules — **196 passed, 9 opt-in native probes skipped in 36.52s**. The 50-test focused subset previously passed in 2.68s. These are Python-level/native-adapter checks, not direct Windows security enforcement evidence.
 **Dashboard lineage:** see the Git history for this file.  
 **Current workstream:** P4 native-security design-to-feasibility handoff and Master Plan reconciliation
@@ -1767,6 +1770,7 @@ The route maps assessment exceptions or malformed projections to the existing ge
 ##### P4.1 — Protected Service Identity and Deployment Integrity
 
 - [~] Define protected Service SID/account, process-token assumptions, executable/dependency integrity, private state/journal ACLs, interactive-user/Supervisor/Worker separation, fail-closed deployment prerequisites, and recovery implications.
+- [~] Add pure production-deployment prerequisite policy; unit-tested, but not a Service identity or native deployment verification.
 - [ ] Produce native evidence for the protected deployment identity and executable/dependency boundary.
 
 Acceptance: no production Service installation or activation; [x] only for implemented and directly native-evidenced controls. Python policy/tests and deployment manifests are not native proof.
@@ -1775,6 +1779,7 @@ Acceptance: no production Service installation or activation; [x] only for imple
 
 - [~] Design the accepted local Windows user/logon-session client model; exact Host executable authentication is rejected.
 - [~] Document local-only Named Pipe configuration, restrictive DACL intent, remote rejection, impersonation/token inspection, owner/session binding, revert fail-stop behavior, AppContainer rejection, and per-operation authorization.
+- [~] Add unit-testable complete-session token policy, Run-owner authorization, replay/operation checks, session/machine allocation policy, and explicit restricted pipe-SDDL construction; no native token/pipe transport implementation or enforcement claim.
 - [ ] Implement and native-test control/data pipe authentication, Run ownership/cross-owner isolation, replay and ownership-confusion defenses, resource limits, and hostile same-session-process confinement.
 
 Acceptance: direct Windows token/pipe evidence, including successful revert and fail-stop behavior, is required. [!] remains until native evidence exists.
@@ -1799,6 +1804,7 @@ Acceptance: hard-quota feasibility or a precise infeasibility boundary must keep
 ##### P4.5 — Native Evidence, Recovery, and Adversarial Qualification
 
 - [~] Define the evidence trust boundary and resource-specific/freshness/replay/restart expectations.
+- [~] Add evidence-level classification so unit/mocked evidence cannot be represented as native claim; no authenticated native evidence provider exists.
 - [ ] Construct authenticated evidence providers inside the protected Service boundary.
 - [ ] Native-bind evidence to exact Run/process/Job/AppContainer/workspace/Service identities and prove stale, conflicting, partial and recovery ambiguity fail closed.
 - [ ] Complete adversarial failure injection and supported-configuration qualification.

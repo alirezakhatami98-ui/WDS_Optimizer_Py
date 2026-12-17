@@ -1,0 +1,130 @@
+"""Native Named Pipe DACL construction helpers.
+
+This module creates no named pipe and modifies no ACL. It validates and builds
+an explicit SDDL security descriptor for a caller-provided set of principals;
+native transport integration must supply an allowed-principal policy and perform
+post-connect token inspection separately.
+"""
+from __future__ import annotations
+
+import ctypes
+import re
+import sys
+from dataclasses import dataclass
+
+from .errors import SandboxSetupError, SandboxUnavailableError
+
+
+_SID_RE = re.compile(r"^S-\d+(?:-\d+)+$")
+
+
+@dataclass(frozen=True, slots=True)
+class RestrictivePipeDacl:
+    service_sid: str
+    allowed_user_sids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not _SID_RE.fullmatch(self.service_sid):
+            raise SandboxSetupError("service_sid is not a canonical SID.")
+        if not self.allowed_user_sids:
+            raise SandboxSetupError("At least one allowed user SID is required.")
+        if len(set(self.allowed_user_sids)) != len(self.allowed_user_sids):
+            raise SandboxSetupError("allowed_user_sids contains duplicates.")
+        for sid in self.allowed_user_sids:
+            if not _SID_RE.fullmatch(sid):
+                raise SandboxSetupError("allowed_user_sids contains an invalid SID.")
+
+    @property
+    def sddl(self) -> str:
+        # Service: full pipe access. Allowed interactive principals: read/write
+        # access only. No Everyone, Authenticated Users, inherited, or other
+        # broad grant is present.
+        service = f"(A;;FA;;;{self.service_sid})"
+        users = "".join(f"(A;;FRFW;;;{sid})" for sid in self.allowed_user_sids)
+        return f"D:P{service}{users}"
+
+
+class NamedPipeSecurityDescriptor:
+    def __init__(self, descriptor_address: int, security_attributes: object) -> None:
+        self.descriptor_address = descriptor_address
+        self.security_attributes = security_attributes
+        self._closed = False
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        if sys.platform != "win32":
+            self._closed = True
+            return
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        local_free = kernel32.LocalFree
+        local_free.argtypes = (ctypes.c_void_p,)
+        local_free.restype = ctypes.c_void_p
+        local_free(ctypes.c_void_p(self.descriptor_address))
+        self._closed = True
+
+    def __enter__(self) -> "NamedPipeSecurityDescriptor":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def build_named_pipe_security_attributes(
+    policy: RestrictivePipeDacl,
+) -> NamedPipeSecurityDescriptor:
+    """Convert explicit SDDL to a SECURITY_ATTRIBUTES and descriptor.
+
+    The returned object owns the converted descriptor and must remain alive
+    while a pipe is created. Close it after CreateNamedPipeW returns.
+    """
+    if sys.platform != "win32":
+        raise SandboxUnavailableError(
+            "Native Named Pipe SDDL conversion requires Windows."
+        )
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = (
+        ctypes.c_wchar_p,
+        ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_ulong),
+    )
+    convert.restype = ctypes.c_int
+
+    descriptor = ctypes.c_void_p()
+    descriptor_length = ctypes.c_ulong()
+    if not convert(
+        policy.sddl,
+        1,  # SDDL_REVISION_1
+        ctypes.byref(descriptor),
+        ctypes.byref(descriptor_length),
+    ):
+        raise SandboxSetupError(
+            f"ConvertStringSecurityDescriptorToSecurityDescriptorW failed "
+            f"with Win32 error {ctypes.get_last_error()}."
+        )
+
+    class SECURITY_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [
+            ("nLength", ctypes.c_ulong),
+            ("lpSecurityDescriptor", ctypes.c_void_p),
+            ("bInheritHandle", ctypes.c_int),
+        ]
+
+    security_attributes = SECURITY_ATTRIBUTES(
+        ctypes.sizeof(SECURITY_ATTRIBUTES),
+        descriptor,
+        0,
+    )
+    return NamedPipeSecurityDescriptor(
+        int(descriptor.value),
+        security_attributes,
+    )

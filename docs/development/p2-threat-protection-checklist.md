@@ -13,6 +13,23 @@ The checklist is reviewed one threat at a time. A threat is not considered accep
 
 The document is a living engineering record. New threats may be added, existing threats may be split or combined, and out-of-scope decisions must include a reason.
 
+## P4 implementation/evidence checkpoint — 2026-12-17
+
+- Session authentication and authorization policy has unit-testable Python
+  implementation for complete user/logon/AuthenticationId/session binding,
+  AppContainer rejection, impersonation-token policy, Run owner isolation,
+  replay rejection, and session/machine Run accounting.
+- Explicit restricted Named Pipe SDDL construction has a native-adapter helper.
+  It creates no pipe, modifies no ACL, and is not native enforcement evidence.
+- Protected production-deployment prerequisite policy and evidence-level
+  classification have unit-test coverage. Neither constitutes a protected
+  Windows Service identity or authenticated native evidence.
+- Native token inspection, pipe transport, impersonation/revert,
+  protected-Service deployment, hard storage, and native evidence provider
+  verification remain open.
+- Unit tests and mocked/native-adapter tests must not be cited as direct
+  Windows security enforcement evidence.
+
 ## 2. Working product assumptions
 
 These are working assumptions for threat review, not a claim that every related control has already been implemented:
