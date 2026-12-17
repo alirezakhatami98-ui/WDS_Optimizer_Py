@@ -92,6 +92,12 @@ class AuthenticatedReadOnlyServiceRouter:
                 else "AUTHENTICATION_FAILED"
             )
             return self._auth_error(request, code)
+        except Exception as exc:
+            _LOGGER.exception(
+                "Unexpected authenticated Service request failure.",
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+            return self._auth_error(request, "AUTHENTICATION_FAILED")
 
     @staticmethod
     def _auth_error(request: Mapping[str, Any], code: str) -> dict[str, Any]:

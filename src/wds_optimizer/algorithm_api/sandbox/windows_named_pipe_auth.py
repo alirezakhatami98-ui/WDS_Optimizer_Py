@@ -104,30 +104,13 @@ class NativeCallerInspectionResult:
 
 
 class DedicatedNamedPipeInspectionThread:
-    """One inspection callsite may use this lease; quarantines after uncertainty."""
+    """Retained only as a non-production contract placeholder."""
 
-    def __init__(self, owner_thread_id: int) -> None:
-        if type(owner_thread_id) is not int or owner_thread_id <= 0:
-            raise NamedPipeCallerInspectionError("Dedicated thread ID is invalid.")
-        self.owner_thread_id = owner_thread_id
-        self._quarantined = False
-
-    @property
-    def quarantined(self) -> bool:
-        return self._quarantined
-
-    def ensure_current(self, current_thread_id: int) -> None:
-        if self._quarantined:
-            raise NamedPipeCallerInspectionError(
-                "Dedicated inspection thread is quarantined."
-            )
-        if current_thread_id != self.owner_thread_id:
-            raise NamedPipeCallerInspectionError(
-                "Native inspection used from a non-dedicated thread."
-            )
-
-    def quarantine(self) -> None:
-        self._quarantined = True
+    def __init__(self, *_args, **_kwargs) -> None:
+        raise NamedPipeCallerInspectionError(
+            "Native Named Pipe caller inspection is unavailable: "
+            "no production OS-thread owner exists."
+        )
 
 
 def impersonate_named_pipe_client(kernel32: object, pipe_handle: int) -> None:
@@ -173,6 +156,10 @@ def cleanup_impersonated_thread(
 
 class CtypesNamedPipeCallerTokenProvider:
     def __init__(self) -> None:
+        raise SandboxUnavailableError(
+            "Native Named Pipe caller token inspection is unavailable for "
+            "production use: no trusted dedicated OS-thread owner."
+        )
         if sys.platform != "win32":
             raise SandboxUnavailableError(
                 "Named Pipe caller token inspection requires Windows."
@@ -270,7 +257,12 @@ class CtypesNamedPipeCallerTokenProvider:
         dedicated_thread: DedicatedNamedPipeInspectionThread,
         current_thread_id: int,
     ) -> NativeCallerInspectionResult:
-        dedicated_thread.ensure_current(current_thread_id)
+        raise NamedPipeCallerInspectionError(
+            "Native Named Pipe caller inspection is unavailable for production "
+            "use: no trusted dedicated OS-thread owner/retirement implementation."
+        )
+        # The native execution body remains below for isolated native review,
+        # but is unreachable until the production thread owner is supplied.
         impersonate_named_pipe_client(self.kernel32, pipe_handle)
 
         token = ctypes.c_void_p()

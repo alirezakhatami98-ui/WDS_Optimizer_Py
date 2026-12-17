@@ -120,3 +120,15 @@ def test_authenticated_router_rejects_client_selected_different_connection():
     wrong["connection_id"] = "3b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d03"
     result = auth_router.route(wrong)
     assert result["error"]["code"] == "AUTHENTICATION_FAILED"
+
+
+def test_authenticated_router_contains_unexpected_provider_exception():
+    auth_router = router(
+        lambda _context: (_ for _ in ()).throw(
+            RuntimeError("native secret implementation detail")
+        ),
+        "owner-v1:any",
+    )
+    result = auth_router.route(request())
+    assert result["error"]["code"] == "AUTHENTICATION_FAILED"
+    assert "native secret" not in str(result)

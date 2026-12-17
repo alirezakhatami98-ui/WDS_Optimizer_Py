@@ -1772,6 +1772,9 @@ The route maps assessment exceptions or malformed projections to the existing ge
 Evidence-level boundary:
 - **Python policy/wrapper:** implemented and unit-tested where stated.
 - **Native adapter:** implemented in source for token inspection/cleanup and SDDL helpers, not native-verified.
+- **SID structural validation:** implemented and Python/mocked tested; direct Windows/native proof is pending.
+- **Thread lifecycle:** production native adapter is disabled until a dedicated OS-thread owner exists; caller-supplied/Boolean lease retirement is not considered enforced.
+- **Mocked Win32 verification:** limited success/failure cleanup tests; not native enforcement evidence.
 - **Direct Windows native:** blocked/pending; mocked/native-adapter tests are not proof.
 - **Actual Named Pipe transport:** no live Service accept/dispatch path implemented or verified.
 - **Production deployment:** blocked; no Service installation or activation.

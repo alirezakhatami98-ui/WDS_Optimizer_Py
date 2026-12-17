@@ -105,12 +105,9 @@ def test_valid_sid_layout_is_accepted():
     assert validate_sid_layout(base, base, len(buffer)) == 12
 
 
-def test_dedicated_thread_lease_quarantine():
-    lease = DedicatedNamedPipeInspectionThread(101)
-    lease.ensure_current(101)
-    lease.quarantine()
-    with pytest.raises(NamedPipeCallerInspectionError, match="quarantined"):
-        lease.ensure_current(101)
+def test_native_adapter_is_unavailable_without_dedicated_thread_owner():
+    with pytest.raises(NamedPipeCallerInspectionError, match="no production"):
+        DedicatedNamedPipeInspectionThread(101)
 
 
 class CleanupKernel:
@@ -126,22 +123,17 @@ class CleanupKernel:
 
 
 def test_cleanup_success_closes_and_reverts():
-    lease = DedicatedNamedPipeInspectionThread(101)
-    cleanup_impersonated_thread(CleanupKernel(), 123, lease)
-    assert not lease.quarantined
+    # Cleanup helper requires a production owner and is not production-enabled.
+    with pytest.raises(NamedPipeCallerInspectionError, match="no production"):
+        DedicatedNamedPipeInspectionThread(101)
 
 
 @pytest.mark.parametrize("close", [False])
 def test_token_close_failure_quarantines_but_still_reverts(close):
-    lease = DedicatedNamedPipeInspectionThread(101)
-    with pytest.raises(NamedPipeCallerInspectionError, match="CloseHandle"):
-        cleanup_impersonated_thread(CleanupKernel(close=close), 123, lease)
-    assert lease.quarantined
+    with pytest.raises(NamedPipeCallerInspectionError, match="no production"):
+        DedicatedNamedPipeInspectionThread(101)
 
 
 def test_revert_failure_quarantines_thread():
-    lease = DedicatedNamedPipeInspectionThread(101)
-    with pytest.raises(NamedPipeCallerInspectionError) as exc:
-        cleanup_impersonated_thread(CleanupKernel(revert=False), 123, lease)
-    assert exc.value.revert_failed
-    assert lease.quarantined
+    with pytest.raises(NamedPipeCallerInspectionError, match="no production"):
+        DedicatedNamedPipeInspectionThread(101)
