@@ -8,6 +8,8 @@ from wds_optimizer.algorithm_api.sandbox.windows_named_pipe_auth import (
     NamedPipeCallerInspectionError,
     impersonate_named_pipe_client,
     revert_named_pipe_thread,
+    validate_native_buffer_range,
+    validate_token_groups_layout,
 )
 
 
@@ -39,3 +41,20 @@ def test_mock_impersonation_and_revert_success():
     kernel = Kernel()
     impersonate_named_pipe_client(kernel, 123)
     revert_named_pipe_thread(kernel)
+
+
+@pytest.mark.parametrize(
+    ("pointer", "base", "length"),
+    [(0, 1000, 16), (999, 1000, 16), (1016, 1000, 16)],
+)
+def test_malformed_native_buffer_pointer_is_rejected(pointer, base, length):
+    with pytest.raises(NamedPipeCallerInspectionError):
+        validate_native_buffer_range(pointer, base, length)
+
+
+def test_native_group_layout_rejects_truncated_or_excess_count():
+    assert validate_token_groups_layout(24, 1, pointer_size=8) == (8, 16)
+    with pytest.raises(NamedPipeCallerInspectionError):
+        validate_token_groups_layout(8, 1, pointer_size=8)
+    with pytest.raises(NamedPipeCallerInspectionError):
+        validate_token_groups_layout(4096, 4097, pointer_size=8)

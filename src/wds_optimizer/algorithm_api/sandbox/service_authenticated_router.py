@@ -40,6 +40,7 @@ class AuthenticatedReadOnlyServiceRouter:
     caller_snapshot_provider: CallerSnapshotProvider
     run_owner_reader: RunOwnerReader
     replay_registry: ReplayRegistry
+    server_connection_id: str
 
     def __post_init__(self) -> None:
         if not callable(self.caller_snapshot_provider):
@@ -48,16 +49,22 @@ class AuthenticatedReadOnlyServiceRouter:
             raise TypeError("run_owner_reader must be callable.")
         if not isinstance(self.replay_registry, ReplayRegistry):
             raise TypeError("replay_registry must be a ReplayRegistry.")
+        if not isinstance(self.server_connection_id, str) or not self.server_connection_id:
+            raise TypeError("server_connection_id must be server-generated.")
 
     def route(self, request: Mapping[str, Any], native_context: Mapping[str, Any] | None = None) -> dict[str, Any]:
         try:
             validated = validate_request(dict(request))
+            if validated["connection_id"] != self.server_connection_id:
+                raise ServiceSecurityError(
+                    "Request connection_id does not match the accepted connection."
+                )
             snapshot = self.caller_snapshot_provider(native_context or {})
             if not isinstance(snapshot, NativeTokenSnapshot):
                 raise ServiceSecurityError("Caller snapshot is missing or malformed.")
             owner = authenticate_local_session(snapshot)
             self.replay_registry.check_and_record(
-                validated["connection_id"], validated["request_id"]
+                self.server_connection_id, validated["request_id"]
             )
             operation = ServiceOperation(validated["operation"])
             if operation is ServiceOperation.GET_RUN_STATUS:

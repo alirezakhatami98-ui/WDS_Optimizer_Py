@@ -73,6 +73,7 @@ def router(snapshot_provider, owner_key):
         snapshot_provider,
         lambda _run_id: owner_key,
         ReplayRegistry(),
+        CONNECTION,
     )
 
 
@@ -106,4 +107,16 @@ def test_authenticated_router_replay_is_connection_scoped():
     auth_router = router(lambda _context: caller, authenticate_local_session(caller).owner_key)
     assert auth_router.route(request())["status"] == "ok"
     result = auth_router.route(request())
+    assert result["error"]["code"] == "AUTHENTICATION_FAILED"
+
+
+def test_authenticated_router_rejects_client_selected_different_connection():
+    caller = snapshot()
+    auth_router = router(
+        lambda _context: caller,
+        authenticate_local_session(caller).owner_key,
+    )
+    wrong = request()
+    wrong["connection_id"] = "3b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d03"
+    result = auth_router.route(wrong)
     assert result["error"]["code"] == "AUTHENTICATION_FAILED"

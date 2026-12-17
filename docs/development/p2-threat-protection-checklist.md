@@ -33,6 +33,12 @@ The document is a living engineering record. New threats may be added, existing 
   Native Named Pipe caller-token inspection adapter seam. The adapter is not
   connected to a live transport and no direct native pipe/token verification
   is claimed.
+- P4.2 remediation retains original native token buffers for embedded SID
+  pointers and validates TokenGroups layouts. Mocked/repository tests do not
+  establish native memory safety or Windows transport enforcement.
+- Repository source has no live Named Pipe Service accept/dispatch execution
+  path. The authenticated router is a wrapper seam, not production transport
+  enforcement. Production IPC routing remains disabled/unintegrated.
 - Session Resource Ledger is lock-protected and validates initial consistency;
   concurrent-run allocation accounting is not disk/storage quota enforcement.
 

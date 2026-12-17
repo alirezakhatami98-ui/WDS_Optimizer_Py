@@ -26,6 +26,45 @@ _SE_GROUP_LOGON_ID = 0xC0000000
 _MAX_TOKEN_BUFFER = 1024 * 1024
 
 
+def validate_native_buffer_range(
+    pointer: int,
+    buffer_address: int,
+    buffer_length: int,
+    *,
+    minimum_length: int = 1,
+) -> None:
+    if pointer <= 0 or buffer_address <= 0 or buffer_length < minimum_length:
+        raise NamedPipeCallerInspectionError(
+            "Token buffer pointer or length is invalid."
+        )
+    if pointer < buffer_address or pointer + minimum_length > buffer_address + buffer_length:
+        raise NamedPipeCallerInspectionError(
+            "Token SID pointer is outside the native buffer."
+        )
+
+
+def validate_token_groups_layout(
+    buffer_length: int,
+    group_count: int,
+    *,
+    pointer_size: int,
+) -> tuple[int, int]:
+    if buffer_length < 4:
+        raise NamedPipeCallerInspectionError("TokenGroups buffer is truncated.")
+    if group_count < 0 or group_count > 4096:
+        raise NamedPipeCallerInspectionError("TokenGroups count is invalid.")
+    alignment = pointer_size
+    entries_offset = (4 + alignment - 1) & ~(alignment - 1)
+    raw_entry_size = pointer_size + ctypes.sizeof(ctypes.c_uint32)
+    entry_size = (raw_entry_size + alignment - 1) & ~(alignment - 1)
+    entries_end = entries_offset + group_count * entry_size
+    if entries_end > buffer_length:
+        raise NamedPipeCallerInspectionError(
+            "TokenGroups entries exceed the native buffer."
+        )
+    return entries_offset, entry_size
+
+
 class NamedPipeCallerInspectionError(SandboxSetupError):
     def __init__(self, message: str, *, revert_failed: bool = False) -> None:
         super().__init__(message)
@@ -108,7 +147,9 @@ class CtypesNamedPipeCallerTokenProvider:
             f"{operation} failed with Win32 error {ctypes.get_last_error()}."
         )
 
-    def _token_information(self, token: ctypes.c_void_p, information_class: int, label: str) -> bytes:
+    def _token_information(
+        self, token: ctypes.c_void_p, information_class: int, label: str
+    ) -> tuple[ctypes.Array, int]:
         needed = ctypes.c_ulong()
         self.advapi32.GetTokenInformation(
             token, information_class, None, 0, ctypes.byref(needed)
@@ -122,11 +163,18 @@ class CtypesNamedPipeCallerTokenProvider:
             token, information_class, buffer, len(buffer), ctypes.byref(needed)
         ):
             raise self._error(f"GetTokenInformation({label})")
-        return buffer.raw[:needed.value]
+        if needed.value <= 0 or needed.value > len(buffer):
+            raise NamedPipeCallerInspectionError(
+                f"{label} returned an inconsistent token buffer length."
+            )
+        return buffer, needed.value
 
     def _sid_at(self, sid_address: int, buffer_address: int, buffer_size: int) -> str:
-        if not sid_address or not buffer_address <= sid_address < buffer_address + buffer_size:
-            raise NamedPipeCallerInspectionError("Token SID pointer is outside the token buffer.")
+        validate_native_buffer_range(
+            sid_address,
+            buffer_address,
+            buffer_size,
+        )
         self.advapi32.IsValidSid.argtypes = (ctypes.c_void_p,)
         self.advapi32.IsValidSid.restype = ctypes.c_int
         if not self.advapi32.IsValidSid(ctypes.c_void_p(sid_address)):
@@ -152,42 +200,66 @@ class CtypesNamedPipeCallerTokenProvider:
             ):
                 raise self._error("OpenThreadToken")
 
-            user_raw = self._token_information(token, _TOKEN_USER, "TokenUser")
-            groups_raw = self._token_information(token, _TOKEN_GROUPS, "TokenGroups")
-            stats_raw = self._token_information(token, _TOKEN_STATISTICS, "TokenStatistics")
-            session_raw = self._token_information(token, _TOKEN_SESSION_ID, "TokenSessionId")
-            type_raw = self._token_information(token, _TOKEN_TYPE, "TokenType")
-            imp_raw = self._token_information(token, _TOKEN_IMPERSONATION_LEVEL, "TokenImpersonationLevel")
-            app_raw = self._token_information(token, _TOKEN_IS_APP_CONTAINER, "TokenIsAppContainer")
+            user_buffer, user_length = self._token_information(
+                token, _TOKEN_USER, "TokenUser"
+            )
+            groups_buffer, groups_length = self._token_information(
+                token, _TOKEN_GROUPS, "TokenGroups"
+            )
+            stats_buffer, stats_length = self._token_information(
+                token, _TOKEN_STATISTICS, "TokenStatistics"
+            )
+            session_buffer, session_length = self._token_information(
+                token, _TOKEN_SESSION_ID, "TokenSessionId"
+            )
+            type_buffer, type_length = self._token_information(
+                token, _TOKEN_TYPE, "TokenType"
+            )
+            imp_buffer, imp_length = self._token_information(
+                token, _TOKEN_IMPERSONATION_LEVEL, "TokenImpersonationLevel"
+            )
+            app_buffer, app_length = self._token_information(
+                token, _TOKEN_IS_APP_CONTAINER, "TokenIsAppContainer"
+            )
 
-            user_buffer = ctypes.create_string_buffer(user_raw)
             buffer_address = ctypes.addressof(user_buffer)
             pointer_size = ctypes.sizeof(ctypes.c_void_p)
+            if user_length < pointer_size:
+                raise NamedPipeCallerInspectionError("TokenUser buffer is truncated.")
             sid_address = ctypes.c_void_p.from_buffer(user_buffer, 0).value
-            user_sid = self._sid_at(sid_address or 0, buffer_address, len(user_raw))
+            user_sid = self._sid_at(
+                sid_address or 0, buffer_address, user_length
+            )
 
-            groups_buffer = ctypes.create_string_buffer(groups_raw)
+            if groups_length < ctypes.sizeof(ctypes.c_uint32):
+                raise NamedPipeCallerInspectionError("TokenGroups buffer is truncated.")
             group_count = ctypes.c_uint32.from_buffer(groups_buffer, 0).value
-            if group_count > 4096:
-                raise NamedPipeCallerInspectionError("TokenGroups count is invalid.")
             alignment = ctypes.sizeof(ctypes.c_void_p)
-            entries_offset = (ctypes.sizeof(ctypes.c_uint32) + alignment - 1) & ~(alignment - 1)
-            entry_size = (pointer_size + ctypes.sizeof(ctypes.c_uint32) + alignment - 1) & ~(alignment - 1)
+            entries_offset, entry_size = validate_token_groups_layout(
+                groups_length,
+                group_count,
+                pointer_size=alignment,
+            )
             logon_sid = ""
             groups_address = ctypes.addressof(groups_buffer)
             for index in range(group_count):
                 offset = entries_offset + index * entry_size
                 sid_address = ctypes.c_void_p.from_buffer(groups_buffer, offset).value
+                if offset + pointer_size + ctypes.sizeof(ctypes.c_uint32) > groups_length:
+                    raise NamedPipeCallerInspectionError(
+                        "TokenGroups entry exceeds the native buffer."
+                    )
                 attributes = ctypes.c_uint32.from_buffer(
                     groups_buffer, offset + pointer_size
                 ).value
                 if attributes & _SE_GROUP_LOGON_ID == _SE_GROUP_LOGON_ID:
-                    logon_sid = self._sid_at(sid_address or 0, groups_address, len(groups_raw))
+                    logon_sid = self._sid_at(
+                        sid_address or 0, groups_address, groups_length
+                    )
                     break
             if not logon_sid:
                 raise NamedPipeCallerInspectionError("TokenGroups contains no logon SID.")
 
-            stats = ctypes.create_string_buffer(stats_raw)
             class LUID(ctypes.Structure):
                 _fields_ = [("LowPart", ctypes.c_ulong), ("HighPart", ctypes.c_long)]
 
@@ -205,12 +277,22 @@ class CtypesNamedPipeCallerTokenProvider:
                     ("ModifiedId", LUID),
                 ]
 
-            statistics = TOKEN_STATISTICS.from_buffer_copy(stats_raw)
+            if stats_length < ctypes.sizeof(TOKEN_STATISTICS):
+                raise NamedPipeCallerInspectionError("TokenStatistics buffer is truncated.")
+            statistics = TOKEN_STATISTICS.from_buffer(stats_buffer)
             auth = statistics.AuthenticationId
-            token_type = ctypes.c_ulong.from_buffer_copy(type_raw).value
-            impersonation_level = ctypes.c_ulong.from_buffer_copy(imp_raw).value
-            session_id = ctypes.c_ulong.from_buffer_copy(session_raw).value
-            is_app_container = bool(ctypes.c_ulong.from_buffer_copy(app_raw).value)
+            if session_length < ctypes.sizeof(ctypes.c_ulong):
+                raise NamedPipeCallerInspectionError("TokenSessionId buffer is truncated.")
+            if type_length < ctypes.sizeof(ctypes.c_ulong):
+                raise NamedPipeCallerInspectionError("TokenType buffer is truncated.")
+            if imp_length < ctypes.sizeof(ctypes.c_ulong):
+                raise NamedPipeCallerInspectionError("TokenImpersonationLevel buffer is truncated.")
+            if app_length < ctypes.sizeof(ctypes.c_ulong):
+                raise NamedPipeCallerInspectionError("TokenIsAppContainer buffer is truncated.")
+            token_type = ctypes.c_ulong.from_buffer(type_buffer).value
+            impersonation_level = ctypes.c_ulong.from_buffer(imp_buffer).value
+            session_id = ctypes.c_ulong.from_buffer(session_buffer).value
+            is_app_container = bool(ctypes.c_ulong.from_buffer(app_buffer).value)
             snapshot = NativeTokenSnapshot(
                 user_sid=user_sid,
                 logon_sid=logon_sid,
@@ -222,8 +304,10 @@ class CtypesNamedPipeCallerTokenProvider:
                 is_app_container=is_app_container,
             )
         finally:
-            if token.value:
-                self.kernel32.CloseHandle(token)
-            revert_named_pipe_thread(self.kernel32)
-            reverted = True
+            try:
+                if token.value:
+                    self.kernel32.CloseHandle(token)
+            finally:
+                revert_named_pipe_thread(self.kernel32)
+                reverted = True
         return NativeCallerInspectionResult(snapshot=snapshot, reverted=reverted)
