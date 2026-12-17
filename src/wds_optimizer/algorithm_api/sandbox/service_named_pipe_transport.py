@@ -82,6 +82,8 @@ class ServerNamedPipeConnection:
         self.closed = False
         self._lock = threading.RLock()
         self._close_complete = threading.Event()
+        self._close_waiters = 0
+        self._close_waiters_changed = threading.Condition(self._lock)
 
     @property
     def handshake(self) -> dict:
@@ -92,27 +94,30 @@ class ServerNamedPipeConnection:
         }
 
     def accept_request(self, message: object) -> dict:
+        terminal_error: NamedPipeTransportError | None = None
         with self._lock:
             if self.closed:
                 raise NamedPipeTransportError("Connection is closed.")
             request = validate_request(message)
             if request["connection_id"] != self.connection_id:
-                self.closed = True
-                self.close()
-                raise NamedPipeTransportError(
+                terminal_error = NamedPipeTransportError(
                     "Connection identity mismatch."
                 )
-            if request["sequence"] != self._next_sequence:
+            elif request["sequence"] != self._next_sequence:
+                terminal_error = NamedPipeTransportError(
+                    "Request sequence mismatch."
+                )
+            elif request["request_id"] in self._request_ids:
+                terminal_error = NamedPipeTransportError("Replay detected.")
+            if terminal_error is not None:
                 self.closed = True
-                self.close()
-                raise NamedPipeTransportError("Request sequence mismatch.")
-            if request["request_id"] in self._request_ids:
-                self.closed = True
-                self.close()
-                raise NamedPipeTransportError("Replay detected.")
-            self._request_ids.add(request["request_id"])
-            self._next_sequence += 1
-            return request
+            else:
+                self._request_ids.add(request["request_id"])
+                self._next_sequence += 1
+        if terminal_error is not None:
+            self.close()
+            raise terminal_error
+        return request
 
     def close(self) -> None:
         with self._lock:
@@ -123,20 +128,42 @@ class ServerNamedPipeConnection:
                 self._close_attempted = True
                 owns_close = True
         if not owns_close:
+            with self._close_waiters_changed:
+                self._close_waiters += 1
+                self._close_waiters_changed.notify_all()
             self._close_complete.wait()
+            with self._close_waiters_changed:
+                self._close_waiters -= 1
+                self._close_waiters_changed.notify_all()
             return
         try:
             try:
                 self._close(self.native_handle)
-            except Exception:
+            except BaseException as exc:
                 with self._lock:
                     self._close_uncertain = True
-                _LOGGER.exception("Native pipe handle cleanup failed.")
+                if isinstance(exc, Exception):
+                    _LOGGER.exception("Native pipe handle cleanup failed.")
+                else:
+                    _LOGGER.error("Native pipe handle cleanup aborted.")
+                    raise
             else:
                 with self._lock:
                     self._handle_closed = True
         finally:
             self._close_complete.set()
+
+    @property
+    def close_waiters(self) -> int:
+        with self._close_waiters_changed:
+            return self._close_waiters
+
+    def wait_for_close_waiters(self, count: int, timeout: float) -> bool:
+        with self._close_waiters_changed:
+            return self._close_waiters_changed.wait_for(
+                lambda: self._close_waiters >= count,
+                timeout=timeout,
+            )
 
     @property
     def close_attempted(self) -> bool:

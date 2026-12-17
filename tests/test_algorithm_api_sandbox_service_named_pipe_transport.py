@@ -71,6 +71,28 @@ def test_sequence_mismatch_closes_native_handle_once():
     assert len(closes) == 1
 
 
+def test_close_callback_does_not_run_while_accept_request_holds_state_lock():
+    lock_inspected = threading.Event()
+    callback_observed = threading.Event()
+    connection_holder = {}
+
+    def close(_handle):
+        def inspect_state_lock():
+            with connection_holder["connection"]._lock:
+                lock_inspected.set()
+        inspector = threading.Thread(target=inspect_state_lock)
+        inspector.start()
+        inspector.join(timeout=2)
+        callback_observed.set()
+
+    connection = ServerNamedPipeConnection(object(), close=close)
+    connection_holder["connection"] = connection
+    with pytest.raises(NamedPipeTransportError, match="mismatch"):
+        connection.accept_request(request("3b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d03"))
+    assert callback_observed.is_set()
+    assert lock_inspected.is_set()
+
+
 def test_concurrent_close_attempts_invoke_callback_once():
     closes = []
     lock = threading.Lock()
@@ -98,14 +120,8 @@ def test_concurrent_close_waits_for_successful_callback_completion():
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(connection.close)
         assert callback_started.wait(timeout=5)
-        second_started = threading.Event()
-
-        def close_second():
-            second_started.set()
-            connection.close()
-
-        second = pool.submit(close_second)
-        assert second_started.wait(timeout=5)
+        second = pool.submit(connection.close)
+        assert connection.wait_for_close_waiters(1, timeout=5)
         assert not second.done()
         release_callback.set()
         first.result(timeout=5)
@@ -131,14 +147,8 @@ def test_concurrent_close_waits_for_failed_callback_completion():
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         first = pool.submit(connection.close)
         assert callback_started.wait(timeout=5)
-        second_started = threading.Event()
-
-        def close_second():
-            second_started.set()
-            connection.close()
-
-        second = pool.submit(close_second)
-        assert second_started.wait(timeout=5)
+        second = pool.submit(connection.close)
+        assert connection.wait_for_close_waiters(1, timeout=5)
         assert not second.done()
         uncertain = pool.submit(connection.close_and_raise_if_uncertain)
         release_callback.set()
@@ -159,6 +169,32 @@ def test_failed_close_marks_uncertain_and_prevents_reuse():
     connection.close()
     assert connection.cleanup_uncertain
     assert not connection.reusable
+
+
+def test_process_control_exception_completes_uncertain_cleanup():
+    callback_started = threading.Event()
+    release_callback = threading.Event()
+
+    def close(_handle):
+        callback_started.set()
+        assert release_callback.wait(timeout=5)
+        raise KeyboardInterrupt()
+
+    connection = ServerNamedPipeConnection(object(), close=close)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        owner = pool.submit(connection.close)
+        assert callback_started.wait(timeout=5)
+        waiter = pool.submit(connection.close)
+        assert connection.wait_for_close_waiters(1, timeout=5)
+        release_callback.set()
+        with pytest.raises(KeyboardInterrupt):
+            owner.result(timeout=5)
+        waiter.result(timeout=5)
+
+    assert connection.cleanup_uncertain
+    assert not connection.reusable
+    with pytest.raises(NamedPipeTransportError, match="uncertain"):
+        connection.close_and_raise_if_uncertain()
 
 
 def test_dispatch_malformed_frame_closes_connection():
