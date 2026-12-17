@@ -11,9 +11,11 @@
 
 **Last updated:** 2026-12-18
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD:** `0e00441d22bfa85886bea7d4557a3d0c76557182`; compared from `87fcbc59e56daba7daa15248dfc05d67c6919c13`, the branch is 3 commits ahead and 0 behind.
+**Starting verified remote HEAD for this task:** `0e00441d22bfa85886bea7d4557a3d0c76557182`; compared from `87fcbc59e56daba7daa15248dfc05d67c6919c13`, the branch was 3 commits ahead and 0 behind.
+**Current verified remote HEAD:** `557ce0e81542bfc56da11b2259aca6c96583dffc`; this pass added the lock-scope test correction and dashboard commits after the starting HEAD.
 **Latest code-bearing lock-scope commit:** `8339cc52f55455444010065660d46a316cdcadea`.
-**Latest documentation/test-duration checkpoint:** `0e00441d22bfa85886bea7d4557a3d0c76557182`.
+**Latest test correction commit:** `b4158bbb2e33039cf834c10982063e1ce2a838be`.
+**Latest dashboard/test-duration checkpoint:** `557ce0e81542bfc56da11b2259aca6c96583dffc`.
 **Existing test evidence:** 18 passed for the transport lifecycle module; combined P4.2 suite 80 passed, 2 skipped.
 **Current task:** strengthening the lock-scope regression test and correcting this dashboard; this work remains Python lifecycle evidence, not native Windows evidence.
 **Historical P4.2 native cleanup remediation:** `7797c6521e60bc55b6ae8372abbe9d00e644e4d6` separated logical retirement from native handle close-attempt state.
