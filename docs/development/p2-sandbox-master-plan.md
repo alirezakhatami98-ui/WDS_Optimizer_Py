@@ -11,11 +11,11 @@
 
 **Last updated:** 2026-12-18
 **Active branch:** `work/p2-windows-sandbox`  
-**Starting verified remote HEAD for this task:** `0e00441d22bfa85886bea7d4557a3d0c76557182`; compared from `87fcbc59e56daba7daa15248dfc05d67c6919c13`, the branch was 3 commits ahead and 0 behind.
-**Current verified remote HEAD:** `753bef0b603de0bb7873119f5009f4e35a644f21`; compared from `87fcbc59e56daba7daa15248dfc05d67c6919c13`, the final branch is 8 commits ahead and 0 behind.
-**Latest code-bearing lock-scope commit:** `8339cc52f55455444010065660d46a316cdcadea`.
-**Latest test correction commit:** `b4158bbb2e33039cf834c10982063e1ce2a838be`.
-**Latest dashboard/test-duration checkpoint:** `557ce0e81542bfc56da11b2259aca6c96583dffc`.
+**Historical starting/checkpoint HEAD for this documentation reconciliation:** `702869dd6ff5af9621d3299944f8248369b36a17` was the independently verified HEAD at the start of this task. It is historical and is not a claim about the HEAD after this or any later documentation commit.
+**Live remote HEAD:** Git refs and commit history are authoritative. This document must not claim that it contains the exact current remote HEAD; re-read `origin/work/p2-windows-sandbox` after fetch.
+**P4.2 Python transport lifecycle substage:** **COMPLETE** for the bounded Python lifecycle scope, including lock-scope and deterministic close-completion regression coverage.
+**P4.2 native transport integration:** **PENDING**. Actual Windows Named Pipe accept/dispatch, authenticated native handshake, dedicated OS-thread ownership, native handle evidence, and production deployment are not implemented/verified.
+**Preserved test evidence:** focused transport lifecycle suite **18 passed** (preserved 3.32s report); combined P4.2 suite **80 passed, 2 skipped** (preserved 3.55s report). Skips: non-Windows SDDL fail-closed test and opt-in native non-mutating SDDL conversion test (`WDS_RUN_WINDOWS_NAMED_PIPE_SDDL_TESTS != 1`).
 **Existing test evidence:** 18 passed for the transport lifecycle module; combined P4.2 suite 80 passed, 2 skipped.
 **Current task:** strengthening the lock-scope regression test and correcting this dashboard; this work remains Python lifecycle evidence, not native Windows evidence.
 **Historical P4.2 native cleanup remediation:** `7797c6521e60bc55b6ae8372abbe9d00e644e4d6` separated logical retirement from native handle close-attempt state.
@@ -1820,9 +1820,22 @@ Acceptance: no production Service installation or activation; [x] only for imple
 - [~] Document local-only Named Pipe configuration, restrictive DACL intent, remote rejection, impersonation/token inspection, owner/session binding, revert fail-stop behavior, AppContainer rejection, and per-operation authorization.
 - [~] Add unit-testable complete-session token policy, Run-owner authorization, replay/operation checks, session/machine allocation policy, and explicit restricted pipe-SDDL construction; no native token/pipe transport implementation or enforcement claim.
 - [~] Add an authenticated read-only router wrapper and native caller-token adapter seam. Native Pipe transport, post-connect token transport wiring, local-only/remote rejection, and direct Windows evidence remain incomplete.
+- [x] Complete bounded Python transport lifecycle substage: lock-scope, close-completion, exactly-once close, terminal retirement and deterministic lock-scope/concurrency regression coverage. Native transport/authentication is not included.
 - [ ] Implement and native-test control/data pipe authentication, Run ownership/cross-owner isolation, replay and ownership-confusion defenses, resource limits, and hostile same-session-process confinement.
 
 Acceptance: direct Windows token/pipe evidence, including successful revert and fail-stop behavior, is required. [!] remains until native evidence exists.
+
+##### P4.2 native Named Pipe integration implementation plan and blocker
+
+1. **Server pipe lifecycle:** create a local-only pipe instance with an explicit restrictive DACL, accept one connection, bind a server-generated connection ID, and create a fresh instance for subsequent connections.
+2. **Client/handshake:** adopt a reviewed server-issued connection-ID handshake before application requests; the existing protocol v1 currently has no such handshake and must not be silently amended.
+3. **Authentication/session mapping:** post-accept call OS authentication/impersonation, inspect the effective client token, derive the owner/session tuple, and only then map it to the logical connection.
+4. **Dispatch:** read bounded frames on the pipe owner thread, validate schema/correlation/sequence/replay, authorize Run ownership, dispatch only the read-only router or explicitly approved operations, and write a validated response.
+5. **Thread ownership:** native pipe handle, accept, read, write and close operations require one dedicated owner thread/executor; work submission and shutdown/cancellation need a concrete owner implementation.
+6. **Cleanup:** retire terminal connections atomically and close exactly once; close uncertainty prevents reuse and shutdown must observe the owner thread.
+7. **Tests/evidence:** platform-independent lifecycle tests, mocked Win32 call-order/error tests, opt-in non-mutating native pipe round trips, and, separately, Service/deployment evidence.
+
+**Current blocker:** repository source has no concrete `CreateNamedPipeW`/`AcceptNamedPipe` Service transport; no live server side exists. `CtypesNamedPipeCallerTokenProvider` is explicitly unavailable for production use without a dedicated OS-thread owner, and no reviewed server-issued handshake/protocol amendment has been adopted. Native authentication can therefore not be integrated safely in this task. The implementation stops at the blocked boundary rather than substituting mocks or in-memory streams for native authentication/transport. A real native vertical slice requires architecture review and dedicated-thread/transport implementation; P4.2 native integration remains open.
 
 ##### P4.3 — Worker Token, AppContainer, Job Object, and Handle Inheritance
 

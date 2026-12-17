@@ -63,6 +63,13 @@ The document is a living engineering record. New threats may be added, existing 
   registration and completion are test seams, not native transport evidence.
 - The lock-scope regression requires the close callback's inspector thread to
   acquire the connection state lock before the callback returns.
+- P4.2 native Named Pipe integration remains blocked: repository source has
+  no concrete server-side CreateNamedPipeW/AcceptNamedPipe accept-and-dispatch
+  transport, no adopted server-issued connection-ID handshake, and no
+  dedicated OS-thread owner for the production Ctypes caller-token adapter.
+  These missing components must not be substituted with mocks, generic Python
+  streams, or in-memory abstractions and described as native transport/auth
+  enforcement.
 - Session Resource Ledger is lock-protected and validates initial consistency;
   concurrent-run allocation accounting is not disk/storage quota enforcement.
 
