@@ -55,6 +55,9 @@ The document is a living engineering record. New threats may be added, existing 
   retirement invokes exactly-one close attempt and failed cleanup prevents
   reuse. Counting-close tests are Python lifecycle coverage, not Windows native
   handle evidence.
+- Close completion synchronization is implemented in the Python transport
+  lifecycle and covered by deterministic Event-based tests. This is lifecycle
+  unit coverage, not native Windows handle or Named Pipe transport evidence.
 - Session Resource Ledger is lock-protected and validates initial consistency;
   concurrent-run allocation accounting is not disk/storage quota enforcement.
 
