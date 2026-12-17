@@ -1786,6 +1786,7 @@ implementation. The existing control protocol does not currently define a
 server-issued connection-ID handshake; production transport therefore remains
 disabled rather than inventing a wire amendment. Native Ctypes caller
 inspection remains unavailable pending a dedicated OS-thread owner.
+**P4.2 transport lifecycle correction (2026-12-17):** public connection construction no longer accepts an authoritative external connection ID; the server-generated ID and handshake payload are owned by the connection. Native handle closure is owned by the connection and terminalized exactly once. Responses are validated and correlated before framing. Live Windows transport/native authentication remains unimplemented and production-unavailable.
 **Latest P4.2 transport code-bearing commit:** `1b14f40`.
 **P4.2 closure update:** native Ctypes Named Pipe caller inspection is
 disabled/unavailable until an actual dedicated OS-thread owner and server-side

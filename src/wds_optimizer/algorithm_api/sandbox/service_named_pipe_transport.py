@@ -10,7 +10,7 @@ from __future__ import annotations
 import io
 import logging
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import BinaryIO
 
@@ -42,6 +42,7 @@ NativePipeClose = Callable[[object], None]
 class AcceptedPipeContext:
     native_handle: object
     connection_id: str
+    handshake: dict
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,25 +52,36 @@ class TransportDispatchResult:
 
 
 class ServerNamedPipeConnection:
+    """Native handle owner; close is terminal and exactly-once enforced."""
+
     def __init__(
         self,
         native_handle: object,
         *,
-        connection_id: str | None = None,
         max_frame_bytes: int = MAX_FRAME_BYTES,
-        read: Callable[[object], bytes] | None = None,
-        write: Callable[[object, bytes], int] | None = None,
+        close: NativePipeClose,
     ) -> None:
         if native_handle is None:
             raise NamedPipeTransportError("Accepted pipe handle is missing.")
+        if not callable(close):
+            raise TypeError("close must be callable.")
         self.native_handle = native_handle
-        self.connection_id = connection_id or str(uuid.uuid4())
+        self._close = close
+        self.connection_id = str(uuid.uuid4())
         self.max_frame_bytes = max_frame_bytes
-        self._read = read
-        self._write = write
+        self._handle_closed = False
+        self._close_uncertain = False
         self._request_ids: set[str] = set()
         self._next_sequence = 1
         self.closed = False
+
+    @property
+    def handshake(self) -> dict:
+        return {
+            "protocol_version": PROTOCOL_VERSION,
+            "connection_id": self.connection_id,
+            "handshake": "SERVER_CONNECTION_ID",
+        }
 
     def accept_request(self, message: object) -> dict:
         if self.closed:
@@ -91,7 +103,26 @@ class ServerNamedPipeConnection:
         return request
 
     def close(self) -> None:
+        if self.closed:
+            return
         self.closed = True
+        if self._handle_closed:
+            return
+        try:
+            self._close(self.native_handle)
+        except Exception:
+            self._close_uncertain = True
+            _LOGGER.exception("Native pipe handle cleanup failed.")
+        else:
+            self._handle_closed = True
+
+    @property
+    def reusable(self) -> bool:
+        return (
+            not self.closed
+            and not self._handle_closed
+            and not self._close_uncertain
+        )
 
 
 def stable_auth_error(
@@ -134,29 +165,23 @@ class ServerNamedPipeDispatcher:
         self,
         *,
         authenticate_and_dispatch: Callable[[dict, object], dict],
-        close: NativePipeClose,
     ) -> None:
         if not callable(authenticate_and_dispatch):
             raise TypeError("authenticate_and_dispatch must be callable.")
-        if not callable(close):
-            raise TypeError("close must be callable.")
         self.authenticate_and_dispatch = authenticate_and_dispatch
-        self.close = close
 
     def close_connection(self, connection: ServerNamedPipeConnection) -> None:
-        try:
-            self.close(connection.native_handle)
-        except Exception:
-            _LOGGER.exception("Native pipe handle cleanup failed.")
-            raise
-        finally:
-            connection.close()
+        connection.close()
+        if connection._close_uncertain:
+            raise NamedPipeTransportError("Native handle cleanup is uncertain.")
 
     def dispatch_one(
         self,
         connection: ServerNamedPipeConnection,
         stream: BinaryIO,
     ) -> TransportDispatchResult:
+        if not connection.reusable:
+            raise NamedPipeTransportError("Connection is not reusable.")
         try:
             request = read_frame(stream, max_frame_bytes=connection.max_frame_bytes)
             accepted = connection.accept_request(request)
@@ -166,6 +191,7 @@ class ServerNamedPipeDispatcher:
             )
             if not isinstance(response, dict):
                 raise NamedPipeTransportError("Dispatcher returned invalid response.")
+            validate_response(response, request=accepted)
             write_frame(stream, response, max_frame_bytes=connection.max_frame_bytes)
             return TransportDispatchResult(response=response)
         except (EOFError, BrokenPipeError, ConnectionResetError):
@@ -176,6 +202,8 @@ class ServerNamedPipeDispatcher:
             )
         except (ServiceProtocolError, NamedPipeTransportError):
             connection.close()
+            if not connection.reusable:
+                raise
             raise
         except Exception:
             _LOGGER.exception("Unexpected Named Pipe dispatch failure.")

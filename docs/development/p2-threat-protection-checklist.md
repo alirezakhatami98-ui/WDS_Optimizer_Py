@@ -46,6 +46,10 @@ The document is a living engineering record. New threats may be added, existing 
   integration seam. It is not a live Windows pipe server or native
   authentication evidence. Existing protocol connection-ID semantics require
   a reviewed server-issued handshake amendment before production transport.
+- Python transport lifecycle now generates server-owned connection IDs,
+  exposes an explicit handshake payload, owns native handle closure exactly
+  once, and validates/correlates responses before writing. This remains
+  lifecycle unit coverage, not native handle or Windows transport evidence.
 - Session Resource Ledger is lock-protected and validates initial consistency;
   concurrent-run allocation accounting is not disk/storage quota enforcement.
 

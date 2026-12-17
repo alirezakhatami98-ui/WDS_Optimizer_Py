@@ -33,15 +33,16 @@ def request(connection_id, request_id=None, sequence=1, operation="GetRunStatus"
 
 
 def test_server_owns_connection_identity_and_rejects_client_mismatch():
-    connection = ServerNamedPipeConnection(object(), connection_id=CONNECTION)
-    assert connection.accept_request(request(CONNECTION))["connection_id"] == CONNECTION
+    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    assert connection.handshake["connection_id"] == connection.connection_id
+    assert connection.accept_request(request(connection.connection_id))["connection_id"] == connection.connection_id
     with pytest.raises(NamedPipeTransportError, match="mismatch"):
         connection.accept_request(request("3b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d03"))
 
 
 def test_connection_replay_and_disconnect_cleanup():
-    connection = ServerNamedPipeConnection(object(), connection_id=CONNECTION)
-    req = request(CONNECTION)
+    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    req = request(connection.connection_id)
     connection.accept_request(req)
     with pytest.raises(NamedPipeTransportError, match="sequence|Replay"):
         connection.accept_request(req)
@@ -50,10 +51,9 @@ def test_connection_replay_and_disconnect_cleanup():
 
 
 def test_dispatch_malformed_frame_closes_connection():
-    connection = ServerNamedPipeConnection(object(), connection_id=CONNECTION)
+    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
     dispatcher = ServerNamedPipeDispatcher(
         authenticate_and_dispatch=lambda *_: {},
-        close=lambda _handle: None,
     )
     stream = io.BytesIO(b"\0\0\0\0")
     with pytest.raises(Exception):
@@ -62,16 +62,15 @@ def test_dispatch_malformed_frame_closes_connection():
 
 
 def test_dispatch_response_does_not_leak_provider_details():
-    connection = ServerNamedPipeConnection(object(), connection_id=CONNECTION)
+    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
 
     def fail(*_args):
         raise RuntimeError("token SID handle implementation detail")
 
     dispatcher = ServerNamedPipeDispatcher(
         authenticate_and_dispatch=fail,
-        close=lambda _handle: None,
     )
-    req = request(CONNECTION)
+    req = request(connection.connection_id)
     stream = io.BytesIO(encode_frame(req))
     result = dispatcher.dispatch_one(connection, stream)
     assert result.connection_closed
@@ -80,25 +79,21 @@ def test_dispatch_response_does_not_leak_provider_details():
 
 
 def test_connection_isolation():
-    first = ServerNamedPipeConnection(object(), connection_id=CONNECTION)
-    second = ServerNamedPipeConnection(
-        object(),
-        connection_id="4b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d04",
-    )
+    first = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    second = ServerNamedPipeConnection(object(), close=lambda _handle: None)
     assert first.connection_id != second.connection_id
 
 
 def test_cleanup_failure_is_logged_and_connection_closes():
-    connection = ServerNamedPipeConnection(object(), connection_id=CONNECTION)
-
     def fail_close(_handle):
         raise RuntimeError("native close implementation detail")
 
+    connection = ServerNamedPipeConnection(object(), close=fail_close)
     dispatcher = ServerNamedPipeDispatcher(
         authenticate_and_dispatch=lambda *_: {},
-        close=fail_close,
     )
-    with pytest.raises(RuntimeError):
+    connection.close()
+    with pytest.raises(NamedPipeTransportError, match="uncertain"):
         dispatcher.close_connection(connection)
     assert connection.closed
 
@@ -107,10 +102,7 @@ def test_concurrent_connection_replay_isolated():
     import concurrent.futures
 
     def exercise(index):
-        connection = ServerNamedPipeConnection(
-            object(),
-            connection_id=f"{index:08x}-2c90-4c7f-9f22-19ec4b8a2d01",
-        )
+        connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
         req = request(connection.connection_id)
         connection.accept_request(req)
         return connection.connection_id
@@ -118,3 +110,75 @@ def test_concurrent_connection_replay_isolated():
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         ids = list(pool.map(exercise, range(8)))
     assert len(set(ids)) == 8
+
+
+def test_native_handle_closed_exactly_once():
+    closes = []
+    connection = ServerNamedPipeConnection(
+        object(),
+        close=lambda handle: closes.append(handle),
+    )
+    connection.close()
+    connection.close()
+    assert len(closes) == 1
+
+
+def test_partial_frame_closes_connection():
+    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    dispatcher = ServerNamedPipeDispatcher(
+        authenticate_and_dispatch=lambda *_: {},
+    )
+    with pytest.raises(Exception):
+        dispatcher.dispatch_one(connection, io.BytesIO(b"\0\0\0"))
+    assert connection.closed
+
+
+def test_response_correlation_mismatch_is_rejected():
+    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    req = request(connection.connection_id)
+    def wrong_response(*_args):
+        return {
+            "protocol_version": 1,
+            "connection_id": "3b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d03",
+            "sequence": req["sequence"],
+            "request_id": req["request_id"],
+            "status": "error",
+            "payload": {},
+            "error": {
+                "code": "SERVICE_UNAVAILABLE",
+                "retryable": False,
+                "message": "Unavailable.",
+            },
+        }
+    dispatcher = ServerNamedPipeDispatcher(authenticate_and_dispatch=wrong_response)
+    with pytest.raises(Exception):
+        dispatcher.dispatch_one(connection, io.BytesIO(encode_frame(req)))
+    assert connection.closed
+
+
+def test_response_write_failure_retires_connection():
+    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    req = request(connection.connection_id)
+    response = {
+        "protocol_version": 1,
+        "connection_id": connection.connection_id,
+        "sequence": req["sequence"],
+        "request_id": req["request_id"],
+        "status": "error",
+        "payload": {},
+        "error": {
+            "code": "AUTHORIZATION_DENIED",
+            "retryable": False,
+            "message": "Denied.",
+        },
+    }
+    dispatcher = ServerNamedPipeDispatcher(
+        authenticate_and_dispatch=lambda *_args: response,
+    )
+    class WriteFailure(io.BytesIO):
+        def write(self, _data):
+            raise OSError("write failure")
+
+    result = dispatcher.dispatch_one(connection, WriteFailure(encode_frame(req)))
+    assert result.connection_closed
+    assert not connection.reusable
