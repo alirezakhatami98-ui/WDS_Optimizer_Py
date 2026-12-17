@@ -99,7 +99,7 @@ def test_authenticated_router_rejects_missing_or_invalid_caller(caller):
 def test_authenticated_router_rejects_cross_session_owner():
     caller = snapshot()
     result = router(lambda _context: caller, "owner-v1:other").route(request())
-    assert result["error"]["code"] == "AUTHENTICATION_FAILED"
+    assert result["error"]["code"] == "AUTHORIZATION_DENIED"
 
 
 def test_authenticated_router_replay_is_connection_scoped():

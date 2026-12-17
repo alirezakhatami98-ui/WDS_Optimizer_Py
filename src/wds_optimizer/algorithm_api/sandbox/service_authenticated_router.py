@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+import logging
 from typing import Any
 
 from .service_ipc import (
@@ -32,6 +33,7 @@ from .service_security import (
 
 CallerSnapshotProvider = Callable[[Mapping[str, Any]], NativeTokenSnapshot]
 RunOwnerReader = Callable[[str], str]
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,10 +81,20 @@ class AuthenticatedReadOnlyServiceRouter:
                 raise ServiceSecurityError("Operation is not enabled.")
             return self.read_only_router.route(validated)
         except (ServiceSecurityError, SandboxError, TypeError, ValueError) as exc:
-            return self._auth_error(request, str(exc))
+            _LOGGER.warning(
+                "Authenticated Service request rejected.",
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+            code = (
+                "AUTHORIZATION_DENIED"
+                if isinstance(exc, ServiceSecurityError)
+                and "owner/session mismatch" in str(exc)
+                else "AUTHENTICATION_FAILED"
+            )
+            return self._auth_error(request, code)
 
     @staticmethod
-    def _auth_error(request: Mapping[str, Any], message: str) -> dict[str, Any]:
+    def _auth_error(request: Mapping[str, Any], code: str) -> dict[str, Any]:
         try:
             connection_id = request["connection_id"]
             sequence = request["sequence"]
@@ -106,9 +118,13 @@ class AuthenticatedReadOnlyServiceRouter:
             "status": "error",
             "payload": {},
             "error": {
-                "code": "AUTHENTICATION_FAILED",
+                "code": code,
                 "retryable": False,
-                "message": message,
+                "message": (
+                    "The caller is not authorized."
+                    if code == "AUTHORIZATION_DENIED"
+                    else "The caller identity could not be authenticated."
+                ),
             },
         }
         try:
