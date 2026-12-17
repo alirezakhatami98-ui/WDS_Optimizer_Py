@@ -70,6 +70,10 @@ The document is a living engineering record. New threats may be added, existing 
   These missing components must not be substituted with mocks, generic Python
   streams, or in-memory abstractions and described as native transport/auth
   enforcement.
+- P4.2 native Named Pipe architecture review is complete at the design level;
+  it does not start or claim native implementation. Native accept/dispatch,
+  server-issued handshake integration, dedicated OS-thread ownership,
+  authenticated native sessions and direct Windows evidence remain pending.
 - Session Resource Ledger is lock-protected and validates initial consistency;
   concurrent-run allocation accounting is not disk/storage quota enforcement.
 
