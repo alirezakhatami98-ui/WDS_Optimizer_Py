@@ -11,7 +11,7 @@
 
 **Last updated:** 2026-12-17  
 **Active branch:** `work/p2-windows-sandbox`  
-**Starting repository HEAD for this remediation:** `d96057d`; `origin/work/p2-windows-sandbox` matched and the working tree was clean. **Previous P4.2 code-bearing commit:** `6ccb253`; documentation checkpoint `d96057d`. **Latest P4.2 remediation code-bearing commits:** `c347892` and `0f2b932`. P4.2 native transport integration and direct evidence remain incomplete.
+**Starting repository HEAD for this remediation:** `d96057d`; `origin/work/p2-windows-sandbox` matched and the working tree was clean. **Previous P4.2 code-bearing commit:** `6ccb253`; documentation checkpoint `d96057d`. **P4.2 final memory/lifecycle checkpoint:** native SID layout parsing, dedicated-thread lease quarantine, token-close/revert cleanup, and stable external error handling are implemented as adapter/policy code. Native transport integration and direct evidence remain incomplete.
 **P4.2 remediation checkpoint (2026-12-17):** native TOKEN_USER/TOKEN_GROUPS inspection now retains original native buffers, validates embedded-pointer ranges and GROUPS layouts, and keeps handle/revert cleanup in the exception path. The authenticated router now requires a server-owned connection identifier; no live Named Pipe Service accept/dispatch path exists in repository source. Python/mocked native tests are not native transport evidence.
 **P4.2 integration checkpoint (2026-12-17):** an authenticated read-only Service-router wrapper now invokes a caller-snapshot provider, applies complete session/Run ownership policy, and scopes replay to connection/request identity. A native Named Pipe caller-token inspection adapter and fail-stop revert helpers exist, but native transport integration and direct Windows evidence remain pending. Session Resource Ledger is lock-protected and validates initial consistency.
 **Current P4 implementation checkpoint (2026-12-17):** pure session-token policy, Run-owner authorization, replay/operation registry policy, session and machine allocation accounting, protected-production deployment gate policy, evidence-level classification, and explicit Named Pipe SDDL construction helper added in source. These are Python/unit-tested or native-adapter components only; no native authentication or enforcement claim is made.
@@ -27,7 +27,7 @@
 
 ### 0.1 Overall position
 
-We are **not at production sandbox completion**. The project has made substantial progress on the trusted subprocess architecture and on the durable Service/recovery foundation. The active task is now the Service startup/readiness layer over the existing version-specific persistence and recovery models. Schema-v2 remains the active default; schema-v3 remains an isolated production-schema path. The current slice connects their read-only recovery reviewers to one conservative readiness report, and the router now recomputes that assessment for each GetServiceStatus request.
+We are **not at production sandbox completion**. The project has substantial trusted-subprocess and durable Service/recovery work, while P3 migration/cutover remains active and P4 native enforcement remains gated. The P4.2 workstream advances policy, adapter, and wrapper seams, but no native transport or production Service boundary is verified.
 
 The active Service database and default initializer are still **schema v2**. The v3 schema/store/verifier/recovery/lifecycle components are isolated implementations and test fixtures. No v2→v3 migration has been wired into Service startup, and no production Service activation or arbitrary user-algorithm execution is enabled.
 
@@ -1768,6 +1768,13 @@ The route maps assessment exceptions or malformed projections to the existing ge
 **P3 exit condition:** every Service read/write/lifecycle consumer has an explicit v3 or archive/quarantine contract; migration is atomic and reversible; no new v2 journal writes occur after cutover; old records remain preserved and auditable. **Current position: P3.1 tracked-file inventory, legacy typing, v3 read/recovery adapters, and version-specific startup assessment are complete. P3.2 has the writer-retirement, schema-dispatch, and Service request-handling contracts; the typed v2/v3 dispatcher is target-Windows verified (12 focused, 136 v2 regression, 159 v3/dispatcher regression). GetServiceStatus now recomputes the version-specific startup assessment on every request; its router integration awaits target-Windows verification. The reduced v3 harness lacks Run metadata, but the full-Service production v3 schema preserves it; only the production adapter may serve v3 status. The active database remains v2; v2→v3 migration, external API policy, production Service integration, and native trust gates remain open.**
 
 #### P4 — Native Windows security enforcement (**BLOCKING RELEASE GATES**)
+
+Evidence-level boundary:
+- **Python policy/wrapper:** implemented and unit-tested where stated.
+- **Native adapter:** implemented in source for token inspection/cleanup and SDDL helpers, not native-verified.
+- **Direct Windows native:** blocked/pending; mocked/native-adapter tests are not proof.
+- **Actual Named Pipe transport:** no live Service accept/dispatch path implemented or verified.
+- **Production deployment:** blocked; no Service installation or activation.
 
 ##### P4.1 — Protected Service Identity and Deployment Integrity
 

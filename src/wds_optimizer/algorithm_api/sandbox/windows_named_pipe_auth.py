@@ -1,8 +1,8 @@
 """Native Named Pipe caller-token inspection adapter.
 
 This module is an implementation seam, not evidence of native enforcement.
-It impersonates only for token inspection and always attempts RevertToSelf.
-A revert failure is fail-stop for the affected service process/thread.
+It requires a dedicated thread lease and quarantines that lease after uncertain
+cleanup or revert failure. It does not claim OS/process-level fail-stop.
 """
 from __future__ import annotations
 
@@ -43,6 +43,31 @@ def validate_native_buffer_range(
         )
 
 
+def validate_sid_layout(
+    sid_address: int,
+    buffer_address: int,
+    buffer_length: int,
+) -> int:
+    """Validate and return an SID's complete byte length."""
+    validate_native_buffer_range(sid_address, buffer_address, buffer_length)
+    if sid_address % ctypes.sizeof(ctypes.c_uint32) != 0:
+        raise NamedPipeCallerInspectionError("Token SID is misaligned.")
+    if sid_address + 8 > buffer_address + buffer_length:
+        raise NamedPipeCallerInspectionError("Token SID header is truncated.")
+    header = ctypes.string_at(ctypes.c_void_p(sid_address), 8)
+    if header[0] != 1:
+        raise NamedPipeCallerInspectionError("Token SID revision is invalid.")
+    subauthority_count = header[1]
+    if subauthority_count > 15:
+        raise NamedPipeCallerInspectionError("Token SID subauthority count is invalid.")
+    sid_length = 8 + subauthority_count * 4
+    if sid_address + sid_length > buffer_address + buffer_length:
+        raise NamedPipeCallerInspectionError("Token SID structure is truncated.")
+    if subauthority_count == 0:
+        raise NamedPipeCallerInspectionError("Token SID has no subauthorities.")
+    return sid_length
+
+
 def validate_token_groups_layout(
     buffer_length: int,
     group_count: int,
@@ -78,6 +103,33 @@ class NativeCallerInspectionResult:
     reverted: bool
 
 
+class DedicatedNamedPipeInspectionThread:
+    """One inspection callsite may use this lease; quarantines after uncertainty."""
+
+    def __init__(self, owner_thread_id: int) -> None:
+        if type(owner_thread_id) is not int or owner_thread_id <= 0:
+            raise NamedPipeCallerInspectionError("Dedicated thread ID is invalid.")
+        self.owner_thread_id = owner_thread_id
+        self._quarantined = False
+
+    @property
+    def quarantined(self) -> bool:
+        return self._quarantined
+
+    def ensure_current(self, current_thread_id: int) -> None:
+        if self._quarantined:
+            raise NamedPipeCallerInspectionError(
+                "Dedicated inspection thread is quarantined."
+            )
+        if current_thread_id != self.owner_thread_id:
+            raise NamedPipeCallerInspectionError(
+                "Native inspection used from a non-dedicated thread."
+            )
+
+    def quarantine(self) -> None:
+        self._quarantined = True
+
+
 def impersonate_named_pipe_client(kernel32: object, pipe_handle: int) -> None:
     if pipe_handle <= 0:
         raise NamedPipeCallerInspectionError("pipe_handle is invalid.")
@@ -94,6 +146,29 @@ def revert_named_pipe_thread(kernel32: object) -> None:
             "RevertToSelf failed; affected thread must not be reused.",
             revert_failed=True,
         )
+
+
+def cleanup_impersonated_thread(
+    kernel32: object,
+    token_value: int,
+    dedicated_thread: DedicatedNamedPipeInspectionThread,
+) -> None:
+    close_failed = False
+    if token_value:
+        try:
+            if not kernel32.CloseHandle(ctypes.c_void_p(token_value)):
+                close_failed = True
+        except Exception:
+            close_failed = True
+    if close_failed:
+        dedicated_thread.quarantine()
+    try:
+        revert_named_pipe_thread(kernel32)
+    except NamedPipeCallerInspectionError:
+        dedicated_thread.quarantine()
+        raise
+    if close_failed:
+        raise NamedPipeCallerInspectionError("Token handle CloseHandle failed.")
 
 
 class CtypesNamedPipeCallerTokenProvider:
@@ -170,7 +245,7 @@ class CtypesNamedPipeCallerTokenProvider:
         return buffer, needed.value
 
     def _sid_at(self, sid_address: int, buffer_address: int, buffer_size: int) -> str:
-        validate_native_buffer_range(
+        validate_sid_layout(
             sid_address,
             buffer_address,
             buffer_size,
@@ -188,7 +263,14 @@ class CtypesNamedPipeCallerTokenProvider:
         finally:
             self.kernel32.LocalFree(text)
 
-    def inspect(self, pipe_handle: int) -> NativeCallerInspectionResult:
+    def inspect(
+        self,
+        pipe_handle: int,
+        *,
+        dedicated_thread: DedicatedNamedPipeInspectionThread,
+        current_thread_id: int,
+    ) -> NativeCallerInspectionResult:
+        dedicated_thread.ensure_current(current_thread_id)
         impersonate_named_pipe_client(self.kernel32, pipe_handle)
 
         token = ctypes.c_void_p()
@@ -304,10 +386,10 @@ class CtypesNamedPipeCallerTokenProvider:
                 is_app_container=is_app_container,
             )
         finally:
-            try:
-                if token.value:
-                    self.kernel32.CloseHandle(token)
-            finally:
-                revert_named_pipe_thread(self.kernel32)
-                reverted = True
+            cleanup_impersonated_thread(
+                self.kernel32,
+                token.value,
+                dedicated_thread,
+            )
+            reverted = True
         return NativeCallerInspectionResult(snapshot=snapshot, reverted=reverted)
