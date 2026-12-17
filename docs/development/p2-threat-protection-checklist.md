@@ -42,6 +42,10 @@ The document is a living engineering record. New threats may be added, existing 
 - The Ctypes Named Pipe provider is unavailable for production use until a
   dedicated OS-thread owner and server-side pipe transport exist. Caller-
   supplied thread IDs and Boolean quarantine state are not enforced retirement.
+- Bounded pure-Python Named Pipe lifecycle/dispatch exists as a transport
+  integration seam. It is not a live Windows pipe server or native
+  authentication evidence. Existing protocol connection-ID semantics require
+  a reviewed server-issued handshake amendment before production transport.
 - Session Resource Ledger is lock-protected and validates initial consistency;
   concurrent-run allocation accounting is not disk/storage quota enforcement.
 

@@ -1778,6 +1778,14 @@ Evidence-level boundary:
 - **Direct Windows native:** blocked/pending; mocked/native-adapter tests are not proof.
 - **Actual Named Pipe transport:** no live Service accept/dispatch path implemented or verified.
 - **Production deployment:** blocked; no Service installation or activation.
+**P4.2 server transport checkpoint (2026-12-17):** bounded pure-Python
+server-side Named Pipe lifecycle/dispatch code exists, including server-owned
+connection IDs, replay/sequence checks, handle-owner cleanup seams, and stable
+exception responses. It is not a live Windows Named Pipe accept/dispatch
+implementation. The existing control protocol does not currently define a
+server-issued connection-ID handshake; production transport therefore remains
+disabled rather than inventing a wire amendment. Native Ctypes caller
+inspection remains unavailable pending a dedicated OS-thread owner.
 **P4.2 closure update:** native Ctypes Named Pipe caller inspection is
 disabled/unavailable until an actual dedicated OS-thread owner and server-side
 pipe accept/dispatch implementation exist. Caller-supplied IDs/Boolean
