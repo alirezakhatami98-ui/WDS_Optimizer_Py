@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import os
 
 import pytest
 
@@ -44,3 +45,21 @@ def test_sddl_conversion_is_unavailable_off_windows():
     )
     with pytest.raises(SandboxUnavailableError):
         build_named_pipe_security_attributes(policy)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows SDDL conversion")
+@pytest.mark.skipif(
+    os.environ.get("WDS_RUN_WINDOWS_NAMED_PIPE_SDDL_TESTS") != "1",
+    reason="Opt-in native non-mutating Named Pipe SDDL conversion test",
+)
+def test_native_sddl_conversion_without_pipe_or_acl_mutation():
+    policy = RestrictivePipeDacl(
+        service_sid="S-1-5-18",
+        allowed_user_sids=("S-1-5-21-1-2-3-4",),
+    )
+    descriptor = build_named_pipe_security_attributes(policy)
+    try:
+        assert descriptor.descriptor_address
+        assert descriptor.security_attributes.lpSecurityDescriptor
+    finally:
+        descriptor.close()

@@ -8,14 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
 
 _SID_RE = re.compile(r"^S-\d+(?:-\d+)+$")
-_CANONICAL_OWNER_FIELDS = 4
-
-
 class ServiceSecurityError(ValueError):
     """A caller snapshot or authorization request is invalid."""
 
@@ -72,38 +70,63 @@ class SessionResourceLedger:
         session_counts: Mapping[str, int] | None = None,
         machine_count: int = 0,
     ) -> None:
+        if machine_count < 0 or type(machine_count) is not int:
+            raise ServiceSecurityError("Initial machine count is invalid.")
         self.limits = limits
         self._session_counts = dict(session_counts or {})
+        if any(
+            type(owner) is not str
+            or not owner
+            or type(count) is not int
+            or count < 0
+            or count > limits.max_concurrent_runs
+            or count > limits.max_runs_per_session
+            for owner, count in self._session_counts.items()
+        ):
+            raise ServiceSecurityError("Initial session counts are invalid.")
+        if sum(self._session_counts.values()) != machine_count:
+            raise ServiceSecurityError(
+                "Initial session counts and machine count disagree."
+            )
         self._machine_count = machine_count
+        self._lock = threading.RLock()
 
     def admit(self, owner_key: str) -> None:
-        session_count = self._session_counts.get(owner_key, 0)
-        if session_count >= self.limits.max_runs_per_session:
-            raise ServiceSecurityError("Per-session Run limit reached.")
-        if session_count >= self.limits.max_concurrent_runs:
-            raise ServiceSecurityError("Per-session concurrent Run limit reached.")
-        if self._machine_count >= self.limits.max_machine_runs:
-            raise ServiceSecurityError("Machine-wide Run limit reached.")
-        self._session_counts[owner_key] = session_count + 1
-        self._machine_count += 1
+        if not isinstance(owner_key, str) or not owner_key:
+            raise ServiceSecurityError("owner_key is required.")
+        with self._lock:
+            session_count = self._session_counts.get(owner_key, 0)
+            if session_count >= self.limits.max_runs_per_session:
+                raise ServiceSecurityError("Per-session Run limit reached.")
+            if session_count >= self.limits.max_concurrent_runs:
+                raise ServiceSecurityError("Per-session concurrent Run limit reached.")
+            if self._machine_count >= self.limits.max_machine_runs:
+                raise ServiceSecurityError("Machine-wide Run limit reached.")
+            self._session_counts[owner_key] = session_count + 1
+            self._machine_count += 1
 
     def release(self, owner_key: str) -> None:
-        count = self._session_counts.get(owner_key, 0)
-        if count <= 0:
-            raise ServiceSecurityError("Cannot release an unowned session allocation.")
-        if count == 1:
-            del self._session_counts[owner_key]
-        else:
-            self._session_counts[owner_key] = count - 1
-        self._machine_count -= 1
+        if not isinstance(owner_key, str) or not owner_key:
+            raise ServiceSecurityError("owner_key is required.")
+        with self._lock:
+            count = self._session_counts.get(owner_key, 0)
+            if count <= 0 or self._machine_count <= 0:
+                raise ServiceSecurityError("Cannot release an unowned session allocation.")
+            if count == 1:
+                del self._session_counts[owner_key]
+            else:
+                self._session_counts[owner_key] = count - 1
+            self._machine_count -= 1
 
     @property
     def session_counts(self) -> Mapping[str, int]:
-        return dict(self._session_counts)
+        with self._lock:
+            return dict(self._session_counts)
 
     @property
     def machine_count(self) -> int:
-        return self._machine_count
+        with self._lock:
+            return self._machine_count
 
 
 def authenticate_local_session(snapshot: NativeTokenSnapshot) -> AuthenticatedOwner:
@@ -147,3 +170,22 @@ def reject_replay(seen_request_ids: set[str], request_id: str) -> None:
     if request_id in seen_request_ids:
         raise ServiceSecurityError("Replay detected.")
     seen_request_ids.add(request_id)
+
+
+class ReplayRegistry:
+    """Connection-scoped replay registry protected for concurrent dispatch."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._seen: dict[str, set[str]] = {}
+
+    def check_and_record(self, connection_id: str, request_id: str) -> None:
+        if not isinstance(connection_id, str) or not connection_id:
+            raise ServiceSecurityError("connection_id is required.")
+        with self._lock:
+            seen = self._seen.setdefault(connection_id, set())
+            reject_replay(seen, request_id)
+
+    def close_connection(self, connection_id: str) -> None:
+        with self._lock:
+            self._seen.pop(connection_id, None)

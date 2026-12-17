@@ -29,6 +29,12 @@ The document is a living engineering record. New threats may be added, existing 
   verification remain open.
 - Unit tests and mocked/native-adapter tests must not be cited as direct
   Windows security enforcement evidence.
+- P4.2 integration now has an authenticated read-only router wrapper and a
+  Native Named Pipe caller-token inspection adapter seam. The adapter is not
+  connected to a live transport and no direct native pipe/token verification
+  is claimed.
+- Session Resource Ledger is lock-protected and validates initial consistency;
+  concurrent-run allocation accounting is not disk/storage quota enforcement.
 
 ## 2. Working product assumptions
 

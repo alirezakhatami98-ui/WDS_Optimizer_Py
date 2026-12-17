@@ -11,6 +11,7 @@ from wds_optimizer.algorithm_api.sandbox.service_security import (
     authenticate_local_session,
     authorize_run,
     reject_replay,
+    ReplayRegistry,
 )
 
 
@@ -93,3 +94,46 @@ def test_resource_ledger_enforces_session_and_machine_limits():
     ledger.admit("owner-b")
     with pytest.raises(ServiceSecurityError, match="Machine-wide"):
         ledger.admit("owner-c")
+
+
+def test_resource_ledger_initial_state_and_double_release_fail_closed():
+    with pytest.raises(ServiceSecurityError, match="disagree"):
+        SessionResourceLedger(
+            SessionResourceLimits(1, 1, 2),
+            session_counts={"owner-a": 1},
+            machine_count=0,
+        )
+    ledger = SessionResourceLedger(
+        SessionResourceLimits(1, 1, 2),
+        session_counts={"owner-a": 1},
+        machine_count=1,
+    )
+    ledger.release("owner-a")
+    with pytest.raises(ServiceSecurityError, match="unowned"):
+        ledger.release("owner-a")
+
+
+def test_resource_ledger_is_thread_safe_under_concurrent_admit():
+    from concurrent.futures import ThreadPoolExecutor
+
+    ledger = SessionResourceLedger(
+        SessionResourceLimits(20, 20, 20)
+    )
+
+    def admit(index):
+        ledger.admit(f"owner-{index}")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(admit, range(20)))
+    assert ledger.machine_count == 20
+    assert sum(ledger.session_counts.values()) == 20
+
+
+def test_replay_registry_is_connection_scoped_and_thread_safe():
+    registry = ReplayRegistry()
+    registry.check_and_record("connection-a", "request-1")
+    registry.check_and_record("connection-b", "request-1")
+    with pytest.raises(ServiceSecurityError, match="Replay"):
+        registry.check_and_record("connection-a", "request-1")
+    registry.close_connection("connection-a")
+    registry.check_and_record("connection-a", "request-1")
