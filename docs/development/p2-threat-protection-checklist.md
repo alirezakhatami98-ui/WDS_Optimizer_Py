@@ -61,6 +61,8 @@ The document is a living engineering record. New threats may be added, existing 
 - Native close callbacks must execute outside the outer request state lock;
   terminal retirement is recorded atomically, then cleanup is invoked. Wait
   registration and completion are test seams, not native transport evidence.
+- The lock-scope regression requires the close callback's inspector thread to
+  acquire the connection state lock before the callback returns.
 - Session Resource Ledger is lock-protected and validates initial consistency;
   concurrent-run allocation accounting is not disk/storage quota enforcement.
 
