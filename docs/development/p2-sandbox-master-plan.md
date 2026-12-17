@@ -12,7 +12,7 @@
 **Last updated:** 2026-12-18
 **Active branch:** `work/p2-windows-sandbox`  
 **Starting verified remote HEAD for this task:** `0e00441d22bfa85886bea7d4557a3d0c76557182`; compared from `87fcbc59e56daba7daa15248dfc05d67c6919c13`, the branch was 3 commits ahead and 0 behind.
-**Current verified remote HEAD:** `557ce0e81542bfc56da11b2259aca6c96583dffc`; this pass added the lock-scope test correction and dashboard commits after the starting HEAD.
+**Current verified remote HEAD:** `f1db834af8f8e599dbad1347095fd3c643f27274`; compared from `87fcbc59e56daba7daa15248dfc05d67c6919c13`, the final branch is 7 commits ahead and 0 behind.
 **Latest code-bearing lock-scope commit:** `8339cc52f55455444010065660d46a316cdcadea`.
 **Latest test correction commit:** `b4158bbb2e33039cf834c10982063e1ce2a838be`.
 **Latest dashboard/test-duration checkpoint:** `557ce0e81542bfc56da11b2259aca6c96583dffc`.
