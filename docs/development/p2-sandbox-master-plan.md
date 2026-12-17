@@ -1778,6 +1778,10 @@ Evidence-level boundary:
 - **Direct Windows native:** blocked/pending; mocked/native-adapter tests are not proof.
 - **Actual Named Pipe transport:** no live Service accept/dispatch path implemented or verified.
 - **Production deployment:** blocked; no Service installation or activation.
+**P4.2 closure update:** native Ctypes Named Pipe caller inspection is
+disabled/unavailable until an actual dedicated OS-thread owner and server-side
+pipe accept/dispatch implementation exist. Caller-supplied IDs/Boolean
+quarantine are not represented as OS thread retirement.
 
 ##### P4.1 — Protected Service Identity and Deployment Integrity
 
