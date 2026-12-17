@@ -1786,6 +1786,7 @@ implementation. The existing control protocol does not currently define a
 server-issued connection-ID handshake; production transport therefore remains
 disabled rather than inventing a wire amendment. Native Ctypes caller
 inspection remains unavailable pending a dedicated OS-thread owner.
+**Latest P4.2 transport code-bearing commit:** `1b14f40`.
 **P4.2 closure update:** native Ctypes Named Pipe caller inspection is
 disabled/unavailable until an actual dedicated OS-thread owner and server-side
 pipe accept/dispatch implementation exist. Caller-supplied IDs/Boolean
