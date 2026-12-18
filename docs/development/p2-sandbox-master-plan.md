@@ -4168,3 +4168,21 @@ No client connection, PID binding, token authentication, impersonation,
 Service, Worker, or production endpoint is enabled by this checkpoint.
 Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
 unresolved.
+
+
+## P4.2 Stage 2D-3 — token identity reader implementation slice 1
+
+The token identity reader contract has been reviewed against the existing
+injected Win32 adapter conventions. The first implementation slice will
+introduce a separate read-only adapter for the current process token, with
+TOKEN_QUERY only, two-call bounded GetTokenInformation retrieval for
+TokenOwner and TokenGroups, in-buffer SID validation, and deterministic
+LocalFree/CloseHandle handling. It remains separate from pipe creation and
+client authentication.
+
+The contract document's trailing whitespace has been removed. Implementation
+and Mock failure-injection coverage are the next gate; Native identity probing
+must not be attempted until those tests pass. No token mutation,
+impersonation, Service, Worker, or production endpoint is enabled.
+Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
+unresolved.
