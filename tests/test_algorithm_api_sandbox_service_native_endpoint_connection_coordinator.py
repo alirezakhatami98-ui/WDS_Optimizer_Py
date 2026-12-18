@@ -105,3 +105,23 @@ def test_owner_thread_mismatch_fails_before_native_calls():
     c,_,n=make(); n.owner_thread_id+=1
     with pytest.raises(NativeEndpointConnectionError,match="owner OS thread"): c.connect_and_verify(Endpoint())
     assert n.calls==[]
+
+
+def test_uncertain_connect_drain_quarantines_and_preserves_event_and_pipe():
+    pipe = Pipe(waits=[WAIT_TIMEOUT, WAIT_TIMEOUT])
+    c, _, _ = make(pipe=pipe)
+    endpoint = Endpoint()
+    with pytest.raises(NativeEndpointConnectionError, match="quarantined"):
+        c.connect_and_verify(endpoint, timeout_ms=1)
+    assert endpoint._quarantined
+    assert not any(call[0] in ("disconnect", "close") for call in pipe.calls)
+    assert endpoint._quarantine_resources
+
+
+def test_retiring_endpoint_rejects_connect_before_native_calls():
+    c, _, pipe = make()
+    endpoint = Endpoint()
+    endpoint._retiring = True
+    with pytest.raises(NativeEndpointConnectionError, match="retiring"):
+        c.connect_and_verify(endpoint)
+    assert pipe.calls == []

@@ -265,3 +265,38 @@ def test_owner_thread_mismatch_fails_before_native_operations():
         value.prepare()
     assert process.calls == []
     assert pipe.calls == []
+
+
+def test_close_does_not_release_any_handle_when_child_exit_is_uncertain():
+    value, process, pipe, descriptor, _ = coordinator(
+        process=_ProcessApi(wait_results=[WAIT_TIMEOUT, WAIT_TIMEOUT], fail_terminate=True)
+    )
+    prepared = value.prepare()
+    with pytest.raises(NativeEndpointLaunchError, match="quarantined"):
+        prepared.close()
+    assert prepared._quarantined
+    assert (prepared.pipe_handle, prepared.thread_handle, prepared.process_handle, prepared.job_handle) == (101, 202, 201, 301)
+    assert process.closed == []
+    assert pipe.closed == []
+    with pytest.raises(NativeEndpointLaunchError, match="quarantined"):
+        prepared.close()
+    assert process.closed == []
+
+
+def test_close_retries_only_handles_whose_prior_close_failed():
+    value, process, pipe, descriptor, _ = coordinator()
+    prepared = value.prepare()
+    process.fail_close_handles.add(202)
+    with pytest.raises(NativeEndpointLaunchError, match="retry is safe"):
+        prepared.close()
+    assert prepared._process_exit_confirmed and prepared._retiring
+    assert (prepared.pipe_handle, prepared.thread_handle, prepared.process_handle, prepared.job_handle) == (0, 202, 0, 0)
+    assert pipe.closed == [101]
+    assert process.closed == [202, 201, 301]
+    process.fail_close_handles.clear()
+    before_waits = [call for call in process.calls if call[0] == "wait"]
+    prepared.close()
+    after_waits = [call for call in process.calls if call[0] == "wait"]
+    assert after_waits == before_waits
+    assert process.closed == [202, 201, 301, 202]
+    assert prepared._closed

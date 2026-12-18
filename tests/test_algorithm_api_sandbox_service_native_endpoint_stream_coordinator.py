@@ -4,7 +4,7 @@ import threading
 import pytest
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_stream_coordinator import NativeEndpointStreamCoordinator, NativeEndpointStreamError
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_connection_coordinator import VerifiedNativePipePeer
-from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import PipeIoCompletion, PipeIoCompletionStatus, PipeIoStartResult, PipeIoStartStatus
+from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import OVERLAPPED, PipeIoCompletion, PipeIoCompletionStatus, PipeIoStartResult, PipeIoStartStatus
 from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
 
 class Endpoint:
@@ -148,4 +148,25 @@ def test_stream_requires_exact_verified_child_pid_before_native_calls():
     wrong_peer = VerifiedNativePipePeer(process_id=999)
     with pytest.raises(NativeEndpointStreamError, match="verified peer"):
         coordinator.write_all(Endpoint(), b"x", verified_peer=wrong_peer)
+    assert pipe.calls == []
+
+
+def test_uncertain_drain_quarantines_endpoint_and_does_not_disconnect_or_close_event():
+    pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_TIMEOUT, WAIT_TIMEOUT])
+    c, _, _ = make(pipe)
+    endpoint = Endpoint()
+    with pytest.raises(NativeEndpointStreamError, match="quarantined"):
+        c.write_all(endpoint, b"x", verified_peer=verified_peer(), timeout_ms=1)
+    assert getattr(endpoint, "_quarantined", False)
+    assert not any(call[0] == "disconnect" for call in pipe.calls)
+    assert not any(call[0] == "close" for call in pipe.calls)
+    assert any(isinstance(item, OVERLAPPED) for item in endpoint._quarantine_resources)
+
+
+def test_retiring_endpoint_rejects_stream_io_before_native_calls():
+    c, _, pipe = make()
+    endpoint = Endpoint()
+    endpoint._retiring = True
+    with pytest.raises(NativeEndpointStreamError, match="retiring"):
+        c.write_all(endpoint, b"x", verified_peer=verified_peer())
     assert pipe.calls == []

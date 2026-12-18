@@ -6,6 +6,7 @@ import threading
 
 from .service_win32_named_pipe_api import OVERLAPPED, PipeIoCompletionStatus, PipeIoStartStatus
 from .service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
+from .service_native_endpoint_lifecycle import endpoint_is_quarantined, endpoint_is_retiring, quarantine_endpoint
 
 _WAIT_FAILED = 0xFFFFFFFF
 _CLEANUP_WAIT_MS = 5000
@@ -42,6 +43,8 @@ class NativeEndpointConnectionCoordinator:
         self._assert_owner_thread()
         if getattr(endpoint, "_closed", True):
             raise NativeEndpointConnectionError("Endpoint is closed or not prepared.")
+        if endpoint_is_quarantined(endpoint) or endpoint_is_retiring(endpoint):
+            raise NativeEndpointConnectionError("Endpoint is quarantined or retiring and cannot be reused.")
         if type(timeout_ms) is not int or not 1 <= timeout_ms <= _MAX_CONNECT_WAIT_MS:
             raise ValueError("timeout_ms must be between 1 and 120000.")
         pipe, process, expected_pid = endpoint.pipe_handle, endpoint.process_handle, endpoint.process_id
@@ -96,20 +99,32 @@ class NativeEndpointConnectionCoordinator:
             cleanup: list[BaseException] = []
             if pending:
                 try:
-                    # False/ERROR_NOT_FOUND is not completion; always wait and query.
+                    # Cancellation success (including ERROR_NOT_FOUND) is not
+                    # terminal evidence. Drain and query before releasing OVERLAPPED.
                     self._pipe_api.cancel_io(pipe, ov)
                     waited = self._pipe_api.wait_for_multiple_objects(
                         (event,), wait_all=False, timeout_ms=_CLEANUP_WAIT_MS
                     )
                     if waited != WAIT_OBJECT_0:
-                        raise NativeEndpointConnectionError("Pending connect did not drain after cancellation.")
+                        raise NativeEndpointConnectionError(
+                            "Pending connect did not drain after cancellation."
+                        )
                     completion = self._pipe_api.get_overlapped_result(pipe, ov)
                     if completion.status is PipeIoCompletionStatus.PENDING:
-                        raise NativeEndpointConnectionError("Connect remained pending after event signal.")
+                        raise NativeEndpointConnectionError(
+                            "Connect remained pending after event signal."
+                        )
                     pending = False
                     connected = completion.status is PipeIoCompletionStatus.COMPLETED
                 except BaseException as exc:
-                    cleanup.append(exc)
+                    quarantine_endpoint(
+                        endpoint,
+                        "ConnectNamedPipe terminal completion could not be established.",
+                        ov, event, self._pipe_api, self._process_api, primary, exc,
+                    )
+                    raise NativeEndpointConnectionError(
+                        "Connection failed with outstanding I/O; endpoint quarantined."
+                    ) from exc
             if connected:
                 try:
                     self._pipe_api.disconnect_named_pipe(pipe)
@@ -118,10 +133,16 @@ class NativeEndpointConnectionCoordinator:
             if event:
                 try:
                     self._pipe_api.close_handle(event)
+                    event = 0
                 except BaseException as exc:
                     cleanup.append(exc)
             if cleanup:
+                quarantine_endpoint(
+                    endpoint,
+                    "ConnectNamedPipe reached terminal I/O but endpoint cleanup failed.",
+                    ov, event, self._pipe_api, self._process_api, primary, *cleanup,
+                )
                 raise NativeEndpointConnectionError(
-                    f"Connection failed and cleanup is uncertain ({len(cleanup)} failure(s)); endpoint must be quarantined."
+                    "Connection failed and cleanup is uncertain; endpoint quarantined."
                 ) from cleanup[0]
             raise primary

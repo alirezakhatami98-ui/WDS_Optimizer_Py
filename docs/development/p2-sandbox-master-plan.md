@@ -4518,3 +4518,30 @@ or impersonation, AccessCheck, Service/Worker activation, or arbitrary
 user-code execution is introduced. Local py_compile, focused Mock regression,
 and explicit opt-in Native verification are pending. Stage 2D remains OPEN;
 Stage 3 remains BLOCKED; hard storage quotas remain unresolved.
+
+
+## P4.2 Native endpoint quarantine ownership and retry-safe retirement — implementation added, local verification pending
+
+Introduced a process-lifetime quarantine registry for native endpoint resources
+whose terminal I/O completion or child-process exit cannot be established.
+Stream and connection coordinators now retain the endpoint, OVERLAPPED,
+buffer/event state, adapters, and failure evidence when cancellation/drain is
+uncertain; they do not disconnect the pipe or close the event while an
+OVERLAPPED operation may still be pending. Cleanup failures after terminal I/O
+also quarantine the endpoint rather than allowing reuse.
+
+Prepared endpoint retirement now requires confirmed child exit before closing
+any endpoint handles. Successful individual CloseHandle operations are
+recorded immediately by zeroing only that handle; failed handles remain
+available for a controlled retry. An endpoint becomes unavailable for new I/O
+as soon as retirement starts. If child exit is uncertain, all endpoint
+handles remain open and the endpoint is permanently quarantined. Failed-launch
+cleanup follows the same exit-before-release rule and retains any handles it
+cannot close.
+
+This is a fail-stop prototype mechanism, not a production supervisor or
+recovery service. Quarantine intentionally retains resources for the process
+lifetime; it does not attempt unsafe reclamation. Await local py_compile,
+focused Mock regression, and opt-in Native regression after Mock passes.
+Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
+unresolved.

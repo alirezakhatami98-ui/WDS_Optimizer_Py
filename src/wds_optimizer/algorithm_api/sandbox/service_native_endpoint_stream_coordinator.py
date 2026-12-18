@@ -7,6 +7,7 @@ from typing import Any
 from .service_native_endpoint_connection_coordinator import VerifiedNativePipePeer
 from .service_win32_named_pipe_api import OVERLAPPED, PipeIoCompletionStatus, PipeIoStartStatus
 from .service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
+from .service_native_endpoint_lifecycle import endpoint_is_quarantined, endpoint_is_retiring, quarantine_endpoint
 
 _WAIT_FAILED = 0xFFFFFFFF
 _CLEANUP_WAIT_MS = 5000
@@ -35,6 +36,8 @@ class NativeEndpointStreamCoordinator:
     def _validate(endpoint: Any, verified_peer: Any, timeout_ms: int) -> tuple[int, int]:
         if getattr(endpoint, "_closed", True):
             raise NativeEndpointStreamError("Endpoint is closed or not prepared.")
+        if endpoint_is_quarantined(endpoint) or endpoint_is_retiring(endpoint):
+            raise NativeEndpointStreamError("Endpoint is quarantined or retiring and cannot be reused.")
         if type(timeout_ms) is not int or not 1 <= timeout_ms <= _MAX_TIMEOUT_MS:
             raise ValueError("timeout_ms must be between 1 and 120000.")
         expected_pid = getattr(endpoint, "process_id", None)
@@ -56,7 +59,7 @@ class NativeEndpointStreamCoordinator:
         while offset < len(data):
             chunk = data[offset:]
             buffer = ctypes.create_string_buffer(chunk, len(chunk))
-            count = self._transfer(pipe, process, buffer, len(chunk), True, deadline)
+            count = self._transfer(endpoint, pipe, process, buffer, len(chunk), True, deadline)
             if count <= 0 or count > len(chunk):
                 raise NativeEndpointStreamError("WriteFile returned an invalid byte count.")
             offset += count
@@ -71,13 +74,13 @@ class NativeEndpointStreamCoordinator:
         while len(output) < size:
             remaining = size - len(output)
             buffer = ctypes.create_string_buffer(remaining)
-            count = self._transfer(pipe, process, buffer, remaining, False, deadline)
+            count = self._transfer(endpoint, pipe, process, buffer, remaining, False, deadline)
             if count <= 0 or count > remaining:
                 raise NativeEndpointStreamError("ReadFile returned zero bytes or an invalid byte count (EOF).")
             output.extend(buffer.raw[:count])
         return bytes(output)
 
-    def _transfer(self, pipe: int, process: int, buffer: Any, size: int,
+    def _transfer(self, endpoint: Any, pipe: int, process: int, buffer: Any, size: int,
                   write: bool, deadline: float) -> int:
         event, pending = 0, False
         ov = OVERLAPPED()
@@ -131,19 +134,32 @@ class NativeEndpointStreamCoordinator:
             cleanup = []
             if pending:
                 try:
-                    # False/ERROR_NOT_FOUND is not completion; always drain and query.
+                    # ERROR_NOT_FOUND is not completion: wait for the event and
+                    # query the terminal OVERLAPPED result before releasing anything.
                     self._pipe_api.cancel_io(pipe, ov)
                     drained = self._pipe_api.wait_for_multiple_objects(
                         (event,), wait_all=False, timeout_ms=_CLEANUP_WAIT_MS
                     )
                     if drained != WAIT_OBJECT_0:
-                        raise NativeEndpointStreamError(f"{operation} did not drain after cancellation.")
+                        raise NativeEndpointStreamError(
+                            f"{operation} did not drain after cancellation."
+                        )
                     completion = self._pipe_api.get_overlapped_result(pipe, ov)
                     if completion.status is PipeIoCompletionStatus.PENDING:
-                        raise NativeEndpointStreamError(f"{operation} remained pending after event signal.")
+                        raise NativeEndpointStreamError(
+                            f"{operation} remained pending after event signal."
+                        )
                     pending = False
                 except BaseException as exc:
-                    cleanup.append(exc)
+                    quarantine_endpoint(
+                        endpoint,
+                        f"{operation} terminal completion could not be established.",
+                        buffer, ov, event, self._pipe_api, self._process_api, primary, exc,
+                    )
+                    raise NativeEndpointStreamError(
+                        f"{operation} failed with outstanding I/O; endpoint quarantined."
+                    ) from exc
+            # No OVERLAPPED operation remains pending beyond this point.
             try:
                 self._pipe_api.disconnect_named_pipe(pipe)
             except BaseException as exc:
@@ -151,11 +167,17 @@ class NativeEndpointStreamCoordinator:
             if event:
                 try:
                     self._pipe_api.close_handle(event)
+                    event = 0
                 except BaseException as exc:
                     cleanup.append(exc)
             if cleanup:
+                quarantine_endpoint(
+                    endpoint,
+                    f"{operation} reached terminal I/O but endpoint cleanup failed.",
+                    buffer, ov, event, self._pipe_api, self._process_api, primary, *cleanup,
+                )
                 raise NativeEndpointStreamError(
-                    f"{operation} failed and cleanup is uncertain ({len(cleanup)} failure(s)); endpoint must be quarantined."
+                    f"{operation} failed and cleanup is uncertain; endpoint quarantined."
                 ) from cleanup[0]
             raise primary
         finally:

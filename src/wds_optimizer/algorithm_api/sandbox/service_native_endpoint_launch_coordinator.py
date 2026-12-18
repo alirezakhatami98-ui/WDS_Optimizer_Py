@@ -6,7 +6,7 @@ install a Service, authenticate a pipe client token, or execute user code.
 from __future__ import annotations
 
 import ctypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import threading
 from typing import Callable, Any
 
@@ -18,6 +18,7 @@ from .service_win32_security_descriptor_api import (
     verify_named_pipe_security_descriptor,
 )
 from .windows_named_pipe_security import RestrictivePipeDacl
+from .service_native_endpoint_lifecycle import quarantine_endpoint
 
 
 _TERMINATION_EXIT_CODE = 0xE0000001
@@ -30,8 +31,7 @@ class NativeEndpointLaunchError(RuntimeError):
 
 @dataclass(slots=True)
 class PreparedNativeEndpoint:
-    """Owned native handles after successful pre-connect preparation."""
-
+    """Owned native handles with retry-safe, stateful retirement."""
     job_handle: int
     pipe_handle: int
     process_handle: int
@@ -41,47 +41,53 @@ class PreparedNativeEndpoint:
     _process_api: Any
     _pipe_api: Any
     _closed: bool = False
+    _quarantined: bool = False
+    _quarantine_reason: str | None = None
+    _quarantine_resources: list[Any] = field(default_factory=list)
+    _retiring: bool = False
+    _process_exit_confirmed: bool = False
 
     def close(self) -> None:
-        """Terminate the fixed child and release resources, Job Object last."""
+        """Confirm child exit before releasing handles; successful closes are never repeated."""
         if self._closed:
             return
-        errors: list[BaseException] = []
-
-        try:
-            state = self._process_api.wait_for_single_object(self.process_handle, 0)
-            if state == WAIT_TIMEOUT:
-                self._process_api.terminate_process(
-                    self.process_handle, _TERMINATION_EXIT_CODE
-                )
-                state = self._process_api.wait_for_single_object(
-                    self.process_handle, _CLEANUP_WAIT_MS
-                )
-            if state != WAIT_OBJECT_0:
-                raise NativeEndpointLaunchError(
-                    "Child termination was not confirmed during endpoint close."
-                )
-        except BaseException as exc:
-            errors.append(exc)
-
-        for api, handle in (
-            (self._pipe_api, self.pipe_handle),
-            (self._process_api, self.thread_handle),
-            (self._process_api, self.process_handle),
-            (self._process_api, self.job_handle),
-        ):
+        if self._quarantined:
+            raise NativeEndpointLaunchError(
+                "Endpoint is quarantined and cannot be safely retired: "
+                f"{self._quarantine_reason or 'uncertain native state'}."
+            )
+        self._retiring = True
+        if not self._process_exit_confirmed:
             try:
-                if api is self._pipe_api and handle == self.pipe_handle:
-                    api.close_handle(handle)
-                else:
-                    api.close_handle(handle)
+                state = self._process_api.wait_for_single_object(self.process_handle, 0)
+                if state == WAIT_TIMEOUT:
+                    self._process_api.terminate_process(self.process_handle, _TERMINATION_EXIT_CODE)
+                    state = self._process_api.wait_for_single_object(self.process_handle, _CLEANUP_WAIT_MS)
+                if state != WAIT_OBJECT_0:
+                    raise NativeEndpointLaunchError("Child termination was not confirmed during endpoint close.")
+                self._process_exit_confirmed = True
+            except BaseException as exc:
+                quarantine_endpoint(self, "Child exit could not be confirmed; process, pipe and Job handles retained.",
+                                    self._process_api, self._pipe_api, exc)
+                raise NativeEndpointLaunchError(
+                    "Child exit is uncertain; endpoint quarantined without releasing handles."
+                ) from exc
+        errors: list[BaseException] = []
+        for attribute, api in (
+            ("pipe_handle", self._pipe_api), ("thread_handle", self._process_api),
+            ("process_handle", self._process_api), ("job_handle", self._process_api),
+        ):
+            handle = getattr(self, attribute)
+            if not handle:
+                continue
+            try:
+                api.close_handle(handle)
+                setattr(self, attribute, 0)
             except BaseException as exc:
                 errors.append(exc)
-
         if errors:
             raise NativeEndpointLaunchError(
-                f"Endpoint cleanup is uncertain ({len(errors)} failure(s)); "
-                "the endpoint must remain quarantined."
+                f"Endpoint retirement is incomplete ({len(errors)} CloseHandle failure(s)); retry is safe."
             ) from errors[0]
         self._closed = True
 
@@ -220,36 +226,42 @@ class NativeEndpointLaunchCoordinator:
                 descriptor.close()
             except BaseException as exc:
                 cleanup_errors.append(exc)
-
+        process_exit_confirmed = not bool(process_handle)
         if process_handle:
             try:
                 state = self._process_api.wait_for_single_object(process_handle, 0)
                 if state == WAIT_TIMEOUT:
-                    self._process_api.terminate_process(
-                        process_handle, _TERMINATION_EXIT_CODE
-                    )
-                    state = self._process_api.wait_for_single_object(
-                        process_handle, _CLEANUP_WAIT_MS
-                    )
-                if state != WAIT_OBJECT_0:
-                    raise NativeEndpointLaunchError(
-                        "Child exit was not confirmed during failed-launch cleanup."
-                    )
+                    self._process_api.terminate_process(process_handle, _TERMINATION_EXIT_CODE)
+                    state = self._process_api.wait_for_single_object(process_handle, _CLEANUP_WAIT_MS)
+                process_exit_confirmed = state == WAIT_OBJECT_0
+                if not process_exit_confirmed:
+                    raise NativeEndpointLaunchError("Child exit was not confirmed during failed-launch cleanup.")
             except BaseException as exc:
                 cleanup_errors.append(exc)
-
-        for api, handle in (
-            (self._pipe_api, pipe_handle),
-            (self._process_api, thread_handle),
-            (self._process_api, process_handle),
-            (self._process_api, job_handle),
-        ):
-            if not handle:
-                continue
-            try:
-                api.close_handle(handle)
-            except BaseException as exc:
-                cleanup_errors.append(exc)
+                process_exit_confirmed = False
+        if not process_exit_confirmed:
+            retained = {"pipe_handle": pipe_handle, "thread_handle": thread_handle,
+                        "process_handle": process_handle, "job_handle": job_handle, "descriptor": descriptor}
+            quarantine_endpoint(retained,
+                "Failed launch could not confirm child exit; all native handles retained.",
+                self._process_api, self._pipe_api, descriptor, primary_error, *cleanup_errors)
+        else:
+            handles = {"pipe_handle": pipe_handle, "thread_handle": thread_handle,
+                       "process_handle": process_handle, "job_handle": job_handle}
+            for key, api in (("pipe_handle", self._pipe_api), ("thread_handle", self._process_api),
+                             ("process_handle", self._process_api), ("job_handle", self._process_api)):
+                handle = handles[key]
+                if not handle:
+                    continue
+                try:
+                    api.close_handle(handle)
+                    handles[key] = 0
+                except BaseException as exc:
+                    cleanup_errors.append(exc)
+            if cleanup_errors:
+                quarantine_endpoint({**handles, "descriptor": descriptor},
+                    "Failed-launch cleanup left one or more handles open.",
+                    self._process_api, self._pipe_api, descriptor, primary_error, *cleanup_errors)
 
         assert primary_error is not None
         if cleanup_errors:
