@@ -351,7 +351,7 @@ def test_reader_parses_owner_control_and_each_allowed_ace_then_frees_allocations
     [
         (0x2000, 8, "expected ACL sequence"),
         (0x1004, 8, "expected ACL sequence"),
-        (0x1008, 8, "complete ACE header"),
+        (0x101e, 30, "complete ACE header"),
         (0x1010, 8, "expected ACL sequence"),
     ],
 )
