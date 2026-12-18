@@ -14,7 +14,7 @@
 | P1 - Trusted Worker runtime/transport | Implemented in slices; integration gaps | Close remaining Windows verification and end-to-end coordinator conditions. |
 | P2 - Durable Service state/recovery | V2 foundation; V3 isolated model | Complete P3 migration and production integration only behind explicit gates. |
 | P3 - V2-to-V3 migration/cutover | **ACTIVE - INCOMPLETE** | Test-only migration entry point, preservation, rollback, uncertain commit, cutover review. |
-| P4.2 - Native Endpoint | **ACTIVE - CURRENT CODING FOCUS** | Runtime Orchestrator boundary tests, then composed Native integration probe. |
+| P4.2 - Native Endpoint | **PROTOTYPE MATRIX PASSED; SECURITY GATES OPEN** | Reconcile evidence; no authentication/authorization claims. |
 | P4 remaining native controls | **BLOCKED / NOT VERIFIED** | Authentication, AppContainer/Job, production ACLs, storage limits, Service identity. |
 | P5 - End-to-end integration | Not complete | Wait for prerequisite P1/P2/P4 evidence and gates. |
 | P6 - Release qualification | Not started | Independent review and platform/adversarial matrix. |
@@ -107,7 +107,7 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 ## P4.2 - Native Endpoint work package
 
 **Status:** ACTIVE - CURRENT CODING FOCUS.
-**Current subtask:** rerun the complete opt-in Native endpoint probe matrix, including the composed Orchestrator case, then review the aggregate evidence and cleanup behavior.
+**Current subtask:** complete the evidence review for the composed Orchestrator and full Native connection-probe matrix; keep all authentication and production security gates explicitly open.
 
 ### Verified at stated prototype scope
 - Stage 2A owner state model and Stage 2B injected Win32 adapter have focused Mock evidence.
@@ -118,10 +118,10 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 - Native SDDL conversion and effective DACL read-back probes passed at their narrow fixture scope.
 - Current-process token identity reader and runtime-identity DACL read-back have narrow Native evidence; they do not authenticate a connected client.
 - Native endpoint exact-child connection, byte-stream echo, correlated control exchange, malformed-correlation rejection, peer disconnect, and child-exit-before-READY probes passed at their stated test scope.
-- Latest pre-Orchestrator focused coordinator Mock regression: 101 passed, 4 skipped in 1.68s.
-- Latest opt-in Native endpoint connection probe: 8 passed in 0.67s.
-- At commit `cac9b06`, user-reported local `py_compile` passed for the state model, runtime façade, and state-model test module; the six-module Orchestrator/state/lifecycle/Launch/Connection/Stream regression passed: **91 passed in 1.62s**.
-- Failed per-operation event CloseHandle is fail-stop: no retry; endpoint/resources remain quarantined. Mock tests cover this failure policy.
+- At `cac9b06`, six focused Orchestrator/state/lifecycle/Launch/Connection/Stream modules: **91 passed in 1.62s** (user-reported).
+- At `a61d65b`, adapter/Stream Mock regression: **48 passed in 1.75s** (user-reported).
+- At `a61d65b`, complete opt-in Windows Native connection-probe matrix: **9 passed in 1.17s** on Windows / CPython 3.12.10 / pytest 9.2.0 (user-reported). This includes both direct-coordinator and composed-Orchestrator valid control flow, malformed correlation rejection, peer disconnect while child remains alive, and child exit before READY.
+- The disconnect fix distinguishes terminal `GetOverlappedResult` pipe errors (109/232/233) from genuinely pending/uncertain I/O. Uncertain cancellation/drain or event-close state remains fail-stop and quarantined; no quarantine bypass or retry was introduced.
 
 ### Current design boundary
 - Orchestrator composes existing Launch, Connection, Stream, and Lifecycle components; it is not another Win32 adapter.
@@ -133,10 +133,10 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 - Probe-only READY/STOP/STOPPED frames remain test-only and are not a production protocol.
 
 ### Next tasks
-1. Boundary-focused Mock coverage is complete; the six-module regression reported 91 passed in 1.62s at `cac9b06`.
-2. At `dbb738c`, the Native probe module compiled; its ordinary run reported 4 passed, 5 skipped. The new `orchestrator-valid-control-flow` Native case passed on Windows in 0.53s (1 passed, 8 deselected).
-3. Next, run the full opt-in Native probe matrix to ensure the existing malformed-correlation, peer-disconnect, and child-exit behaviors remain green alongside the composed happy path.
-4. Keep authentication, authorization, production protocol, Service/Worker activation, and arbitrary user-code execution outside this probe.
+1. The composed Orchestrator valid-control-flow case and all four existing Native behavior cases passed together in the full opt-in matrix: **9 passed in 1.17s** at `a61d65b`.
+2. The adapter/Stream regression passed: **48 passed in 1.75s** at `a61d65b`.
+3. P4.2 probe-matrix acceptance is complete at the stated fixed-child prototype scope. Preserve the explicit exclusions below; this does not close P4 authentication, authorization, Service, AppContainer, or storage enforcement gates.
+4. Resume P3 with the separate test-only v2-to-v3 migration entry point and preservation/fault matrix. Do not change the default database initializer or enable migration-on-open.
 
 ### Explicit exclusions
 - No connected-client token inspection, impersonation, RevertToSelf, or AccessCheck.

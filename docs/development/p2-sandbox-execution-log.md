@@ -19,7 +19,7 @@
 | Endpoint launch/connection/stream | Commits recorded in legacy archive | Focused coordinator regressions passed; exact-child connection, echo, control, disconnect, and child-exit probes passed. | Fixed disposable child; no production protocol or authentication. |
 | Endpoint lifecycle quarantine | 0ca1801 | Mock regression 101 passed, 4 skipped in 1.68s. | Fail-stop quarantine after uncertain event CloseHandle; no retry. |
 | Native endpoint connection probe | 0ca1801 | Native 8 passed in 0.67s. | Exact-child PID binding, test-only control flow, malformed correlation, disconnect and child-exit cases. |
-| Orchestrator design, split implementation, and boundary hardening | 2e98f47, 65cd209, 8760890, 6cd82e6, 918a91a, e8ae58d, 712c210, a45b47c, cac9b06 | At `cac9b06`, user-reported `py_compile` passed and six focused modules reported 91 passed in 1.62s. | Pure transition model is separate from runtime composition façade; exact endpoint capability identity and launch cleanup disposition are enforced; Mock evidence only. |
+| Orchestrator design, split implementation, boundary hardening, and Native probe | 2e98f47, 65cd209, 8760890, 6cd82e6, 918a91a, e8ae58d, 712c210, a45b47c, cac9b06, dbb738c, cce3624, a61d65b | At `cac9b06`, six focused modules: 91 passed in 1.62s. At `a61d65b`, adapter/Stream Mock regression: 48 passed in 1.75s; full opt-in Windows Native probe: 9 passed in 1.17s. | Pure transition model is separate from runtime façade; exact endpoint capability identity and launch cleanup disposition are enforced. Native evidence is limited to fixed disposable child and test-only control frames; no client authentication or production endpoint. |
 
 ## 2. Other active workstream evidence
 
@@ -34,13 +34,13 @@ The previous combined plan records the runtime/bootstrap, anonymous-pipe transpo
 
 ## 3. Current P4.2 checkpoint
 
-At source baseline `dbb738c7b41e30bd2eb2c53369e513451bfab887`:
-- Pre-Orchestrator coordinator regression: 101 passed, 4 skipped (earlier user-reported run).
+At source baseline `a61d65b262ad4b082a8e61c91287dc73a27186e7`:
 - Orchestrator has a pure-Python transition model and a separate owner-thread runtime composition façade.
 - User-reported Orchestrator regression at `cac9b06`: six focused modules, 91 passed in 1.62s.
-- At `dbb738c`, user-reported `py_compile` passed for the runtime façade and Native probe. Ordinary probe run: 4 passed, 5 skipped.
-- User-reported opt-in Windows Native case `-k orchestrator-valid-control-flow`: 1 passed, 8 deselected in 0.53s (Windows, Python 3.12.10, pytest 9.2.0). It proves only the fixed-child composed path exercised; the complete Native matrix remains pending.
-- Stage 2D remains open. No authentication, authorization, production endpoint, Service, Worker activation, arbitrary user-code execution, or hard storage quota is established.
+- User-reported adapter/Stream Mock regression at `a61d65b`: 48 passed in 1.75s.
+- User-reported opt-in Windows Native connection-probe matrix at `a61d65b`: **9 passed in 1.17s** (Windows, CPython 3.12.10, pytest 9.2.0). All direct-coordinator and composed-Orchestrator cases passed, including malformed correlation, peer disconnect with live child, and child exit before READY.
+- The earlier terminal-pipe-error ambiguity was corrected: terminal Win32 pipe errors are distinct from genuinely pending/uncertain I/O; quarantine remains mandatory when completion or cleanup cannot be established.
+- P4.2 fixed-child prototype matrix is accepted at this bounded scope. Stage 2D and broader P4 security work remain open. No authentication, authorization, production endpoint, Service, Worker activation, arbitrary user-code execution, or hard storage quota is established.
 
 ## 4. Historical record preservation
 

@@ -49,10 +49,10 @@ The current work is a prototype and security-foundation effort. It is not an aut
 
 ### P4.2 - Native Endpoint work package
 - Existing Launch, Connection, Stream, and Lifecycle components have a narrow disposable local-pipe prototype.
-- User-reported latest focused Mock regression: **101 passed, 4 skipped**.
-- User-reported opt-in Windows Native endpoint connection probe: **8 passed in 0.67s**.
+- User-reported latest Orchestrator-focused Mock regression: **91 passed in 1.62s** at `cac9b06`.
+- At `a61d65b`, user-reported adapter/Stream Mock regression: **48 passed in 1.75s**; opt-in Windows Native endpoint connection probe: **9 passed in 1.17s**.
 - Exact-child PID binding, bounded overlapped stream exchange, test-only correlated control flow, malformed-correlation rejection, peer disconnect, child exit, and quarantine behavior have evidence at their stated prototype scope.
-- Orchestrator is split into a pure-Python transition model and a separate owner-thread runtime composition façade. User-reported local focused regression at `cac9b06`: 91 passed in 1.62s; local `py_compile` passed for the state model, runtime façade, and state-model test module. An opt-in composed Native Orchestrator case has been added to the existing fixed-child probe; Native execution remains pending.
+- Orchestrator is split into a pure-Python transition model and a separate owner-thread runtime composition façade. Its composed fixed-child Native happy path and the complete existing Native connection-probe matrix have passed. At `a61d65b`, the user reported 48 focused adapter/Stream Mock tests passed and 9 opt-in Windows Native probe tests passed. These remain prototype-scope results only.
 - This is not client authentication, authorization, a production protocol, Service transport, Worker activation, or arbitrary algorithm execution.
 
 ## 4. Release blockers - do not waive
@@ -72,12 +72,11 @@ Until all applicable gates are closed, production Worker activation and arbitrar
 | Order | Workstream | Next action | Completion evidence |
 |---|---|---|---|
 | 1 | Documentation governance | Keep this roadmap, the workstream status, and execution log synchronized without duplicating history. | One authoritative phase map; current package statuses and blockers are explicit. |
-| 2 | P4.2 | Run the full opt-in Native endpoint probe matrix, including the composed Orchestrator case. | Existing negative/lifecycle cases and composed happy path pass on the local Windows host. |
-| 3 | P4.2 | Review the composed probe and confirm that it does not introduce authentication, authorization, production protocol, or arbitrary user-code execution claims. | Explicit scope review and evidence record. |
-| 4 | P3 | Continue the isolated test-only v2-to-v3 migration implementation and preservation/fault matrix. | Atomicity, rollback, uncertain-commit, and semantic-preservation evidence. |
+| 2 | P4.2 | Reconcile the complete Native probe evidence and retain explicit prototype/security boundaries. | Current design, status, and execution log agree on the 9-test Native result and remaining exclusions. |
+| 3 | P3 | Resume isolated test-only v2-to-v3 migration implementation and preservation/fault matrix. | Atomicity, rollback, uncertain-commit, and semantic-preservation evidence. |
 | 5 | P1/P4/P5 | Resolve remaining integration and native security gates in dependency order. | Evidence recorded per control; no gate inferred from mocks. |
 
-The active coding task is **P4.2 runtime Orchestrator boundary validation and composed Native integration probing**. P3 remains a separate active workstream and must not be silently treated as complete.
+The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child prototype scope. The next coding focus is **P3 test-only v2-to-v3 migration and preservation/fault evidence**. P4.2 and all P4 security gates remain open where authentication, authorization, Service integration, AppContainer enforcement, and storage quotas are concerned.
 
 ## 6. Document map
 
