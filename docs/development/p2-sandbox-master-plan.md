@@ -3822,8 +3822,17 @@ child process handle first, forcibly terminates the Coordinator, and then
 requires the child process handle to become signaled. The child does not
 depend on pipe EOF or cooperative shutdown.
 
-Local Windows execution is pending. The preceding Native adapter file passed
-6 tests in 0.62s, including the independent last-Job-handle-close case. This
-new test is not evidence until run locally. It does not prove SCM recovery,
-production Service behavior, native authentication, or hard storage quotas.
-Stage 2D remains OPEN; Stage 3 remains BLOCKED.
+**Local verification (2026-12-18):** ordinary execution with the opt-in
+variable unset produced **3 passed, 4 skipped**. The explicit Native run on
+Windows / Python 3.12.10 produced **7 passed in 1.16s**. The crash case
+observed Coordinator exit code `0xE0434343` and then observed the independently
+opened child process handle become signaled. This closes the tested
+Coordinator-crash containment probe only; it is not Service crash-recovery
+or production-supervisor evidence.
+
+The next useful Native lifecycle case is abrupt Coordinator termination
+after child creation but **before** the child is resumed. That specifically
+tests containment of a still-suspended process during partial startup.
+Handle-creation failure paths, concurrent handle-inheritance races, SCM
+recovery, production Service behavior, native authentication, and hard
+storage quotas remain open. Stage 2D remains OPEN; Stage 3 remains BLOCKED.
