@@ -258,7 +258,12 @@ class Win32ProcessSupervisorApi:
             error = self._failure("SetInformationJobObject")
             self._kernel32.CloseHandle(int(value))
             raise error
-        if self.is_handle_inheritable(int(value)):
+        try:
+            job_is_inheritable = self.is_handle_inheritable(int(value))
+        except BaseException:
+            self._kernel32.CloseHandle(int(value))
+            raise
+        if job_is_inheritable:
             self._kernel32.CloseHandle(int(value))
             raise RuntimeError("The private Job Object handle must be non-inheritable.")
         return int(value)
