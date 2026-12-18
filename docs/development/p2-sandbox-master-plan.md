@@ -4129,3 +4129,18 @@ and \`SECURITY_ATTRIBUTES\` alive during creation. Effective DACL read-back,
 token-derived principal selection, child launch/connect/PID binding, and
 full endpoint cleanup orchestration remain separate gates. This is still a
 Mock-tested adapter primitive, not a Native endpoint or production service.
+
+
+## P4.2 Native effective Named Pipe DACL read-back probe — 2026-12-18
+
+An opt-in Windows-only probe now creates one uniquely named, first-instance,
+overlapped, local-only duplex Named Pipe with explicit SDDL-derived
+SECURITY_ATTRIBUTES. It reads the effective owner and DACL from the created
+kernel object using GetSecurityInfo, then checks the protected/non-defaulted
+DACL, exact ordered allow-ACE trustees, and the Windows-mapped creator and
+client data masks. The pipe handle and converted descriptor are released in
+finally cleanup. The probe uses a fixed SYSTEM SID in both test ACEs solely
+to validate SDDL-to-kernel-object mapping; it is not the eventual runtime
+Coordinator TOKEN_OWNER/logon-SID policy. It does not connect a client, launch
+a child, authenticate a token, or enable a Service/Worker. Run only with
+WDS_RUN_WINDOWS_NAMED_PIPE_DACL_TESTS=1. Native execution remains pending.

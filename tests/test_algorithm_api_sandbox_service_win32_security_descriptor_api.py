@@ -1,6 +1,17 @@
 from __future__ import annotations
 
 import ctypes
+import os
+import sys
+import uuid
+
+from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import (
+    Win32NamedPipeApi,
+)
+from wds_optimizer.algorithm_api.sandbox.windows_named_pipe_security import (
+    RestrictivePipeDacl,
+    build_named_pipe_security_attributes,
+)
 
 import pytest
 
@@ -570,3 +581,67 @@ def test_verifier_accepts_defaulted_owner_when_sid_matches_token_owner():
         expected_owner_sid="S-1-5-21-1-2-3-1001",
         expected_aces=expected(),
     )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows Named Pipe DACL read-back")
+@pytest.mark.skipif(
+    os.environ.get("WDS_RUN_WINDOWS_NAMED_PIPE_DACL_TESTS") != "1",
+    reason="Opt-in native local Named Pipe DACL read-back probe",
+)
+def test_native_named_pipe_effective_dacl_matches_explicit_policy():
+    """Create one disposable local pipe and read back its effective owner/DACL."""
+    from wds_optimizer.algorithm_api.sandbox.service_win32_security_descriptor_api import (
+        ACCESS_ALLOWED_ACE_TYPE,
+        CREATOR_PIPE_ACCESS_MASK,
+        PIPE_CLIENT_DATA_ACCESS,
+        SE_DACL_PRESENT,
+        SE_DACL_PROTECTED,
+        Win32SecurityDescriptorApi,
+    )
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    pipe_api = Win32NamedPipeApi(kernel32, last_error=ctypes.get_last_error)
+    descriptor_api = Win32SecurityDescriptorApi(
+        advapi32, kernel32, last_error=ctypes.get_last_error
+    )
+    policy = RestrictivePipeDacl(
+        service_sid="S-1-5-18",
+        allowed_user_sids=("S-1-5-18",),
+    )
+    descriptor = build_named_pipe_security_attributes(policy)
+    pipe_handle = None
+    try:
+        pipe_name = rf"\\\\.\\pipe\\wds-dacl-probe-{uuid.uuid4().hex}"
+        pipe_handle = pipe_api.create_local_duplex_server(
+            pipe_name,
+            security_attributes=ctypes.addressof(descriptor.security_attributes),
+        )
+        # SECURITY_ATTRIBUTES is needed only for the synchronous create call;
+        # the kernel object retains its own effective security descriptor.
+        descriptor.close()
+        actual = descriptor_api.read_named_pipe_security_descriptor(pipe_handle)
+        assert actual.owner_sid
+        assert actual.dacl_present
+        assert actual.control & SE_DACL_PRESENT
+        assert actual.control & SE_DACL_PROTECTED
+        assert not actual.dacl_defaulted
+        assert actual.ace_count == 2
+        assert len(actual.aces) == 2
+        assert [ace.ace_type for ace in actual.aces] == [
+            ACCESS_ALLOWED_ACE_TYPE,
+            ACCESS_ALLOWED_ACE_TYPE,
+        ]
+        assert [ace.ace_flags for ace in actual.aces] == [0, 0]
+        assert [ace.trustee_sid for ace in actual.aces] == [
+            "S-1-5-18",
+            "S-1-5-18",
+        ]
+        assert [ace.access_mask for ace in actual.aces] == [
+            CREATOR_PIPE_ACCESS_MASK,
+            PIPE_CLIENT_DATA_ACCESS,
+        ]
+    finally:
+        if pipe_handle is not None:
+            pipe_api.close_handle(pipe_handle)
+        descriptor.close()
