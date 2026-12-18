@@ -53,7 +53,13 @@ class TransportDispatchResult:
 
 
 class ServerNamedPipeConnection:
-    """Native handle owner; close is terminal and exactly-once enforced.
+    """Pure-Python connection state; close is terminal and attempted once.
+
+    This object does not own an OS thread and cannot enforce native handle
+    affinity. The injected close callback runs on the thread that wins the
+    close operation. A future native backend must marshal close to a genuine
+    per-instance owner thread rather than treating this callback as proof of
+    thread ownership.
 
     The close callback must not re-enter ``close``/``close_and_raise_if_uncertain``;
     reentrant callback invocation would deadlock waiting for completion.
@@ -115,7 +121,9 @@ class ServerNamedPipeConnection:
                 self._request_ids.add(request["request_id"])
                 self._next_sequence += 1
         if terminal_error is not None:
-            self.close()
+            # A protocol violation is terminal. Do not hide uncertainty from
+            # the caller if the close callback fails.
+            self.close_and_raise_if_uncertain()
             raise terminal_error
         return request
 
@@ -186,7 +194,7 @@ class ServerNamedPipeConnection:
             raise NamedPipeTransportError("Native handle cleanup is uncertain.")
 
     def terminal_retire(self) -> None:
-        self.close()
+        self.close_and_raise_if_uncertain()
 
     @property
     def reusable(self) -> bool:
@@ -246,7 +254,6 @@ class ServerNamedPipeDispatcher:
         self.authenticate_and_dispatch = authenticate_and_dispatch
 
     def close_connection(self, connection: ServerNamedPipeConnection) -> None:
-        connection.close()
         connection.close_and_raise_if_uncertain()
 
     def dispatch_one(

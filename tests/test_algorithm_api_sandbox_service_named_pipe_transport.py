@@ -71,6 +71,20 @@ def test_sequence_mismatch_closes_native_handle_once():
     assert len(closes) == 1
 
 
+def test_protocol_violation_surfaces_uncertain_close_failure():
+    def fail_close(_handle):
+        raise RuntimeError("private native close detail")
+
+    connection = ServerNamedPipeConnection(object(), close=fail_close)
+    with pytest.raises(NamedPipeTransportError, match="uncertain"):
+        connection.accept_request(request("3b6f3b4e-2c90-4c7f-9f22-19ec4b8a2d03"))
+
+    assert connection.closed
+    assert connection.close_attempted
+    assert connection.cleanup_uncertain
+    assert not connection.reusable
+
+
 def test_close_callback_does_not_run_while_accept_request_holds_state_lock():
     lock_inspected = threading.Event()
     connection_holder = {}

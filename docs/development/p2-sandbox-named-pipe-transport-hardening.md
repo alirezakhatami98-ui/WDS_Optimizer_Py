@@ -6,7 +6,7 @@ This change hardens the existing pure-Python server-side connection lifecycle an
 
 ## Existing architecture retained
 
-- `ServerNamedPipeConnection` owns a server-generated UUID connection identity, request sequence, replay set, native-handle close callback, and terminal reuse state.
+- `ServerNamedPipeConnection` owns a server-generated UUID connection identity, request sequence, replay set, injected close callback, and terminal reuse state. It is a Python lifecycle model, not an OS handle/thread owner; the callback runs on whichever thread wins the close operation.
 - `ServerNamedPipeDispatcher` reads one bounded protocol frame, validates it against the connection identity and sequence, invokes the injected authenticated dispatcher with the server-owned handle, validates response correlation, and writes one bounded response frame.
 - The Ctypes caller-token provider remains unavailable. No native accept/read/write adapter is wired into production.
 
@@ -17,7 +17,7 @@ This change hardens the existing pure-Python server-side connection lifecycle an
 3. That error response is written at most once, then the connection is retired.
 4. A response validation failure retires the connection and propagates as a protocol failure.
 5. A partial/failed response write retires the connection and returns no replacement response. A second frame must never be attempted after a potentially partial write.
-6. Native handle close uncertainty is terminal and raises; the connection is never reusable.
+6. Native handle close uncertainty is terminal and raises; the connection is never reusable. Protocol-violation paths must surface that uncertainty rather than replacing it with only the original protocol error.
 
 ## Security boundary still open
 
@@ -30,3 +30,10 @@ The injected callbacks remain interfaces only. A future native backend must impl
 - Direct Windows native: not performed.
 - Actual Named Pipe accept/dispatch: not implemented.
 - Service deployment: not performed.
+
+
+## Additional lifecycle correction
+
+A protocol identity/sequence/replay violation now invokes the checked terminal-retirement path. If the injected close operation fails, the caller receives a stable cleanup-uncertain transport error rather than only the original protocol violation. The connection remains closed and non-reusable. The convenience `terminal_retire()` and dispatcher close helper use the same checked path.
+
+This still does not enforce OS-thread affinity: the close callback executes on the calling thread. The class documentation states this explicitly so the Python lifecycle abstraction cannot be mistaken for a dedicated native handle owner.
