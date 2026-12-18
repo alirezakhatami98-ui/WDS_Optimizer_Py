@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import Enum
 import queue
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -89,8 +90,13 @@ class DedicatedInspectionThreadOwner:
     def _run(self) -> None:
         with self._lock:
             self._owner_thread_id = threading.get_ident()
-            self._state = InspectionThreadOwnerState.ACTIVE
+            may_run = self._state is InspectionThreadOwnerState.STARTING
+            if may_run:
+                self._state = InspectionThreadOwnerState.ACTIVE
         self._ready.set()
+        if not may_run:
+            self._exited.set()
+            return
         try:
             while True:
                 command = self._commands.get()
@@ -180,17 +186,21 @@ class DedicatedInspectionThreadOwner:
                 raise InspectionThreadOwnerError(
                     "Inspection owner is terminal and unavailable."
                 )
+        deadline = time.monotonic() + timeout
         future: Future[Any] = Future()
         command = _InspectionCommand(pipe_handle, future)
         try:
-            self._commands.put(command, timeout=timeout)
+            self._commands.put(
+                command,
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
         except queue.Full as exc:
             self.quarantine()
             raise InspectionThreadOwnerTimeout(
                 "Inspection owner command queue remained full."
             ) from exc
         try:
-            return future.result(timeout=timeout)
+            return future.result(timeout=max(0.0, deadline - time.monotonic()))
         except FutureTimeout as exc:
             self.quarantine()
             raise InspectionThreadOwnerTimeout(
