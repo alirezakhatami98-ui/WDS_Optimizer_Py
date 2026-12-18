@@ -4144,3 +4144,27 @@ to validate SDDL-to-kernel-object mapping; it is not the eventual runtime
 Coordinator TOKEN_OWNER/logon-SID policy. It does not connect a client, launch
 a child, authenticate a token, or enable a Service/Worker. Run only with
 WDS_RUN_WINDOWS_NAMED_PIPE_DACL_TESTS=1. Native execution remains pending.
+
+
+## P4.2 Stage 2D-3 — runtime token identity reader contract (2026-12-18)
+
+The opt-in Native effective-DACL probe has now passed on the user's Windows
+machine. It validates SDDL-to-kernel-object mapping and effective owner/DACL
+read-back for a temporary local pipe using fixed SYSTEM test SIDs only. It
+does not yet validate the runtime Coordinator identity or connect a client.
+
+The next implementation unit is a read-only injected token identity reader:
+obtain the Coordinator token's actual TOKEN_OWNER SID and exactly one logon
+SID from TokenGroups (SE_GROUP_LOGON_ID). It must use TOKEN_QUERY only,
+bounded GetTokenInformation buffers, in-buffer SID pointer/length validation,
+checked LocalFree and CloseHandle cleanup, and no token mutation or
+impersonation. The detailed contract is in
+`p4.2-stage-2d3-token-identity-reader-contract.md`. Mock/failure-injection
+coverage precedes a Native read-only identity probe. Only after that gate may
+the DACL probe be switched from fixed test SIDs to runtime token identities.
+
+The fixed-SID Native DACL mapping probe remains a separate regression test.
+No client connection, PID binding, token authentication, impersonation,
+Service, Worker, or production endpoint is enabled by this checkpoint.
+Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
+unresolved.
