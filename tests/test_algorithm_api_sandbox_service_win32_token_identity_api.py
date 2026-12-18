@@ -45,7 +45,7 @@ class FakeApis:
         self.errors = []
         self.allocated_strings = []
         self.owner_size = ctypes.sizeof(_TOKEN_OWNER) + len(OWNER_SID)
-        self.groups_size = ctypes.sizeof(_TOKEN_GROUPS) + len(LOGON_SID)
+        self.groups_size = (_TOKEN_GROUPS.Groups.offset + group_count * ctypes.sizeof(_SID_AND_ATTRIBUTES) + len(LOGON_SID))
         self.group_attributes = group_attributes
         self.group_count = group_count
         self.bad_owner_pointer = bad_owner_pointer
@@ -109,12 +109,15 @@ class FakeApis:
             groups = ctypes.cast(base, ctypes.POINTER(_TOKEN_GROUPS)).contents
             groups.GroupCount = self.group_count
             if self.group_count:
-                sid_offset = ctypes.sizeof(_TOKEN_GROUPS)
+                sid_offset = _TOKEN_GROUPS.Groups.offset + self.group_count * ctypes.sizeof(_SID_AND_ATTRIBUTES)
                 sid_address = base + sid_offset
                 if self.bad_group_pointer:
                     sid_address = base + required + 8
-                groups.Groups[0].Sid = sid_address
-                groups.Groups[0].Attributes = self.group_attributes
+                for index in range(self.group_count):
+                    entry_address = base + _TOKEN_GROUPS.Groups.offset + index * ctypes.sizeof(_SID_AND_ATTRIBUTES)
+                    entry = ctypes.cast(entry_address, ctypes.POINTER(_SID_AND_ATTRIBUTES)).contents
+                    entry.Sid = sid_address
+                    entry.Attributes = self.group_attributes if index == 0 else SE_GROUP_LOGON_ID
                 ctypes.memmove(base + sid_offset, LOGON_SID, len(LOGON_SID))
         return 1
 
