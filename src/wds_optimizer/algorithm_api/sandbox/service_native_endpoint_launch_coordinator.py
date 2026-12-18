@@ -12,14 +12,12 @@ from typing import Callable, Any
 
 from .service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
 from .service_win32_security_descriptor_api import (
+    CREATOR_PIPE_ACCESS_MASK,
+    PIPE_CLIENT_DATA_ACCESS,
     ExpectedAce,
     verify_named_pipe_security_descriptor,
 )
-from .windows_named_pipe_security import (
-    PIPE_CLIENT_DATA_ACCESS,
-    CREATOR_PIPE_ACCESS_MASK,
-    RestrictivePipeDacl,
-)
+from .windows_named_pipe_security import RestrictivePipeDacl
 
 
 _TERMINATION_EXIT_CODE = 0xE0000001
