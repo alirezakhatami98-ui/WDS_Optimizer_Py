@@ -226,6 +226,40 @@ def test_dispatch_response_does_not_leak_provider_details():
     assert result.response["error"]["code"] == "INTERNAL_ERROR"
 
 
+def test_dispatch_provider_exception_writes_correlated_stable_error_then_closes():
+    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    req = request(connection.connection_id)
+    stream = io.BytesIO(encode_frame(req))
+    dispatcher = ServerNamedPipeDispatcher(
+        authenticate_and_dispatch=lambda *_: (_ for _ in ()).throw(
+            RuntimeError("private token inspection detail")
+        )
+    )
+
+    result = dispatcher.dispatch_one(connection, stream)
+
+    assert result.connection_closed
+    assert result.response is not None
+    assert result.response["connection_id"] == connection.connection_id
+    assert result.response["sequence"] == req["sequence"]
+    assert result.response["request_id"] == req["request_id"]
+    assert result.response["error"]["code"] == "INTERNAL_ERROR"
+    assert "private token inspection detail" not in str(result.response)
+    assert not connection.reusable
+    stream.seek(len(encode_frame(req)))
+    wire_response = read_frame(stream)
+    assert wire_response == result.response
+
+
+def test_dispatch_clean_eof_returns_no_fabricated_response():
+    connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
+    dispatcher = ServerNamedPipeDispatcher(authenticate_and_dispatch=lambda *_: {})
+    result = dispatcher.dispatch_one(connection, io.BytesIO(b""))
+    assert result.connection_closed
+    assert result.response is None
+    assert connection.closed
+
+
 def test_connection_isolation():
     first = ServerNamedPipeConnection(object(), close=lambda _handle: None)
     second = ServerNamedPipeConnection(object(), close=lambda _handle: None)
@@ -329,4 +363,5 @@ def test_response_write_failure_retires_connection():
 
     result = dispatcher.dispatch_one(connection, WriteFailure(encode_frame(req)))
     assert result.connection_closed
+    assert result.response is None
     assert not connection.reusable

@@ -1142,3 +1142,7 @@ No private user SID values are copied into this checklist.
 **Stage 2 native access-check:** VERIFIED — 1 passed, 24 deselected; tested host/fixture only  
 **Hard workspace quota:** NOT ENFORCED — REQUIRED OPEN GATE  
 **Production Ledger ACL / persistent consent activation / production Worker:** NOT AUTHORIZED
+
+### P4.2 dispatch exception and EOF semantics — 2026-12-18
+
+The existing pure-Python dispatcher was hardened so that clean EOF before a complete request does not fabricate a response; authenticated-provider exceptions after request acceptance produce one bounded, correlated `INTERNAL_ERROR` response and terminally close the connection; and partial/failed response writes are never followed by a synthetic replacement frame. These changes do not constitute a native Named Pipe server or native caller authentication. Python test execution is pending; direct Windows native and actual Service transport evidence remain absent.

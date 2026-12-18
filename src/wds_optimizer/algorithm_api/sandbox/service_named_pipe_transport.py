@@ -48,7 +48,7 @@ class AcceptedPipeContext:
 
 @dataclass(frozen=True, slots=True)
 class TransportDispatchResult:
-    response: dict
+    response: dict | None
     connection_closed: bool = False
 
 
@@ -259,30 +259,63 @@ class ServerNamedPipeDispatcher:
         try:
             request = read_frame(stream, max_frame_bytes=connection.max_frame_bytes)
             accepted = connection.accept_request(request)
+        except (EOFError, BrokenPipeError, ConnectionResetError):
+            connection.close_and_raise_if_uncertain()
+            return TransportDispatchResult(
+                response=None,
+                connection_closed=True,
+            )
+        except (ServiceProtocolError, NamedPipeTransportError):
+            connection.close_and_raise_if_uncertain()
+            raise
+
+        try:
             response = self.authenticate_and_dispatch(
                 accepted,
                 connection.native_handle,
             )
-            if not isinstance(response, dict):
-                raise NamedPipeTransportError("Dispatcher returned invalid response.")
-            validate_response(response, request=accepted)
-            write_frame(stream, response, max_frame_bytes=connection.max_frame_bytes)
-            return TransportDispatchResult(response=response)
-        except (EOFError, BrokenPipeError, ConnectionResetError):
-            connection.close()
-            return TransportDispatchResult(
-                response=stable_auth_error({}, code="SERVICE_UNAVAILABLE"),
-                connection_closed=True,
-            )
-        except (ServiceProtocolError, NamedPipeTransportError):
-            connection.close()
-            if not connection.reusable:
-                raise
-            raise
         except Exception:
-            _LOGGER.exception("Unexpected Named Pipe dispatch failure.")
-            connection.close()
+            # Authentication/provider failures are returned only after a valid
+            # request has been accepted. The response is correlated to that
+            # request; internal exception details remain in trusted logs.
+            _LOGGER.exception("Unexpected authenticated Named Pipe dispatch failure.")
+            response = stable_auth_error(accepted, code="INTERNAL_ERROR")
+            try:
+                validate_response(response, request=accepted)
+                write_frame(
+                    stream,
+                    response,
+                    max_frame_bytes=connection.max_frame_bytes,
+                )
+            except Exception:
+                # A failed/partial write is transport failure. Never attempt a
+                # second, synthetic response on a potentially desynchronized pipe.
+                connection.close_and_raise_if_uncertain()
+                return TransportDispatchResult(
+                    response=None,
+                    connection_closed=True,
+                )
+            connection.close_and_raise_if_uncertain()
             return TransportDispatchResult(
-                response=stable_auth_error({}, code="INTERNAL_ERROR"),
+                response=response,
                 connection_closed=True,
             )
+
+        if not isinstance(response, dict):
+            connection.close_and_raise_if_uncertain()
+            raise NamedPipeTransportError("Dispatcher returned invalid response.")
+        try:
+            validate_response(response, request=accepted)
+        except Exception:
+            connection.close_and_raise_if_uncertain()
+            raise
+        try:
+            write_frame(stream, response, max_frame_bytes=connection.max_frame_bytes)
+        except Exception:
+            # Once writing begins, a failed frame is not replaceable.
+            connection.close_and_raise_if_uncertain()
+            return TransportDispatchResult(
+                response=None,
+                connection_closed=True,
+            )
+        return TransportDispatchResult(response=response)

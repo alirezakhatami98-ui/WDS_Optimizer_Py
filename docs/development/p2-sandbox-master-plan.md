@@ -3435,3 +3435,8 @@ boundary.
 Latest user-verified Windows results at this update: Store **38 passed**;
 Store + Request Router + IPC **83 passed**; `git diff --check` clean.
 `CreateRun` and all mutation routes remain disabled.
+
+
+## P4.2 dispatch failure semantics checkpoint (2026-12-18)
+
+The pure-Python dispatcher now distinguishes failures before and after a complete request is accepted. Clean EOF/transport loss yields no fabricated response. An unexpected authenticated-provider exception after request acceptance yields one bounded, request-correlated `INTERNAL_ERROR` frame, followed by terminal connection closure. A response validation failure closes and propagates; a failed/partial response write never triggers a replacement frame. Close uncertainty remains terminal. This is Python dispatch hardening only: no native Named Pipe accept/read/write backend, token inspection, dedicated OS-thread owner, or Service deployment is implemented or verified. Focused test execution is pending.
