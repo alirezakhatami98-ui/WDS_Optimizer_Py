@@ -4562,3 +4562,18 @@ to quarantine it. Focused tests cover immutable endpoint quarantine lookup and
 prevention of reuse after transient event-close failure. Await local compile and
 Mock regression before any further Native run. Stage 2D remains OPEN; Stage 3
 remains BLOCKED; hard storage quotas remain unresolved.
+
+
+
+## P4.2 CloseHandle failure test correction
+
+Local Mock results for commit 2d9464a exposed an incorrect expectation in the
+two newly added transient CloseHandle tests. A failed CloseHandle does not prove
+that the handle was released; the implementation correctly retains the endpoint
+and uncertain resources in process-lifetime quarantine. The tests now assert
+quarantine state, retained resources, successful prior disconnect, and rejection
+of subsequent use without additional native calls. They no longer expect a
+retiring-only state or attempt automatic handle-close retry. This is a test
+expectation correction, not a weakening of cleanup behavior. Re-run compile and
+Mock regression before any Native execution. Stage 2D remains OPEN; Stage 3
+remains BLOCKED; hard storage quotas remain unresolved.

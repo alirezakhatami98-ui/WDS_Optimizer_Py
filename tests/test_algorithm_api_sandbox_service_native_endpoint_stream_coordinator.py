@@ -173,7 +173,7 @@ def test_retiring_endpoint_rejects_stream_io_before_native_calls():
 
 
 
-def test_transient_event_close_failure_retires_disconnected_endpoint():
+def test_event_close_failure_quarantines_disconnected_endpoint():
     class FailFirstClosePipe(Pipe):
         def __init__(self):
             super().__init__(writes=[PipeIoStartResult(PipeIoStartStatus.COMPLETED, 1)])
@@ -189,9 +189,10 @@ def test_transient_event_close_failure_retires_disconnected_endpoint():
     endpoint = Endpoint()
     with pytest.raises(NativeEndpointStreamError, match="transient close failure"):
         coordinator.write_all(endpoint, b"x", verified_peer=verified_peer())
-    assert endpoint._retiring
+    assert endpoint._quarantined
     assert ("disconnect", 101) in pipe.calls
+    assert endpoint._quarantine_resources
     before = list(pipe.calls)
-    with pytest.raises(NativeEndpointStreamError, match="retiring"):
+    with pytest.raises(NativeEndpointStreamError, match="quarantined"):
         coordinator.write_all(endpoint, b"x", verified_peer=verified_peer())
     assert pipe.calls == before
