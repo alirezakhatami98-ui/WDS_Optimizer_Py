@@ -9,6 +9,8 @@ from __future__ import annotations
 import ctypes
 from dataclasses import dataclass
 import threading
+import math
+import time
 from typing import Any, Iterator
 from contextlib import contextmanager
 
@@ -192,6 +194,11 @@ def _configure_prototypes(kernel32: object) -> None:
         ),
         "WriteFile": (
             [HANDLE, ctypes.c_void_p, DWORD, ctypes.POINTER(DWORD), ctypes.c_void_p],
+            BOOL,
+        ),
+        "PeekNamedPipe": (
+            [HANDLE, ctypes.c_void_p, DWORD, ctypes.c_void_p,
+             ctypes.POINTER(DWORD), ctypes.POINTER(DWORD)],
             BOOL,
         ),
         "CloseHandle": ([HANDLE], BOOL),
@@ -456,17 +463,39 @@ class Win32ProcessSupervisorApi:
             raise self._failure("GetExitCodeProcess")
         return int(exit_code.value)
 
-    def read_exact(self, handle: int, size: int) -> bytes:
+    def read_exact(self, handle: int, size: int, *, timeout_seconds: float = 5.0) -> bytes:
+        """Read a small frame without allowing an unbounded synchronous pipe wait."""
         self._assert_owner_thread()
         count = self._dword(size, "size", allow_zero=False)
+        if count > 65536:
+            raise ValueError("size cannot exceed the 64 KiB prototype frame cap.")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be a finite positive number.")
+        pipe_handle = _handle_value(handle, "handle")
+        deadline = time.monotonic() + float(timeout_seconds)
         chunks = bytearray()
         while len(chunks) < count:
             remaining = count - len(chunks)
-            buffer = ctypes.create_string_buffer(remaining)
+            available = DWORD()
+            if not self._kernel32.PeekNamedPipe(
+                pipe_handle, None, 0, None, ctypes.byref(available), None
+            ):
+                raise self._failure("PeekNamedPipe")
+            if available.value == 0:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Timed out waiting for the complete pipe frame.")
+                time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
+                continue
+            requested = min(remaining, int(available.value))
+            buffer = ctypes.create_string_buffer(requested)
             transferred = DWORD()
             if not self._kernel32.ReadFile(
-                _handle_value(handle, "handle"), buffer, remaining,
-                ctypes.byref(transferred), None,
+                pipe_handle, buffer, requested, ctypes.byref(transferred), None
             ):
                 raise self._failure("ReadFile")
             if transferred.value == 0:
@@ -478,6 +507,8 @@ class Win32ProcessSupervisorApi:
         self._assert_owner_thread()
         if not isinstance(payload, bytes) or not payload:
             raise ValueError("payload must be non-empty bytes.")
+        if len(payload) > 65536:
+            raise ValueError("payload cannot exceed the 64 KiB prototype frame cap.")
         offset = 0
         while offset < len(payload):
             chunk = payload[offset:]
