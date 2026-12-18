@@ -30,7 +30,7 @@
 
 ### P4.2 next action
 
-Proceed with **Stage 2D-2: owner/supervisor lifecycle matrix**, covering target hang, spontaneous crash, graceful shutdown, cancellation/completion races, and cleanup uncertainty. Keep each result classified as Python model, mocked Win32, or direct Windows process evidence. Do not treat the 2D-1 probe as production supervisor integration.
+Stage 2D-2 test expansion is committed and awaits local execution: the independent supervisor probe now has explicit observe-only mode and covers spontaneous target crash and graceful target exit, in addition to the prior fail-stop termination probe. Existing owner-model and inspection-thread tests cover cancellation/completion, quarantine, blocked-thread timeout, and shutdown acknowledgment. Run the focused suite and report exact outcomes before closing 2D-2.
 
 After 2D-2, perform the 2D-3 supervisor boundary/control-channel and Service lifecycle design review. Stage 3 native caller-token inspection remains blocked until the complete 2D gate is independently reviewed.
 
