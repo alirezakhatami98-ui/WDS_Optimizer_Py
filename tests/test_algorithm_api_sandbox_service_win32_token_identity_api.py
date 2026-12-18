@@ -122,6 +122,8 @@ class FakeApis:
         return 1
 
     def last_error(self):
+        if self.kernel.LocalFree.calls and self.free_result:
+            return 8
         return self.errors.pop(0) if self.errors else 0
 
 
