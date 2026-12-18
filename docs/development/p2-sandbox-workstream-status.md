@@ -1,0 +1,194 @@
+# WDS Optimizer Sandbox - Workstream Status
+
+**Last reconciled:** 2026-12-19  
+**Source baseline:** 2e98f47f0771815c1f940ed97748b1749b43dcf5  
+**Branch:** work/p2-windows-sandbox
+
+> This file is the operational detail behind the P0-P6 roadmap. It records current work, remaining tasks, dependencies, and evidence boundaries. The master plan remains the single source for the top-level phase map.
+
+## Summary
+
+| Workstream | Status | Immediate focus |
+|---|---|---|
+| P0 - Architecture/governance | Baseline established; ongoing | Maintain contracts and evidence discipline. |
+| P1 - Trusted Worker runtime/transport | Implemented in slices; integration gaps | Close remaining Windows verification and end-to-end coordinator conditions. |
+| P2 - Durable Service state/recovery | V2 foundation; V3 isolated model | Complete P3 migration and production integration only behind explicit gates. |
+| P3 - V2-to-V3 migration/cutover | **ACTIVE - INCOMPLETE** | Test-only migration entry point, preservation, rollback, uncertain commit, cutover review. |
+| P4.2 - Native Endpoint | **ACTIVE - CURRENT CODING FOCUS** | Pure-Python Orchestrator model and Mock tests. |
+| P4 remaining native controls | **BLOCKED / NOT VERIFIED** | Authentication, AppContainer/Job, production ACLs, storage limits, Service identity. |
+| P5 - End-to-end integration | Not complete | Wait for prerequisite P1/P2/P4 evidence and gates. |
+| P6 - Release qualification | Not started | Independent review and platform/adversarial matrix. |
+
+## P1 - Trusted Worker runtime and transport
+
+**Status:** Implemented in slices; P1 exit condition not met.
+
+### Implemented foundations
+- Curated Worker runtime builder/manifest and trusted bootstrap foundations.
+- Controlled import-path and runtime self-check foundations; NumPy closure tested on the reported Windows CPython 3.12 environment.
+- Two-direction anonymous-pipe transport and explicit inherited-handle launch path for the trusted prototype.
+- Run-scoped preamble/handshake, bounded framing, closed schemas, sequencing, correlation, replay and state validation.
+- Host-owned Evaluator adapter and Worker Remote Evaluator façade.
+- Real Windows subprocess RPC self-check using repository-owned trusted test code.
+- Cooperative cancellation reception and Host/Worker RPC cancellation path in focused tests.
+- Pure Supervisor model, injected RunSupervisor, dispatcher, watchdog, and resource ownership/recovery slices.
+
+### Remaining
+- Complete and maintain the supported CPython/Windows packaged-runtime matrix.
+- Finalize transport caps from representative payload measurements; current limits remain provisional.
+- Complete target-Windows verification for resource-bundle, pipe-cleanup, ResourceFactory, and recovery-owner changes where the historical log records pending verification.
+- Resolve remaining watchdog/reader failure and integration conditions.
+- Do not wire a production-quality coordinator until independent security gates are available.
+
+### Exit condition
+A reproducible trusted-code end-to-end subprocess prototype with one authoritative Supervisor-owned lifecycle, confirmed process exit, correct Host Evaluator ownership, no in-process fallback, and unchanged legacy public route.
+
+## P2 - Durable Service state and recovery
+
+**Status:** V2 foundation exists; V3 model and adapters are isolated; production migration/cutover is not complete.
+
+### Implemented foundations
+- Durable v2 SQLite state-store and recovery foundations.
+- Separate schema-v3 action-intent/lifecycle model and production-schema harness.
+- Atomic v3 action-intent transaction, CAS phase transition, semantic journal verifier, and read-only recovery/evidence review slices.
+- Version-specific schema inspection/dispatch and read-only request/startup assessment components are tracked under P3.
+
+### Remaining
+- Keep the active database/default initializer on v2 until a separately reviewed migration is complete.
+- Do not infer native resource state from persisted records or read-only evidence DTOs.
+- Complete migration and consumer cutover under P3.
+- Production Service startup, authenticated native evidence, and actual native cleanup remain gated.
+
+## P3 - V2-to-V3 migration and consumer cutover
+
+**Status:** ACTIVE - INCOMPLETE.
+
+### P3.1 - Consumer inventory and read-path separation
+**Status:** Largely complete.
+- Tracked-file lexical inventory and public import/export review completed; no internal production-source call site of the two v2 resource-operation writers was found outside their definitions.
+- External/downstream callers, untracked local integrations, and dynamic/reflection-based use remain unknown compatibility limits.
+- Immutable v2 archive and separate legacy-quarantine model defined.
+- Read-only archive, legacy recovery, typed-evidence review, and aggregate startup-report adapters implemented in slices.
+- Version-specific schema inspection/dispatch, Run status readers, startup readiness classifier/assessment, and GetServiceStatus assessment wiring implemented in slices.
+- Historical evidence includes target-Windows focused test runs; see the migration-readiness and consumer-audit contracts.
+
+### P3.2 - Writer and lifecycle boundary
+**Status:** PARTIAL.
+- Writer-retirement, schema-version dispatch, and Service request-handling contracts exist.
+- Typed read-only v2/v3 dispatcher and startup assessment slices have target-Windows evidence.
+- Remaining:
+  - Prevent all active post-cutover writes to the v2 resource-operation journal.
+  - Move lifecycle predicates to v3 action attempts, resource incarnations, and legacy quarantine.
+  - Verify RELEASED/FAILED cleanup invariants for every resource and unresolved legacy case.
+  - Add Service-boundary concurrency, idempotency, crash-after-commit, uncertain-commit, and retry tests.
+  - Decide external compatibility/deprecation policy for submodule-exported v2 store methods.
+  - Complete target-Windows verification for the latest GetServiceStatus router integration if not already recorded in the source contract.
+
+### P3.3 - Migration implementation
+**Status:** NOT COMPLETE.
+- A transactional SQLite rename feasibility test exists, including commit/reopen and rollback/reopen paths.
+- Remaining:
+  - Implement a separate test-only v2-to-v3 migration entry point; do not wire it into default initialization.
+  - Preserve every v2 row, ID, field, index/constraint, Run, idempotency record, transition journal entry, and Service instance identity.
+  - Migrate legacy operations only into immutable archive and explicit quarantine; do not invent v3 action attempts or resource sequences.
+  - Exercise rollback at each boundary, malformed/corrupt databases, foreign-key violations, duplicate IDs, missing metadata, unknown enum values, uncertain commit, concurrent readers/writers, and migration locks.
+  - Verify the result with the full-Service schema contract and semantic verifier.
+
+### P3.4 - Controlled cutover
+**Status:** NOT STARTED.
+- Independent review of migration code, consumer inventory, and rollback evidence.
+- Explicit schema/version gate in Service initialization only after P3.1-P3.3 pass.
+- Retire or hard-disable v2 write APIs at the active Service boundary.
+- Full Service/recovery/lifecycle regression and documented backup/rollback/compatibility policy.
+
+### P3 exit condition
+Atomic, reversible migration; preservation and auditability of all legacy records; every consumer version-aware; no new v2 journal writes after cutover; verified lifecycle and recovery semantics.
+
+## P4.2 - Native Endpoint work package
+
+**Status:** ACTIVE - CURRENT CODING FOCUS.  
+**Current subtask:** pure-Python Endpoint Orchestrator model; design committed in p4.2-native-endpoint-orchestrator-design.md.
+
+### Verified at stated prototype scope
+- Stage 2A owner state model and Stage 2B injected Win32 adapter have focused Mock evidence.
+- Stage 2C local Named Pipe vertical slice: user-reported 1 passed in 0.48s.
+- Stage 2D-1 independent-process fail-stop probe: 1 passed in 0.96s.
+- Stage 2D-2 lifecycle matrix: 21 passed in 2.20s.
+- No-inheritance native process-creation probe: 16 passed in 2.36s.
+- Native SDDL conversion and effective DACL read-back probes passed at their narrow fixture scope.
+- Current-process token identity reader and runtime-identity DACL read-back have narrow Native evidence; they do not authenticate a connected client.
+- Native endpoint exact-child connection, byte-stream echo, correlated control exchange, malformed-correlation rejection, peer disconnect, and child-exit-before-READY probes passed at their stated test scope.
+- Latest focused seven-module Mock regression: 101 passed, 4 skipped in 1.68s.
+- Latest opt-in Native endpoint connection probe: 8 passed in 0.67s.
+- Failed per-operation event CloseHandle is fail-stop: no retry; endpoint/resources remain quarantined. Mock tests cover this failure policy.
+
+### Current design boundary
+- Orchestrator composes existing Launch, Connection, Stream, and Lifecycle components; it is not another Win32 adapter.
+- Launch remains sole owner of long-lived Job, pipe, process, and primary-thread handles.
+- Connection returns the exact-child PID-bound peer capability; only that capability may authorize Stream calls.
+- PEER_VERIFIED means process binding at the time of check only. It is not authentication, authorization, or session readiness.
+- Safe lower-level cleanup may proceed through the existing prepared-endpoint close contract.
+- Lifecycle quarantine is authoritative. Quarantined endpoints must not be ordinarily closed or reused.
+- Probe-only READY/STOP/STOPPED frames remain test-only and are not a production protocol.
+
+### Next tasks
+1. Implement pure-Python state model only; no Win32 calls or native handles.
+2. Add Mock tests for valid transitions, invalid transitions, exact endpoint/capability identity, owner-thread enforcement, safe retirement, quarantine, child-exit uncertainty, partial close retry semantics, terminal-state reuse rejection, and primary-error preservation.
+3. Run focused Mock tests locally and review failures before any Native test.
+4. Only after model acceptance, design/implement the runtime composition wrapper.
+5. Keep Native behavior and production integration out of this slice.
+
+### Explicit exclusions
+- No connected-client token inspection, impersonation, RevertToSelf, or AccessCheck.
+- No production authentication/authorization or production application protocol.
+- No Service activation, production Worker activation, or arbitrary user-code execution.
+- No hard disk quota implementation or claim.
+
+### P4.2 historical substage labels
+The labels Stage 2A, 2B, 2C, 2D-1, 2D-2, and 2D-3 are retained only to identify existing contracts and test evidence. They are subordinate historical checkpoints inside this work package, not project-wide roadmap phases. Stage 2D remains open.
+
+## P4 - Remaining native security work
+
+**Status:** BLOCKING / NOT VERIFIED outside the narrow P4.2 prototype evidence.
+
+- Protected Service identity, service SID/account, executable/dependency integrity, and private data ACLs.
+- Genuine Host/client authentication, user/logon-session binding, connected-client token inspection/impersonation, guaranteed revert, and authorization.
+- Actual Worker AppContainer identity/token before user-source import.
+- Job Object assignment while suspended, applied limits/read-back, child/breakaway behavior, timeout, and termination.
+- Production handle inheritance and denial of unrelated Host/Service handles.
+- Effective ACLs for runtime, workspace, TEMP/TMP, LOCALAPPDATA, and every Worker-writable location.
+- Hard per-run and aggregate storage limits covering every Worker-writable location.
+- Authenticated resource-specific native evidence provider inside a protected Service boundary.
+- Restart/recovery for Worker, Job, IPC, AppContainer profile, and Workspace.
+- Adversarial evidence under intended standard-user and supported Windows configurations.
+
+**Hard storage quota is an independent release blocker.** Job Object accounting, monitoring, cleanup, or a disk-full handler does not establish a hard quota.
+
+## P5 - End-to-end controlled integration
+
+**Status:** NOT COMPLETE.
+- Compose only after P1/P2/P4 prerequisites are independently satisfied.
+- Keep the public legacy optimization route unchanged until an explicit, reviewed cutover.
+- Require a dedicated trusted-test entry point, authoritative Host Evaluator, result re-evaluation, bounded IPC, confirmed process exit, and no in-process fallback.
+- No production wiring or arbitrary user-source execution in the current work package.
+
+## P6 - Release qualification
+
+**Status:** NOT STARTED.
+- Independent security review and residual-risk acceptance.
+- Supported Windows edition/build and standard-user matrix.
+- Adversarial tests for identity, IPC, filesystem, process, storage, recovery, and cleanup boundaries.
+- Packaged-runtime and dependency/DLL closure evidence.
+- Performance, UX, operational recovery, and release documentation.
+- Explicit release decision; no inferred readiness.
+
+## Evidence interpretation
+
+| Evidence type | Establishes | Does not establish by itself |
+|---|---|---|
+| Unit/Mock | Pure logic, state transitions, deterministic failure handling, injected API behavior. | Windows kernel enforcement or production security. |
+| Real subprocess | Process boundary, IPC behavior, crashes, EOF, and tested lifecycle behavior. | Token identity, AppContainer, ACL, or Job enforcement. |
+| Native Windows probe | Exact Win32 behavior exercised on the stated host/build and fixture. | General support across untested systems or production deployment. |
+| Production evidence | The integrated control under the intended identity, package, configuration, and supported OS matrix. | Untested adversarial cases or unreviewed residual risk. |
+
+A test result must always be recorded with commit, exact command, OS/build, runtime, pass/skip/fail counts, and scope. Never promote a Mock result into a Native or production claim.
