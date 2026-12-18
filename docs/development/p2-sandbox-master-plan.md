@@ -11,8 +11,8 @@
 
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD at this update:** `69bfc13954312140989ba6cd64b5626f3a52fd9e`
-**P4.2 current position:** Stage 2A and 2B locally verified; Stage 2C native local-pipe vertical slice passed; Stage 2D-1 and 2D-2 local Windows evidence passed. Stage 2D-3 supervisor and endpoint design reviews are recorded. Commit `69bfc13` narrows the disposable endpoint SDDL client ACE to data-only rights and records TokenUser/logon-SID policy; local tests are pending. Effective descriptor read-back, endpoint orchestration, and remaining lifecycle/security evidence are still OPEN. Stage 2D overall remains OPEN.
+**Verified remote HEAD at this update:** `c3a8c5d5caa27b1cb541886414e6b4d00f73c55e`
+**P4.2 current position:** Stage 2A and 2B locally verified; Stage 2C native local-pipe vertical slice passed; Stage 2D-1 and 2D-2 local Windows evidence passed. Stage 2D-3 supervisor and endpoint design reviews are recorded. Commits `69bfc13` onward narrow the disposable endpoint DACL and add the injected effective security-descriptor reader/verifier. The Mock suite and local compile checks for the new reader are pending. Native descriptor behavior, endpoint orchestration, and remaining lifecycle/security evidence are still OPEN. Stage 2D overall remains OPEN.
 **Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.
 **Native Named Pipe:** one opt-in local Windows transport probe passed. This is not a production listener and does not establish effective DACL policy or remote-client rejection from a second machine.
 **Independent fail-stop:** the disposable supervisor probe passed termination, spontaneous-crash observation, and graceful-exit observation. Its inherited-stdin control channel remains test-only and unauthenticated.

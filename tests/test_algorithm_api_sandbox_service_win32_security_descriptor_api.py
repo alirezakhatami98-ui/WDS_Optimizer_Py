@@ -10,6 +10,7 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_security_descriptor_api i
     ACL_REVISION,
     DACL_SECURITY_INFORMATION,
     CREATOR_PIPE_ACCESS_MASK,
+    FILE_GENERIC_READ,
     SE_KERNEL_OBJECT,
     OWNER_SECURITY_INFORMATION,
     PIPE_CLIENT_DATA_ACCESS,
@@ -106,7 +107,7 @@ def snapshot(
 
 def expected():
     return (
-        ExpectedAce("S-1-5-21-1-2-3-1001", GENERIC_READ | GENERIC_WRITE),
+        ExpectedAce("S-1-5-21-1-2-3-1001", CREATOR_PIPE_ACCESS_MASK),
         ExpectedAce("S-1-5-21-1-2-3-1002", PIPE_CLIENT_DATA_ACCESS),
     )
 
@@ -178,19 +179,19 @@ def test_invalid_pipe_handle_is_rejected_before_api_call():
         (snapshot(acl_revision=4), "revision"),
         (snapshot(aces=(AceSnapshot(1, 0, 20, 1, "S-1-5-21-1-2-3-1001"),)), "ACE count"),
         (snapshot(aces=(
-            AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 1, 20, GENERIC_READ | GENERIC_WRITE,
+            AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 1, 20, CREATOR_PIPE_ACCESS_MASK,
                         "S-1-5-21-1-2-3-1001"),
             AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, PIPE_CLIENT_DATA_ACCESS,
                         "S-1-5-21-1-2-3-1002"),
         )), "flags"),
         (snapshot(aces=(
-            AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, GENERIC_READ,
+            AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, FILE_GENERIC_READ,
                         "S-1-5-21-1-2-3-1001"),
             AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, PIPE_CLIENT_DATA_ACCESS,
                         "S-1-5-21-1-2-3-1002"),
         )), "mask"),
         (snapshot(aces=(
-            AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, GENERIC_READ | GENERIC_WRITE,
+            AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, CREATOR_PIPE_ACCESS_MASK,
                         "S-1-5-21-1-2-3-1001"),
             AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, PIPE_CLIENT_DATA_ACCESS,
                         "S-1-5-21-1-2-3-9999"),
@@ -253,7 +254,7 @@ def test_reader_parses_owner_control_and_each_allowed_ace_then_frees_allocations
     client_sid_bytes = bytes([1, 1, 0, 0, 0, 0, 0, 5]) + struct.pack("<I", 22)
     owner_sid = ctypes.create_string_buffer(owner_sid_bytes)
     ace1 = struct.pack("<BBHI", ACCESS_ALLOWED_ACE_TYPE, 0, 8 + len(owner_sid_bytes),
-                       GENERIC_READ | GENERIC_WRITE) + owner_sid_bytes
+                       CREATOR_PIPE_ACCESS_MASK) + owner_sid_bytes
     ace2 = struct.pack("<BBHI", ACCESS_ALLOWED_ACE_TYPE, 0, 8 + len(client_sid_bytes),
                        PIPE_CLIENT_DATA_ACCESS) + client_sid_bytes
     acl_bytes = (
@@ -334,7 +335,7 @@ def test_reader_parses_owner_control_and_each_allowed_ace_then_frees_allocations
     assert actual.dacl_defaulted is False
     assert actual.acl_revision == ACL_REVISION
     assert actual.ace_count == 2
-    assert actual.aces[0].access_mask == GENERIC_READ | GENERIC_WRITE
+    assert actual.aces[0].access_mask == CREATOR_PIPE_ACCESS_MASK
     assert actual.aces[0].trustee_sid == "S-1-5-21"
     assert actual.aces[1].access_mask == PIPE_CLIENT_DATA_ACCESS
     assert actual.aces[1].trustee_sid == "S-1-5-22"
