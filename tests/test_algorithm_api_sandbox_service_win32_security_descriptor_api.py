@@ -5,6 +5,9 @@ import os
 import sys
 import uuid
 
+from wds_optimizer.algorithm_api.sandbox.service_win32_token_identity_api import (
+    Win32TokenIdentityApi,
+)
 from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import (
     Win32NamedPipeApi,
 )
@@ -641,6 +644,66 @@ def test_native_named_pipe_effective_dacl_matches_explicit_policy():
             CREATOR_PIPE_ACCESS_MASK,
             PIPE_CLIENT_DATA_ACCESS,
         ]
+    finally:
+        if pipe_handle is not None:
+            pipe_api.close_handle(pipe_handle)
+        descriptor.close()
+
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows runtime-identity Named Pipe DACL read-back")
+@pytest.mark.skipif(
+    os.environ.get("WDS_RUN_WINDOWS_NAMED_PIPE_DACL_TESTS") != "1",
+    reason="Opt-in native local Named Pipe DACL read-back probe",
+)
+def test_native_named_pipe_effective_dacl_matches_current_process_token_identity():
+    """Verify a disposable pipe DACL against current-process owner and logon SIDs."""
+    from wds_optimizer.algorithm_api.sandbox.service_win32_security_descriptor_api import (
+        CREATOR_PIPE_ACCESS_MASK,
+        PIPE_CLIENT_DATA_ACCESS,
+        Win32SecurityDescriptorApi,
+    )
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    token_api = Win32TokenIdentityApi(
+        kernel32, advapi32, last_error=ctypes.get_last_error
+    )
+    identity = token_api.read_current_process_identity()
+
+    pipe_api = Win32NamedPipeApi(kernel32, last_error=ctypes.get_last_error)
+    descriptor_api = Win32SecurityDescriptorApi(
+        advapi32, kernel32, last_error=ctypes.get_last_error
+    )
+    policy = RestrictivePipeDacl(
+        service_sid=identity.owner_sid,
+        allowed_user_sids=(identity.logon_sid,),
+    )
+    descriptor = build_named_pipe_security_attributes(policy)
+    pipe_handle = None
+    try:
+        pipe_name = rf"\\.\pipe\wds-dacl-runtime-{uuid.uuid4().hex}"
+        pipe_handle = pipe_api.create_local_duplex_server(
+            pipe_name,
+            security_attributes=ctypes.addressof(descriptor.security_attributes),
+        )
+        descriptor.close()
+        actual = descriptor_api.read_named_pipe_security_descriptor(pipe_handle)
+        verify_named_pipe_security_descriptor(
+            actual,
+            expected_owner_sid=identity.owner_sid,
+            expected_aces=(
+                ExpectedAce(identity.owner_sid, CREATOR_PIPE_ACCESS_MASK),
+                ExpectedAce(identity.logon_sid, PIPE_CLIENT_DATA_ACCESS),
+            ),
+        )
+        assert actual.dacl_present
+        assert actual.ace_count == 2
+        assert [ace.ace_type for ace in actual.aces] == [
+            ACCESS_ALLOWED_ACE_TYPE,
+            ACCESS_ALLOWED_ACE_TYPE,
+        ]
+        assert [ace.ace_flags for ace in actual.aces] == [0, 0]
     finally:
         if pipe_handle is not None:
             pipe_api.close_handle(pipe_handle)
