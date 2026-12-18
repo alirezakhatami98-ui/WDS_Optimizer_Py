@@ -52,6 +52,7 @@ class NativeEndpointConnectionCoordinator:
             raise NativeEndpointConnectionError("Retained child PID is invalid.")
 
         event = 0
+        event_close_attempted = False
         ov = OVERLAPPED()
         pending = connected = False
         try:
@@ -92,6 +93,7 @@ class NativeEndpointConnectionCoordinator:
             )
             if self._process_api.wait_for_single_object(process, 0) != WAIT_TIMEOUT:
                 raise NativeEndpointConnectionError("Retained child process handle is not independently unsignaled.")
+            event_close_attempted = True
             self._pipe_api.close_handle(event)
             event = 0
             return VerifiedNativePipePeer(peer_pid)
@@ -131,11 +133,16 @@ class NativeEndpointConnectionCoordinator:
                 except BaseException as exc:
                     cleanup.append(exc)
             if event:
-                try:
-                    self._pipe_api.close_handle(event)
-                    event = 0
-                except BaseException as exc:
-                    cleanup.append(exc)
+                if event_close_attempted:
+                    # CloseHandle failure leaves handle state uncertain; do not retry.
+                    cleanup.append(primary)
+                else:
+                    try:
+                        event_close_attempted = True
+                        self._pipe_api.close_handle(event)
+                        event = 0
+                    except BaseException as exc:
+                        cleanup.append(exc)
             if cleanup:
                 quarantine_endpoint(
                     endpoint,

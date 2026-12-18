@@ -83,6 +83,7 @@ class NativeEndpointStreamCoordinator:
     def _transfer(self, endpoint: Any, pipe: int, process: int, buffer: Any, size: int,
                   write: bool, deadline: float) -> int:
         event, pending = 0, False
+        event_close_attempted = False
         ov = OVERLAPPED()
         operation = "WriteFile" if write else "ReadFile"
         try:
@@ -127,6 +128,7 @@ class NativeEndpointStreamCoordinator:
                 raise NativeEndpointStreamError(f"{operation} returned zero bytes{detail}.")
             if self._process_api.wait_for_single_object(process, 0) != WAIT_TIMEOUT:
                 raise NativeEndpointStreamError("Retained child process handle is no longer unsignaled.")
+            event_close_attempted = True
             self._pipe_api.close_handle(event)
             event = 0
             return count
@@ -165,11 +167,17 @@ class NativeEndpointStreamCoordinator:
             except BaseException as exc:
                 cleanup.append(exc)
             if event:
-                try:
-                    self._pipe_api.close_handle(event)
-                    event = 0
-                except BaseException as exc:
-                    cleanup.append(exc)
+                if event_close_attempted:
+                    # A failed CloseHandle does not prove the handle remains
+                    # open. Never retry: retain the uncertain value and quarantine.
+                    cleanup.append(primary)
+                else:
+                    try:
+                        event_close_attempted = True
+                        self._pipe_api.close_handle(event)
+                        event = 0
+                    except BaseException as exc:
+                        cleanup.append(exc)
             if cleanup:
                 quarantine_endpoint(
                     endpoint,

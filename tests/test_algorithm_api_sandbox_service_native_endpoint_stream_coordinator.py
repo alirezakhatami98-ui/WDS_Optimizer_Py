@@ -188,9 +188,10 @@ def test_event_close_failure_quarantines_disconnected_endpoint():
     pipe = FailFirstClosePipe()
     coordinator, _, _ = make(pipe)
     endpoint = Endpoint()
-    with pytest.raises(RuntimeError, match="transient close failure"):
+    with pytest.raises(NativeEndpointStreamError, match="cleanup is uncertain; endpoint quarantined"):
         coordinator.write_all(endpoint, b"x", verified_peer=verified_peer())
     assert endpoint_is_quarantined(endpoint)
+    assert pipe.close_attempts == 1
     assert ("disconnect", 101) in pipe.calls
     assert endpoint._quarantine_resources
     before = list(pipe.calls)
