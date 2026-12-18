@@ -4484,10 +4484,12 @@ hard storage quotas remain unresolved.
 ## P4.2 Native peer-disconnect / EOF probe — implementation added, local verification pending
 
 Added a third opt-in Native endpoint behavior in which the exact verified child
-opens the pipe, closes its client pipe handle before sending READY, and then
-remains alive. The parent starts an overlapped exact read and must observe either
-a zero-byte EOF reported by the stream coordinator or the Win32 broken-pipe /
-no-data terminal error. The test separately confirms the retained child process
+opens the pipe and waits for a one-byte parent release signal. The parent first
+verifies the exact child PID, then sends that release byte; the child closes its
+client pipe handle before sending READY and remains alive. The parent starts an
+overlapped exact read and must observe either
+a zero-byte EOF reported by the stream coordinator or a Win32 broken-pipe,
+no-data, or pipe-not-connected terminal error. The test separately confirms the retained child process
 handle is still unsignaled at the rejection point, distinguishing pipe closure
 from process exit. The existing exact-child PID check, runtime DACL read-back,
 bounded I/O, and Job-based cleanup are unchanged.

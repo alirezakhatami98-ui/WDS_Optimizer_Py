@@ -355,6 +355,9 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
         if h in (None, ctypes.c_void_p(-1).value):
             raise OSError(ctypes.get_last_error(), "probe CreateFileW failed")
         if behavior == "disconnect":
+            # Wait for the parent to verify this exact peer before closing the pipe.
+            if read_exact(h, 1) != b"X":
+                raise RuntimeError("probe disconnect release byte was invalid")
             if not k.CloseHandle(h):
                 raise OSError(ctypes.get_last_error(), "probe disconnect CloseHandle failed")
             time.sleep(60)
@@ -429,6 +432,10 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
                 process_api=process_api, pipe_api=pipe_api
             )
             if behavior == "peer-disconnect-before-ready":
+                # Release the already-verified peer to close its pipe handle.
+                assert stream.write_all(
+                    prepared, b"X", verified_peer=verified, timeout_ms=15000
+                ) == 1
                 with pytest.raises(
                     (NativeEndpointStreamError, Win32NamedPipeApiError)
                 ) as disconnect_error:
@@ -437,7 +444,7 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
                         verified_peer=verified, timeout_ms=15000,
                     )
                 if isinstance(disconnect_error.value, Win32NamedPipeApiError):
-                    assert disconnect_error.value.error_code in (109, 232)
+                    assert disconnect_error.value.error_code in (109, 232, 233)
                 else:
                     assert "EOF" in str(disconnect_error.value)
                 # The peer closed its pipe handle but deliberately remains alive.
