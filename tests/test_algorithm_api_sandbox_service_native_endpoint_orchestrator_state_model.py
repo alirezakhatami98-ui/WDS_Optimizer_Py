@@ -40,14 +40,19 @@ def test_launch_failure_is_terminal_and_fails_closed(cleanup_state, expected):
         model.begin_prepare()
 
 
-@pytest.mark.parametrize("operation", [
-    "mark_prepared", "record_launch_failure", "begin_connect",
-    "mark_peer_verified", "begin_retirement", "mark_closed", "mark_quarantined",
+@pytest.mark.parametrize("operation,args", [
+    ("mark_prepared", ()),
+    ("record_launch_failure", ("safe",)),
+    ("begin_connect", ()),
+    ("mark_peer_verified", ()),
+    ("begin_retirement", ()),
+    ("mark_closed", ()),
+    ("mark_quarantined", ()),
 ])
-def test_transitions_reject_invalid_initial_state(operation):
+def test_transitions_reject_invalid_initial_state(operation, args):
     model = NativeEndpointOrchestratorStateModel()
     with pytest.raises(NativeEndpointOrchestratorError):
-        getattr(model, operation)()
+        getattr(model, operation)(*args)
 
 
 def test_terminal_states_reject_every_transition():
@@ -55,13 +60,18 @@ def test_terminal_states_reject_every_transition():
         model = NativeEndpointOrchestratorStateModel()
         model.begin_prepare()
         model.record_launch_failure("safe" if terminal is State.CLOSED else "uncertain")
-        for operation in (
-            "begin_prepare", "mark_prepared", "record_launch_failure",
-            "begin_connect", "mark_peer_verified", "begin_retirement",
-            "mark_closed", "mark_quarantined",
+        for operation, args in (
+            ("begin_prepare", ()),
+            ("mark_prepared", ()),
+            ("record_launch_failure", ("safe",)),
+            ("begin_connect", ()),
+            ("mark_peer_verified", ()),
+            ("begin_retirement", ()),
+            ("mark_closed", ()),
+            ("mark_quarantined", ()),
         ):
             with pytest.raises(NativeEndpointOrchestratorError):
-                getattr(model, operation)()
+                getattr(model, operation)(*args)
 
 
 def test_quarantine_is_allowed_from_each_live_state():
