@@ -1,7 +1,7 @@
 # WDS Optimizer Sandbox - Workstream Status
 
-**Last reconciled:** 2026-12-19  
-**Source baseline:** 2e98f47f0771815c1f940ed97748b1749b43dcf5  
+**Last reconciled:** 2026-12-19
+**Source baseline:** 2e98f47f0771815c1f940ed97748b1749b43dcf5
 **Branch:** work/p2-windows-sandbox
 
 > This file is the operational detail behind the P0-P6 roadmap. It records current work, remaining tasks, dependencies, and evidence boundaries. The master plan remains the single source for the top-level phase map.
@@ -106,7 +106,7 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 
 ## P4.2 - Native Endpoint work package
 
-**Status:** ACTIVE - CURRENT CODING FOCUS.  
+**Status:** ACTIVE - CURRENT CODING FOCUS.
 **Current subtask:** pure-Python Endpoint Orchestrator model; design committed in p4.2-native-endpoint-orchestrator-design.md.
 
 ### Verified at stated prototype scope

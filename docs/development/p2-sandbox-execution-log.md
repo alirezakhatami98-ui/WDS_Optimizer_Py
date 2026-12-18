@@ -1,6 +1,6 @@
 # WDS Optimizer Sandbox - Execution Log and Evidence Index
 
-**Created:** 2026-12-19  
+**Created:** 2026-12-19
 **Branch:** work/p2-windows-sandbox
 
 > This file is the concise index of significant implementation and verification milestones. It is not a second roadmap. Current phase status is maintained in p2-sandbox-master-plan.md; current package details are in p2-sandbox-workstream-status.md. The complete former combined plan, including its detailed historical entries, is preserved unchanged in p2-sandbox-master-plan-legacy-archive-2026-12-19.md.

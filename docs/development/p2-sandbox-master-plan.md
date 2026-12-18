@@ -1,9 +1,9 @@
 # WDS Optimizer Sandbox - Master Plan
 
-**Last reconciled:** 2026-12-19  
-**Branch:** work/p2-windows-sandbox  
-**Status:** Active engineering; NOT production-ready  
-**Authoritative roadmap:** P0-P6 below.  
+**Last reconciled:** 2026-12-19
+**Branch:** work/p2-windows-sandbox
+**Status:** Active engineering; NOT production-ready
+**Authoritative roadmap:** P0-P6 below.
 **Current active work packages:** P3 (V2-to-V3 migration readiness/cutover) and P4.2 (Native Endpoint prototype).
 
 > This is the short, authoritative project map. It answers where we are, where we are going, what remains, and what blocks release. Detailed implementation evidence belongs in the execution log; package-level detail belongs in the workstream status. Historical A/B/C and Stage 1/2A/2B/2C/2D labels are retained only when referring to older designs or test records. They are not a second roadmap.
