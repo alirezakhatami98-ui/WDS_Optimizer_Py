@@ -69,13 +69,13 @@ def test_create_named_pipe_forwards_explicit_configuration_and_returns_handle():
     api, kernel = make_api()
     kernel.results["CreateNamedPipeW"] = 0x1234
     handle = api.create_named_pipe(
-        r"\\.\pipe\wds-test", open_mode=3, pipe_mode=6,
+        r"\\.\pipe\wds-test", open_mode=FILE_FLAG_OVERLAPPED | 3, pipe_mode=6,
         max_instances=1, out_buffer_size=4096, in_buffer_size=4096,
-        default_timeout_ms=1000,
+        default_timeout_ms=1000, security_attributes=0x55,
     )
     assert handle == 0x1234
     assert kernel.calls[0][0] == "CreateNamedPipeW"
-    assert kernel.calls[0][1][1:7] == (3, 6, 1, 4096, 4096, 1000)
+    assert kernel.calls[0][1][1:7] == (FILE_FLAG_OVERLAPPED | 3, 6, 1, 4096, 4096, 1000)
 
 
 @pytest.mark.parametrize("name", ["", "bad\x00name"])
@@ -95,9 +95,9 @@ def test_create_pipe_failure_captures_last_error():
     kernel.results["CreateNamedPipeW"] = 0
     with pytest.raises(Win32NamedPipeApiError) as caught:
         api.create_named_pipe(
-            r"\\.\pipe\wds-test", open_mode=0, pipe_mode=0,
+            r"\\.\pipe\wds-test", open_mode=FILE_FLAG_OVERLAPPED, pipe_mode=0,
             max_instances=1, out_buffer_size=0, in_buffer_size=0,
-            default_timeout_ms=0,
+            default_timeout_ms=0, security_attributes=0x55,
         )
     assert caught.value.error_code == 5
 
