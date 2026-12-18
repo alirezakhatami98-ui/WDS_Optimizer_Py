@@ -79,6 +79,8 @@ class NativeEndpointStreamCoordinator:
         ov = OVERLAPPED()
         operation = "WriteFile" if write else "ReadFile"
         try:
+            if time.monotonic() >= deadline:
+                raise NativeEndpointStreamError(f"{operation} deadline expired.")
             event = self._pipe_api.create_event(manual_reset=True)
             ov.hEvent = event
             starter = self._pipe_api.write_file if write else self._pipe_api.read_file
@@ -113,6 +115,9 @@ class NativeEndpointStreamCoordinator:
                 raise NativeEndpointStreamError(f"{operation} returned an unknown start status.")
             if type(count) is not int or not 0 <= count <= size:
                 raise NativeEndpointStreamError(f"{operation} returned an invalid byte count.")
+            if count == 0:
+                detail = " (EOF)" if not write else ""
+                raise NativeEndpointStreamError(f"{operation} returned zero bytes{detail}.")
             if self._process_api.wait_for_single_object(process, 0) != WAIT_TIMEOUT:
                 raise NativeEndpointStreamError("Retained child process handle is no longer unsignaled.")
             self._pipe_api.close_handle(event)
