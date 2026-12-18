@@ -11,7 +11,7 @@
 
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD at this update:** `12f37ac3bef84bd0ad5efd83490c86c6c82d4bf3`  
+**Verified remote HEAD at this update:** `12f37ac3bef84bd0ad5efd83490c86c6c82d4bf3`
 **P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and the disposable endpoint launch/connection composition have reported passing evidence at their stated scopes. The exact-child Native endpoint connection probe now **PASSES** after launching the base Python executable directly rather than the Windows virtual-environment executable. Stage 2D remains OPEN: bounded native byte-stream I/O, application handshake, authenticated client-token inspection/impersonation, and adversarial lifecycle verification are not complete.
 **Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.
 **Native Named Pipe:** strict local server creation, runtime-identity effective DACL read-back, and exact child PID connection have narrow Native evidence. These do not establish a production listener, application-frame exchange, client-token authentication, or remote-client rejection from a second machine.
