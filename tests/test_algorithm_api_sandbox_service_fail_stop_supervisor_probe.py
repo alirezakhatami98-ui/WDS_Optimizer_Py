@@ -77,10 +77,11 @@ if not handle:
     raise SystemExit(3)
 
 try:
-    if not kernel32.TerminateProcess(handle, FAIL_STOP_EXIT_CODE):
-        error = ctypes.get_last_error()
-        print(json.dumps({"status": "error", "operation": "TerminateProcess", "winerror": error}))
-        raise SystemExit(4)
+    if signal == "FAIL_STOP\\n":
+        if not kernel32.TerminateProcess(handle, FAIL_STOP_EXIT_CODE):
+            error = ctypes.get_last_error()
+            print(json.dumps({"status": "error", "operation": "TerminateProcess", "winerror": error}))
+            raise SystemExit(4)
 
     wait_result = int(kernel32.WaitForSingleObject(handle, 5000))
     if wait_result != WAIT_OBJECT_0:
@@ -102,6 +103,7 @@ try:
         "target_pid": pid,
         "wait_result": wait_result,
         "exit_code": int(exit_code.value),
+        "mode": "terminated" if signal == "FAIL_STOP\\n" else "observed",
     }))
 finally:
     kernel32.CloseHandle(handle)
@@ -166,6 +168,89 @@ def test_independent_supervisor_terminates_and_observes_disposable_target_exit(t
 
         target.wait(timeout=5.0)
         assert target.poll() is not None, "target process exit was not observed by the test harness"
+    finally:
+        if supervisor is not None and supervisor.poll() is None:
+            supervisor.kill()
+            try:
+                supervisor.communicate(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                pass
+        if target is not None and target.poll() is None:
+            target.kill()
+            try:
+                target.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+
+@pytest.mark.parametrize(
+    ("target_kind", "expected_exit_code"),
+    [
+        ("crash", 0xE0434343),
+        ("graceful", 0xE0444444),
+    ],
+)
+def test_independent_supervisor_observes_target_exit_without_terminating_it(
+    tmp_path, target_kind, expected_exit_code
+):
+    """Observe spontaneous crash and graceful shutdown as distinct outcomes."""
+    ready_file = tmp_path / f"{target_kind}-ready.txt"
+    shutdown_file = tmp_path / f"{target_kind}-shutdown.txt"
+    if target_kind == "crash":
+        target_code = (
+            "import os,pathlib,time; "
+            f"pathlib.Path({str(ready_file)!r}).write_text('READY', encoding='utf-8'); "
+            "time.sleep(0.25); os._exit(0xE0434343)"
+        )
+    else:
+        target_code = (
+            "import pathlib,time,sys; "
+            f"ready=pathlib.Path({str(ready_file)!r}); "
+            f"stop=pathlib.Path({str(shutdown_file)!r}); "
+            "ready.write_text('READY', encoding='utf-8'); "
+            "deadline=time.monotonic()+8; "
+            "exec('while not stop.exists() and time.monotonic()<deadline: time.sleep(0.01)'); "
+            "sys.exit(0xE0444444)"
+        )
+
+    target = None
+    supervisor = None
+    try:
+        target = subprocess.Popen(
+            [sys.executable, "-I", "-c", target_code],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+        _wait_for_ready_file(ready_file, target, timeout=5.0)
+        supervisor = subprocess.Popen(
+            [sys.executable, "-I", "-c", _SUPERVISOR_SCRIPT, str(target.pid)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            close_fds=True,
+        )
+        assert supervisor.pid != target.pid
+        if target_kind == "graceful":
+            shutdown_file.write_text("SHUTDOWN", encoding="utf-8")
+        stdout, stderr = supervisor.communicate("WAIT_FOR_EXIT\\n", timeout=10.0)
+        assert supervisor.returncode == 0, (
+            f"observer failed: rc={supervisor.returncode}, stdout={stdout!r}, stderr={stderr!r}"
+        )
+        result = json.loads(stdout.strip())
+        assert result == {
+            "status": "ok",
+            "target_pid": target.pid,
+            "wait_result": 0,
+            "exit_code": expected_exit_code,
+            "mode": "observed",
+        }
+        target.wait(timeout=5.0)
+        assert target.returncode == expected_exit_code
     finally:
         if supervisor is not None and supervisor.poll() is None:
             supervisor.kill()
