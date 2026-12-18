@@ -3627,3 +3627,56 @@ permissions or disable security flags as a workaround.
 P4.2 remains OPEN. v1 remains the only active Service protocol. The v2
 endpoint, native caller-token provider, mutation routes, Service activation,
 and production Worker remain disabled.
+
+
+## P4.2 Stage 2C native verification and Stage 2D-1 handoff — 2026-12-18
+
+The user pulled commit 822e5240b24a24ddca950a7e6e075c67da0ab643 on
+Windows/Python 3.12.10, confirmed the branch was synchronized and
+git diff --check reported no errors, then explicitly enabled and ran
+tests/test_algorithm_api_sandbox_service_native_named_pipe_vertical_slice.py:
+
+- Real local Windows Named Pipe overlapped exchange/cancellation/cleanup:
+  **1 passed in 0.48s**.
+
+This closes the narrow Stage 2C local native transport smoke-test gate on that
+machine. The result is direct evidence for the exercised local pipe creation,
+local client connection, bounded overlapped byte exchange, cancellation
+completion observation, disconnect, and cleanup path. It is not evidence of
+DACL read-back/effective access, a remote-host rejection test, client token
+inspection, impersonation/revert, a dedicated native owner thread, or
+production readiness.
+
+Added the opt-in Stage 2D-1 process-boundary probe:
+tests/test_algorithm_api_sandbox_service_fail_stop_supervisor_probe.py.
+It starts a disposable uncooperative target process and a separate supervisor
+process. On explicit input, the supervisor opens the target process with
+terminate/query/synchronize rights, calls TerminateProcess, waits for
+WAIT_OBJECT_0, and reads the resulting exit code. The test requires the
+supervisor's observed exit code and the target's actual process exit.
+
+Run only on Windows after pulling, with the explicit opt-in:
+
+~~~powershell
+$env:WDS_RUN_WINDOWS_FAIL_STOP_SUPERVISOR_PROBE = "1"
+python -m pytest -vv -s -rs tests/test_algorithm_api_sandbox_service_fail_stop_supervisor_probe.py
+Remove-Item Env:WDS_RUN_WINDOWS_FAIL_STOP_SUPERVISOR_PROBE
+~~~
+
+This is a disposable test harness, not a production Service supervisor. The
+test control input is a local inherited stdin pipe, not an authenticated
+production control channel. It does not install a Service, use SCM, configure
+restart policy, impersonate, or alter machine-wide settings. Stage 2D-1 native
+execution is pending.
+
+Stage 2D is split into explicit evidence gates:
+- [ ] 2D-1: independent supervisor process can terminate a disposable target
+      and positively observe its exit — test committed; Windows execution pending.
+- [ ] 2D-2: owner hang/crash, shutdown, cancellation/completion race, and
+      cleanup-uncertainty lifecycle matrix.
+- [ ] 2D-3: reviewed production supervisor boundary, authenticated control
+      channel, Service process/job identity, restart/backoff and SCM policy.
+
+A passing 2D-1 probe will prove only the tested same-user process-termination
+mechanism. It will not authorize or implement a production supervisor and
+does not satisfy 2D-2 or 2D-3. Native impersonation remains disabled.
