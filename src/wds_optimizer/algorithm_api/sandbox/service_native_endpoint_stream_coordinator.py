@@ -31,19 +31,23 @@ class NativeEndpointStreamCoordinator:
                 )
 
     @staticmethod
-    def _validate(endpoint: Any, timeout_ms: int) -> tuple[int, int]:
+    def _validate(endpoint: Any, verified_peer: Any, timeout_ms: int) -> tuple[int, int]:
         if getattr(endpoint, "_closed", True):
             raise NativeEndpointStreamError("Endpoint is closed or not prepared.")
         if type(timeout_ms) is not int or not 1 <= timeout_ms <= _MAX_TIMEOUT_MS:
             raise ValueError("timeout_ms must be between 1 and 120000.")
+        expected_pid = getattr(endpoint, "process_id", None)
+        verified_pid = getattr(verified_peer, "process_id", None)
+        if type(expected_pid) is not int or verified_pid != expected_pid:
+            raise NativeEndpointStreamError("A matching verified peer is required before stream I/O.")
         pipe, process = getattr(endpoint, "pipe_handle", None), getattr(endpoint, "process_handle", None)
         if type(pipe) is not int or pipe <= 0 or type(process) is not int or process <= 0:
             raise NativeEndpointStreamError("Endpoint handles are invalid.")
         return pipe, process
 
-    def write_all(self, endpoint: Any, data: bytes, *, timeout_ms: int = 30000) -> int:
+    def write_all(self, endpoint: Any, data: bytes, *, verified_peer: Any, timeout_ms: int = 30000) -> int:
         self._assert_owner_thread()
-        pipe, process = self._validate(endpoint, timeout_ms)
+        pipe, process = self._validate(endpoint, verified_peer, timeout_ms)
         if not isinstance(data, bytes) or not data:
             raise ValueError("data must be non-empty bytes.")
         if len(data) > _MAX_BYTES:
@@ -58,9 +62,9 @@ class NativeEndpointStreamCoordinator:
             offset += count
         return offset
 
-    def read_exact(self, endpoint: Any, size: int, *, timeout_ms: int = 30000) -> bytes:
+    def read_exact(self, endpoint: Any, size: int, *, verified_peer: Any, timeout_ms: int = 30000) -> bytes:
         self._assert_owner_thread()
-        pipe, process = self._validate(endpoint, timeout_ms)
+        pipe, process = self._validate(endpoint, verified_peer, timeout_ms)
         if type(size) is not int or not 1 <= size <= _MAX_BYTES:
             raise ValueError("size must be between 1 and 65536.")
         output, deadline = bytearray(), time.monotonic() + timeout_ms / 1000.0
