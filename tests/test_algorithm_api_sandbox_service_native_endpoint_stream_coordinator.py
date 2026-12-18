@@ -3,14 +3,15 @@ import ctypes
 import threading
 import pytest
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_stream_coordinator import NativeEndpointStreamCoordinator, NativeEndpointStreamError
+from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_connection_coordinator import VerifiedNativePipePeer
 from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import PipeIoCompletion, PipeIoCompletionStatus, PipeIoStartResult, PipeIoStartStatus
 from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
 
 class Endpoint:
     pipe_handle, process_handle, process_id, _closed = 101, 202, 303, False
 
-class VerifiedPeer:
-    process_id = 303
+def verified_peer():
+    return VerifiedNativePipePeer(process_id=303)
 
 class Process:
     def __init__(self, status=WAIT_TIMEOUT):
@@ -70,7 +71,7 @@ def make(pipe=None, process=None):
 def test_write_all_advances_after_partial_immediate_completions():
     pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.COMPLETED, 3), PipeIoStartResult(PipeIoStartStatus.COMPLETED, 5)])
     c, p, _ = make(pipe)
-    assert c.write_all(Endpoint(), b"abcdefgh", verified_peer=VerifiedPeer()) == 8
+    assert c.write_all(Endpoint(), b"abcdefgh", verified_peer=verified_peer()) == 8
     assert [x[1] for x in pipe.calls if x[0] == "write"] == [8, 5]
     assert len(p.calls) == 2
 
@@ -144,8 +145,7 @@ def test_invalid_arguments_and_owner_thread_fail_before_native_calls():
 
 def test_stream_requires_exact_verified_child_pid_before_native_calls():
     coordinator, _, pipe = make()
-    class WrongPeer:
-        process_id = 999
+    wrong_peer = VerifiedNativePipePeer(process_id=999)
     with pytest.raises(NativeEndpointStreamError, match="verified peer"):
-        coordinator.write_all(Endpoint(), b"x", verified_peer=WrongPeer())
+        coordinator.write_all(Endpoint(), b"x", verified_peer=wrong_peer)
     assert pipe.calls == []

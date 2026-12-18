@@ -4,6 +4,7 @@ import ctypes
 import threading
 import time
 from typing import Any
+from .service_native_endpoint_connection_coordinator import VerifiedNativePipePeer
 from .service_win32_named_pipe_api import OVERLAPPED, PipeIoCompletionStatus, PipeIoStartStatus
 from .service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
 
@@ -37,8 +38,7 @@ class NativeEndpointStreamCoordinator:
         if type(timeout_ms) is not int or not 1 <= timeout_ms <= _MAX_TIMEOUT_MS:
             raise ValueError("timeout_ms must be between 1 and 120000.")
         expected_pid = getattr(endpoint, "process_id", None)
-        verified_pid = getattr(verified_peer, "process_id", None)
-        if type(expected_pid) is not int or verified_pid != expected_pid:
+        if type(expected_pid) is not int or not isinstance(verified_peer, VerifiedNativePipePeer) or verified_peer.process_id != expected_pid:
             raise NativeEndpointStreamError("A matching verified peer is required before stream I/O.")
         pipe, process = getattr(endpoint, "pipe_handle", None), getattr(endpoint, "process_handle", None)
         if type(pipe) is not int or pipe <= 0 or type(process) is not int or process <= 0:
