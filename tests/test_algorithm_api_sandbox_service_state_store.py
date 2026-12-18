@@ -7,6 +7,9 @@ import uuid
 import pytest
 
 from wds_optimizer.algorithm_api.sandbox import service_state_store as state_store_module
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
+    SQLiteProductionActionSchemaV3,
+)
 from wds_optimizer.algorithm_api.sandbox.service_state_store import (
     ConcurrentStateChange,
     IdempotencyConflict,
@@ -544,6 +547,49 @@ def test_unknown_database_schema_is_rejected_without_reinitializing(tmp_path):
     connection = sqlite3.connect(path)
     try:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 999
+    finally:
+        connection.close()
+
+
+def test_v2_store_rejects_full_service_v3_database_without_schema_mutation(tmp_path):
+    path = tmp_path / "full-service-v3.sqlite3"
+    SQLiteProductionActionSchemaV3(path)
+
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        connection.execute(
+            """INSERT INTO store_metadata
+               (singleton_id, service_instance_id, created_at_utc)
+               VALUES (1, 'service-v3-rejection-test', '2026-12-19T00:00:00Z')"""
+        )
+        connection.commit()
+        before_schema = connection.execute(
+            """SELECT type, name, tbl_name, sql FROM sqlite_master
+               ORDER BY type, name"""
+        ).fetchall()
+        before_metadata = connection.execute(
+            "SELECT * FROM store_metadata ORDER BY singleton_id"
+        ).fetchall()
+    finally:
+        connection.close()
+
+    with pytest.raises(
+        ServiceStateStoreSchemaError,
+        match="Unsupported Service state database schema",
+    ):
+        SQLiteServiceStateStore(path)
+
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert connection.execute(
+            """SELECT type, name, tbl_name, sql FROM sqlite_master
+               ORDER BY type, name"""
+        ).fetchall() == before_schema
+        assert connection.execute(
+            "SELECT * FROM store_metadata ORDER BY singleton_id"
+        ).fetchall() == before_metadata
     finally:
         connection.close()
 
