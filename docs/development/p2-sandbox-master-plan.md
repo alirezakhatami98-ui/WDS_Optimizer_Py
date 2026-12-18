@@ -35,7 +35,7 @@
 
 ### P4.2 next action
 
-The exact-child connection, bounded byte-stream I/O, valid correlated READY/STOP/STOPPED exchange, and malformed-correlation rejection gates are **PASS for the disposable local probe only**. The next bounded Native case closes the child's pipe handle before READY while keeping the process alive. The parent must fail the pending/exact read, establish stream cleanup, and independently confirm the process handle remains unsignaled; expected disconnect outcomes are limited to EOF or the documented broken/no-data pipe errors. Run py_compile and the focused Mock suite, then the explicit opt-in Native probe. This remains transport-lifecycle evidence, not protocol-v2 adoption or authentication. Do not fold client-token inspection, impersonation, AccessCheck, Service activation, Worker activation, or arbitrary user-code execution into this slice.
+The exact-child connection, bounded byte-stream I/O, valid correlated READY/STOP/STOPPED exchange, and malformed-correlation rejection gates are **PASS for the disposable local probe only**. The next Native case covers the contrasting child-exit path: after exact PID verification, the parent releases the child, which closes its pipe and exits before READY. The parent must observe a terminal read/child-exit failure and independently confirm the retained process handle is signaled. This is separate from the already passing peer-disconnect case, where the process remains alive. Run py_compile and the focused Mock suite, then the explicit opt-in Native probe. This remains transport-lifecycle evidence, not protocol-v2 adoption or authentication. Do not fold client-token inspection, impersonation, AccessCheck, Service activation, Worker activation, or arbitrary user-code execution into this slice.
 The runtime effective-DACL reader uses `GetSecurityInfo` with `SE_KERNEL_OBJECT` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates owner, protected/non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The Native runtime-identity DACL probe passed on the user's Windows machine. This does not prove the access decision for a connected client or authenticate the client token.
 
 Stage 3 native caller-token inspection remains blocked until the complete Stage 2D gate is independently reviewed.
@@ -4500,3 +4500,21 @@ impersonation, AccessCheck, Service/Worker activation, or arbitrary user-code
 execution. Await local py_compile, focused Mock regression, and the explicit
 opt-in Native run. Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage
 quotas remain unresolved.
+
+
+## P4.2 Native child-exit-before-READY probe — implementation added, local verification pending
+
+Added a fourth opt-in Native endpoint behavior. After the server has connected
+and verified the exact child PID, the parent sends a one-byte release signal.
+The child then closes its pipe handle and exits before sending READY. The parent
+must observe a terminal stream/pipe failure and independently wait for the
+retained process handle to become signaled. This complements the peer-disconnect
+case, where the child closes its pipe handle but intentionally remains alive.
+
+The test distinguishes channel termination from process termination without
+weakening PID binding, bounded overlapped I/O, or Job cleanup. It remains a
+fixed disposable child and test-only probe. No authentication, token inspection
+or impersonation, AccessCheck, Service/Worker activation, or arbitrary
+user-code execution is introduced. Local py_compile, focused Mock regression,
+and explicit opt-in Native verification are pending. Stage 2D remains OPEN;
+Stage 3 remains BLOCKED; hard storage quotas remain unresolved.

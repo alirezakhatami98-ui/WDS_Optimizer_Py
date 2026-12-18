@@ -274,6 +274,7 @@ def test_format_process_relationship_includes_parent_identity():
         "valid-control-flow",
         "reject-wrong-correlation",
         "peer-disconnect-before-ready",
+        "child-exit-before-ready",
     ],
 )
 @pytest.mark.skipif(
@@ -354,13 +355,15 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
         h = k.CreateFileW(sys.argv[1], 3, 0, None, 3, 0, None)
         if h in (None, ctypes.c_void_p(-1).value):
             raise OSError(ctypes.get_last_error(), "probe CreateFileW failed")
-        if behavior == "disconnect":
+        if behavior in ("disconnect", "exit"):
             # Wait for the parent to verify this exact peer before closing the pipe.
             if read_exact(h, 1) != b"X":
-                raise RuntimeError("probe disconnect release byte was invalid")
+                raise RuntimeError("probe lifecycle release byte was invalid")
             if not k.CloseHandle(h):
-                raise OSError(ctypes.get_last_error(), "probe disconnect CloseHandle failed")
-            time.sleep(60)
+                raise OSError(ctypes.get_last_error(), "probe lifecycle CloseHandle failed")
+            if behavior == "disconnect":
+                time.sleep(60)
+                raise SystemExit(0)
             raise SystemExit(0)
 
         def frame(kind, sequence):
@@ -394,6 +397,7 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
             (
                 "malformed" if malformed_ready
                 else "disconnect" if behavior == "peer-disconnect-before-ready"
+                else "exit" if behavior == "child-exit-before-ready"
                 else "normal"
             ),
         ]
@@ -431,26 +435,36 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
             stream = NativeEndpointStreamCoordinator(
                 process_api=process_api, pipe_api=pipe_api
             )
-            if behavior == "peer-disconnect-before-ready":
+            if behavior in (
+                "peer-disconnect-before-ready",
+                "child-exit-before-ready",
+            ):
                 # Release the already-verified peer to close its pipe handle.
                 assert stream.write_all(
                     prepared, b"X", verified_peer=verified, timeout_ms=15000
                 ) == 1
                 with pytest.raises(
                     (NativeEndpointStreamError, Win32NamedPipeApiError)
-                ) as disconnect_error:
+                ) as lifecycle_error:
                     stream.read_exact(
                         prepared, _PROBE_FRAME.size,
                         verified_peer=verified, timeout_ms=15000,
                     )
-                if isinstance(disconnect_error.value, Win32NamedPipeApiError):
-                    assert disconnect_error.value.error_code in (109, 232, 233)
+                if isinstance(lifecycle_error.value, Win32NamedPipeApiError):
+                    assert lifecycle_error.value.error_code in (109, 232, 233)
                 else:
-                    assert "EOF" in str(disconnect_error.value)
-                # The peer closed its pipe handle but deliberately remains alive.
-                assert process_api.wait_for_single_object(
-                    prepared.process_handle, 0
-                ) == 0x00000102  # WAIT_TIMEOUT
+                    message = str(lifecycle_error.value)
+                    assert "EOF" in message or "Child exited" in message
+                if behavior == "peer-disconnect-before-ready":
+                    # Pipe closure is distinct from process exit.
+                    assert process_api.wait_for_single_object(
+                        prepared.process_handle, 0
+                    ) == 0x00000102  # WAIT_TIMEOUT
+                else:
+                    # The fixed child closes the pipe and exits immediately.
+                    assert process_api.wait_for_single_object(
+                        prepared.process_handle, 5000
+                    ) == 0x00000000  # WAIT_OBJECT_0
                 return
 
             ready = stream.read_exact(
