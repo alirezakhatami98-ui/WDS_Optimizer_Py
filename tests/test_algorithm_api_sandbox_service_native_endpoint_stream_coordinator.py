@@ -78,31 +78,31 @@ def test_write_all_advances_after_partial_immediate_completions():
 def test_read_exact_accumulates_partial_immediate_completions():
     pipe = Pipe(reads=[PipeIoStartResult(PipeIoStartStatus.COMPLETED, 2), PipeIoStartResult(PipeIoStartStatus.COMPLETED, 3)], payloads=[b"ab", b"cde"])
     c, _, _ = make(pipe)
-    assert c.read_exact(Endpoint(), 5, verified_peer=VerifiedPeer()) == b"abcde"
+    assert c.read_exact(Endpoint(), 5, verified_peer=verified_peer()) == b"abcde"
 
 def test_pending_write_waits_and_queries_terminal_completion():
     pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_OBJECT_0 + 1], completions=[PipeIoCompletion(PipeIoCompletionStatus.COMPLETED, 4)])
     c, _, _ = make(pipe)
-    assert c.write_all(Endpoint(), b"data", verified_peer=VerifiedPeer()) == 4
+    assert c.write_all(Endpoint(), b"data", verified_peer=verified_peer()) == 4
     assert ("completion", 101) in pipe.calls
 
 def test_pending_read_copies_only_reported_completion_bytes():
     pipe = Pipe(reads=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_OBJECT_0 + 1], completions=[PipeIoCompletion(PipeIoCompletionStatus.COMPLETED, 3)], payloads=[b"xyz"])
     c, _, _ = make(pipe)
-    assert c.read_exact(Endpoint(), 3, verified_peer=VerifiedPeer()) == b"xyz"
+    assert c.read_exact(Endpoint(), 3, verified_peer=verified_peer()) == b"xyz"
 
 def test_zero_byte_read_is_eof_and_disconnects():
     pipe = Pipe(reads=[PipeIoStartResult(PipeIoStartStatus.COMPLETED, 0)])
     c, _, _ = make(pipe)
     with pytest.raises(NativeEndpointStreamError, match="EOF"):
-        c.read_exact(Endpoint(), 1, verified_peer=VerifiedPeer())
+        c.read_exact(Endpoint(), 1, verified_peer=verified_peer())
     assert ("disconnect", 101) in pipe.calls
 
 def test_timeout_cancels_drains_queries_and_disconnects():
     pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_TIMEOUT, WAIT_OBJECT_0], completions=[PipeIoCompletion(PipeIoCompletionStatus.CANCELLED, None)])
     c, _, _ = make(pipe)
     with pytest.raises(NativeEndpointStreamError, match="deadline"):
-        c.write_all(Endpoint(), b"x", verified_peer=VerifiedPeer(), timeout_ms=1)
+        c.write_all(Endpoint(), b"x", verified_peer=verified_peer(), timeout_ms=1)
     assert ("cancel", 101) in pipe.calls and ("completion", 101) in pipe.calls
     assert ("disconnect", 101) in pipe.calls
 
@@ -110,36 +110,36 @@ def test_cancel_not_found_still_drains_successful_completion():
     pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_TIMEOUT, WAIT_OBJECT_0], completions=[PipeIoCompletion(PipeIoCompletionStatus.COMPLETED, 1)])
     c, _, _ = make(pipe)
     with pytest.raises(NativeEndpointStreamError, match="deadline"):
-        c.write_all(Endpoint(), b"x", verified_peer=VerifiedPeer(), timeout_ms=1)
+        c.write_all(Endpoint(), b"x", verified_peer=verified_peer(), timeout_ms=1)
     assert ("cancel", 101) in pipe.calls and ("completion", 101) in pipe.calls
 
 def test_child_exit_while_pending_cancels_and_drains():
     pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_OBJECT_0, WAIT_OBJECT_0], completions=[PipeIoCompletion(PipeIoCompletionStatus.CANCELLED, None)])
     c, _, _ = make(pipe)
     with pytest.raises(NativeEndpointStreamError, match="Child exited"):
-        c.write_all(Endpoint(), b"x", verified_peer=VerifiedPeer())
+        c.write_all(Endpoint(), b"x", verified_peer=verified_peer())
     assert ("cancel", 101) in pipe.calls and ("completion", 101) in pipe.calls
 
 def test_uncertain_cancel_drain_requires_quarantine():
     pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_TIMEOUT, WAIT_TIMEOUT])
     c, _, _ = make(pipe)
     with pytest.raises(NativeEndpointStreamError, match="quarantined"):
-        c.write_all(Endpoint(), b"x", verified_peer=VerifiedPeer(), timeout_ms=1)
+        c.write_all(Endpoint(), b"x", verified_peer=verified_peer(), timeout_ms=1)
 
 @pytest.mark.parametrize("failure", ["close", "disconnect"])
 def test_cleanup_failure_requires_quarantine(failure):
     pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.COMPLETED, 0 if failure == "disconnect" else 1)], fail_close=failure == "close", fail_disconnect=failure == "disconnect")
     c, _, _ = make(pipe)
     with pytest.raises(NativeEndpointStreamError, match="quarantined"):
-        c.write_all(Endpoint(), b"x", verified_peer=VerifiedPeer())
+        c.write_all(Endpoint(), b"x", verified_peer=verified_peer())
 
 def test_invalid_arguments_and_owner_thread_fail_before_native_calls():
     c, _, pipe = make()
-    with pytest.raises(ValueError): c.write_all(Endpoint(), b"", verified_peer=VerifiedPeer())
-    with pytest.raises(ValueError): c.read_exact(Endpoint(), 0, verified_peer=VerifiedPeer())
+    with pytest.raises(ValueError): c.write_all(Endpoint(), b"", verified_peer=verified_peer())
+    with pytest.raises(ValueError): c.read_exact(Endpoint(), 0, verified_peer=verified_peer())
     endpoint = Endpoint()
     endpoint._closed = True
-    with pytest.raises(NativeEndpointStreamError, match="closed"): c.read_exact(endpoint, 1, verified_peer=VerifiedPeer())
+    with pytest.raises(NativeEndpointStreamError, match="closed"): c.read_exact(endpoint, 1, verified_peer=verified_peer())
     assert pipe.calls == []
 
 
