@@ -612,7 +612,7 @@ def test_native_named_pipe_effective_dacl_matches_explicit_policy():
     descriptor = build_named_pipe_security_attributes(policy)
     pipe_handle = None
     try:
-        pipe_name = rf"\\\\.\\pipe\\wds-dacl-probe-{uuid.uuid4().hex}"
+        pipe_name = rf"\\.\pipe\wds-dacl-probe-{uuid.uuid4().hex}"
         pipe_handle = pipe_api.create_local_duplex_server(
             pipe_name,
             security_attributes=ctypes.addressof(descriptor.security_attributes),
