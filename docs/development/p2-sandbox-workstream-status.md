@@ -107,7 +107,7 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 ## P4.2 - Native Endpoint work package
 
 **Status:** ACTIVE - CURRENT CODING FOCUS.
-**Current subtask:** execute the newly added opt-in composed Native Orchestrator probe over the existing fixed-child Launch/Connection/Stream path; retain the exact design boundary in p4.2-native-endpoint-orchestrator-design.md.
+**Current subtask:** rerun the complete opt-in Native endpoint probe matrix, including the composed Orchestrator case, then review the aggregate evidence and cleanup behavior.
 
 ### Verified at stated prototype scope
 - Stage 2A owner state model and Stage 2B injected Win32 adapter have focused Mock evidence.
@@ -133,9 +133,9 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 - Probe-only READY/STOP/STOPPED frames remain test-only and are not a production protocol.
 
 ### Next tasks
-1. Boundary-focused Mock coverage is complete; the user-reported six-module regression is 91 passed in 1.62s.
-2. An opt-in `orchestrator-valid-control-flow` case now composes Launch, Connection, Stream, and Orchestrator over the existing fixed child. It uses Orchestrator prepare/connect/read/write/close; existing negative and lifecycle probe cases retain their direct coordinator path.
-3. Run the new Native case only after pulling and reviewing the change; no new Win32 calls were added to the Orchestrator façade.
+1. Boundary-focused Mock coverage is complete; the six-module regression reported 91 passed in 1.62s at `cac9b06`.
+2. At `dbb738c`, the Native probe module compiled; its ordinary run reported 4 passed, 5 skipped. The new `orchestrator-valid-control-flow` Native case passed on Windows in 0.53s (1 passed, 8 deselected).
+3. Next, run the full opt-in Native probe matrix to ensure the existing malformed-correlation, peer-disconnect, and child-exit behaviors remain green alongside the composed happy path.
 4. Keep authentication, authorization, production protocol, Service/Worker activation, and arbitrary user-code execution outside this probe.
 
 ### Explicit exclusions

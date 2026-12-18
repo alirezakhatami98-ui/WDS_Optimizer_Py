@@ -34,12 +34,12 @@ The previous combined plan records the runtime/bootstrap, anonymous-pipe transpo
 
 ## 3. Current P4.2 checkpoint
 
-At source baseline `cac9b06e2f538de78c081713e0bcec586dacb78f`:
-- Pre-Orchestrator coordinator regression: 101 passed, 4 skipped.
-- Opt-in Native endpoint connection probe: 8 passed in 0.67s (prior probe version).
+At source baseline `dbb738c7b41e30bd2eb2c53369e513451bfab887`:
+- Pre-Orchestrator coordinator regression: 101 passed, 4 skipped (earlier user-reported run).
 - Orchestrator has a pure-Python transition model and a separate owner-thread runtime composition façade.
-- User-reported local validation: `py_compile` passed; six focused test modules reported 91 passed in 1.62s.
-- The existing opt-in Native probe now includes an `orchestrator-valid-control-flow` case that routes fixed-child prepare, connection, READY/STOP/STOPPED stream I/O, and close through the Orchestrator. This new case is awaiting user-run Native evidence.
+- User-reported Orchestrator regression at `cac9b06`: six focused modules, 91 passed in 1.62s.
+- At `dbb738c`, user-reported `py_compile` passed for the runtime façade and Native probe. Ordinary probe run: 4 passed, 5 skipped.
+- User-reported opt-in Windows Native case `-k orchestrator-valid-control-flow`: 1 passed, 8 deselected in 0.53s (Windows, Python 3.12.10, pytest 9.2.0). It proves only the fixed-child composed path exercised; the complete Native matrix remains pending.
 - Stage 2D remains open. No authentication, authorization, production endpoint, Service, Worker activation, arbitrary user-code execution, or hard storage quota is established.
 
 ## 4. Historical record preservation

@@ -72,7 +72,7 @@ Until all applicable gates are closed, production Worker activation and arbitrar
 | Order | Workstream | Next action | Completion evidence |
 |---|---|---|---|
 | 1 | Documentation governance | Keep this roadmap, the workstream status, and execution log synchronized without duplicating history. | One authoritative phase map; current package statuses and blockers are explicit. |
-| 2 | P4.2 | Run the new opt-in composed Native Orchestrator probe using the existing disposable fixed child. | Native probe evidence remains limited to the exact exercised prototype path. |
+| 2 | P4.2 | Run the full opt-in Native endpoint probe matrix, including the composed Orchestrator case. | Existing negative/lifecycle cases and composed happy path pass on the local Windows host. |
 | 3 | P4.2 | Review the composed probe and confirm that it does not introduce authentication, authorization, production protocol, or arbitrary user-code execution claims. | Explicit scope review and evidence record. |
 | 4 | P3 | Continue the isolated test-only v2-to-v3 migration implementation and preservation/fault matrix. | Atomicity, rollback, uncertain-commit, and semantic-preservation evidence. |
 | 5 | P1/P4/P5 | Resolve remaining integration and native security gates in dependency order. | Evidence recorded per control; no gate inferred from mocks. |
