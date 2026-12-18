@@ -286,3 +286,49 @@ def test_named_pipe_client_pid_rejects_success_with_zero_pid():
     kernel.GetNamedPipeClientProcessId = lambda _handle, process_id: 1
     with pytest.raises(RuntimeError, match="zero PID"):
         api.get_named_pipe_client_process_id(0x1234)
+
+
+
+def test_local_server_uses_strict_creation_policy_and_checks_noninheritance():
+    api, kernel = make_api()
+    kernel.results["CreateNamedPipeW"] = 0x1234
+
+    def noninheritable(_handle, flags):
+        ctypes.cast(flags, ctypes.POINTER(ctypes.c_uint32)).contents.value = 0
+        return 1
+
+    kernel.GetHandleInformation = noninheritable
+    handle = api.create_local_duplex_server(
+        r"\\.\pipe\wds-probe-123", security_attributes=0x55
+    )
+    assert handle == 0x1234
+    call = next(item for item in kernel.calls if item[0] == "CreateNamedPipeW")
+    assert call[1][1] == 0x00000003 | 0x00080000 | FILE_FLAG_OVERLAPPED
+    assert call[1][2] == 0x00000008
+    assert call[1][3] == 1
+    assert call[1][7] == 0x55
+
+
+def test_local_server_closes_handle_if_inheritance_readback_is_true():
+    api, kernel = make_api()
+    kernel.results["CreateNamedPipeW"] = 0x1234
+    kernel.results["CloseHandle"] = 1
+
+    def inheritable(_handle, flags):
+        ctypes.cast(flags, ctypes.POINTER(ctypes.c_uint32)).contents.value = 1
+        return 1
+
+    kernel.GetHandleInformation = inheritable
+    with pytest.raises(RuntimeError, match="inheritable"):
+        api.create_local_duplex_server(
+            r"\\.\pipe\wds-probe-123", security_attributes=0x55
+        )
+    assert [name for name, _ in kernel.calls].count("CloseHandle") == 1
+
+
+def test_local_server_rejects_nonlocal_or_multi_component_names_before_native_call():
+    api, kernel = make_api()
+    for name in (r"\\server\pipe\x", r"\\.\pipe\a\b", r"\\.\pipe\\"):
+        with pytest.raises(ValueError):
+            api.create_local_duplex_server(name, security_attributes=0x55)
+    assert kernel.calls == []

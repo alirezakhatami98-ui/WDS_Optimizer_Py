@@ -19,7 +19,13 @@ BOOL = ctypes.c_int
 HANDLE = ctypes.c_void_p
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 FILE_FLAG_OVERLAPPED = 0x40000000
+FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 HANDLE_FLAG_INHERIT = 0x00000001
+PIPE_ACCESS_DUPLEX = 0x00000003
+PIPE_TYPE_BYTE = 0x00000000
+PIPE_READMODE_BYTE = 0x00000000
+PIPE_WAIT = 0x00000000
+PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
 
 ERROR_IO_PENDING = 997
 ERROR_PIPE_CONNECTED = 535
@@ -185,6 +191,45 @@ class Win32NamedPipeApi:
         if process_id.value == 0:
             raise RuntimeError("GetNamedPipeClientProcessId returned an invalid zero PID.")
         return int(process_id.value)
+
+
+    def create_local_duplex_server(
+        self, name: str, *, security_attributes: int,
+        out_buffer_size: int = 4096, in_buffer_size: int = 4096,
+    ) -> int:
+        """Create one overlapped, first-instance, local-only duplex server.
+
+        The caller owns the SECURITY_ATTRIBUTES/descriptor storage and must
+        keep it alive for this synchronous call. The returned pipe handle is
+        verified non-inheritable before it is exposed to the caller.
+        """
+        self._assert_owner_thread()
+        prefix = "\\\\.\\pipe\\"
+        if not isinstance(name, str) or not name.startswith(prefix):
+            raise ValueError("name must be under the local named-pipe namespace.")
+        leaf = name[len(prefix):]
+        if not leaf or "\\" in leaf or "/" in leaf or "\x00" in name:
+            raise ValueError("name must contain one non-empty local pipe name.")
+        handle = self.create_named_pipe(
+            name,
+            open_mode=PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+            pipe_mode=PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            max_instances=1,
+            out_buffer_size=_uint32(out_buffer_size, "out_buffer_size"),
+            in_buffer_size=_uint32(in_buffer_size, "in_buffer_size"),
+            default_timeout_ms=0,
+            security_attributes=security_attributes,
+        )
+        try:
+            if self.is_handle_inheritable(handle):
+                raise RuntimeError("New Named Pipe server handle is unexpectedly inheritable.")
+        except BaseException as primary_error:
+            try:
+                self.close_handle(handle)
+            except BaseException as cleanup_error:
+                raise primary_error from cleanup_error
+            raise
+        return handle
 
     def create_named_pipe(
         self, name: str, *, open_mode: int, pipe_mode: int,

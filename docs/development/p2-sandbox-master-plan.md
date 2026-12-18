@@ -4116,3 +4116,16 @@ slice must test exact creation flags and resource lifetime, then compose
 pipe creation, effective DACL verification, no-inheritance child launch,
 connection completion, and exact child-PID binding. No Native endpoint,
 token authentication, Service, or production Worker is enabled.
+
+
+
+### P4.2 Stage 2D-3 — strict local Named Pipe server primitive
+
+The Named Pipe adapter now has a dedicated strict local server constructor
+that fixes first-instance, overlapped duplex, byte-mode, remote-client
+rejection, and single-instance settings, then verifies the returned handle
+is non-inheritable. The caller must keep the explicit security descriptor
+and \`SECURITY_ATTRIBUTES\` alive during creation. Effective DACL read-back,
+token-derived principal selection, child launch/connect/PID binding, and
+full endpoint cleanup orchestration remain separate gates. This is still a
+Mock-tested adapter primitive, not a Native endpoint or production service.
