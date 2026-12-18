@@ -78,6 +78,74 @@ class _FakeKernel32:
             setattr(self, name, _FakeFunction())
 
 
+
+class _JobSetupFailureKernel32(_FakeKernel32):
+    def __init__(self, *, set_job_ok=True, handle_query_ok=True, inheritable=False, close_ok=True):
+        super().__init__()
+        self.close_count = 0
+
+        def create_job(*args):
+            self.CreateJobObjectW.calls.append(args)
+            return 0x515
+
+        def set_job(*args):
+            self.SetInformationJobObject.calls.append(args)
+            return int(set_job_ok)
+
+        def get_info(handle, flags_pointer):
+            self.GetHandleInformation.calls.append((handle, flags_pointer))
+            if not handle_query_ok:
+                return 0
+            ctypes.cast(flags_pointer, ctypes.POINTER(ctypes.c_uint32)).contents.value = (
+                HANDLE_FLAG_INHERIT if inheritable else 0
+            )
+            return 1
+
+        def close(handle):
+            self.CloseHandle.calls.append((handle,))
+            self.close_count += 1
+            return int(close_ok)
+
+        self.CreateJobObjectW = _CallableFunction(create_job)
+        self.SetInformationJobObject = _CallableFunction(set_job)
+        self.GetHandleInformation = _CallableFunction(get_info)
+        self.CloseHandle = _CallableFunction(close)
+
+
+def test_job_setup_failure_closes_handle_and_preserves_primary_win32_error():
+    kernel32 = _JobSetupFailureKernel32(set_job_ok=False, close_ok=True)
+    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: 5)
+
+    with pytest.raises(Exception, match="SetInformationJobObject.*5"):
+        api.create_job_kill_on_close()
+
+    assert kernel32.close_count == 1
+
+
+def test_job_setup_failure_chains_close_handle_failure():
+    kernel32 = _JobSetupFailureKernel32(set_job_ok=False, close_ok=False)
+    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: 5)
+
+    with pytest.raises(Exception, match="SetInformationJobObject.*5") as caught:
+        api.create_job_kill_on_close()
+
+    assert kernel32.close_count == 1
+    assert caught.value.__cause__ is not None
+    assert "CloseHandle" in str(caught.value.__cause__)
+
+
+def test_inheritable_job_handle_is_rejected_and_cleanup_is_checked():
+    kernel32 = _JobSetupFailureKernel32(inheritable=True, close_ok=False)
+    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: 6)
+
+    with pytest.raises(RuntimeError, match="must be non-inheritable") as caught:
+        api.create_job_kill_on_close()
+
+    assert kernel32.close_count == 1
+    assert caught.value.__cause__ is not None
+    assert "CloseHandle" in str(caught.value.__cause__)
+
+
 def test_adapter_construction_configures_prototypes_without_native_calls():
     kernel32 = _FakeKernel32()
     api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: 0)

@@ -4233,3 +4233,16 @@ At commit `0019343`, the user reported the focused Security Descriptor Mock suit
 **Next bounded implementation slice:** compose a disposable endpoint probe from the existing independently tested adapters: strict first-instance local server with runtime DACL; no-inheritance suspended fixed trusted child in the intended Job; resume only after preflight; overlapped connection with bounded deadline; compare server-observed client PID with the exact PID returned by that CreateProcessW call while independently confirming the retained process handle remains unsignaled; then accept only a bounded correlated READY/STOP/STOPPED exchange. A different first connector, PID mismatch, dead child, malformed frame, timeout, or uncertain I/O cleanup must retire/fail closed. Keep the existing native DACL tests as separate regressions. Do not add impersonation, AccessCheck, Service activation, Worker activation, or arbitrary algorithm execution in this slice.
 
 Stage 2D remains OPEN pending endpoint composition and adversarial Native probes. Stage 3 remains BLOCKED. Hard storage quotas remain unresolved.
+
+
+## P4.2 Job Object setup cleanup hardening — pending local verification
+
+The disposable endpoint Coordinator depends on a private kill-on-close Job
+Object. The process adapter previously ignored CloseHandle failure when
+SetInformationJobObject failed, when handle-inheritance inspection failed,
+or when the Job handle was found inheritable. These paths now check cleanup
+and preserve the primary setup failure while chaining any CloseHandle failure.
+Focused failure-injection tests cover primary-error preservation and cleanup
+uncertainty. This change is not yet locally verified; the endpoint composition
+slice remains gated on the user's test results. No Native endpoint, client
+authentication, Service, or Worker is enabled.

@@ -256,16 +256,28 @@ class Win32ProcessSupervisorApi:
             ctypes.sizeof(info),
         ):
             error = self._failure("SetInformationJobObject")
-            self._kernel32.CloseHandle(int(value))
+            try:
+                self.close_handle(int(value))
+            except BaseException as cleanup_error:
+                raise error from cleanup_error
             raise error
         try:
             job_is_inheritable = self.is_handle_inheritable(int(value))
-        except BaseException:
-            self._kernel32.CloseHandle(int(value))
+        except BaseException as primary_error:
+            try:
+                self.close_handle(int(value))
+            except BaseException as cleanup_error:
+                raise primary_error from cleanup_error
             raise
         if job_is_inheritable:
-            self._kernel32.CloseHandle(int(value))
-            raise RuntimeError("The private Job Object handle must be non-inheritable.")
+            primary_error = RuntimeError(
+                "The private Job Object handle must be non-inheritable."
+            )
+            try:
+                self.close_handle(int(value))
+            except BaseException as cleanup_error:
+                raise primary_error from cleanup_error
+            raise primary_error
         return int(value)
 
     def create_pipe(self) -> tuple[int, int]:
