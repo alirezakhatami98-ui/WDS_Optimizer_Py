@@ -69,24 +69,24 @@ def _describe_process(kernel32, process_id: int) -> str:
     if not handle:
         error = ctypes.get_last_error()
         return f"peer_process(pid={process_id},open_process_error={error})"
-    try:
-        capacity = ctypes.c_uint32(32768)
-        image_path = ctypes.create_unicode_buffer(capacity.value)
-        if kernel32.QueryFullProcessImageNameW(handle, 0, image_path, ctypes.byref(capacity)):
-            image = image_path.value
-        else:
-            image = f"<query_image_error:{ctypes.get_last_error()}>"
-        exit_code = ctypes.c_uint32()
-        if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
-            exit_status = str(exit_code.value)
-        else:
-            exit_status = f"<query_exit_error:{ctypes.get_last_error()}>"
-        return f"peer_process(pid={process_id},image={image!r},exit_code={exit_status})"
-    finally:
-        if not kernel32.CloseHandle(handle):
-            close_error = ctypes.get_last_error()
-            # Preserve diagnostic context rather than masking the original mismatch.
-            pass
+    capacity = ctypes.c_uint32(32768)
+    image_path = ctypes.create_unicode_buffer(capacity.value)
+    if kernel32.QueryFullProcessImageNameW(handle, 0, image_path, ctypes.byref(capacity)):
+        image = image_path.value
+    else:
+        image = f"<query_image_error:{ctypes.get_last_error()}>"
+    exit_code = ctypes.c_uint32()
+    if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+        exit_status = str(exit_code.value)
+    else:
+        exit_status = f"<query_exit_error:{ctypes.get_last_error()}>"
+    close_status = "closed" if kernel32.CloseHandle(handle) else (
+        f"<close_error:{ctypes.get_last_error()}>"
+    )
+    return (
+        f"peer_process(pid={process_id},image={image!r},"
+        f"exit_code={exit_status},query_handle={close_status})"
+    )
 
 
 def test_native_child_connects_and_server_verifies_exact_process_pid():
