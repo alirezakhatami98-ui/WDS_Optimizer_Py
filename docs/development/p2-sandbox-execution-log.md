@@ -62,3 +62,12 @@ For each material change, record:
 7. New blockers or changed next action.
 
 Keep this log chronological and factual. Do not copy the full roadmap or repeat component contracts here.
+
+
+## 5. P3 verification and writer/lifecycle boundary checkpoint
+
+- At source baseline `78c7f512eb820a0d58f4a90777534d3a8b0a6a96`, user ran `py_compile` for the v3 startup-review source and both focused test modules successfully.
+- User-reported `test_algorithm_api_sandbox_service_action_v3_startup_review.py` plus `test_algorithm_api_sandbox_service_action_v3_migration_rename_contract.py`: **8 passed in 1.46s** (Windows, Python 3.12.10, pytest 9.2.0).
+- This confirms the focused aggregate startup-review and SQLite table-rename feasibility tests only; it is not a complete migration or full preservation/fault-matrix result.
+- Established the design-only V2 Writer Retirement and Lifecycle Boundary contract in `p2-sandbox-v2-writer-retirement-contract.md`. No source/API behavior, active initializer, or database was changed.
+- Next P3 gate: run the v3 lifecycle-guard suite and explicit v2-store rejection tests against schema v3, then design the versioned Service composition boundary. Migration remains gated.

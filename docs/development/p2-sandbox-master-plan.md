@@ -44,7 +44,9 @@ The current work is a prototype and security-foundation effort. It is not an aut
 ### P3 - Migration workstream
 - Tracked in-repository v2 consumer inventory, legacy archive/read adapters, read-only recovery/evidence review, startup assessment, and schema-version dispatch foundations have been implemented in slices.
 - The active database/default initializer remains v2.
-- A transactional schema-rename feasibility test exists; the separate test-only migration entry point, complete row-preservation migration, rollback/fault matrix, and controlled cutover are still open.
+- Startup Recovery and transactional rename feasibility tests were user-run on 2026-12-19: 8 passed in 1.46s. This verifies only the isolated review/rename contract.
+- The design-only v2 Writer Retirement/lifecycle boundary contract is now recorded; active v2 writers, lifecycle semantics, and default initialization remain unchanged.
+- The separate test-only migration entry point, complete row-preservation migration, rollback/fault matrix, versioned Service composition, and controlled cutover are still open.
 - No production Service entry point or migration-on-open behavior is enabled.
 
 ### P4.2 - Native Endpoint work package
@@ -73,10 +75,10 @@ Until all applicable gates are closed, production Worker activation and arbitrar
 |---|---|---|---|
 | 1 | Documentation governance | Keep this roadmap, the workstream status, and execution log synchronized without duplicating history. | One authoritative phase map; current package statuses and blockers are explicit. |
 | 2 | P4.2 | Reconcile the complete Native probe evidence and retain explicit prototype/security boundaries. | Current design, status, and execution log agree on the 9-test Native result and remaining exclusions. |
-| 3 | P3 | Resume isolated test-only v2-to-v3 migration implementation and preservation/fault matrix. | Atomicity, rollback, uncertain-commit, and semantic-preservation evidence. |
+| 3 | P3 | Run target-Windows v3 lifecycle-guard and v2 schema-version rejection regression; then define explicit versioned Service composition before test-only migration implementation. | No v2 writer can target v3/archive; lifecycle invariants and schema dispatch are tested; migration remains isolated. |
 | 5 | P1/P4/P5 | Resolve remaining integration and native security gates in dependency order. | Evidence recorded per control; no gate inferred from mocks. |
 
-The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child prototype scope. The next coding focus is **P3 test-only v2-to-v3 migration and preservation/fault evidence**. P4.2 and all P4 security gates remain open where authentication, authorization, Service integration, AppContainer enforcement, and storage quotas are concerned.
+The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child prototype scope. The immediate P3 coding focus is **writer/lifecycle boundary verification and versioned Service composition**; only after those gates should test-only v2-to-v3 migration and preservation/fault implementation begin. P4.2 and all P4 security gates remain open where authentication, authorization, Service integration, AppContainer enforcement, and storage quotas are concerned.
 
 ## 6. Document map
 
@@ -89,6 +91,7 @@ The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child
 | p4.2-native-endpoint-orchestrator-design.md | Accepted design boundary and acceptance criteria for the next P4.2 model slice. |
 | p2-sandbox-schema-v2-to-v3-migration-readiness.md | P3 migration contract and implementation status. |
 | p2-sandbox-schema-v3-legacy-consumer-audit.md | P3 tracked-consumer inventory and compatibility limits. |
+| p2-sandbox-v2-writer-retirement-contract.md | P3.2 v2 writer retirement, typed API separation, and v3 lifecycle boundary contract. |
 | p2-threat-protection-checklist.md | Detailed threat register and control status vocabulary. |
 | p2-sandbox-service-contract.md | Service security, storage, lifecycle, and release requirements. |
 | Other protocol, IPC, native-job, and recovery contracts | Detailed component-specific requirements; they do not replace this roadmap. |

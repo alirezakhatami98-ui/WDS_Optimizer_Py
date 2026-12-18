@@ -1,159 +1,126 @@
-# Schema-v2 Writer Retirement Contract
+# P3.2 — V2 Writer Retirement and Lifecycle Boundary Contract
 
-**Status:** Design contract; no runtime behavior changed  
-**Branch:** `work/p2-windows-sandbox`  
-**Date:** 2026-12-17  
-**Related documents:**
-- `p2-sandbox-master-plan.md`
-- `p2-sandbox-schema-v3-legacy-consumer-audit.md`
-- `p2-sandbox-schema-v2-to-v3-migration-readiness.md`
-- `p2-sandbox-schema-v3-run-lifecycle-completion-contract.md`
+**Status:** Design contract established; no source/API behavior changed.
+**Baseline:** `work/p2-windows-sandbox` at `78c7f512eb820a0d58f4a90777534d3a8b0a6a96`.
+**Active Service schema:** v2.
+**Scope:** Define the API and lifecycle boundary required before a separate test-only v2→v3 migration can be implemented.
 
-## 1. Purpose and scope
+> This contract authorizes no migration, default-initializer change, production Service cutover, native cleanup, Worker activation, or arbitrary user-code execution.
 
-This contract defines how the schema-v2 resource-operation write surface will be retired when the Service transitions to schema v3. It does not implement retirement or migration.
+## 1. Decision
 
-The active `SQLiteServiceStateStore` remains a schema-v2 store. Its existing schema, initializer, writer methods, lifecycle behavior, and v1→v2 migration remain unchanged until a separately reviewed cutover.
+Treat the existing `SQLiteServiceStateStore` as a schema-v2 implementation with legacy semantics. Do not silently turn it into a schema-v3 store, redirect its v2 writer methods, or reinterpret its record DTOs.
 
-The v3 store and its production-schema fixture remain isolated. They are not a drop-in replacement for the v2 store and must not be made to accept v2 write calls.
+The v3 action store and v3 lifecycle controller remain separate production-schema adapters until a separately reviewed migration and Service-boundary integration exist. A future Service composition layer must dispatch by verified schema version and expose an unambiguous API for the selected schema. It must not infer the schema from the presence of a table or partially initialized objects.
 
-## 2. Inventory covered by this contract
+The tracked in-repository audit found no internal production-source call sites of `begin_resource_operation` or `advance_resource_operation` outside their definitions. These methods remain public methods on an exported class at the submodule path, and external/downstream or dynamic callers are unknown. Therefore this contract defines a controlled version boundary, not a claim that the methods have no consumers.
 
-The active v2 operation journal has two application-level mutation methods:
+## 2. Store ownership and API rules
 
-- `SQLiteServiceStateStore.begin_resource_operation(...)`: inserts a v2 operation intent.
-- `SQLiteServiceStateStore.advance_resource_operation(...)`: compare-and-swap phase advancement and attempt-count mutation.
+| Boundary | Allowed responsibility | Prohibited behavior |
+|---|---|---|
+| `SQLiteServiceStateStore` on schema v2 | Preserve current v2 initialization, Run/idempotency behavior, v2 resource-operation writes, v2 lifecycle predicates, and historical compatibility tests. | Open schema v3 as though it were v2; write to the v3 archive; reinterpret legacy phases as v3 action phases or sequences. |
+| `SQLiteProductionActionV3Store` on a verified full-Service v3 database | Persist v3 action intents and CAS phase transitions; read typed v3 action/resource records and separately typed archive/quarantine records. | Expose v2 mutation semantics or write to `legacy_resource_operations_v2`. |
+| `SQLiteProductionV3RunLifecycleController` | Atomically enforce v3 journal/resource-closure and unresolved-quarantine predicates for RELEASED and FAILED-cleanup completion. | Treat a valid SQLite journal as authenticated proof of native OS state. |
+| Future versioned Service composition boundary | Verify and select exactly one supported schema implementation; route each request to the matching typed API. | Mix v2 and v3 record families, fall back silently, or perform migrate-on-open before explicit authorization. |
 
-The v2 Run lifecycle also has journal-dependent behavior:
+### 2.1 V2 writer retirement
 
-- `transition_run(..., target_state=RELEASED)` checks the v2 operation journal before terminalization.
-- `mark_failed_cleanup_complete(...)` checks the v2 operation journal before clearing recovery ownership.
+The two v2 mutators are:
 
-Read compatibility surfaces are distinct:
+- `begin_resource_operation`
+- `advance_resource_operation`
 
-- Explicit legacy readers: `list_legacy_resource_operations` and `list_legacy_recovery_candidates`.
-- Ambiguous compatibility wrappers: `list_resource_operations` and `list_recovery_candidates`.
-- Legacy pure planner: `plan_restart_recovery`.
+Rules:
 
-The repository-wide tracked-file audit found no internal production-source call sites of the two v2 resource-operation writers outside their definitions. The writers nevertheless remain methods on the exported `SQLiteServiceStateStore` class, and the v2 behavioral/migration tests intentionally use them. Treat them as a submodule-level compatibility surface until an explicit deprecation decision is made.
+1. Keep their existing behavior unchanged while the active database is schema v2. Historical v2 behavioral tests and v1→v2 migration tests remain valid.
+2. Do not redirect either method to v3 `create_intent` or `transition_phase`. Their arguments, identities, retry semantics, phase model, and sequence guarantees are not equivalent.
+3. Do not allow either method to target `legacy_resource_operations_v2`. The archive is immutable; only migration code may populate it, inside the migration transaction.
+4. Once a database is schema v3, the v2 store initializer must reject it with a schema-version error. It must not instantiate a partially compatible v2 object.
+5. The future v3 Service boundary must not expose the two v2 mutators. If a compatibility façade must retain their names temporarily, each call must fail explicitly with a stable schema/API error before opening a write transaction. It must never emulate v3 behavior.
+6. Do not remove the v2 methods from the historical v2 implementation in this preparatory slice. Any later removal/deprecation decision must account for the exported submodule class and unknown external consumers.
 
-## 3. Non-negotiable invariants
+### 2.2 Read compatibility and DTO separation
 
-1. **No implicit redirection.** A call to a v2 writer must never be silently translated into a v3 action attempt. The v2 operation model lacks v3 endpoint roles, resource-incarnation keys, per-resource sequences, prerequisite edges, and phase-event semantics.
-2. **No v2 writes after v3 cutover.** Once a database is committed as schema v3, no code path may insert or update the archived `legacy_resource_operations_v2` table.
-3. **Archive immutability.** Existing v2 rows, IDs, kinds, resource keys/types, correlation IDs, phases, attempt counts, timestamps, and result codes remain historical facts. They are not rewritten to resemble v3 attempts.
-4. **No cross-model inference.** An archived v2 row cannot satisfy a v3 action prerequisite, resource closure, sequence, or lifecycle completion predicate.
-5. **Lifecycle safety is preserved.** The v2 `RELEASED` and failed-cleanup guards cannot simply be removed. The v3 lifecycle controller and unresolved-quarantine policy must own the corresponding v3 terminalization decisions before cutover.
-6. **Version-specific stores remain explicit.** The v2 store must not partially open a v3 database, and the v3 store must not expose the v2 writer contract.
-7. **Historical tests remain meaningful.** V1→v2 migration tests and v2 behavior tests continue to exercise the v2 implementation; they are not silently converted into v3 tests.
+- V2 records remain `ResourceOperationRecord` values and are interpreted only by legacy v2 recovery/planning code.
+- Archived rows remain `LegacyResourceOperationRecord` values. Their v2 phase, timestamps, attempt count, correlation ID, and operation ID do not create v3 causal order or resource sequence.
+- V3 actions are represented only by the v3 typed action-attempt/endpoint/phase-event DTOs.
+- Archive reads must use explicitly legacy-named methods. V3 action reads must use v3-named methods.
+- Generic compatibility wrappers `list_resource_operations` and `list_recovery_candidates` must not return mixed record families. At the v3 boundary they must either be absent or fail explicitly; internal consumers must use the typed APIs.
+- Keep the existing v2 read methods and wrappers unchanged until the cutover plan and compatibility policy are approved. Do not add deprecation warnings in this design-only step.
 
-## 4. Required cutover behavior
+## 3. Lifecycle boundary
 
-### 4.1 V2 writers
+The current v2 `transition_run(... target_state=RELEASED)` and `mark_failed_cleanup_complete` methods still enforce `resource_operations` phase semantics through `_require_legacy_resource_operations_released`. This remains correct only for schema v2.
 
-Before cutover, the v2 writers retain their current behavior for schema-v2 databases.
+For a v3 Service boundary:
 
-At and after cutover:
+### 3.1 RELEASED
 
-- The production Service path uses only v3 action-intent and phase-transition APIs.
-- The v3 store exposes no `begin_resource_operation` or `advance_resource_operation` compatibility methods.
-- The old v2 store rejects a v3 database through schema/version validation; it must not fall back to creating or mutating a v2 journal.
-- If a compatibility entry point remains available to external callers, it must fail explicitly with a version-specific error. It must not write to the archive and must not attempt a lossy v2→v3 translation.
-- Whether to retain a separately named, read-only legacy store facade or to remove the old writer methods from the public class is a release/API-versioning decision. It must be recorded before implementation; this contract does not choose a breaking-change schedule.
+A Run may transition from `CLEANUP_PENDING` to `RELEASED` only when all of the following are true in one `BEGIN IMMEDIATE` transaction and one verified database snapshot:
 
-### 4.2 Run lifecycle methods
+1. The full production schema and complete v3 semantic journal verifier pass.
+2. There are no unresolved v3 action attempts.
+3. Every materialized resource incarnation has an exact registered, confirmed closure action.
+4. There are no unresolved legacy-quarantine records for the Run.
+5. The Run state and expected state version match; the Run update and transition-journal insert commit atomically.
 
-The v2 `transition_run` and `mark_failed_cleanup_complete` methods remain valid only for the v2 schema and its journal predicates.
+The archived v2 phase `RELEASED_CONFIRMED` is not a substitute for any v3 closure action. A reconciled legacy quarantine disposition is distinct from an unresolved one and must be read from its typed ledger.
 
-The v3 path uses the v3 lifecycle controller and its atomic transaction guard. It must preserve:
-- exact materialized-resource closure requirements;
-- confirmed closure (not merely no-effect) for created resources;
-- unresolved v3 action-attempt blocking;
-- unresolved legacy quarantine blocking;
-- atomic assessment and terminalization under one write reservation;
-- Run version/CAS and transition-journal consistency.
+### 3.2 FAILED cleanup completion
 
-Do not remove the v2 lifecycle predicate before the v3 lifecycle controller is integrated into the actual Service path.
+A FAILED Run may clear `recovery_required` only when the same v3 journal, resource-closure, and unresolved-quarantine checks pass under a write reservation. The Run remains `FAILED`; cleanup completion must not rewrite its execution outcome to `RELEASED`. The update must be conditional on the expected FAILED/recovery-pending state and must be atomic.
 
-### 4.3 Readers and planner
+### 3.3 Authority limit
 
-- Explicit legacy readers remain read-only and return a legacy DTO.
-- The v3 archive reader reads only `legacy_resource_operations_v2`.
-- The compatibility wrappers must be deprecated and then either removed or documented as explicitly legacy-only. They must never return a mixed v2/v3 record stream.
-- `plan_restart_recovery` remains legacy-only. A v3 planner, if needed, accepts v3 attempt/resource DTOs and has separately specified semantics.
+`JOURNAL_COMPLETE` means only that the persisted v3 journal and modeled resource-incarnation closure satisfy their checked invariants. It does not authenticate evidence providers, prove that a Windows process/Job/pipe/ACL is actually closed, or authorize native cleanup. Native-state authority remains a separate security gate.
 
-## 5. Public API and compatibility policy
+The isolated v3 lifecycle controller already implements the above database-level guard shape on the full-Service v3 fixture, including same-transaction verification and Run mutation. It is not yet wired into the active Service boundary.
 
-The root `wds_optimizer` package does not export the sandbox store. However, `service_state_store.__all__` exports `SQLiteServiceStateStore` and `ResourceOperationRecord`; its public methods are therefore reachable through the submodule API. The lack of a root-package export is not proof that no downstream consumer exists.
+## 4. Consumer routing requirements
 
-Before any removal or deprecation:
-1. Decide whether the submodule API is supported for external callers.
-2. Decide the release/version boundary and whether deprecation warnings are required.
-3. Decide whether `LegacyResourceOperationRecord` becomes an explicitly exported legacy DTO or remains an internal alias.
-4. [x] Update `service_recovery.py` to annotate its typed legacy provider with `LegacyResourceOperationRecord` (commit `3160099`); target-Windows regression verification is pending.
-5. Document the replacement v3 API and migration path for any supported external consumer.
+Before cutover, every production consumer must be assigned to exactly one of these categories:
 
-No deprecation warning or API removal is introduced by this design document.
+1. **V2-only historical path:** remains bound to `SQLiteServiceStateStore` and v2 DTOs; it cannot be used with a v3 database.
+2. **V3 production path:** uses the full-Service v3 store, typed v3 recovery/startup review, and v3 lifecycle controller.
+3. **Versioned dispatcher:** performs read-only schema/version verification first, then invokes one of the above; it never merges records or mutates schema as a side effect of inspection.
 
-## 6. Required implementation sequence
+The existing `service_recovery.py`, `service_recovery_review.py`, and `service_recovery_evidence.py` remain legacy-v2 consumers. The aggregate `service_action_v3_startup_review.py` is a separate read-only v3 report, not a replacement for the active orchestrator. Any router/startup integration must preserve the separate record families, snapshot consistency, and fail-closed behavior.
 
-The following order is mandatory; later items must not be pulled forward merely to simplify code.
+## 5. Acceptance tests required before migration implementation is considered complete
 
-1. **Complete consumer inventory.** Preserve the tracked-file audit evidence and document the external-consumer limitation.
-2. **Clarify legacy typing.** Make legacy record use explicit in internal type annotations and imports; add type/API regression coverage.
-3. **Integrate v3 read/recovery/lifecycle path.** The production Service must use one coherent v3 startup report, evidence review, and lifecycle controller. Evidence remains untrusted until the native provider trust boundary is independently established.
-4. **Define Service/store version dispatch.** Select the correct schema-specific implementation explicitly. No mixed-schema store and no fallback initializer.
-5. **Define external compatibility policy.** Decide deprecation/removal and any compatibility facade before changing exported methods.
-6. **Retire v2 writes at the cutover boundary.** Make post-cutover v2 writer calls fail explicitly; enforce archive immutability in SQLite and in the Service API.
-7. **Replace v2 lifecycle predicates.** Switch terminalization to the v3 lifecycle guard atomically; retain v2 lifecycle behavior for v2 databases.
-8. **Implement v2→v3 migration as a separate reviewed unit.** Preserve all legacy rows, schema evidence, indexes, foreign keys, and quarantine semantics; support rollback on any failure.
-9. **Wire migration into Service initialization only after independent review.** No automatic migration before the migration test matrix passes.
+### API and schema boundary
+- A v2 store opens a valid v2 database and preserves all current v2 behavior.
+- A v2 store rejects a v3 database before exposing a writable object.
+- A v3 store rejects v2, reduced-harness, mixed, partial, or semantically invalid databases.
+- No v3 Service object exposes a working v2 writer; if compatibility names exist, calls fail before any write.
+- No application API can INSERT, UPDATE, or DELETE archived v2 rows after migration; database triggers reject UPDATE/DELETE.
 
-## 7. Required test gates
+### Lifecycle
+- RELEASED and FAILED-cleanup paths are blocked independently by unresolved v3 attempts, each unclosed resource type, and unresolved legacy quarantine.
+- Exact confirmed closure actions pass; wrong resource identity/type, wrong endpoint role, NO_EFFECT closure, and unrelated confirmed actions do not pass.
+- A terminal RELEASED Run with unresolved legacy quarantine remains a recovery candidate and cannot be treated as clear merely because `recovery_required=0`.
+- Stale state versions, repeated transitions, invalid Run states, and transaction failures leave Run state and transition journal unchanged.
+- Concurrent writers cannot enter between lifecycle assessment and terminalization.
 
-### Before cutover
-- Existing v2 state-store, recovery, typed-evidence, and v1→v2 migration tests remain green.
-- V2 writer behavior remains unchanged on schema-v2 databases.
-- No internal production source caller of the v2 writers is reintroduced without an explicit design review.
-- Public import/export behavior is tested and documented.
+### Preservation and rollback
+- Fresh-v2 and v1→v2 source databases preserve all Service tables, rows, IDs, values, constraints, indexes, Run state/version, idempotency records, transition-journal entries, and Service identity.
+- Every archived operation receives exactly one correctly bound quarantine row; no archived operation becomes a v3 action or resource sequence.
+- Injected failure at every migration boundary reopens as a fully valid v2 database with no partial v3 objects.
+- Commit ambiguity is classified only by reopening and running the complete v2 or v3 verifier; mixed/unverifiable state blocks all mutation.
 
-### At cutover
-- V2 writer call against a v3 database fails explicitly and performs no SQL mutation.
-- Direct INSERT/UPDATE/DELETE against `legacy_resource_operations_v2` fails under archive immutability guards.
-- Migration preserves every v2 row and the original table/index/FK contract.
-- Migration rollback restores the complete v2 schema and data.
-- Uncertain commit is resolved by reopening and inspecting schema version, archive contents, and migration identity; never assume rollback.
-- V3 action sequence, endpoint binding, prerequisite, and lifecycle checks never consume archive rows as v3 actions.
-- Both v3 lifecycle terminalization methods reject unresolved v3 attempts and unresolved legacy quarantine.
-- Reopening the database through the wrong schema-specific store fails closed.
-- Startup recovery and evidence-provider behavior remains read-only and invokes providers only after the SQLite snapshot closes.
+### Compatibility
+- Preserve historical v2 test coverage separately from v3 migration tests.
+- Inventory external compatibility and decide whether a major-version boundary, deprecation window, or explicit unsupported-internal-API policy applies before removing exported methods.
+- No external-consumer absence claim may be based solely on tracked repository searches.
 
-### After cutover
-- No production code path writes to the v2 archive.
-- Legacy archive inspection remains available through explicitly named read-only APIs.
-- Historical v2 tests remain isolated to v2 fixtures; v3 tests use v3 fixtures.
-- A repository-wide scan for v2 writer names and active `resource_operations` writes is part of release qualification.
+## 6. Implementation order and current disposition
 
-## 8. Explicitly out of scope
+1. **Completed in this slice:** establish this writer-retirement/lifecycle contract; no source API behavior changes.
+2. Run focused target-Windows tests for the existing v3 lifecycle guard and the v2 store's schema-version rejection boundary.
+3. Close any discovered lifecycle/API boundary gaps with isolated tests; preserve v2 compatibility tests.
+4. Integrate the v3 startup assessment and lifecycle controller behind an explicit versioned Service composition boundary, without changing default initialization.
+5. Only then implement a separate test-only v2→v3 migration entry point with preservation, rollback, corruption, concurrency, and uncertain-commit tests.
+6. Conduct independent review before any production initializer/cutover change.
 
-This contract does not:
-- modify `SQLiteServiceStateStore` or its schema-v2 DDL;
-- remove or deprecate methods;
-- change `__all__` or package exports;
-- introduce a schema migration entry point;
-- change the default initializer or Service startup;
-- activate the production Service;
-- add native Windows resource discovery or cleanup;
-- establish provider authenticity or Host authentication;
-- enable arbitrary user-algorithm execution.
-
-## 9. Acceptance condition
-
-The writer-retirement design is accepted for implementation only when:
-- the actual Service call path is v3-only for v3 databases;
-- all legacy history remains separately inspectable and immutable;
-- all terminalization checks are version-specific and transactionally enforced;
-- external API compatibility has an explicit decision;
-- the full migration/rollback/uncertain-commit test matrix is specified.
-
-Until then, schema v2 remains active and its writers remain unchanged.
+**Current decision:** migration implementation remains gated. The active database/default initializer remains v2; the v3 production-schema fixture/adapters remain isolated; no Service activation, native action, Worker execution, or user-code execution is authorized.

@@ -379,3 +379,16 @@ writer APIs, and default initializer remain unchanged. No migration,
 quarantine reconciliation, Service activation, native operation, or arbitrary
 Worker execution is included. User-run Windows tests are required before
 marking this slice verified.
+
+
+## 22. V2 writer-retirement and lifecycle boundary contract — design status
+
+**Established on 2026-12-19; no source/API behavior changed.** The detailed contract is in `p2-sandbox-v2-writer-retirement-contract.md`.
+
+- `SQLiteServiceStateStore` remains a schema-v2 implementation. Its two v2 writers retain their historical behavior only on v2; they are not redirected to v3 APIs or the immutable archive.
+- A future v3 Service boundary must expose typed v3 action APIs and the v3 lifecycle controller, with explicit schema dispatch. The v2 initializer must reject schema v3 before exposing a writable object.
+- RELEASED and FAILED-cleanup terminalization must use the v3 semantic journal, exact resource closure, and unresolved legacy-quarantine checks in one write transaction. Archived v2 phases never satisfy v3 closure.
+- The v3 lifecycle guard is implemented on the isolated full-Service fixture but is not wired into the active Service. Journal completeness is not native-state proof.
+- Next: target-Windows regression for lifecycle guard and schema-version rejection, then explicit versioned Service composition; migration remains gated.
+
+No migration, initializer change, writer removal, deprecation warning, Service activation, or native operation is included.

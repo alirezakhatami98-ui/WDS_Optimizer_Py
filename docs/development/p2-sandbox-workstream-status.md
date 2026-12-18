@@ -1,7 +1,7 @@
 # WDS Optimizer Sandbox - Workstream Status
 
 **Last reconciled:** 2026-12-19
-**Source baseline:** a45b47cf7555cfd573ab31799dba25d008540790
+**Source baseline:** 78c7f512eb820a0d58f4a90777534d3a8b0a6a96
 **Branch:** work/p2-windows-sandbox
 
 > This file is the operational detail behind the P0-P6 roadmap. It records current work, remaining tasks, dependencies, and evidence boundaries. The master plan remains the single source for the top-level phase map.
@@ -74,7 +74,9 @@ A reproducible trusted-code end-to-end subprocess prototype with one authoritati
 
 ### P3.2 - Writer and lifecycle boundary
 **Status:** PARTIAL.
-- Writer-retirement, schema-version dispatch, and Service request-handling contracts exist.
+- Design-only V2 Writer Retirement and lifecycle boundary contract established in `p2-sandbox-v2-writer-retirement-contract.md`; no source/API behavior changed.
+- The v3 lifecycle controller already guards RELEASED and FAILED-cleanup completion on the isolated full-Service v3 fixture; it is not wired into the active Service.
+- User-reported startup-review + transactional-rename feasibility tests: **8 passed in 1.46s** (2026-12-19).
 - Typed read-only v2/v3 dispatcher and startup assessment slices have target-Windows evidence.
 - Remaining:
   - Prevent all active post-cutover writes to the v2 resource-operation journal.
@@ -82,10 +84,12 @@ A reproducible trusted-code end-to-end subprocess prototype with one authoritati
   - Verify RELEASED/FAILED cleanup invariants for every resource and unresolved legacy case.
   - Add Service-boundary concurrency, idempotency, crash-after-commit, uncertain-commit, and retry tests.
   - Decide external compatibility/deprecation policy for submodule-exported v2 store methods.
+  - Run target-Windows lifecycle-guard and v2-schema-version rejection regression before adding the versioned Service composition boundary.
   - GetServiceStatus router integration has a recorded target-Windows run (12 focused router tests; 96 combined router/startup/readiness/recovery/store-dispatch/production-schema tests). Preserve the exact implementation-commit linkage when reconciling future changes.
 
 ### P3.3 - Migration implementation
 **Status:** NOT COMPLETE.
+- Migration remains gated on P3.2 lifecycle/API boundary tests and explicit versioned Service composition.
 - A transactional SQLite rename feasibility test exists, including commit/reopen and rollback/reopen paths.
 - Remaining:
   - Implement a separate test-only v2-to-v3 migration entry point; do not wire it into default initialization.
