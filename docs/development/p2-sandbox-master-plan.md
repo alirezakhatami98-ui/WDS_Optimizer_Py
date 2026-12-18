@@ -4086,3 +4086,19 @@ Mock tests cover failed-free retry and successful idempotence. Native SDDL
 conversion and allocator behavior remain unverified. This does not implement
 or activate a Named Pipe endpoint, authentication, Service, or Worker.
 Stage 2D remains OPEN; Stage 3 remains BLOCKED.
+
+
+
+## P4.2 SDDL conversion output validation — 2026-12-18
+
+The SDDL conversion wrapper validates non-null descriptor output and a
+positive returned descriptor length. A non-null partial output accompanying
+a failed conversion status is released with LocalFree. The conversion
+Win32 error is captured before cleanup and remains the primary exception if
+cleanup also fails; the cleanup error is chained. Explicit close and partial
+cleanup share a LocalFree helper that checks its return value.
+
+Mock coverage now includes partial-output failure, simultaneous conversion
+and cleanup failure, invalid successful outputs, and SECURITY_ATTRIBUTES
+pointer/length/lifetime wiring. Native SDDL conversion and allocator behavior
+remain unverified. Stage 2D remains OPEN; Stage 3 remains BLOCKED.

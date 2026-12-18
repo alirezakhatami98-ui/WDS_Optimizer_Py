@@ -47,6 +47,19 @@ class RestrictivePipeDacl:
         return f"D:P{service}{users}"
 
 
+def _local_free_security_descriptor(descriptor_address: int) -> None:
+    """Release a LocalAlloc-family security descriptor and surface failure."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    local_free = kernel32.LocalFree
+    local_free.argtypes = (ctypes.c_void_p,)
+    local_free.restype = ctypes.c_void_p
+    result = local_free(ctypes.c_void_p(descriptor_address))
+    if result:
+        raise SandboxSetupError(
+            "LocalFree failed while releasing the Named Pipe security descriptor."
+        )
+
+
 class NamedPipeSecurityDescriptor:
     def __init__(self, descriptor_address: int, security_attributes: object) -> None:
         self.descriptor_address = descriptor_address
@@ -59,18 +72,7 @@ class NamedPipeSecurityDescriptor:
         if sys.platform != "win32":
             self._closed = True
             return
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        local_free = kernel32.LocalFree
-        local_free.argtypes = (ctypes.c_void_p,)
-        local_free.restype = ctypes.c_void_p
-        result = local_free(ctypes.c_void_p(self.descriptor_address))
-        if result:
-            # LocalFree returns NULL on success and the original handle on
-            # failure. Keep ownership state open so an explicit caller can
-            # diagnose the failure and retry cleanup.
-            raise SandboxSetupError(
-                "LocalFree failed while releasing the Named Pipe security descriptor."
-            )
+        _local_free_security_descriptor(self.descriptor_address)
         self._closed = True
 
     def __enter__(self) -> "NamedPipeSecurityDescriptor":
@@ -113,16 +115,36 @@ def build_named_pipe_security_attributes(
 
     descriptor = ctypes.c_void_p()
     descriptor_length = ctypes.c_ulong()
-    if not convert(
+    converted = convert(
         policy.sddl,
         1,  # SDDL_REVISION_1
         ctypes.byref(descriptor),
         ctypes.byref(descriptor_length),
-    ):
-        raise SandboxSetupError(
-            f"ConvertStringSecurityDescriptorToSecurityDescriptorW failed "
-            f"with Win32 error {ctypes.get_last_error()}."
+    )
+    if not converted:
+        # Capture the API error before any cleanup call can overwrite it.
+        error_code = ctypes.get_last_error()
+        primary = SandboxSetupError(
+            "ConvertStringSecurityDescriptorToSecurityDescriptorW failed "
+            f"with Win32 error {error_code}."
         )
+        if descriptor.value:
+            try:
+                _local_free_security_descriptor(int(descriptor.value))
+            except Exception as cleanup_error:
+                raise primary from cleanup_error
+        raise primary
+
+    if not descriptor.value or descriptor_length.value <= 0:
+        primary = SandboxSetupError(
+            "SDDL conversion succeeded without a valid descriptor pointer and length."
+        )
+        if descriptor.value:
+            try:
+                _local_free_security_descriptor(int(descriptor.value))
+            except Exception as cleanup_error:
+                raise primary from cleanup_error
+        raise primary
 
     class SECURITY_ATTRIBUTES(ctypes.Structure):
         _fields_ = [
