@@ -4102,3 +4102,17 @@ Mock coverage now includes partial-output failure, simultaneous conversion
 and cleanup failure, invalid successful outputs, and SECURITY_ATTRIBUTES
 pointer/length/lifetime wiring. Native SDDL conversion and allocator behavior
 remain unverified. Stage 2D remains OPEN; Stage 3 remains BLOCKED.
+
+
+### P4.2 Stage 2D-3 — endpoint read-back adapter prerequisites
+
+At the `7433de3` checkpoint, SDDL conversion/cleanup and effective
+security-descriptor parsing have passed their reported focused Mock suites.
+The Named Pipe adapter now has explicit owner-thread-bound read-back
+primitives for handle inheritance (`GetHandleInformation`) and connected
+client PID (`GetNamedPipeClientProcessId`). These are prerequisites for,
+not an implementation of, the disposable endpoint Coordinator. The next
+slice must test exact creation flags and resource lifetime, then compose
+pipe creation, effective DACL verification, no-inheritance child launch,
+connection completion, and exact child-PID binding. No Native endpoint,
+token authentication, Service, or production Worker is enabled.

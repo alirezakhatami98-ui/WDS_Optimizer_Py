@@ -36,6 +36,7 @@ class FakeFunction:
 
 class FakeKernel32:
     names = (
+        "GetHandleInformation", "GetNamedPipeClientProcessId",
         "CreateNamedPipeW", "ConnectNamedPipe", "ReadFile", "WriteFile",
         "GetOverlappedResult", "CancelIoEx", "DisconnectNamedPipe",
         "CloseHandle", "CreateEventW", "SetEvent", "WaitForMultipleObjects",
@@ -247,3 +248,41 @@ def test_event_flags_must_be_exact_booleans():
     with pytest.raises(ValueError):
         api.create_event(manual_reset=1)
     assert kernel.calls == []
+
+
+def test_handle_inheritance_readback_reports_flag_and_captures_failure():
+    api, kernel = make_api(errors=[6])
+
+    def inherited(_handle, flags):
+        ctypes.cast(flags, ctypes.POINTER(ctypes.c_uint32)).contents.value = 1
+        return 1
+
+    kernel.GetHandleInformation = inherited
+    assert api.is_handle_inheritable(0x1234) is True
+
+    kernel.GetHandleInformation = lambda _handle, _flags: 0
+    with pytest.raises(Win32NamedPipeApiError) as caught:
+        api.is_handle_inheritable(0x1234)
+    assert caught.value.error_code == 6
+
+
+def test_named_pipe_client_pid_is_read_from_server_handle():
+    api, kernel = make_api()
+
+    def client_pid(_handle, process_id):
+        ctypes.cast(process_id, ctypes.POINTER(ctypes.c_uint32)).contents.value = 4321
+        return 1
+
+    kernel.GetNamedPipeClientProcessId = client_pid
+    assert api.get_named_pipe_client_process_id(0x1234) == 4321
+
+    kernel.GetNamedPipeClientProcessId = lambda _handle, _pid: 0
+    with pytest.raises(Win32NamedPipeApiError):
+        api.get_named_pipe_client_process_id(0x1234)
+
+
+def test_named_pipe_client_pid_rejects_success_with_zero_pid():
+    api, kernel = make_api()
+    kernel.GetNamedPipeClientProcessId = lambda _handle, process_id: 1
+    with pytest.raises(RuntimeError, match="zero PID"):
+        api.get_named_pipe_client_process_id(0x1234)

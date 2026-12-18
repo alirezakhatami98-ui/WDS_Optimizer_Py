@@ -19,6 +19,7 @@ BOOL = ctypes.c_int
 HANDLE = ctypes.c_void_p
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 FILE_FLAG_OVERLAPPED = 0x40000000
+HANDLE_FLAG_INHERIT = 0x00000001
 
 ERROR_IO_PENDING = 997
 ERROR_PIPE_CONNECTED = 535
@@ -82,6 +83,8 @@ class OVERLAPPED(ctypes.Structure):
 
 def _configure_prototypes(kernel32: object) -> None:
     signatures = {
+        "GetHandleInformation": ([HANDLE, ctypes.POINTER(DWORD)], BOOL),
+        "GetNamedPipeClientProcessId": ([HANDLE, ctypes.POINTER(DWORD)], BOOL),
         "CreateNamedPipeW": (
             [ctypes.c_wchar_p, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, HANDLE],
             HANDLE,
@@ -160,6 +163,28 @@ class Win32NamedPipeApi:
         # Capture immediately after the failed Win32 call; do not make another
         # Win32 call between the operation and this callback.
         return Win32NamedPipeApiError(operation, int(self._last_error()))
+
+    def is_handle_inheritable(self, handle_value: int) -> bool:
+        """Read HANDLE_FLAG_INHERIT from a live handle; do not infer it from creation flags."""
+        self._assert_owner_thread()
+        handle = _handle_value(handle_value, "handle")
+        flags = DWORD()
+        if not self._kernel32.GetHandleInformation(handle, ctypes.byref(flags)):
+            raise self._failure("GetHandleInformation")
+        return bool(flags.value & HANDLE_FLAG_INHERIT)
+
+    def get_named_pipe_client_process_id(self, pipe_handle: int) -> int:
+        """Return the PID reported by the server-side pipe instance."""
+        self._assert_owner_thread()
+        handle = _handle_value(pipe_handle, "pipe_handle")
+        process_id = DWORD()
+        if not self._kernel32.GetNamedPipeClientProcessId(
+            handle, ctypes.byref(process_id)
+        ):
+            raise self._failure("GetNamedPipeClientProcessId")
+        if process_id.value == 0:
+            raise RuntimeError("GetNamedPipeClientProcessId returned an invalid zero PID.")
+        return int(process_id.value)
 
     def create_named_pipe(
         self, name: str, *, open_mode: int, pipe_mode: int,
