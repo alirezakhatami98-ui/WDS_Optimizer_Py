@@ -3952,3 +3952,15 @@ The existing anonymous-pipe path remains available only for the historical
 disposable probes and broad-inheritance negative control. This adapter slice
 does not yet establish the named-pipe rendezvous, effective DACL, client PID
 binding, remote-client rejection, or Native Windows behavior.
+
+
+## P4.2 Stage 2D-3 checkpoint — no-inheritance Named Pipe (2026-12-18)
+
+- [x] User-reported ordinary process-supervisor adapter tests at `79a060b6067814a9b29fa4f76d9d571ac7235856`: **10 passed, 6 opt-in Native tests skipped**.
+- [x] User-reported explicit Native process/Job probe at the same commit: **16 passed in 2.36s**.
+- [x] Job-only process creation uses `bInheritHandles=FALSE` and a JOB_LIST-only extended attribute list; the Native suite also retains the anonymous-pipe broad-inheritance negative control.
+- [ ] Implement the no-inheritance Named Pipe endpoint as a separate disposable orchestration slice: fixed local endpoint policy, non-inheritable server handle, effective DACL read-back, child-opened client rendezvous, exact created-PID binding, and bounded READY/STOP/STOPPED exchange.
+- [ ] Add mocked failure-injection coverage before enabling any Native endpoint probe.
+- [ ] Resolve exact test principal (user SID vs logon SID), expected owner, minimal access mask, security-descriptor query/free API pairing, and all partial-cleanup semantics before Native execution.
+
+The implementation design and test ladder are recorded in `p4.2-stage-2d3-named-pipe-native-endpoint-design-review.md`. These results do not close Stage 2D, do not verify token inspection/impersonation, and do not change the hard-storage-quota release blocker. Stage 3 remains blocked.
