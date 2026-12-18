@@ -12,6 +12,7 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import (
     OVERLAPPED,
     PipeIoCompletionStatus,
     PipeIoStartStatus,
+    PipeIoStartResult,
     Win32NamedPipeApi,
     Win32NamedPipeApiError,
 )
@@ -113,7 +114,7 @@ def test_read_write_classify_overlapped_pending(method):
     kernel.results["ReadFile" if method == "read_file" else "WriteFile"] = 0
     buffer = ctypes.create_string_buffer(16)
     result = getattr(api, method)(10, buffer, 16, OVERLAPPED())
-    assert result is PipeIoStartStatus.PENDING
+    assert result == PipeIoStartResult(PipeIoStartStatus.PENDING, None)
 
 
 def test_overlapped_completion_distinguishes_pending_cancelled_and_success():
@@ -185,3 +186,27 @@ def test_invalid_handle_and_size_are_rejected_before_native_call():
     with pytest.raises(ValueError):
         api.read_file(10, ctypes.create_string_buffer(4), 0, OVERLAPPED())
     assert kernel.calls == []
+
+
+def test_immediate_read_write_completion_preserves_byte_count():
+    api, kernel = make_api()
+    buffer = ctypes.create_string_buffer(16)
+
+    def complete_now(_handle, _buffer, _size, transferred, _overlapped):
+        ctypes.cast(transferred, ctypes.POINTER(ctypes.c_uint32)).contents.value = 5
+        return 1
+
+    kernel.ReadFile = complete_now
+    kernel.WriteFile = complete_now
+    read_result = api.read_file(10, buffer, 16, OVERLAPPED())
+    write_result = api.write_file(10, buffer, 16, OVERLAPPED())
+    assert read_result == PipeIoStartResult(PipeIoStartStatus.COMPLETED, 5)
+    assert write_result == PipeIoStartResult(PipeIoStartStatus.COMPLETED, 5)
+
+
+def test_wait_failed_captures_error_immediately():
+    api, kernel = make_api(errors=[6])
+    kernel.results["WaitForMultipleObjects"] = 0xFFFFFFFF
+    with pytest.raises(Win32NamedPipeApiError) as caught:
+        api.wait_for_multiple_objects((10,), wait_all=False, timeout_ms=100)
+    assert caught.value.error_code == 6

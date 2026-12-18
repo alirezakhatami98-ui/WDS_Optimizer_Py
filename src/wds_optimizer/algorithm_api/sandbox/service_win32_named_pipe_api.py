@@ -24,6 +24,7 @@ ERROR_PIPE_CONNECTED = 535
 ERROR_IO_INCOMPLETE = 996
 ERROR_OPERATION_ABORTED = 995
 ERROR_NOT_FOUND = 1168
+WAIT_FAILED = 0xFFFFFFFF
 _MAX_DWORD = 0xFFFFFFFF
 
 
@@ -53,12 +54,19 @@ class PipeIoCompletion:
     bytes_transferred: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class PipeIoStartResult:
+    status: PipeIoStartStatus
+    bytes_transferred: int | None
+
+
 class OVERLAPPED(ctypes.Structure):
     """Windows OVERLAPPED layout (pointer-sized fields and event handle)."""
 
     class _OffsetUnion(ctypes.Union):
         _fields_ = [
-            ("_offset", ctypes.c_uint64),
+            ("Offset", ctypes.c_uint32),
+            ("OffsetHigh", ctypes.c_uint32),
             ("Pointer", ctypes.c_void_p),
         ]
 
@@ -193,7 +201,7 @@ class Win32NamedPipeApi:
     def _start_io(
         self, operation: str, pipe_handle: int, buffer: Any,
         size: int, overlapped: OVERLAPPED,
-    ) -> PipeIoStartStatus:
+    ) -> PipeIoStartResult:
         self._assert_owner_thread()
         handle = _handle_value(pipe_handle, "pipe_handle")
         size = _uint32(size, "size", allow_zero=False)
@@ -205,20 +213,20 @@ class Win32NamedPipeApi:
         function = getattr(self._kernel32, operation)
         if function(handle, ctypes.cast(buffer, ctypes.c_void_p), size,
                     ctypes.byref(transferred), ctypes.byref(overlapped)):
-            return PipeIoStartStatus.COMPLETED
+            return PipeIoStartResult(PipeIoStartStatus.COMPLETED, transferred.value)
         error = int(self._last_error())
         if error == ERROR_IO_PENDING:
-            return PipeIoStartStatus.PENDING
+            return PipeIoStartResult(PipeIoStartStatus.PENDING, None)
         raise Win32NamedPipeApiError(operation, error)
 
     def read_file(
         self, pipe_handle: int, buffer: Any, size: int, overlapped: OVERLAPPED,
-    ) -> PipeIoStartStatus:
+    ) -> PipeIoStartResult:
         return self._start_io("ReadFile", pipe_handle, buffer, size, overlapped)
 
     def write_file(
         self, pipe_handle: int, buffer: Any, size: int, overlapped: OVERLAPPED,
-    ) -> PipeIoStartStatus:
+    ) -> PipeIoStartResult:
         return self._start_io("WriteFile", pipe_handle, buffer, size, overlapped)
 
     def get_overlapped_result(
@@ -297,4 +305,6 @@ class Win32NamedPipeApi:
         result = int(self._kernel32.WaitForMultipleObjects(
             len(handles), native_handles, bool(wait_all), timeout
         ))
+        if result == WAIT_FAILED:
+            raise self._failure("WaitForMultipleObjects")
         return result
