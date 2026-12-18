@@ -120,6 +120,11 @@ class NativeEndpointStreamCoordinator:
                 if completion.status is PipeIoCompletionStatus.PENDING:
                     raise NativeEndpointStreamError(f"{operation} event signaled without terminal completion.")
                 pending = False
+                if completion.status is PipeIoCompletionStatus.TERMINAL_ERROR:
+                    detail = " EOF/peer disconnect" if not write else " peer disconnect"
+                    raise NativeEndpointStreamError(
+                        f"{operation} reached terminal pipe error {completion.error_code}.{detail}"
+                    )
                 if completion.status is PipeIoCompletionStatus.CANCELLED:
                     raise NativeEndpointStreamError(f"{operation} was cancelled.")
                 count = completion.bytes_transferred

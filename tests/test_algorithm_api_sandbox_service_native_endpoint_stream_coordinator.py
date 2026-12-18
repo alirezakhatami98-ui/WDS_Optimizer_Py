@@ -122,6 +122,22 @@ def test_child_exit_while_pending_cancels_and_drains():
         c.write_all(Endpoint(), b"x", verified_peer=verified_peer())
     assert ("cancel", 101) in pipe.calls and ("completion", 101) in pipe.calls
 
+@pytest.mark.parametrize("error_code", [109, 232, 233])
+def test_pending_read_peer_disconnect_is_terminal_not_quarantined(error_code):
+    pipe = Pipe(
+        reads=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)],
+        waits=[WAIT_OBJECT_0 + 1],
+        completions=[PipeIoCompletion(PipeIoCompletionStatus.TERMINAL_ERROR, None, error_code)],
+    )
+    coordinator, _, _ = make(pipe)
+    endpoint = Endpoint()
+    with pytest.raises(NativeEndpointStreamError, match="EOF/peer disconnect"):
+        coordinator.read_exact(endpoint, 32, verified_peer=verified_peer())
+    assert not endpoint_is_quarantined(endpoint)
+    assert ("disconnect", 101) in pipe.calls
+    assert any(call[0] == "close" for call in pipe.calls)
+
+
 def test_uncertain_cancel_drain_requires_quarantine():
     pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_TIMEOUT, WAIT_TIMEOUT])
     c, _, _ = make(pipe)

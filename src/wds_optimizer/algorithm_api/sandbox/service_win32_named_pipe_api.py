@@ -31,6 +31,9 @@ ERROR_IO_PENDING = 997
 ERROR_PIPE_CONNECTED = 535
 ERROR_IO_INCOMPLETE = 996
 ERROR_OPERATION_ABORTED = 995
+ERROR_BROKEN_PIPE = 109
+ERROR_NO_DATA = 232
+ERROR_PIPE_NOT_CONNECTED = 233
 ERROR_NOT_FOUND = 1168
 WAIT_FAILED = 0xFFFFFFFF
 _MAX_DWORD = 0xFFFFFFFF
@@ -54,12 +57,14 @@ class PipeIoCompletionStatus(str, Enum):
     COMPLETED = "COMPLETED"
     PENDING = "PENDING"
     CANCELLED = "CANCELLED"
+    TERMINAL_ERROR = "TERMINAL_ERROR"
 
 
 @dataclass(frozen=True, slots=True)
 class PipeIoCompletion:
     status: PipeIoCompletionStatus
     bytes_transferred: int | None
+    error_code: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +331,10 @@ class Win32NamedPipeApi:
             return PipeIoCompletion(PipeIoCompletionStatus.PENDING, None)
         if error == ERROR_OPERATION_ABORTED:
             return PipeIoCompletion(PipeIoCompletionStatus.CANCELLED, None)
+        if error in (ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED):
+            # The signaled OVERLAPPED operation has reached a terminal pipe
+            # error. Preserve the Win32 code without confusing it with pending I/O.
+            return PipeIoCompletion(PipeIoCompletionStatus.TERMINAL_ERROR, None, error)
         raise Win32NamedPipeApiError("GetOverlappedResult", error)
 
     def cancel_io(self, pipe_handle: int, overlapped: OVERLAPPED) -> bool:

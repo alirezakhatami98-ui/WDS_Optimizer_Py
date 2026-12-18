@@ -8,6 +8,9 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import (
     ERROR_IO_PENDING,
     ERROR_NOT_FOUND,
     ERROR_OPERATION_ABORTED,
+    ERROR_BROKEN_PIPE,
+    ERROR_NO_DATA,
+    ERROR_PIPE_NOT_CONNECTED,
     ERROR_PIPE_CONNECTED,
     FILE_FLAG_OVERLAPPED,
     OVERLAPPED,
@@ -132,6 +135,16 @@ def test_overlapped_completion_distinguishes_pending_cancelled_and_success():
         return 1
     kernel.GetOverlappedResult = success
     assert api.get_overlapped_result(10, ov).bytes_transferred == 7
+
+
+@pytest.mark.parametrize("error_code", [ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED])
+def test_overlapped_pipe_disconnect_errors_are_terminal_completions(error_code):
+    api, kernel = make_api(errors=[error_code])
+    kernel.results["GetOverlappedResult"] = 0
+    result = api.get_overlapped_result(10, OVERLAPPED())
+    assert result.status is PipeIoCompletionStatus.TERMINAL_ERROR
+    assert result.bytes_transferred is None
+    assert result.error_code == error_code
 
 
 def test_cancel_not_found_is_not_treated_as_completion():
