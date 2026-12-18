@@ -3836,3 +3836,21 @@ tests containment of a still-suspended process during partial startup.
 Handle-creation failure paths, concurrent handle-inheritance races, SCM
 recovery, production Service behavior, native authentication, and hard
 storage quotas remain open. Stage 2D remains OPEN; Stage 3 remains BLOCKED.
+
+## 7.XX — Native Coordinator-crash containment during suspended startup
+
+A second opt-in Native lifecycle case has been added for the partial-startup
+boundary. A disposable Coordinator creates the fixed child suspended with
+creation-time Job assignment, verifies membership, publishes the child PID,
+and never resumes the primary thread. The harness independently opens the
+child process handle, confirms the process remains unsignaled, forcibly
+terminates the Coordinator, and requires the suspended child's process
+object to become signaled.
+
+This separates "created and assigned but never resumed" from the previously
+verified "running and non-cooperative" Coordinator-crash case. The new case
+is committed and awaits local Windows execution. It does not close all
+CreateProcess/attribute-list failure paths, concurrent handle-inheritance
+races, SCM recovery, production Service behavior, native authentication, or
+hard storage quotas. Stage 2D remains OPEN; Stage 3 remains BLOCKED.
+

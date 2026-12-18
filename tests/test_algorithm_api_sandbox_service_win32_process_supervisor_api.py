@@ -387,3 +387,115 @@ while True:
         for handle in (child_handle, coordinator_handle):
             if handle:
                 kernel32.CloseHandle(handle)
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows APIs")
+@pytest.mark.skipif(
+    os.environ.get("WDS_RUN_WINDOWS_NATIVE_SUPERVISOR_PROBE") != "1",
+    reason="explicit opt-in native process/Job Object probe",
+)
+def test_native_coordinator_crash_terminates_still_suspended_job_child(tmp_path):
+    """A Coordinator crash during partial startup must contain a suspended child."""
+    src_path = str(Path(__file__).resolve().parents[1] / "src")
+    child_script = tmp_path / "fixed_suspended_job_child.py"
+    child_script.write_text(_CHILD_SCRIPT, encoding="utf-8")
+    ready_file = tmp_path / "suspended-child-created.txt"
+    coordinator_script = r"""
+import ctypes, pathlib, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import Win32ProcessSupervisorApi
+child_script = pathlib.Path(sys.argv[2])
+ready_file = pathlib.Path(sys.argv[3])
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+api = Win32ProcessSupervisorApi(kernel32, last_error=ctypes.get_last_error)
+job = api.create_job_kill_on_close()
+to_child_read, to_child_write = api.create_pipe()
+from_child_read, from_child_write = api.create_pipe()
+api.set_handle_inheritable(to_child_write, False)
+api.set_handle_inheritable(from_child_read, False)
+args = [sys.executable, "-I", str(child_script),
+        str(to_child_read), str(from_child_write), "0", "hold"]
+created = api.create_suspended_process_in_job(
+    sys.executable, subprocess.list2cmdline(args),
+    inherited_handles=(to_child_read, from_child_write), job_handle=job)
+api.close_handle(to_child_read)
+api.close_handle(from_child_write)
+if not api.is_process_in_job(created.process_handle, job):
+    raise RuntimeError("suspended child was not assigned to its Job Object")
+# Publish only after creation-time Job assignment has been verified. The
+# primary thread is deliberately never resumed in this crash scenario.
+ready_file.write_text(str(created.process_id), encoding="ascii")
+while True:
+    time.sleep(1)
+"""
+    coordinator = None
+    coordinator_handle = None
+    child_handle = None
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.TerminateProcess.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    kernel32.TerminateProcess.restype = ctypes.c_int
+    kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+    kernel32.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))
+    kernel32.GetExitCodeProcess.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel32.CloseHandle.restype = ctypes.c_int
+    SYNCHRONIZE = 0x00100000
+    PROCESS_TERMINATE = 0x0001
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    WAIT_OBJECT_0 = 0x00000000
+    WAIT_TIMEOUT = 0x00000102
+    CRASH_EXIT_CODE = 0xE0434343
+    try:
+        coordinator = subprocess.Popen(
+            [sys.executable, "-I", "-c", coordinator_script,
+             src_path, str(child_script), str(ready_file)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", close_fds=True)
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline and not ready_file.exists():
+            if coordinator.poll() is not None:
+                stderr = coordinator.stderr.read() if coordinator.stderr else ""
+                raise AssertionError(
+                    f"coordinator exited before suspended-child publication: "
+                    f"rc={coordinator.returncode}, stderr={stderr!r}")
+            time.sleep(0.01)
+        assert ready_file.exists(), "coordinator did not publish suspended child creation"
+        child_pid = int(ready_file.read_text(encoding="ascii"))
+        child_handle = kernel32.OpenProcess(
+            SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0, child_pid)
+        assert child_handle, f"OpenProcess(suspended child) failed: {ctypes.get_last_error()}"
+        assert kernel32.WaitForSingleObject(child_handle, 0) == WAIT_TIMEOUT, (
+            "suspended child unexpectedly exited before Coordinator crash")
+        coordinator_handle = kernel32.OpenProcess(
+            PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0, coordinator.pid)
+        assert coordinator_handle, (
+            f"OpenProcess(coordinator) failed: {ctypes.get_last_error()}")
+        assert kernel32.TerminateProcess(coordinator_handle, CRASH_EXIT_CODE), (
+            f"TerminateProcess(coordinator) failed: {ctypes.get_last_error()}")
+        assert kernel32.WaitForSingleObject(coordinator_handle, 10000) == WAIT_OBJECT_0
+        coordinator.wait(timeout=5.0)
+        assert coordinator.returncode == CRASH_EXIT_CODE
+        assert kernel32.WaitForSingleObject(child_handle, 10000) == WAIT_OBJECT_0, (
+            "suspended Job child remained alive after Coordinator termination")
+        child_exit = ctypes.c_uint32()
+        assert kernel32.GetExitCodeProcess(child_handle, ctypes.byref(child_exit))
+        assert child_exit.value != 259, "suspended child still reports STILL_ACTIVE"
+    finally:
+        if coordinator is not None and coordinator.poll() is None:
+            coordinator.kill()
+            try:
+                coordinator.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                pass
+        if child_handle:
+            if kernel32.WaitForSingleObject(child_handle, 0) == WAIT_TIMEOUT:
+                kernel32.TerminateProcess(child_handle, 0xE0424242)
+                kernel32.WaitForSingleObject(child_handle, 10000)
+        for handle in (child_handle, coordinator_handle):
+            if handle:
+                kernel32.CloseHandle(handle)
+
