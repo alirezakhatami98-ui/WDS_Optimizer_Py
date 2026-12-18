@@ -125,3 +125,28 @@ def test_retiring_endpoint_rejects_connect_before_native_calls():
     with pytest.raises(NativeEndpointConnectionError, match="retiring"):
         c.connect_and_verify(endpoint)
     assert pipe.calls == []
+
+
+
+def test_transient_event_close_failure_retires_disconnected_endpoint():
+    class FailFirstClosePipe(Pipe):
+        def __init__(self):
+            super().__init__(start=PipeIoStartStatus.COMPLETED)
+            self.close_attempts = 0
+        def close_handle(self, handle):
+            self.calls.append(("close", handle))
+            self.close_attempts += 1
+            if self.close_attempts == 1:
+                raise RuntimeError("transient close failure")
+
+    pipe = FailFirstClosePipe()
+    coordinator, _, _ = make(pipe=pipe)
+    endpoint = Endpoint()
+    with pytest.raises(NativeEndpointConnectionError, match="transient close failure"):
+        coordinator.connect_and_verify(endpoint)
+    assert endpoint._retiring
+    assert ("disconnect", 101) in pipe.calls
+    before = list(pipe.calls)
+    with pytest.raises(NativeEndpointConnectionError, match="retiring"):
+        coordinator.connect_and_verify(endpoint)
+    assert pipe.calls == before

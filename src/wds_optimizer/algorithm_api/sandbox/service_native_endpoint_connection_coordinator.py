@@ -6,7 +6,7 @@ import threading
 
 from .service_win32_named_pipe_api import OVERLAPPED, PipeIoCompletionStatus, PipeIoStartStatus
 from .service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
-from .service_native_endpoint_lifecycle import endpoint_is_quarantined, endpoint_is_retiring, quarantine_endpoint
+from .service_native_endpoint_lifecycle import endpoint_is_quarantined, endpoint_is_retiring, mark_endpoint_retiring, quarantine_endpoint
 
 _WAIT_FAILED = 0xFFFFFFFF
 _CLEANUP_WAIT_MS = 5000
@@ -145,4 +145,6 @@ class NativeEndpointConnectionCoordinator:
                 raise NativeEndpointConnectionError(
                     "Connection failed and cleanup is uncertain; endpoint quarantined."
                 ) from cleanup[0]
+            # This is a one-shot connection attempt; even clean failure retires it.
+            mark_endpoint_retiring(endpoint)
             raise primary

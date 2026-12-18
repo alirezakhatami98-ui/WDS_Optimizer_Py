@@ -45,8 +45,20 @@ def quarantine_endpoint(endpoint: Any, reason: str, *resources: Any) -> Quaranti
     return retain_quarantined_resources(reason, endpoint, *resources)
 
 
+def mark_endpoint_retiring(endpoint: Any) -> None:
+    """Make a one-shot endpoint unavailable after a safely completed failure path."""
+    try:
+        endpoint._retiring = True
+    except BaseException:
+        pass
+
+
 def endpoint_is_quarantined(endpoint: Any) -> bool:
-    return bool(getattr(endpoint, "_quarantined", False))
+    if bool(getattr(endpoint, "_quarantined", False)):
+        return True
+    # The registry remains authoritative for immutable/slotted endpoint wrappers.
+    with _lock:
+        return any(record.resources and record.resources[0] is endpoint for record in _quarantined)
 
 
 def endpoint_is_retiring(endpoint: Any) -> bool:

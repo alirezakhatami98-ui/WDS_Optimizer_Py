@@ -7,7 +7,7 @@ from typing import Any
 from .service_native_endpoint_connection_coordinator import VerifiedNativePipePeer
 from .service_win32_named_pipe_api import OVERLAPPED, PipeIoCompletionStatus, PipeIoStartStatus
 from .service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
-from .service_native_endpoint_lifecycle import endpoint_is_quarantined, endpoint_is_retiring, quarantine_endpoint
+from .service_native_endpoint_lifecycle import endpoint_is_quarantined, endpoint_is_retiring, mark_endpoint_retiring, quarantine_endpoint
 
 _WAIT_FAILED = 0xFFFFFFFF
 _CLEANUP_WAIT_MS = 5000
@@ -179,6 +179,8 @@ class NativeEndpointStreamCoordinator:
                 raise NativeEndpointStreamError(
                     f"{operation} failed and cleanup is uncertain; endpoint quarantined."
                 ) from cleanup[0]
+            # This failure path disconnects the one-shot pipe; never permit reuse.
+            mark_endpoint_retiring(endpoint)
             raise primary
         finally:
             # Keep both objects alive until terminal completion or quarantine.

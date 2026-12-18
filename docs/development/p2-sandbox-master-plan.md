@@ -4545,3 +4545,20 @@ lifetime; it does not attempt unsafe reclamation. Await local py_compile,
 focused Mock regression, and opt-in Native regression after Mock passes.
 Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
 unresolved.
+
+
+
+## P4.2 Endpoint retirement follow-up — implementation added, local verification pending
+
+A second lifecycle review found two edge cases in the new quarantine/retirement
+slice. First, the process-wide quarantine registry was described as authoritative
+for immutable/slotted endpoint wrappers, but the reuse guard consulted only an
+instance attribute. The guard now also checks registry identity. Second, after
+a terminal stream or connection failure, successful cleanup could disconnect
+the one-shot pipe and then re-raise the original error without marking the
+endpoint unavailable. Both coordinators now mark the endpoint retiring after a
+failure path whose cleanup completed safely, while uncertain cleanup continues
+to quarantine it. Focused tests cover immutable endpoint quarantine lookup and
+prevention of reuse after transient event-close failure. Await local compile and
+Mock regression before any further Native run. Stage 2D remains OPEN; Stage 3
+remains BLOCKED; hard storage quotas remain unresolved.
