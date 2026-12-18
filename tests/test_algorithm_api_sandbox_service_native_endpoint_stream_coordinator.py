@@ -12,7 +12,7 @@ class Endpoint:
     pipe_handle, process_handle, process_id, _closed = 101, 202, 303, False
 
 def verified_peer():
-    return VerifiedNativePipePeer(process_id=303)
+    return VerifiedNativePipePeer(process_id=303, pipe_handle=101, process_handle=202)
 
 class Process:
     def __init__(self, status=WAIT_TIMEOUT):
@@ -146,9 +146,19 @@ def test_invalid_arguments_and_owner_thread_fail_before_native_calls():
 
 def test_stream_requires_exact_verified_child_pid_before_native_calls():
     coordinator, _, pipe = make()
-    wrong_peer = VerifiedNativePipePeer(process_id=999)
+    wrong_peer = VerifiedNativePipePeer(process_id=999, pipe_handle=101, process_handle=202)
     with pytest.raises(NativeEndpointStreamError, match="verified peer"):
         coordinator.write_all(Endpoint(), b"x", verified_peer=wrong_peer)
+    assert pipe.calls == []
+
+
+def test_stream_rejects_capability_from_another_endpoint_with_same_pid():
+    coordinator, _, pipe = make()
+    other_endpoint = Endpoint()
+    other_endpoint.pipe_handle = 909
+    capability = VerifiedNativePipePeer(process_id=303, pipe_handle=101, process_handle=202)
+    with pytest.raises(NativeEndpointStreamError, match="exact endpoint handle pair"):
+        coordinator.write_all(other_endpoint, b"x", verified_peer=capability)
     assert pipe.calls == []
 
 

@@ -20,6 +20,8 @@ class NativeEndpointConnectionError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class VerifiedNativePipePeer:
     process_id: int
+    pipe_handle: int
+    process_handle: int
 
 
 class NativeEndpointConnectionCoordinator:
@@ -96,7 +98,7 @@ class NativeEndpointConnectionCoordinator:
             event_close_attempted = True
             self._pipe_api.close_handle(event)
             event = 0
-            return VerifiedNativePipePeer(peer_pid)
+            return VerifiedNativePipePeer(peer_pid, pipe, process)
         except BaseException as primary:
             cleanup: list[BaseException] = []
             if pending:

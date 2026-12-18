@@ -8,7 +8,6 @@ from typing import Any
 from .service_native_endpoint_connection_coordinator import VerifiedNativePipePeer
 from .service_native_endpoint_lifecycle import (
     endpoint_is_quarantined, endpoint_is_retiring, quarantine_endpoint,
-    quarantined_resources_snapshot,
 )
 
 _MAX_BYTES = 65536
@@ -119,15 +118,15 @@ class NativeEndpointOrchestrator:
         try:
             self._require_state(NativeEndpointOrchestratorState.NEW)
             self._state = NativeEndpointOrchestratorState.PREPARING
-            quarantine_count = len(quarantined_resources_snapshot())
             try:
                 endpoint = self._launch.prepare()
             except BaseException as primary:
                 self._last_error = primary
+                disposition = getattr(primary, "native_endpoint_cleanup_state", None)
                 self._state = (
-                    NativeEndpointOrchestratorState.QUARANTINED
-                    if len(quarantined_resources_snapshot()) > quarantine_count
-                    else NativeEndpointOrchestratorState.CLOSED
+                    NativeEndpointOrchestratorState.CLOSED
+                    if disposition == "safe"
+                    else NativeEndpointOrchestratorState.QUARANTINED
                 )
                 raise
             if endpoint is None or getattr(endpoint, "_closed", True):
@@ -170,7 +169,9 @@ class NativeEndpointOrchestrator:
                 raise
             if (type(peer) is not VerifiedNativePipePeer
                     or type(getattr(self._endpoint, "process_id", None)) is not int
-                    or peer.process_id != self._endpoint.process_id):
+                    or peer.process_id != self._endpoint.process_id
+                    or peer.pipe_handle != getattr(self._endpoint, "pipe_handle", None)
+                    or peer.process_handle != getattr(self._endpoint, "process_handle", None)):
                 primary = NativeEndpointOrchestratorError(
                     "Connection returned no exact-child PID-bound peer capability."
                 )

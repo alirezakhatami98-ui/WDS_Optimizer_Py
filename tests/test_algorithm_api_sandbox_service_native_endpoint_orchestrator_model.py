@@ -16,6 +16,8 @@ from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_orchestrator_mo
 @dataclass
 class Endpoint:
     process_id: int = 303
+    pipe_handle: int = 101
+    process_handle: int = 201
     _closed: bool = False
     close_calls: int = 0
     close_failures: int = 0
@@ -35,6 +37,8 @@ class Endpoint:
 class Launch:
     def __init__(self, endpoint=None, error=None):
         self.endpoint, self.error, self.calls = endpoint or Endpoint(), error, 0
+        if error is not None and not hasattr(error, "native_endpoint_cleanup_state"):
+            error.native_endpoint_cleanup_state = "safe"
     def prepare(self):
         self.calls += 1
         if self.error:
@@ -44,7 +48,7 @@ class Launch:
 
 class Connection:
     def __init__(self, peer=None, error=None, *, retire=True, quarantine=False):
-        self.peer = VerifiedNativePipePeer(303) if peer is None else peer
+        self.peer = peer
         self.error, self.retire, self.quarantine = error, retire, quarantine
         self.calls = []
     def connect_and_verify(self, endpoint, *, timeout_ms):
@@ -55,7 +59,7 @@ class Connection:
             elif self.retire:
                 mark_endpoint_retiring(endpoint)
             raise self.error
-        return self.peer
+        return self.peer or VerifiedNativePipePeer(endpoint.process_id, endpoint.pipe_handle, endpoint.process_handle)
 
 
 class Stream:
@@ -133,7 +137,7 @@ def test_connect_timeout_validation(timeout):
     assert connection.calls == []
 
 
-@pytest.mark.parametrize("peer", [object(), VerifiedNativePipePeer(999)])
+@pytest.mark.parametrize("peer", [object(), VerifiedNativePipePeer(999, 101, 201), VerifiedNativePipePeer(303, 999, 201)])
 def test_invalid_connection_capability_quarantines_endpoint(peer):
     obj, _, _, _ = make(connection=Connection(peer=peer))
     endpoint = obj.prepare()
@@ -249,6 +253,15 @@ def test_launch_failure_without_resources_is_terminal_closed():
     assert obj.state is State.CLOSED and obj.last_error is failure and launch.calls == 1
     with pytest.raises(NativeEndpointOrchestratorError):
         obj.prepare()
+
+
+def test_launch_failure_with_quarantined_cleanup_is_not_misclassified_by_global_registry_delta():
+    failure = RuntimeError("failed launch cleanup uncertain")
+    failure.native_endpoint_cleanup_state = "quarantined"
+    obj, _, _, _ = make(launch_error=failure)
+    with pytest.raises(RuntimeError, match="cleanup uncertain"):
+        obj.prepare()
+    assert obj.state is State.QUARANTINED
 
 
 def test_owner_thread_enforced_before_any_coordinator_call():

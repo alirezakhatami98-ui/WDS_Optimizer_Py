@@ -41,9 +41,12 @@ class NativeEndpointStreamCoordinator:
         if type(timeout_ms) is not int or not 1 <= timeout_ms <= _MAX_TIMEOUT_MS:
             raise ValueError("timeout_ms must be between 1 and 120000.")
         expected_pid = getattr(endpoint, "process_id", None)
-        if type(expected_pid) is not int or not isinstance(verified_peer, VerifiedNativePipePeer) or verified_peer.process_id != expected_pid:
-            raise NativeEndpointStreamError("A matching verified peer is required before stream I/O.")
         pipe, process = getattr(endpoint, "pipe_handle", None), getattr(endpoint, "process_handle", None)
+        if (type(expected_pid) is not int or type(verified_peer) is not VerifiedNativePipePeer
+                or verified_peer.process_id != expected_pid
+                or verified_peer.pipe_handle != pipe
+                or verified_peer.process_handle != process):
+            raise NativeEndpointStreamError("A verified peer bound to this exact endpoint handle pair is required before stream I/O.")
         if type(pipe) is not int or pipe <= 0 or type(process) is not int or process <= 0:
             raise NativeEndpointStreamError("Endpoint handles are invalid.")
         return pipe, process

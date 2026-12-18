@@ -146,7 +146,14 @@ class NativeEndpointLaunchCoordinator:
 
     def prepare(self) -> PreparedNativeEndpoint:
         """Create and verify a pipe, then create/resume one fixed child in its Job."""
-        self._assert_owner_thread()
+        try:
+            self._assert_owner_thread()
+        except BaseException as exc:
+            try:
+                exc.native_endpoint_cleanup_state = "safe"
+            except BaseException:
+                pass
+            raise
         job_handle = pipe_handle = process_handle = thread_handle = 0
         descriptor = None
         primary_error: BaseException | None = None
@@ -264,6 +271,12 @@ class NativeEndpointLaunchCoordinator:
                     self._process_api, self._pipe_api, descriptor, primary_error, *cleanup_errors)
 
         assert primary_error is not None
+        cleanup_state = "quarantined" if (not process_exit_confirmed or cleanup_errors) else "safe"
+        try:
+            primary_error.native_endpoint_cleanup_state = cleanup_state
+        except BaseException:
+            # The Orchestrator treats missing disposition as unknown and fails closed.
+            pass
         if cleanup_errors:
             raise primary_error from cleanup_errors[0]
         raise primary_error
