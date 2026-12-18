@@ -9,6 +9,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -87,7 +88,7 @@ def test_process_creation_rejects_duplicate_or_job_handle_in_inheritance_list():
 
 
 _CHILD_SCRIPT = r"""
-import ctypes, os, sys
+import ctypes, os, sys, time
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel32.ReadFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
                               ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
@@ -132,6 +133,9 @@ if mode == "graceful":
 elif mode == "block":
     read_bytes(4)
     os._exit(36)
+elif mode == "hold":
+    while True:
+        time.sleep(1)
 os._exit(37)
 """
 
@@ -275,3 +279,110 @@ def test_native_closing_last_job_handle_terminates_child():
         )
     finally:
         _cleanup_native_child(api, state)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows APIs")
+@pytest.mark.skipif(
+    os.environ.get("WDS_RUN_WINDOWS_NATIVE_SUPERVISOR_PROBE") != "1",
+    reason="explicit opt-in native process/Job Object probe",
+)
+def test_native_coordinator_crash_terminates_job_child(tmp_path):
+    """A forcibly terminated coordinator must not leave its Job child alive."""
+    src_path = str(Path(__file__).resolve().parents[1] / "src")
+    child_script = tmp_path / "fixed_job_child.py"
+    child_script.write_text(_CHILD_SCRIPT, encoding="utf-8")
+    ready_file = tmp_path / "coordinator-ready.txt"
+    coordinator_script = r"""
+import ctypes, pathlib, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import Win32ProcessSupervisorApi
+child_script = pathlib.Path(sys.argv[2])
+ready_file = pathlib.Path(sys.argv[3])
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+api = Win32ProcessSupervisorApi(kernel32, last_error=ctypes.get_last_error)
+job = api.create_job_kill_on_close()
+to_child_read, to_child_write = api.create_pipe()
+from_child_read, from_child_write = api.create_pipe()
+api.set_handle_inheritable(to_child_write, False)
+api.set_handle_inheritable(from_child_read, False)
+args = [sys.executable, "-I", str(child_script),
+        str(to_child_read), str(from_child_write), "0", "hold"]
+created = api.create_suspended_process_in_job(
+    sys.executable, subprocess.list2cmdline(args),
+    inherited_handles=(to_child_read, from_child_write), job_handle=job)
+api.close_handle(to_child_read)
+api.close_handle(from_child_write)
+if not api.is_process_in_job(created.process_handle, job):
+    raise RuntimeError("child was not assigned to its Job Object")
+api.resume_thread(created.thread_handle)
+if api.read_exact(from_child_read, 5, timeout_seconds=10.0) != b"READY":
+    raise RuntimeError("child did not become ready")
+ready_file.write_text(str(created.process_id), encoding="ascii")
+while True:
+    time.sleep(1)
+"""
+    coordinator = None
+    coordinator_handle = None
+    child_handle = None
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.TerminateProcess.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    kernel32.TerminateProcess.restype = ctypes.c_int
+    kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+    kernel32.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))
+    kernel32.GetExitCodeProcess.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    kernel32.CloseHandle.restype = ctypes.c_int
+    SYNCHRONIZE = 0x00100000
+    PROCESS_TERMINATE = 0x0001
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    WAIT_OBJECT_0 = 0x00000000
+    WAIT_TIMEOUT = 0x00000102
+    CRASH_EXIT_CODE = 0xE0434343
+    try:
+        coordinator = subprocess.Popen(
+            [sys.executable, "-I", "-c", coordinator_script,
+             src_path, str(child_script), str(ready_file)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", close_fds=True)
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline and not ready_file.exists():
+            if coordinator.poll() is not None:
+                stderr = coordinator.stderr.read() if coordinator.stderr else ""
+                raise AssertionError(
+                    f"coordinator exited before readiness: rc={coordinator.returncode}, stderr={stderr!r}")
+            time.sleep(0.01)
+        assert ready_file.exists(), "coordinator did not publish child readiness"
+        child_pid = int(ready_file.read_text(encoding="ascii"))
+        child_handle = kernel32.OpenProcess(
+            SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, child_pid)
+        assert child_handle, f"OpenProcess(child) failed: {ctypes.get_last_error()}"
+        assert kernel32.WaitForSingleObject(child_handle, 0) == WAIT_TIMEOUT, (
+            "child exited before the coordinator crash was induced")
+        coordinator_handle = kernel32.OpenProcess(
+            PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0, coordinator.pid)
+        assert coordinator_handle, (
+            f"OpenProcess(coordinator) failed: {ctypes.get_last_error()}")
+        assert kernel32.TerminateProcess(coordinator_handle, CRASH_EXIT_CODE), (
+            f"TerminateProcess(coordinator) failed: {ctypes.get_last_error()}")
+        assert kernel32.WaitForSingleObject(coordinator_handle, 10000) == WAIT_OBJECT_0
+        coordinator.wait(timeout=5.0)
+        assert coordinator.returncode == CRASH_EXIT_CODE
+        assert kernel32.WaitForSingleObject(child_handle, 10000) == WAIT_OBJECT_0, (
+            "Job child remained alive after coordinator process termination")
+        child_exit = ctypes.c_uint32()
+        assert kernel32.GetExitCodeProcess(child_handle, ctypes.byref(child_exit))
+        assert child_exit.value != 259, "child still reports STILL_ACTIVE"
+    finally:
+        if coordinator is not None and coordinator.poll() is None:
+            coordinator.kill()
+            try:
+                coordinator.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                pass
+        for handle in (child_handle, coordinator_handle):
+            if handle:
+                kernel32.CloseHandle(handle)

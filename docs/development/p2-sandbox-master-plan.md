@@ -3810,3 +3810,20 @@ The implementation remains a disposable trusted-child prototype. No Service,
 production supervisor, native token inspection/impersonation, user algorithm
 execution, or hard storage quota enforcement is enabled. Stage 2D remains
 OPEN; Stage 3 remains BLOCKED.
+
+
+## 7.XX — Native Coordinator-crash containment probe added
+
+A new opt-in test exercises abrupt Coordinator-process termination. A
+disposable Coordinator creates a fixed trusted child inside a kill-on-close
+Job using the repository Win32 adapter, verifies membership before resume,
+and waits while the child remains non-cooperative. The harness opens the
+child process handle first, forcibly terminates the Coordinator, and then
+requires the child process handle to become signaled. The child does not
+depend on pipe EOF or cooperative shutdown.
+
+Local Windows execution is pending. The preceding Native adapter file passed
+6 tests in 0.62s, including the independent last-Job-handle-close case. This
+new test is not evidence until run locally. It does not prove SCM recovery,
+production Service behavior, native authentication, or hard storage quotas.
+Stage 2D remains OPEN; Stage 3 remains BLOCKED.
