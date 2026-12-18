@@ -3735,3 +3735,33 @@ the thread running as the client and the process should shut down. The
 proposed child boundary therefore requires process-fatal handling for
 revert failure. No native authentication code was enabled or implemented by
 this documentation update.
+
+
+## 7.XX — Stage 2D-3 disposable native supervisor prototype contract
+
+A focused Win32 contract is recorded in
+`p4.2-stage-2d3-disposable-native-supervisor-prototype-contract.md`.
+The next prototype is restricted to one fixed, repository-owned child process
+and a standard-user local test. It must retain the exact
+`PROCESS_INFORMATION.hProcess` returned by `CreateProcessW`; PID reopening
+is not an acceptable lifecycle mechanism.
+
+The prototype selects `PROC_THREAD_ATTRIBUTE_JOB_LIST` as the primary
+creation-time Job Object assignment mechanism, combined with
+`CREATE_SUSPENDED` and an `IsProcessInJob` check before `ResumeThread`.
+It must not silently fall back to post-creation assignment if JOB_LIST is
+unsupported. The Job handle remains non-inheritable and private; kill-on-last-
+handle-close is a separately tested behavior, not assumed from ordinary
+termination tests.
+
+The two directional anonymous-pipe channels are passed through an explicit
+`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. The inheritable-handle concurrency
+hazard is documented: production must control every process-creation path,
+not merely this one launch. The first implementation slice is limited to
+suspended creation/Job membership, handle allowlisting, graceful exit, and
+forced termination with process-object observation.
+
+This is a test-only trusted-child lifecycle prototype. It does not enable
+native impersonation, token inspection, production DACLs, Service installation,
+user algorithm execution, or hard storage enforcement. Stage 2D remains OPEN;
+Stage 3 remains BLOCKED.
