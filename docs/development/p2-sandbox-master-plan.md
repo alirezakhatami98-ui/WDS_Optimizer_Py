@@ -3510,3 +3510,20 @@ The new `p4.2-native-pipe-instance-owner-design.md` defines the next gates: per-
 - [ ] Authenticated v2 session/router integration (Stage 4).
 
 P4.2 remains OPEN. No Service installation/activation, privileged operation, machine-wide ACL change, or production Worker activation was performed or authorized.
+
+
+## P4.2 Stage 2A implementation checkpoint — native owner state model
+
+Added `service_native_pipe_owner_model.py` and
+`test_algorithm_api_sandbox_service_native_pipe_owner_model.py`. The
+platform-independent model covers ordered creation/connect/handshake,
+HELLO/HELLO_ACK sequencing, authentication and AUTH_COMPLETE gates, one
+outstanding I/O operation, operation-ID uniqueness, cancellation versus
+terminal completion, retirement-before-close, cleanup uncertainty,
+revert-failure FAIL_STOP, supervisor termination observation, and separate
+resource-close and owner-thread-exit observations.
+
+This is a pure model with no Win32 calls or native handles. Its tests are
+committed but target-Windows execution is pending. Stage 2A is implemented,
+not yet locally verified. Stages 2B–2D, Stage 3 native token inspection, and
+Stage 4 authenticated v2 dispatch remain open.
