@@ -346,6 +346,54 @@ def test_reader_parses_owner_control_and_each_allowed_ace_then_frees_allocations
     assert len([call for call in kernel.calls if call[0] == "LocalFree"]) == 4
 
 
+@pytest.mark.parametrize(
+    "address, offset, message",
+    [
+        (0x2000, 8, "expected ACL sequence"),
+        (0x1004, 8, "expected ACL sequence"),
+        (0x1008, 8, "complete ACE header"),
+        (0x1010, 8, "expected ACL sequence"),
+    ],
+)
+def test_ace_pointer_is_rejected_before_dereference(address, offset, message):
+    from wds_optimizer.algorithm_api.sandbox.service_win32_security_descriptor_api import (
+        _validate_ace_location,
+    )
+
+    with pytest.raises(Win32SecurityDescriptorError, match=message):
+        _validate_ace_location(
+            acl_base=0x1000,
+            acl_size=64,
+            bytes_in_use=32,
+            expected_offset=offset,
+            ace_address=address,
+            index=0,
+        )
+
+
+@pytest.mark.parametrize(
+    "header, available, expected, message",
+    [
+        (bytes([1, 1, 0, 0, 0, 0, 0, 5]), 12, 12, None),
+        (bytes([1, 2, 0, 0, 0, 0, 0, 5]), 12, None, "exceeds its ACE bounds"),
+        (bytes([2, 1, 0, 0, 0, 0, 0, 5]), 12, None, "invalid SID header"),
+        (bytes([1, 16, 0, 0, 0, 0, 0, 5]), 72, None, "invalid SID header"),
+    ],
+)
+def test_sid_header_length_is_bounded_before_win32_sid_calls(
+    header, available, expected, message
+):
+    from wds_optimizer.algorithm_api.sandbox.service_win32_security_descriptor_api import (
+        _sid_payload_length,
+    )
+
+    if message:
+        with pytest.raises(Win32SecurityDescriptorError, match=message):
+            _sid_payload_length(header, available=available, index=0)
+    else:
+        assert _sid_payload_length(header, available=available, index=0) == expected
+
+
 def test_verifier_accepts_defaulted_owner_when_sid_matches_token_owner():
     # A Named Pipe created from an SDDL descriptor without an explicit O:
     # owner can legitimately receive the creating token's TOKEN_OWNER SID.

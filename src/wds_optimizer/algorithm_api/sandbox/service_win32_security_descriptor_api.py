@@ -99,6 +99,48 @@ class _ACL_SIZE_INFORMATION(ctypes.Structure):
     ]
 
 
+def _validate_ace_location(
+    *,
+    acl_base: int,
+    acl_size: int,
+    bytes_in_use: int,
+    expected_offset: int,
+    ace_address: int,
+    index: int,
+) -> None:
+    """Validate GetAce's pointer before dereferencing any ACE memory."""
+    if (
+        acl_base <= 0
+        or acl_size < ctypes.sizeof(_ACL_HEADER)
+        or bytes_in_use < ctypes.sizeof(_ACL_HEADER)
+        or bytes_in_use > acl_size
+    ):
+        raise Win32SecurityDescriptorError("ACL bounds are invalid.")
+    expected_address = acl_base + expected_offset
+    if ace_address != expected_address:
+        raise Win32SecurityDescriptorError(
+            f"GetAce[{index}] returned a pointer outside the expected ACL sequence."
+        )
+    if expected_offset < ctypes.sizeof(_ACL_HEADER) or expected_offset > bytes_in_use - ACE_HEADER_SIZE:
+        raise Win32SecurityDescriptorError(
+            f"GetAce[{index}] does not point to a complete ACE header inside the ACL."
+        )
+
+
+def _sid_payload_length(sid_header: bytes, *, available: int, index: int) -> int:
+    """Derive SID length from its fixed header before any SID API dereference."""
+    if len(sid_header) != 8:
+        raise Win32SecurityDescriptorError(f"Allowed ACE {index} has a truncated SID header.")
+    revision = sid_header[0]
+    sub_authority_count = sid_header[1]
+    if revision != 1 or sub_authority_count > 15:
+        raise Win32SecurityDescriptorError(f"Allowed ACE {index} has an invalid SID header.")
+    sid_length = 8 + (4 * sub_authority_count)
+    if sid_length > available:
+        raise Win32SecurityDescriptorError(f"Allowed ACE {index} SID exceeds its ACE bounds.")
+    return sid_length
+
+
 def _configure_function(function: Any, argtypes: list[Any], restype: Any) -> None:
     if function is None:
         raise TypeError("Injected Win32 security API is missing a required function.")
@@ -314,6 +356,14 @@ class Win32SecurityDescriptorApi:
                     raise self._error(f"GetAce[{index}]")
                 if not ace_pointer.value:
                     raise Win32SecurityDescriptorError(f"GetAce[{index}] returned NULL.")
+                _validate_ace_location(
+                    acl_base=int(dacl.value),
+                    acl_size=acl_size,
+                    bytes_in_use=bytes_in_use,
+                    expected_offset=parsed_ace_bytes,
+                    ace_address=int(ace_pointer.value),
+                    index=index,
+                )
                 header = ctypes.cast(
                     ace_pointer, ctypes.POINTER(_ACE_HEADER)
                 ).contents
@@ -326,8 +376,13 @@ class Win32SecurityDescriptorApi:
                     )
                 access_mask: int | None = None
                 trustee_sid: str | None = None
+                if ace_size > bytes_in_use - parsed_ace_bytes:
+                    raise Win32SecurityDescriptorError(
+                        f"ACE {index} extends beyond ACL bytes-in-use."
+                    )
                 if ace_type == ACCESS_ALLOWED_ACE_TYPE:
-                    if ace_size < ACCESS_ALLOWED_ACE_SID_OFFSET + 8:
+                    sid_available = ace_size - ACCESS_ALLOWED_ACE_SID_OFFSET
+                    if sid_available < 8:
                         raise Win32SecurityDescriptorError(
                             f"Allowed ACE {index} is too small to contain a SID."
                         )
@@ -335,14 +390,22 @@ class Win32SecurityDescriptorApi:
                         ace_pointer, ctypes.POINTER(_ACCESS_ALLOWED_ACE)
                     ).contents
                     sid_address = int(ace_pointer.value) + ACCESS_ALLOWED_ACE_SID_OFFSET
+                    sid_header = ctypes.string_at(sid_address, 8)
+                    expected_sid_length = _sid_payload_length(
+                        sid_header, available=sid_available, index=index
+                    )
+                    if expected_sid_length != sid_available:
+                        raise Win32SecurityDescriptorError(
+                            f"Allowed ACE {index} contains trailing or truncated SID data."
+                        )
                     if not self._advapi32.IsValidSid(ctypes.c_void_p(sid_address)):
                         raise Win32SecurityDescriptorError(
                             f"Allowed ACE {index} contains an invalid SID."
                         )
                     sid_length = int(self._advapi32.GetLengthSid(ctypes.c_void_p(sid_address)))
-                    if sid_length < 8 or sid_length != ace_size - ACCESS_ALLOWED_ACE_SID_OFFSET:
+                    if sid_length != expected_sid_length:
                         raise Win32SecurityDescriptorError(
-                            f"Allowed ACE {index} contains an invalid or truncated SID."
+                            f"Allowed ACE {index} SID length disagrees with its bounded header."
                         )
                     access_mask = int(allowed.Mask)
                     trustee_sid = self._sid_to_string(sid_address)
