@@ -217,6 +217,47 @@ def test_local_free_failure_is_not_silently_ignored():
 
 
 
+
+def test_open_process_token_failure_closes_unexpected_partial_handle():
+    reader, fake = make_reader()
+
+    def fail_with_partial_handle(_process, _access, output):
+        ctypes.cast(output, ctypes.POINTER(ctypes.c_void_p)).contents.value = 0x1234
+        fake.errors.insert(0, 5)
+        return 0
+
+    fake.advapi.OpenProcessToken.callback = fail_with_partial_handle
+    with pytest.raises(Win32TokenIdentityError, match="OpenProcessToken.*error 5"):
+        reader.read_current_process_identity()
+    assert fake.kernel.CloseHandle.calls == 1
+
+
+def test_partial_token_handle_cleanup_failure_is_chained_to_open_failure():
+    reader, fake = make_reader(FakeApis(close_result=0))
+
+    def fail_with_partial_handle(_process, _access, output):
+        ctypes.cast(output, ctypes.POINTER(ctypes.c_void_p)).contents.value = 0x1234
+        fake.errors.insert(0, 5)
+        return 0
+
+    fake.advapi.OpenProcessToken.callback = fail_with_partial_handle
+    fake.errors.append(6)
+    with pytest.raises(Win32TokenIdentityError, match="OpenProcessToken.*error 5") as caught:
+        reader.read_current_process_identity()
+    assert isinstance(caught.value.__cause__, Win32TokenIdentityError)
+    assert "CloseHandle(partial token)" in str(caught.value.__cause__)
+
+
+def test_invalid_sid_is_rejected_without_fabricating_a_win32_error():
+    reader, fake = make_reader()
+    fake.advapi.IsValidSid.callback = lambda _sid: 0
+
+    with pytest.raises(Win32TokenIdentityError, match="not a valid SID"):
+        reader.read_current_process_identity()
+
+    assert fake.advapi.ConvertSidToStringSidW.calls == 0
+    assert fake.kernel.CloseHandle.calls == 1
+
 def test_native_token_calls_are_restricted_to_constructing_os_thread():
     reader, fake = make_reader()
     errors = []

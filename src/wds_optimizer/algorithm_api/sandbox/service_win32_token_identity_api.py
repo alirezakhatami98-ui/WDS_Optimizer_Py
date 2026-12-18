@@ -208,7 +208,7 @@ class Win32TokenIdentityApi:
             required=sid_length, label=label,
         )
         if not self._advapi32.IsValidSid(ctypes.c_void_p(address)):
-            raise self._error(f"IsValidSid({label})", 1337)
+            raise Win32TokenIdentityError(f"{label} is not a valid SID.")
         native_length = int(self._advapi32.GetLengthSid(ctypes.c_void_p(address)))
         if native_length != sid_length or not 8 <= native_length <= MAX_SID_LENGTH:
             raise Win32TokenIdentityError(f"{label} SID length is inconsistent.")
@@ -267,7 +267,15 @@ class Win32TokenIdentityApi:
             process, TOKEN_QUERY, ctypes.byref(token)
         ):
             error_code = int(self._last_error())
-            raise self._error("OpenProcessToken", error_code)
+            primary_error = self._error("OpenProcessToken", error_code)
+            # The output is initialized to NULL, but defensively release an
+            # unexpected partial handle before propagating the API failure.
+            if token.value and not self._kernel32.CloseHandle(token):
+                cleanup_code = int(self._last_error())
+                raise primary_error from self._error(
+                    "CloseHandle(partial token)", cleanup_code
+                )
+            raise primary_error
         if not token.value:
             raise Win32TokenIdentityError(
                 "OpenProcessToken succeeded without returning a token handle."
