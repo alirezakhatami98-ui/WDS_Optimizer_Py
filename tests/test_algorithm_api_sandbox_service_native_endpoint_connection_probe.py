@@ -219,8 +219,11 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
         "k.CloseHandle.restype=ctypes.c_int\n"
         "if not k.CloseHandle(h): raise OSError(ctypes.get_last_error(),'CloseHandle failed')\n"
     )
+    # -I isolates the interpreter from user configuration, but still imports
+    # site. -S suppresses site initialization and its .pth/sitecustomize hooks,
+    # keeping this disposable endpoint client to the exact fixed script below.
     command_line = subprocess.list2cmdline(
-        [sys.executable, "-I", "-c", child_code, pipe_name]
+        [sys.executable, "-I", "-S", "-c", child_code, pipe_name]
     )
     launch = NativeEndpointLaunchCoordinator(
         process_api=process_api,

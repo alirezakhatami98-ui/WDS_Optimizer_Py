@@ -4325,10 +4325,16 @@ read-only process query identified a Python executable and
 `STILL_ACTIVE` exit status. A later CIM query found that PID had exited before
 post-run inspection, so its parent and command line remain unknown.
 
-The next diagnostic enhancement captures a Toolhelp32 process snapshot at the
-mismatch point and records the unexpected peer's parent PID and executable
-name alongside the existing full image path and exit status. This is
-diagnostic-only: it does not accept the peer, relax the DACL, alter the exact
-PID comparison, or change endpoint lifecycle behavior. Mock verification and
-one opt-in Native rerun are required. Stage 2D remains OPEN; Stage 3 remains
-BLOCKED; hard storage quotas remain unresolved.
+The Toolhelp32 snapshot identified the unexpected Python peer as a direct
+child of the exact CreateProcessW-launched Python process
+(`created_pid=13948`, `peer_pid=14152`, parent image `python.exe`). This
+narrows the investigation: the launched interpreter is creating a second
+Python process before the pipe connection. One plausible source is system-level
+Python site initialization (.pth or sitecustomize), because `-I` does not
+suppress importing `site`. The disposable probe command now adds `-S` to
+suppress site initialization and keep the child to the fixed script. This is
+a diagnostic isolation change only; it does not accept an unexpected peer,
+relax the DACL, alter exact PID comparison, or change endpoint lifecycle
+behavior. Mock verification and one opt-in Native rerun are required. Stage
+2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
+unresolved.
