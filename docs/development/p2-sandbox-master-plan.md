@@ -4246,3 +4246,18 @@ Focused failure-injection tests cover primary-error preservation and cleanup
 uncertainty. This change is not yet locally verified; the endpoint composition
 slice remains gated on the user's test results. No Native endpoint, client
 authentication, Service, or Worker is enabled.
+
+## P4.2 Disposable endpoint Coordinator — pure model added, local verification pending
+
+Added a Python-only lifecycle model and focused tests for the no-inheritance
+Coordinator sequence: strict pipe preflight; suspended fixed-child creation
+with retained process/thread handles and handle inheritance disabled; expected
+Job membership before resume; exact prior suspend-count validation; connect;
+server-observed peer PID equality with the retained CreateProcessW result;
+and an independent unsignaled retained-process-handle check before READY.
+Mismatch and preflight failures retire the model; uncertain cleanup quarantines
+it. The model does not call Win32, create a pipe/process, authenticate a token,
+or implement READY/STOP/STOPPED framing. Await local py_compile and Mock tests.
+Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
+unresolved.
+
