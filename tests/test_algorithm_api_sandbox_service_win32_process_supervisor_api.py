@@ -22,7 +22,6 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api im
     WAIT_OBJECT_0,
     WAIT_TIMEOUT,
     Win32ProcessSupervisorApi,
-    _configure_prototypes,
 )
 
 
@@ -87,14 +86,6 @@ def test_process_creation_rejects_duplicate_or_job_handle_in_inheritance_list():
         )
 
 
-pytestmark_native = [
-    pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows APIs"),
-    pytest.mark.skipif(
-        os.environ.get("WDS_RUN_WINDOWS_NATIVE_SUPERVISOR_PROBE") != "1",
-        reason="explicit opt-in native process/Job Object probe",
-    ),
-]
-
 _CHILD_SCRIPT = r"""
 import ctypes, os, sys
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -107,7 +98,8 @@ kernel32.WriteFile.restype = ctypes.c_int
 kernel32.SetEvent.argtypes = [ctypes.c_void_p]
 kernel32.SetEvent.restype = ctypes.c_int
 
-read_handle, write_handle, sentinel_handle, mode = map(int, sys.argv[1:])
+read_handle, write_handle, sentinel_handle = map(int, sys.argv[1:4])
+mode = sys.argv[4]
 
 def write_bytes(data):
     buffer = ctypes.create_string_buffer(data, len(data))
@@ -228,7 +220,6 @@ def _cleanup_native_child(api, state):
                     pass
 
 
-@pytest.mark.parametrize("mode", ["graceful"])
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows APIs")
 @pytest.mark.skipif(
     os.environ.get("WDS_RUN_WINDOWS_NATIVE_SUPERVISOR_PROBE") != "1",
