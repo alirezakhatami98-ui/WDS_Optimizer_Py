@@ -177,6 +177,92 @@ def test_get_security_info_error_remains_primary_when_partial_cleanup_fails():
     assert kernel.calls[-1][1][0].value == 0x8881
 
 
+def test_get_security_info_success_with_null_descriptor_is_rejected_without_free():
+    reader, advapi, kernel = make_reader()
+    advapi.GetSecurityInfo.callback = lambda *_args: 0
+
+    with pytest.raises(Win32SecurityDescriptorError, match="without returning"):
+        reader.read_named_pipe_security_descriptor(0x1234)
+
+    assert kernel.calls == []
+
+
+@pytest.mark.parametrize(
+    "failure_at, message",
+    [
+        ("GetSecurityDescriptorOwner", "GetSecurityDescriptorOwner"),
+        ("GetSecurityDescriptorControl", "GetSecurityDescriptorControl"),
+        ("GetSecurityDescriptorDacl", "GetSecurityDescriptorDacl"),
+        ("GetAclInformation", "GetAclInformation"),
+    ],
+)
+def test_descriptor_is_freed_once_when_each_descriptor_reader_stage_fails(
+    failure_at, message
+):
+    import struct
+
+    reader, advapi, kernel = make_reader()
+    descriptor_address = 0x7770
+    sid_bytes = bytes([1, 1, 0, 0, 0, 0, 0, 5]) + struct.pack("<I", 21)
+    sid_buffer = ctypes.create_string_buffer(sid_bytes)
+    sid_text = ctypes.create_unicode_buffer("S-1-5-21")
+    acl_bytes = struct.pack("<BBHHH", ACL_REVISION, 0, 8, 0, 0)
+    acl_buffer = ctypes.create_string_buffer(acl_bytes)
+    kernel.results["LocalFree"] = 0
+
+    def get_security_info(*args):
+        ctypes.cast(args[-1], ctypes.POINTER(ctypes.c_void_p)).contents.value = descriptor_address
+        return 0
+
+    def get_owner(_descriptor, owner_out, defaulted_out):
+        ctypes.cast(owner_out, ctypes.POINTER(ctypes.c_void_p)).contents.value = ctypes.addressof(sid_buffer)
+        ctypes.cast(defaulted_out, ctypes.POINTER(ctypes.c_int)).contents.value = 0
+        return 0 if failure_at == "GetSecurityDescriptorOwner" else 1
+
+    def get_control(_descriptor, control_out, revision_out):
+        ctypes.cast(control_out, ctypes.POINTER(ctypes.c_ushort)).contents.value = SE_DACL_PRESENT | SE_DACL_PROTECTED
+        ctypes.cast(revision_out, ctypes.POINTER(ctypes.c_uint32)).contents.value = 1
+        return 0 if failure_at == "GetSecurityDescriptorControl" else 1
+
+    def get_dacl(_descriptor, present_out, dacl_out, defaulted_out):
+        ctypes.cast(present_out, ctypes.POINTER(ctypes.c_int)).contents.value = 1
+        ctypes.cast(dacl_out, ctypes.POINTER(ctypes.c_void_p)).contents.value = ctypes.addressof(acl_buffer)
+        ctypes.cast(defaulted_out, ctypes.POINTER(ctypes.c_int)).contents.value = 0
+        return 0 if failure_at == "GetSecurityDescriptorDacl" else 1
+
+    def get_acl_info(_acl, info_out, _length, _info_class):
+        if failure_at == "GetAclInformation":
+            return 0
+        values = ctypes.cast(info_out, ctypes.POINTER(ctypes.c_uint32))
+        values[0] = 0
+        values[1] = 8
+        values[2] = 0
+        return 1
+
+    def convert_sid(_sid, output):
+        ctypes.cast(output, ctypes.POINTER(ctypes.c_void_p)).contents.value = ctypes.addressof(sid_text)
+        return 1
+
+    advapi.GetSecurityInfo.callback = get_security_info
+    advapi.GetSecurityDescriptorOwner.callback = get_owner
+    advapi.GetSecurityDescriptorControl.callback = get_control
+    advapi.GetSecurityDescriptorDacl.callback = get_dacl
+    advapi.GetAclInformation.callback = get_acl_info
+    advapi.IsValidSid.callback = lambda *_args: 1
+    advapi.GetLengthSid.callback = lambda *_args: len(sid_bytes)
+    advapi.ConvertSidToStringSidW.callback = convert_sid
+
+    with pytest.raises(Win32SecurityDescriptorError, match=message):
+        reader.read_named_pipe_security_descriptor(0x1234)
+
+    freed = [call[1][0].value for call in kernel.calls if call[0] == "LocalFree"]
+    assert freed.count(descriptor_address) == 1
+    if failure_at == "GetSecurityDescriptorOwner":
+        assert len(freed) == 1
+    else:
+        assert freed.count(ctypes.addressof(sid_text)) == 1
+
+
 def test_invalid_pipe_handle_is_rejected_before_api_call():
     reader, advapi, kernel = make_reader()
     with pytest.raises(ValueError):

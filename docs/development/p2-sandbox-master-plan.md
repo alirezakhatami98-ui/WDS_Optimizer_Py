@@ -4062,3 +4062,11 @@ failure-injection cases in this checkpoint still require local execution.
 All evidence remains Python/Mock only; Native GetSecurityInfo/LocalFree
 behavior and the endpoint remain unverified. Stage 2D remains OPEN and
 Stage 3 remains BLOCKED.
+
+
+Reader failure-path coverage extension: the Mock suite now checks a
+successful GetSecurityInfo call that returns a null descriptor, plus failures
+from GetSecurityDescriptorOwner, GetSecurityDescriptorControl,
+GetSecurityDescriptorDacl, and GetAclInformation. It verifies exactly-once
+descriptor release and, where acquired, owner SID string release. These new
+tests require local execution; native behavior remains unverified.
