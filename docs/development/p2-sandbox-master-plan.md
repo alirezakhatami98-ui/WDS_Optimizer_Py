@@ -11,7 +11,7 @@
 
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD at this update:** `77b2918fb8d14408f3366cdcbc8610a0c96ef289`
+**Verified remote HEAD at this update:** `3a9c75d1de315b7030512a64895d6b3fc9b5c4a7`
 **P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and the endpoint launch/connection Mock composition have user-reported passing evidence. The opt-in Native endpoint connection probe is **NOT PASSING**: the server reported a pipe client PID different from the exact CreateProcessW child PID. The mismatch remains fail-closed. A read-only diagnostic identified the unexpected PID as a live Python process at sampling time, but the process exited before post-run CIM inspection. Immediate peer/parent process-tree diagnostics are the next investigation step. Stage 2D remains OPEN.
 **Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.
 **Native Named Pipe:** one opt-in local Windows transport probe passed. This is not a production listener and does not establish effective DACL policy or remote-client rejection from a second machine.
@@ -27,12 +27,12 @@
 - Stage 2C opt-in native local Named Pipe vertical slice: **1 passed in 0.48s**.
 - Stage 2D-1 original independent-process fail-stop probe: **1 passed in 0.96s**.
 - Stage 2D-2 rerun after assertion correction: **21 passed in 2.20s** across the opt-in supervisor lifecycle probe, native pipe owner model, and inspection-thread owner suites. The three process cases covered supervisor termination, spontaneous crash observation, and graceful-exit observation.
-- Latest endpoint-connection focused Mock run: **75 passed, 1 skipped**. The pure peer-PID parser test passed; the Native probe remains opt-in.
-- Latest opt-in Native endpoint connection probe: **FAILED CLOSED**. CreateProcessW PID and retained hProcess PID both equaled `1544`; GetNamedPipeClientProcessId reported `17376`. A same-run read-only snapshot identified the peer image as Python and exit code `259` (STILL_ACTIVE). The process was no longer present when the user ran post-test CIM inspection. This does not establish the peer's parent or command line.
+- Latest endpoint-connection focused Mock run at `3a9c75d`: **76 passed, 1 skipped** in 1.15s.
+- Latest opt-in Native endpoint connection probe: **FAILED CLOSED**. CreateProcessW PID and retained hProcess PID both equaled `16496`; GetNamedPipeClientProcessId reported `7668`. Toolhelp32 identified `7668` as a live Python child process whose direct parent was `16496`. Adding `-S` did not prevent this second process. A likely Windows-specific explanation is that the venv's `sys.executable` is a redirector that launches the base interpreter; this remains a hypothesis until tested by launching `sys._base_executable` directly.
 
 ### P4.2 next action
 
-Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. The Stage 2D-3 supervisor-boundary and disposable no-inheritance endpoint design reviews are recorded. The active implementation gate is the disposable endpoint's effective security-descriptor reader/verifier, followed by endpoint orchestration and Mock/failure-injection tests. The reader uses `GetSecurityInfo` with `SE_KERNEL_OBJECT` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates the owner, protected non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The reader does not derive token SIDs or authorize clients. The `PIPE_ACCESS_DUPLEX` server handle already receives `FILE_GENERIC_READ`, which includes DACL-read access (`READ_CONTROL`); do not add a standalone `READ_CONTROL` bit to `dwOpenMode`. The creator ACE's effective read-back mask is the mapped `FILE_GENERIC_READ | FILE_GENERIC_WRITE` value `0x0012019F`, while the client ACE remains `0x00000003`. Native descriptor behavior remains unverified, and no Native endpoint probe is enabled.
+Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. The Stage 2D-3 supervisor-boundary and disposable no-inheritance endpoint design reviews are recorded. The active Native endpoint investigation is to launch the probe using the base Python executable rather than the Windows virtual-environment executable, then rerun the exact-child PID check. The PID check remains mandatory and fail-closed. The reader uses `GetSecurityInfo` with `SE_KERNEL_OBJECT` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates the owner, protected non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The reader does not derive token SIDs or authorize clients. The `PIPE_ACCESS_DUPLEX` server handle already receives `FILE_GENERIC_READ`, which includes DACL-read access (`READ_CONTROL`); do not add a standalone `READ_CONTROL` bit to `dwOpenMode`. The creator ACE's effective read-back mask is the mapped `FILE_GENERIC_READ | FILE_GENERIC_WRITE` value `0x0012019F`, while the client ACE remains `0x00000003`. Native descriptor behavior remains unverified, and no Native endpoint probe is enabled.
 
 Stage 3 native caller-token inspection remains blocked until the complete Stage 2D gate is independently reviewed.
 
@@ -4338,3 +4338,22 @@ relax the DACL, alter exact PID comparison, or change endpoint lifecycle
 behavior. Mock verification and one opt-in Native rerun are required. Stage
 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
 unresolved.
+
+
+## Native endpoint probe — bypass Windows venv executable redirector hypothesis
+
+At commit `3a9c75d`, the focused endpoint suite passed **76 tests, 1
+expected skip**. The opt-in Native probe still failed closed: the exact
+CreateProcessW PID and retained process-handle PID were both `16496`, while
+the server-reported Named Pipe client PID was `7668`. Toolhelp32 showed
+that `7668` was a live `python.exe` process directly parented by `16496`.
+The previous `-I -S` isolation did not remove the extra process.
+
+The next diagnostic change launches `sys._base_executable` (falling back
+to `sys.executable` only if unavailable) as both the explicit
+CreateProcessW application name and the command-line executable. This tests
+the hypothesis that the Windows virtual-environment `python.exe` is a
+redirector that starts the base interpreter as a second process. No PID
+comparison is relaxed; an unexpected peer continues to be rejected. Await
+focused Mock verification and a new opt-in Native run. Stage 2D remains OPEN;
+Stage 3 remains BLOCKED; hard storage quotas remain unresolved.

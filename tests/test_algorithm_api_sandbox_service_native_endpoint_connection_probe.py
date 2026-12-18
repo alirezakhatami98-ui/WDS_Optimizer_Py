@@ -219,11 +219,13 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
         "k.CloseHandle.restype=ctypes.c_int\n"
         "if not k.CloseHandle(h): raise OSError(ctypes.get_last_error(),'CloseHandle failed')\n"
     )
-    # -I isolates the interpreter from user configuration, but still imports
-    # site. -S suppresses site initialization and its .pth/sitecustomize hooks,
-    # keeping this disposable endpoint client to the exact fixed script below.
+    # Launch the base interpreter directly. On Windows, a virtual-environment
+    # python.exe may be a redirector that starts the base interpreter as a
+    # second process; the pipe server would then correctly report that child PID.
+    # -I and -S keep the disposable client isolated from Python/site startup hooks.
+    probe_executable = getattr(sys, "_base_executable", None) or sys.executable
     command_line = subprocess.list2cmdline(
-        [sys.executable, "-I", "-S", "-c", child_code, pipe_name]
+        [probe_executable, "-I", "-S", "-c", child_code, pipe_name]
     )
     launch = NativeEndpointLaunchCoordinator(
         process_api=process_api,
@@ -232,7 +234,7 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
         token_identity_api=identity_api,
         security_descriptor_factory=build_named_pipe_security_attributes,
         pipe_name=pipe_name,
-        application_name=sys.executable,
+        application_name=probe_executable,
         command_line=command_line,
     )
 
