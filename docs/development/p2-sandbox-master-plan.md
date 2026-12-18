@@ -3458,3 +3458,24 @@ dedicated OS-thread owner and native Named Pipe backend remain unimplemented.
 A focused regression test was added for protocol violation combined with
 close failure. **Execution is pending**; no Python test result, direct Windows
 native evidence, actual Named Pipe transport, or Service deployment is claimed.
+
+
+## P4.2 — bounded inspection owner thread foundation (2026-12-18)
+
+Added `sandbox/service_inspection_thread_owner.py` and focused tests. The
+owner creates its own daemon OS thread, obtains the thread ID from inside the
+thread, and serializes one fixed inspection callback through a bounded queue
+(maximum one waiting command). No caller-provided thread ID or arbitrary
+command dispatch is accepted. Reentrant submission is rejected.
+
+Callback failure and execution timeout permanently quarantine the owner.
+A timeout does not kill a Python thread: the owner may remain alive while a
+blocked callback unwinds, and is reported STOPPED only after actual thread
+exit. Shutdown is bounded and returns success only when thread exit is
+confirmed.
+
+This is a Python concurrency foundation only. It is not connected to the
+Ctypes token provider, impersonation/revert, native pipe-handle ownership,
+or native accept/read/write/close. The native provider remains disabled;
+no Native Windows enforcement, Service deployment, or Production readiness
+is claimed. Local Python tests are pending.
