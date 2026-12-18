@@ -4,6 +4,7 @@ import threading
 import pytest
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_stream_coordinator import NativeEndpointStreamCoordinator, NativeEndpointStreamError
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_connection_coordinator import VerifiedNativePipePeer
+from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_lifecycle import endpoint_is_quarantined
 from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import OVERLAPPED, PipeIoCompletion, PipeIoCompletionStatus, PipeIoStartResult, PipeIoStartStatus
 from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
 
@@ -189,7 +190,7 @@ def test_event_close_failure_quarantines_disconnected_endpoint():
     endpoint = Endpoint()
     with pytest.raises(RuntimeError, match="transient close failure"):
         coordinator.write_all(endpoint, b"x", verified_peer=verified_peer())
-    assert endpoint._quarantined
+    assert endpoint_is_quarantined(endpoint)
     assert ("disconnect", 101) in pipe.calls
     assert endpoint._quarantine_resources
     before = list(pipe.calls)

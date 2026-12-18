@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import threading
 import pytest
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_connection_coordinator import NativeEndpointConnectionCoordinator, NativeEndpointConnectionError
+from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_lifecycle import endpoint_is_quarantined
 from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import PipeIoCompletion, PipeIoCompletionStatus, PipeIoStartStatus
 from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
 
@@ -113,7 +114,7 @@ def test_uncertain_connect_drain_quarantines_and_preserves_event_and_pipe():
     endpoint = Endpoint()
     with pytest.raises(NativeEndpointConnectionError, match="quarantined"):
         c.connect_and_verify(endpoint, timeout_ms=1)
-    assert endpoint._quarantined
+    assert endpoint_is_quarantined(endpoint)
     assert not any(call[0] in ("disconnect", "close") for call in pipe.calls)
     assert endpoint._quarantine_resources
 
