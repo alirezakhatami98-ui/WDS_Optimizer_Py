@@ -3854,3 +3854,15 @@ CreateProcess/attribute-list failure paths, concurrent handle-inheritance
 races, SCM recovery, production Service behavior, native authentication, or
 hard storage quotas. Stage 2D remains OPEN; Stage 3 remains BLOCKED.
 
+## 7.XX — Coordinator probe readiness-publication race correction
+
+The first combined Native run after adding the suspended-startup case reported
+7 passed and 1 failed. The failing running-child Coordinator-crash probe saw
+its readiness file before the PID write had completed; the failure was an
+empty payload `ValueError`, not a failed Job Object termination assertion.
+The suspended-child Coordinator-crash probe passed. Both Coordinator test
+scripts now publish readiness by writing a temporary sibling file and
+atomically renaming it into place, so the harness cannot observe a partially
+written PID. This test-only correction awaits a repeat Native run. Do not
+count the running-child crash case as closed until that rerun passes.
+

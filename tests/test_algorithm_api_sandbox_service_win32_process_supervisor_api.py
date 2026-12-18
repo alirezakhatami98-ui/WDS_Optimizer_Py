@@ -318,7 +318,9 @@ if not api.is_process_in_job(created.process_handle, job):
 api.resume_thread(created.thread_handle)
 if api.read_exact(from_child_read, 5, timeout_seconds=10.0) != b"READY":
     raise RuntimeError("child did not become ready")
-ready_file.write_text(str(created.process_id), encoding="ascii")
+ready_tmp = ready_file.with_name(ready_file.name + ".tmp")
+ready_tmp.write_text(str(created.process_id), encoding="ascii")
+ready_tmp.replace(ready_file)
 while True:
     time.sleep(1)
 """
@@ -423,7 +425,9 @@ if not api.is_process_in_job(created.process_handle, job):
     raise RuntimeError("suspended child was not assigned to its Job Object")
 # Publish only after creation-time Job assignment has been verified. The
 # primary thread is deliberately never resumed in this crash scenario.
-ready_file.write_text(str(created.process_id), encoding="ascii")
+ready_tmp = ready_file.with_name(ready_file.name + ".tmp")
+ready_tmp.write_text(str(created.process_id), encoding="ascii")
+ready_tmp.replace(ready_file)
 while True:
     time.sleep(1)
 """
@@ -498,4 +502,3 @@ while True:
         for handle in (child_handle, coordinator_handle):
             if handle:
                 kernel32.CloseHandle(handle)
-
