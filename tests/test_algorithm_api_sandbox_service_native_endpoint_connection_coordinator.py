@@ -1,5 +1,5 @@
 """Mock tests for bounded native endpoint connection and PID binding."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import threading
 import pytest
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_connection_coordinator import NativeEndpointConnectionCoordinator, NativeEndpointConnectionError
@@ -13,6 +13,7 @@ class Endpoint:
     process_handle: int = 201
     process_id: int = 303
     _closed: bool = False
+    _capability_identity: object = field(default_factory=object, repr=False)
 
 class Process:
     def __init__(self, wait=WAIT_TIMEOUT):
@@ -51,12 +52,16 @@ def make(process=None, pipe=None):
     return NativeEndpointConnectionCoordinator(process_api=p, pipe_api=n), p, n
 
 def test_pending_connect_verifies_exact_pid_and_live_process_handle():
-    c,p,n=make(); assert c.connect_and_verify(Endpoint(), timeout_ms=1234).process_id==303
+    c,p,n=make(); endpoint = Endpoint(); peer = c.connect_and_verify(endpoint, timeout_ms=1234)
+    assert peer.process_id == 303
+    assert peer.endpoint_identity is endpoint._capability_identity
+    assert (peer.pipe_handle, peer.process_handle) == (endpoint.pipe_handle, endpoint.process_handle)
     assert ("wait",(201,501),1234) in n.calls and p.calls==[(201,0)]
 
 def test_immediate_connect_still_checks_pid_and_process_liveness():
-    c,p,n=make(pipe=Pipe(start=PipeIoStartStatus.COMPLETED))
-    assert c.connect_and_verify(Endpoint()).process_id==303
+    c,p,n=make(pipe=Pipe(start=PipeIoStartStatus.COMPLETED)); endpoint = Endpoint()
+    peer = c.connect_and_verify(endpoint)
+    assert peer.process_id == 303 and peer.endpoint_identity is endpoint._capability_identity
     assert not any(x[0]=="wait" for x in n.calls)
 
 def test_pid_mismatch_disconnects_and_closes_event():
