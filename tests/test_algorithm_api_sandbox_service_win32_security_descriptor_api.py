@@ -343,7 +343,7 @@ def test_reader_parses_owner_control_and_each_allowed_ace_then_frees_allocations
     assert actual.aces[0].trustee_sid == "S-1-5-21"
     assert actual.aces[1].access_mask == PIPE_CLIENT_DATA_ACCESS
     assert actual.aces[1].trustee_sid == "S-1-5-22"
-    assert len([call for call in kernel.calls if call[0] == "LocalFree"]) == 3
+    assert len([call for call in kernel.calls if call[0] == "LocalFree"]) == 4
 
 
 def test_verifier_accepts_defaulted_owner_when_sid_matches_token_owner():
