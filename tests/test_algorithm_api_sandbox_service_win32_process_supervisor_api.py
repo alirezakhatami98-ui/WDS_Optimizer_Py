@@ -43,7 +43,7 @@ class _FakeKernel32:
         "SetInformationJobObject", "IsProcessInJob", "ResumeThread",
         "WaitForSingleObject", "TerminateProcess", "GetExitCodeProcess",
         "CreatePipe", "SetHandleInformation", "GetHandleInformation",
-        "CreateEventW", "SetEvent", "ReadFile", "WriteFile", "CloseHandle",
+        "CreateEventW", "SetEvent", "ReadFile", "WriteFile", "PeekNamedPipe", "CloseHandle",
     )
 
     def __init__(self):
