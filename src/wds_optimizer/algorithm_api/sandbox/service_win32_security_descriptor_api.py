@@ -17,6 +17,7 @@ from .errors import SandboxSetupError
 SE_FILE_OBJECT = 1
 OWNER_SECURITY_INFORMATION = 0x00000001
 DACL_SECURITY_INFORMATION = 0x00000004
+SE_OWNER_DEFAULTED = 0x0001
 SE_DACL_PRESENT = 0x0004
 SE_DACL_PROTECTED = 0x1000
 SE_DACL_DEFAULTED = 0x0008
@@ -47,6 +48,7 @@ class AceSnapshot:
 @dataclass(frozen=True, slots=True)
 class SecurityDescriptorSnapshot:
     owner_sid: str
+    owner_defaulted: bool
     control: int
     descriptor_revision: int
     dacl_present: bool
@@ -232,6 +234,8 @@ class Win32SecurityDescriptorApi:
             ctypes.byref(descriptor),
         ))
         if status != 0:
+            if descriptor.value:
+                self._local_free(int(descriptor.value), "Free failed GetSecurityInfo descriptor")
             raise self._error("GetSecurityInfo", status)
         if not descriptor.value:
             raise Win32SecurityDescriptorError(
@@ -320,7 +324,7 @@ class Win32SecurityDescriptorApi:
                     ).contents
                     sid_address = int(ace_pointer.value) + ACCESS_ALLOWED_ACE_SID_OFFSET
                     sid_length = int(self._advapi32.GetLengthSid(ctypes.c_void_p(sid_address)))
-                    if sid_length < 8 or sid_length > ace_size - ACCESS_ALLOWED_ACE_SID_OFFSET:
+                    if sid_length < 8 or sid_length != ace_size - ACCESS_ALLOWED_ACE_SID_OFFSET:
                         raise Win32SecurityDescriptorError(
                             f"Allowed ACE {index} contains an invalid or truncated SID."
                         )
@@ -336,6 +340,7 @@ class Win32SecurityDescriptorApi:
 
             return SecurityDescriptorSnapshot(
                 owner_sid=owner_sid,
+                owner_defaulted=bool(owner_defaulted.value),
                 control=int(control.value),
                 descriptor_revision=int(revision.value),
                 dacl_present=bool(dacl_present.value),
@@ -370,6 +375,8 @@ def verify_named_pipe_security_descriptor(
 
     if snapshot.owner_sid != expected_owner_sid:
         raise SandboxSetupError("Named Pipe security descriptor owner does not match policy.")
+    if snapshot.owner_defaulted or (snapshot.control & SE_OWNER_DEFAULTED):
+        raise SandboxSetupError("Defaulted owner is not accepted.")
     if snapshot.descriptor_revision != 1:
         raise SandboxSetupError("Unsupported security descriptor revision.")
     if not snapshot.dacl_present or not (snapshot.control & SE_DACL_PRESENT):

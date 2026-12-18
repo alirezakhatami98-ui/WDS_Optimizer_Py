@@ -4009,3 +4009,10 @@ GetSecurityInfo path is not yet verified. The eventual endpoint factory must
 open the pipe handle with `READ_CONTROL` so the owner/DACL query is authorized;
 it must not broaden access as a fallback. No endpoint, client authentication,
 or Service integration is enabled by this checkpoint.
+
+
+Reader hardening follow-up: the verifier now rejects defaulted owner metadata,
+the parser rejects trailing opaque bytes in a basic allowed ACE, and a
+non-null descriptor pointer returned alongside a failed GetSecurityInfo
+status is freed before propagating the failure. These checks are covered by
+the Mock suite; native behavior remains unverified.

@@ -14,6 +14,7 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_security_descriptor_api i
     OWNER_SECURITY_INFORMATION,
     PIPE_CLIENT_DATA_ACCESS,
     SE_DACL_PRESENT,
+    SE_OWNER_DEFAULTED,
     SE_DACL_PROTECTED,
     AceSnapshot,
     ExpectedAce,
@@ -88,6 +89,7 @@ def snapshot(
     )
     return SecurityDescriptorSnapshot(
         owner_sid=owner,
+        owner_defaulted=False,
         control=control,
         descriptor_revision=1,
         dacl_present=dacl_present,
@@ -120,7 +122,13 @@ def test_get_security_info_requests_only_owner_and_dacl_and_returns_descriptor()
     def get_info(handle, object_type, security_info, owner, group, dacl, sacl, out_sd):
         ctypes.cast(out_sd, ctypes.POINTER(ctypes.c_void_p)).contents.value = 0x7770
         return 0
-    advapi.GetSecurityInfo = get_info
+    class GetInfo(FakeFunction):
+        def __call__(self, *args):
+            self.owner.calls.append((self.name, args))
+            ctypes.cast(args[-1], ctypes.POINTER(ctypes.c_void_p)).contents.value = 0x7770
+            return 0
+    advapi.GetSecurityInfo = GetInfo("GetSecurityInfo", advapi)
+    kernel.results["LocalFree"] = 0
     # Force the first descriptor query to fail so the finally block is exercised.
     advapi.GetSecurityDescriptorOwner = FakeFunction("GetSecurityDescriptorOwner", advapi)
     advapi.GetSecurityDescriptorOwner.owner.results["GetSecurityDescriptorOwner"] = 0
@@ -136,10 +144,17 @@ def test_get_security_info_requests_only_owner_and_dacl_and_returns_descriptor()
 
 def test_get_security_info_failure_is_reported_without_freeing_null_descriptor():
     reader, advapi, kernel = make_reader()
-    advapi.GetSecurityInfo.owner.results["GetSecurityInfo"] = 5
+    class GetInfoFailure(FakeFunction):
+        def __call__(self, *args):
+            self.owner.calls.append((self.name, args))
+            ctypes.cast(args[-1], ctypes.POINTER(ctypes.c_void_p)).contents.value = 0x8880
+            return 5
+    advapi.GetSecurityInfo = GetInfoFailure("GetSecurityInfo", advapi)
+    kernel.results["LocalFree"] = 0
     with pytest.raises(Win32SecurityDescriptorError, match="5"):
         reader.read_named_pipe_security_descriptor(0x1234)
-    assert kernel.calls == []
+    assert kernel.calls[-1][0] == "LocalFree"
+    assert kernel.calls[-1][1][0].value == 0x8880
 
 
 def test_invalid_pipe_handle_is_rejected_before_api_call():
@@ -157,6 +172,8 @@ def test_invalid_pipe_handle_is_rejected_before_api_call():
         (snapshot(control=0), "no DACL"),
         (snapshot(dacl_present=False), "no DACL"),
         (snapshot(dacl_defaulted=True), "Defaulted"),
+        (snapshot(owner_defaulted=True), "Defaulted owner"),
+        (snapshot(control=SE_DACL_PRESENT | SE_DACL_PROTECTED | SE_OWNER_DEFAULTED), "Defaulted owner"),
         (snapshot(acl_revision=4), "revision"),
         (snapshot(aces=(AceSnapshot(1, 0, 20, 1, "S-1-5-21-1-2-3-1001"),)), "ACE count"),
         (snapshot(aces=(
