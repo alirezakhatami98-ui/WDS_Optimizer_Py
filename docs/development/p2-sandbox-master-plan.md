@@ -9,34 +9,32 @@
 
 ## 0. Live execution dashboard — authoritative project status
 
-**Last updated:** 2026-12-18
+**Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Historical starting/checkpoint HEAD for this documentation reconciliation:** `702869dd6ff5af9621d3299944f8248369b36a17` was the independently verified HEAD at the start of this task. It is historical and is not a claim about the HEAD after this or any later documentation commit.
-**Live remote HEAD:** Git refs and commit history are authoritative. This document must not claim that it contains the exact current remote HEAD; re-read `origin/work/p2-windows-sandbox` after fetch.
-**P4.2 Python transport lifecycle substage:** **COMPLETE** for the bounded Python lifecycle scope, including lock-scope and deterministic close-completion regression coverage.
-**Architecture review:** **COMPLETE**.
-**Architecture remediation:** **COMPLETE**.
-**Protocol v2:** recommended, pending formal contract review and adoption decision; v1 runtime behavior is preserved.
-**Stage 1:** not started.
-**Native Named Pipe implementation:** not started.
-**Native authentication:** unavailable for production.
-**Dedicated native thread ownership:** not implemented.
-**Hard storage quotas:** unresolved release gate.
-**P4.2:** open.
-**Preserved test evidence:** focused transport lifecycle suite **18 passed** (preserved 3.32s report); combined P4.2 suite **80 passed, 2 skipped** (preserved 3.55s report). Skips: non-Windows SDDL fail-closed test and opt-in native non-mutating SDDL conversion test (`WDS_RUN_WINDOWS_NAMED_PIPE_SDDL_TESTS != 1`).
-**Historical P4.2 native cleanup remediation:** `7797c6521e60bc55b6ae8372abbe9d00e644e4d6` separated logical retirement from native handle close-attempt state.
-**Historical close-completion implementation:** remote commit `3aac36a21304aef307969e67ae22ab73683d80f5` synchronizes callback completion; bounded Python lock-scope and deterministic wait-registration corrections remain historical lifecycle evidence only.
-**Starting repository HEAD for this remediation:** `d96057d`; `origin/work/p2-windows-sandbox` matched and the working tree was clean. **Previous P4.2 code-bearing commit:** `6ccb253`; documentation checkpoint `d96057d`. **P4.2 final memory/lifecycle checkpoint:** native SID layout parsing, dedicated-thread lease quarantine, token-close/revert cleanup, and stable external error handling are implemented as adapter/policy code. **Latest code-bearing commit:** `be5e874`. Native transport integration and direct evidence remain incomplete.
-**P4.2 remediation checkpoint (2026-12-17):** native TOKEN_USER/TOKEN_GROUPS inspection now retains original native buffers, validates embedded-pointer ranges and GROUPS layouts, and keeps handle/revert cleanup in the exception path. The authenticated router now requires a server-owned connection identifier; no live Named Pipe Service accept/dispatch path exists in repository source. Python/mocked native tests are not native transport evidence.
-**P4.2 integration checkpoint (2026-12-17):** an authenticated read-only Service-router wrapper now invokes a caller-snapshot provider, applies complete session/Run ownership policy, and scopes replay to connection/request identity. A native Named Pipe caller-token inspection adapter and fail-stop revert helpers exist, but native transport integration and direct Windows evidence remain pending. Session Resource Ledger is lock-protected and validates initial consistency.
-**Current P4 implementation checkpoint (2026-12-17):** pure session-token policy, Run-owner authorization, replay/operation registry policy, session and machine allocation accounting, protected-production deployment gate policy, evidence-level classification, and explicit Named Pipe SDDL construction helper added in source. These are Python/unit-tested or native-adapter components only; no native authentication or enforcement claim is made.
-**P4 focused test baseline:** exact command `.\.venv\Scripts\python.exe -m pytest -q tests/test_algorithm_api_sandbox_service_security.py tests/test_algorithm_api_sandbox_service_deployment.py tests/test_algorithm_api_sandbox_security_evidence.py tests/test_algorithm_api_sandbox_windows_named_pipe_security.py` — **15 passed, 1 skipped in 0.64s** on the target Windows host. The skipped Windows Named Pipe SDDL conversion test is the non-Windows fail-closed-path skip.
-**P4 focused-plus-related baseline:** exact command `.\.venv\Scripts\python.exe -m pytest -q -rs tests/test_algorithm_api_sandbox_service_security.py tests/test_algorithm_api_sandbox_service_deployment.py tests/test_algorithm_api_sandbox_security_evidence.py tests/test_algorithm_api_sandbox_windows_named_pipe_security.py tests/test_algorithm_api_sandbox_windows_pipes.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_acl.py tests/test_algorithm_api_sandbox_windows_resource_factory.py tests/test_algorithm_api_sandbox_windows_run_resources.py` — **65 passed, 1 skipped in 2.98s**. The broader existing Windows/sandbox regression command reported **196 passed, 9 opt-in native probes skipped in 40.21s**.
-**P4/P1 Windows-adapter baseline (2026-12-17):** broader Windows/P4 modules — **196 passed, 9 opt-in native probes skipped in 36.52s**. The 50-test focused subset previously passed in 2.68s. These are Python-level/native-adapter checks, not direct Windows security enforcement evidence.
-**Dashboard lineage:** see the Git history for this file.  
-**Current workstream:** P4.2 Protocol v2 contract review and adoption decision
-**Current sub-phase:** Pre-Stage-1 architecture review; implementation not started.
-**Latest user-reported Windows code verification (2026-12-17):** at `9c78e26`, the Store suite passed (**38 passed in 2.55s**) and the Store + Request Router + IPC regression passed (**83 passed in 1.98s**). At `43d6827`, the user confirmed a clean working tree and `git diff --check`; the documentation-only commits after `9c78e26` have not required a code-test rerun. These results verify Python-level persistence/router/IPC paths only; they do not verify native authentication, Service deployment, immutable source ingress, hard quotas, native evidence authority, or capacity availability.
+**Verified remote HEAD at this update:** `a3658f770107213b4abaddc64b417b1765494712`  
+**P4.2 current position:** Stage 2A and 2B locally verified; Stage 2C native local-pipe vertical slice passed; Stage 2D-1 independent-process fail-stop probe passed. Stage 2D remains OPEN because the lifecycle matrix and production supervisor design are incomplete.  
+**Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.  
+**Native Named Pipe:** one opt-in local Windows transport probe passed. This is not a production listener and does not establish effective DACL policy or remote-host rejection from a second machine.  
+**Independent fail-stop:** a disposable target was terminated by a separate disposable supervisor process; the supervisor observed the kernel signaled exit and expected exit code. The probe's inherited-stdin control channel is test-only and unauthenticated.  
+**Native authentication / impersonation / RevertToSelf:** NOT ENABLED; no production integration or direct evidence.  
+**Hard storage quotas:** unresolved release gate.  
+**Windows Service activation / arbitrary user algorithm execution:** remain disabled and out of scope for the current stage.
+
+### Current evidence (user-reported, Windows CPython 3.12.10)
+
+- Stage 2A owner state model: **13 passed**; combined inspection owner + V2 handshake + owner model: **36 passed**.
+- Stage 2B Win32 API adapter: **19 passed in 0.82s**; combined adapter/owner/inspection/V2/Python transport/auth regression: **94 passed in 1.82s**. Mocked adapter evidence only.
+- Stage 2C opt-in native local Named Pipe vertical slice: **1 passed in 0.48s**.
+- Stage 2D-1 opt-in independent-process fail-stop probe: **1 passed in 0.96s**.
+- Latest reported pull fast-forwarded to `a3658f7`; branch status showed synchronized with origin; `git diff --check` produced no reported errors.
+
+### P4.2 next action
+
+Proceed with **Stage 2D-2: owner/supervisor lifecycle matrix**, covering target hang, spontaneous crash, graceful shutdown, cancellation/completion races, and cleanup uncertainty. Keep each result classified as Python model, mocked Win32, or direct Windows process evidence. Do not treat the 2D-1 probe as production supervisor integration.
+
+After 2D-2, perform the 2D-3 supervisor boundary/control-channel and Service lifecycle design review. Stage 3 native caller-token inspection remains blocked until the complete 2D gate is independently reviewed.
+
+> **Evidence rule:** a test pass proves only the exact behavior exercised. The 2C and 2D-1 opt-in tests are direct Windows evidence for their narrow disposable probes; they do not prove authentication, effective access policy, a production supervisor, Service deployment, or the sandbox security boundary.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
