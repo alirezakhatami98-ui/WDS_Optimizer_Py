@@ -4070,3 +4070,19 @@ from GetSecurityDescriptorOwner, GetSecurityDescriptorControl,
 GetSecurityDescriptorDacl, and GetAclInformation. It verifies exactly-once
 descriptor release and, where acquired, owner SID string release. These new
 tests require local execution; native behavior remains unverified.
+
+
+
+## P4.2 SECURITY_ATTRIBUTES descriptor cleanup follow-up — 2026-12-18
+
+The explicit NamedPipeSecurityDescriptor.close() path now checks the
+LocalFree return value. A non-NULL return is surfaced as SandboxSetupError;
+the object is not marked closed, preserving ownership state for an explicit
+retry or quarantine. Successful close remains idempotent. The destructor is
+intentionally best-effort and suppresses exceptions; deterministic callers
+must use explicit close/context-manager cleanup.
+
+Mock tests cover failed-free retry and successful idempotence. Native SDDL
+conversion and allocator behavior remain unverified. This does not implement
+or activate a Named Pipe endpoint, authentication, Service, or Worker.
+Stage 2D remains OPEN; Stage 3 remains BLOCKED.

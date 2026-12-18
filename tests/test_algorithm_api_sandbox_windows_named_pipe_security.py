@@ -6,7 +6,10 @@ import os
 import pytest
 
 from wds_optimizer.algorithm_api.sandbox.errors import SandboxUnavailableError
+from wds_optimizer.algorithm_api.sandbox.errors import SandboxSetupError
+from wds_optimizer.algorithm_api.sandbox import windows_named_pipe_security as pipe_security
 from wds_optimizer.algorithm_api.sandbox.windows_named_pipe_security import (
+    NamedPipeSecurityDescriptor,
     RestrictivePipeDacl,
     build_named_pipe_security_attributes,
 )
@@ -67,3 +70,63 @@ def test_native_sddl_conversion_without_pipe_or_acl_mutation():
         assert descriptor.security_attributes.lpSecurityDescriptor
     finally:
         descriptor.close()
+
+
+
+def test_descriptor_close_surfaces_local_free_failure_and_allows_retry(monkeypatch):
+    calls = []
+
+    class FakeLocalFree:
+        argtypes = None
+        restype = None
+
+        def __call__(self, pointer):
+            calls.append(pointer.value)
+            return 0x1234 if len(calls) == 1 else None
+
+    class FakeKernel32:
+        LocalFree = FakeLocalFree()
+
+    monkeypatch.setattr(pipe_security.sys, "platform", "win32")
+    monkeypatch.setattr(
+        pipe_security.ctypes, "WinDLL", lambda *args, **kwargs: FakeKernel32(),
+        raising=False,
+    )
+    descriptor = NamedPipeSecurityDescriptor(0x1234, object())
+
+    with pytest.raises(SandboxSetupError, match="LocalFree failed"):
+        descriptor.close()
+
+    assert descriptor._closed is False
+    descriptor.close()
+    assert descriptor._closed is True
+    descriptor.close()
+    assert calls == [0x1234, 0x1234]
+
+
+def test_descriptor_close_is_idempotent_after_success(monkeypatch):
+    calls = []
+
+    class FakeLocalFree:
+        argtypes = None
+        restype = None
+
+        def __call__(self, pointer):
+            calls.append(pointer.value)
+            return None
+
+    class FakeKernel32:
+        LocalFree = FakeLocalFree()
+
+    monkeypatch.setattr(pipe_security.sys, "platform", "win32")
+    monkeypatch.setattr(
+        pipe_security.ctypes, "WinDLL", lambda *args, **kwargs: FakeKernel32(),
+        raising=False,
+    )
+    descriptor = NamedPipeSecurityDescriptor(0x5678, object())
+
+    descriptor.close()
+    descriptor.close()
+
+    assert descriptor._closed is True
+    assert calls == [0x5678]

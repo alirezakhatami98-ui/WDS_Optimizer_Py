@@ -63,7 +63,14 @@ class NamedPipeSecurityDescriptor:
         local_free = kernel32.LocalFree
         local_free.argtypes = (ctypes.c_void_p,)
         local_free.restype = ctypes.c_void_p
-        local_free(ctypes.c_void_p(self.descriptor_address))
+        result = local_free(ctypes.c_void_p(self.descriptor_address))
+        if result:
+            # LocalFree returns NULL on success and the original handle on
+            # failure. Keep ownership state open so an explicit caller can
+            # diagnose the failure and retry cleanup.
+            raise SandboxSetupError(
+                "LocalFree failed while releasing the Named Pipe security descriptor."
+            )
         self._closed = True
 
     def __enter__(self) -> "NamedPipeSecurityDescriptor":
@@ -73,6 +80,8 @@ class NamedPipeSecurityDescriptor:
         self.close()
 
     def __del__(self) -> None:
+        # Finalization is best-effort only. Call close() explicitly when
+        # cleanup failure must be observed and handled deterministically.
         try:
             self.close()
         except Exception:
