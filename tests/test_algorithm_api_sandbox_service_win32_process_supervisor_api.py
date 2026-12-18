@@ -198,7 +198,8 @@ class _JobOnlyProcessCreationKernel32(_AttributeListFailureKernel32):
 
 def test_job_only_process_creation_disables_handle_inheritance():
     kernel32 = _JobOnlyProcessCreationKernel32()
-    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: 0)
+    # The sizing call must report ERROR_INSUFFICIENT_BUFFER (122).
+    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: 122)
 
     created = api.create_suspended_process_in_job_without_inherited_handles(
         sys.executable, "python.exe -I -c pass", job_handle=202,
