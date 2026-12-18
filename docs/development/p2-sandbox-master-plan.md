@@ -4283,3 +4283,18 @@ Added an injected-adapter connection slice for the retained fixed child. It star
 ## Native endpoint connection probe — opt-in only
 
 Added a Windows-only, explicit-opt-in probe that composes the existing launch and connection Coordinators. It creates one strict local first-instance pipe, launches a fixed Python probe child in the private KILL_ON_JOB_CLOSE Job with handle inheritance disabled, waits for the overlapped connection, verifies `GetNamedPipeClientProcessId` against the exact `CreateProcessW` PID, and confirms the retained process handle remains unsignaled. The child only opens the pipe and remains alive for parent cleanup. No application frames, token inspection/impersonation, authorization, Service, Worker, or user algorithm execution. Run only with `WDS_RUN_WINDOWS_NATIVE_ENDPOINT_CONNECTION_PROBE=1` on Windows after focused Mock tests pass. Native evidence is limited to this one local child/pipe connection. Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain unresolved.
+
+
+## Native endpoint unexpected-peer diagnostics — implementation added, local verification pending
+
+The opt-in Native connection probe now takes a best-effort, read-only process
+snapshot when the server-reported pipe client PID differs from the retained
+CreateProcessW child PID. It attempts OpenProcess with
+PROCESS_QUERY_LIMITED_INFORMATION, then queries the executable image path and
+process exit code, and closes the temporary query handle. If the peer has
+already exited or access is denied, the diagnostic records the Win32 error
+rather than treating missing metadata as evidence of identity. The PID match
+remains mandatory; this diagnostic does not authorize or accept a peer and
+does not change the DACL. Await local py_compile and the opt-in Native probe.
+Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
+unresolved.

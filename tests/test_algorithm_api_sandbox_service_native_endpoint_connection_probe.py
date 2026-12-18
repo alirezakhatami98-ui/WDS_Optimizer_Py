@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -47,6 +48,45 @@ pytestmark = [
         reason="explicit opt-in native endpoint connection probe",
     ),
 ]
+
+
+def _describe_process(kernel32, process_id: int) -> str:
+    """Best-effort, read-only identity snapshot for an unexpected pipe peer."""
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p,
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = ctypes.c_int
+    kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    kernel32.GetExitCodeProcess.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, process_id)
+    if not handle:
+        error = ctypes.get_last_error()
+        return f"peer_process(pid={process_id},open_process_error={error})"
+    try:
+        capacity = ctypes.c_uint32(32768)
+        image_path = ctypes.create_unicode_buffer(capacity.value)
+        if kernel32.QueryFullProcessImageNameW(handle, 0, image_path, ctypes.byref(capacity)):
+            image = image_path.value
+        else:
+            image = f"<query_image_error:{ctypes.get_last_error()}>"
+        exit_code = ctypes.c_uint32()
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            exit_status = str(exit_code.value)
+        else:
+            exit_status = f"<query_exit_error:{ctypes.get_last_error()}>"
+        return f"peer_process(pid={process_id},image={image!r},exit_code={exit_status})"
+    finally:
+        if not kernel32.CloseHandle(handle):
+            close_error = ctypes.get_last_error()
+            # Preserve diagnostic context rather than masking the original mismatch.
+            pass
 
 
 def test_native_child_connects_and_server_verifies_exact_process_pid():
@@ -113,10 +153,15 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
             verified = connection.connect_and_verify(prepared, timeout_ms=15000)
             assert verified.process_id == prepared.process_id
         except Exception as exc:
+            match = re.search(r"observed=(\\d+)", str(exc))
+            peer_snapshot = (
+                _describe_process(kernel32, int(match.group(1)))
+                if match else "peer_process_snapshot=unavailable"
+            )
             raise AssertionError(
                 "Native peer PID diagnostic: "
                 f"parent_pid={parent_pid}, created_pid={prepared.process_id}, "
-                f"retained_handle_pid={retained_handle_pid}; {exc}"
+                f"retained_handle_pid={retained_handle_pid}, {peer_snapshot}; {exc}"
             ) from exc
     finally:
         prepared.close()
