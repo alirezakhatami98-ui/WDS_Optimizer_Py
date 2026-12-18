@@ -31,7 +31,7 @@
 
 ### P4.2 next action
 
-Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. The Stage 2D-3 supervisor-boundary and disposable no-inheritance endpoint design reviews are recorded. The active implementation gate is the disposable endpoint's effective security-descriptor reader/verifier, followed by endpoint orchestration and Mock/failure-injection tests. The reader uses `GetSecurityInfo` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates the owner, protected non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The reader does not derive token SIDs or authorize clients. The handle must carry `READ_CONTROL`; the endpoint factory must account for that explicitly. Native descriptor behavior remains unverified, and no Native endpoint probe is enabled.
+Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. The Stage 2D-3 supervisor-boundary and disposable no-inheritance endpoint design reviews are recorded. The active implementation gate is the disposable endpoint's effective security-descriptor reader/verifier, followed by endpoint orchestration and Mock/failure-injection tests. The reader uses `GetSecurityInfo` with `SE_KERNEL_OBJECT` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates the owner, protected non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The reader does not derive token SIDs or authorize clients. The `PIPE_ACCESS_DUPLEX` server handle already receives `FILE_GENERIC_READ`, which includes DACL-read access (`READ_CONTROL`); do not add a standalone `READ_CONTROL` bit to `dwOpenMode`. The creator ACE's effective read-back mask is the mapped `FILE_GENERIC_READ | FILE_GENERIC_WRITE` value `0x0012019F`, while the client ACE remains `0x00000003`. Native descriptor behavior remains unverified, and no Native endpoint probe is enabled.
 
 Stage 3 native caller-token inspection remains blocked until the complete Stage 2D gate is independently reviewed.
 
@@ -4016,3 +4016,13 @@ the parser rejects trailing opaque bytes in a basic allowed ACE, and a
 non-null descriptor pointer returned alongside a failed GetSecurityInfo
 status is freed before propagating the failure. These checks are covered by
 the Mock suite; native behavior remains unverified.
+
+
+Native API mapping correction: the reader now selects \`SE_KERNEL_OBJECT\`
+for the Named Pipe handle and validates the object-mapped creator ACE mask
+(\`FILE_GENERIC_READ | FILE_GENERIC_WRITE = 0x0012019F\`) rather than the
+pre-mapping SDDL generic bits. The client data mask remains \`0x00000003\`.
+The \`PIPE_ACCESS_DUPLEX\` handle already includes \`FILE_GENERIC_READ\`,
+which supplies the \`READ_CONTROL\` needed by \`GetSecurityInfo\`; no separate
+\`READ_CONTROL\` open-mode flag is to be added. Native verification remains
+pending.

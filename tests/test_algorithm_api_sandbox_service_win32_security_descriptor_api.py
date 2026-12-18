@@ -9,8 +9,8 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_security_descriptor_api i
     ACCESS_ALLOWED_ACE_TYPE,
     ACL_REVISION,
     DACL_SECURITY_INFORMATION,
-    GENERIC_READ,
-    GENERIC_WRITE,
+    CREATOR_PIPE_ACCESS_MASK,
+    SE_KERNEL_OBJECT,
     OWNER_SECURITY_INFORMATION,
     PIPE_CLIENT_DATA_ACCESS,
     SE_DACL_PRESENT,
@@ -86,7 +86,7 @@ def snapshot(
     aces=None,
 ):
     entries = aces or (
-        AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, GENERIC_READ | GENERIC_WRITE,
+        AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, CREATOR_PIPE_ACCESS_MASK,
                     "S-1-5-21-1-2-3-1001"),
         AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, PIPE_CLIENT_DATA_ACCESS,
                     "S-1-5-21-1-2-3-1002"),
@@ -137,7 +137,7 @@ def test_get_security_info_requests_only_owner_and_dacl_and_returns_descriptor()
         reader.read_named_pipe_security_descriptor(0x1234)
     call = next(item for item in advapi.calls if item[0] == "GetSecurityInfo")
     assert call[1][0].value == 0x1234
-    assert call[1][1] == 1  # SE_FILE_OBJECT: GetSecurityInfo supports named pipes.
+    assert call[1][1] == SE_KERNEL_OBJECT  # Named Pipe handle security is queried as a kernel object.
     assert call[1][2] == OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
     assert kernel.calls[-1][0] == "LocalFree"
     assert kernel.calls[-1][1][0].value == 0x7770

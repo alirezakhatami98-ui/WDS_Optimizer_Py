@@ -14,7 +14,7 @@ from typing import Any, Iterable
 from .errors import SandboxSetupError
 
 
-SE_FILE_OBJECT = 1
+SE_KERNEL_OBJECT = 6
 OWNER_SECURITY_INFORMATION = 0x00000001
 DACL_SECURITY_INFORMATION = 0x00000004
 SE_OWNER_DEFAULTED = 0x0001
@@ -27,8 +27,9 @@ ACCESS_ALLOWED_ACE_TYPE = 0
 ACE_HEADER_SIZE = 4
 ACCESS_ALLOWED_ACE_SID_OFFSET = 8
 MAX_ACE_COUNT = 128
-GENERIC_READ = 0x80000000
-GENERIC_WRITE = 0x40000000
+FILE_GENERIC_READ = 0x00120089
+FILE_GENERIC_WRITE = 0x00120116
+CREATOR_PIPE_ACCESS_MASK = FILE_GENERIC_READ | FILE_GENERIC_WRITE
 PIPE_CLIENT_DATA_ACCESS = 0x00000003
 
 
@@ -225,7 +226,7 @@ class Win32SecurityDescriptorApi:
         descriptor = ctypes.c_void_p()
         status = int(self._advapi32.GetSecurityInfo(
             ctypes.c_void_p(pipe_handle),
-            SE_FILE_OBJECT,
+            SE_KERNEL_OBJECT,
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             None,
             None,
