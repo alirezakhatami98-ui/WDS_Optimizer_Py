@@ -1,7 +1,7 @@
 # WDS Optimizer Sandbox - Workstream Status
 
 **Last reconciled:** 2026-12-19
-**Source baseline:** 2e98f47f0771815c1f940ed97748b1749b43dcf5
+**Source baseline:** a45b47cf7555cfd573ab31799dba25d008540790
 **Branch:** work/p2-windows-sandbox
 
 > This file is the operational detail behind the P0-P6 roadmap. It records current work, remaining tasks, dependencies, and evidence boundaries. The master plan remains the single source for the top-level phase map.
@@ -14,7 +14,7 @@
 | P1 - Trusted Worker runtime/transport | Implemented in slices; integration gaps | Close remaining Windows verification and end-to-end coordinator conditions. |
 | P2 - Durable Service state/recovery | V2 foundation; V3 isolated model | Complete P3 migration and production integration only behind explicit gates. |
 | P3 - V2-to-V3 migration/cutover | **ACTIVE - INCOMPLETE** | Test-only migration entry point, preservation, rollback, uncertain commit, cutover review. |
-| P4.2 - Native Endpoint | **ACTIVE - CURRENT CODING FOCUS** | Pure-Python Orchestrator model and Mock tests. |
+| P4.2 - Native Endpoint | **ACTIVE - CURRENT CODING FOCUS** | Runtime Orchestrator boundary tests, then composed Native integration probe. |
 | P4 remaining native controls | **BLOCKED / NOT VERIFIED** | Authentication, AppContainer/Job, production ACLs, storage limits, Service identity. |
 | P5 - End-to-end integration | Not complete | Wait for prerequisite P1/P2/P4 evidence and gates. |
 | P6 - Release qualification | Not started | Independent review and platform/adversarial matrix. |
@@ -107,7 +107,7 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 ## P4.2 - Native Endpoint work package
 
 **Status:** ACTIVE - CURRENT CODING FOCUS.
-**Current subtask:** pure-Python Endpoint Orchestrator model; design committed in p4.2-native-endpoint-orchestrator-design.md.
+**Current subtask:** validate the split pure state model and owner-thread runtime composition façade; design and implementation are committed in p4.2-native-endpoint-orchestrator-design.md.
 
 ### Verified at stated prototype scope
 - Stage 2A owner state model and Stage 2B injected Win32 adapter have focused Mock evidence.
@@ -118,8 +118,9 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 - Native SDDL conversion and effective DACL read-back probes passed at their narrow fixture scope.
 - Current-process token identity reader and runtime-identity DACL read-back have narrow Native evidence; they do not authenticate a connected client.
 - Native endpoint exact-child connection, byte-stream echo, correlated control exchange, malformed-correlation rejection, peer disconnect, and child-exit-before-READY probes passed at their stated test scope.
-- Latest focused seven-module Mock regression: 101 passed, 4 skipped in 1.68s.
+- Latest pre-Orchestrator focused coordinator Mock regression: 101 passed, 4 skipped in 1.68s.
 - Latest opt-in Native endpoint connection probe: 8 passed in 0.67s.
+- At commit `a45b47c`, user-reported local `py_compile` passed and the six-module Orchestrator/state/lifecycle/Launch/Connection/Stream regression passed: **88 passed in 2.23s**.
 - Failed per-operation event CloseHandle is fail-stop: no retry; endpoint/resources remain quarantined. Mock tests cover this failure policy.
 
 ### Current design boundary
@@ -132,11 +133,10 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 - Probe-only READY/STOP/STOPPED frames remain test-only and are not a production protocol.
 
 ### Next tasks
-1. Implement pure-Python state model only; no Win32 calls or native handles.
-2. Add Mock tests for valid transitions, invalid transitions, exact endpoint/capability identity, owner-thread enforcement, safe retirement, quarantine, child-exit uncertainty, partial close retry semantics, terminal-state reuse rejection, and primary-error preservation.
-3. Run focused Mock tests locally and review failures before any Native test.
-4. Only after model acceptance, design/implement the runtime composition wrapper.
-5. Keep Native behavior and production integration out of this slice.
+1. Add boundary-focused Mock coverage for re-entrant calls, externally retired endpoints, and isolation from unrelated global quarantine entries.
+2. Run the focused Mock regression and inspect the exact result before any Native test.
+3. Build an opt-in composed Native Orchestrator probe over the existing disposable fixed-child Launch/Connection/Stream components; do not introduce new Win32 calls into the Orchestrator façade.
+4. Keep authentication, authorization, production protocol, Service/Worker activation, and arbitrary user-code execution outside this probe.
 
 ### Explicit exclusions
 - No connected-client token inspection, impersonation, RevertToSelf, or AccessCheck.

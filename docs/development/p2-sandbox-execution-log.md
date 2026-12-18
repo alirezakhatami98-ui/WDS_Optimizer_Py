@@ -19,7 +19,7 @@
 | Endpoint launch/connection/stream | Commits recorded in legacy archive | Focused coordinator regressions passed; exact-child connection, echo, control, disconnect, and child-exit probes passed. | Fixed disposable child; no production protocol or authentication. |
 | Endpoint lifecycle quarantine | 0ca1801 | Mock regression 101 passed, 4 skipped in 1.68s. | Fail-stop quarantine after uncertain event CloseHandle; no retry. |
 | Native endpoint connection probe | 0ca1801 | Native 8 passed in 0.67s. | Exact-child PID binding, test-only control flow, malformed correlation, disconnect and child-exit cases. |
-| Orchestrator design | 2e98f47 | Design committed; local pull and whitespace checks clean. | Design only; model/runtime wrapper not implemented. |
+| Orchestrator design and split implementation | 2e98f47, 65cd209, 8760890, 6cd82e6, 918a91a, e8ae58d, 712c210, a45b47c | At `a45b47c`, user-reported `py_compile` passed and six focused modules reported 88 passed in 2.23s. | Pure transition model is separate from runtime composition façade; exact endpoint capability identity and launch cleanup disposition are enforced; Mock evidence only. |
 
 ## 2. Other active workstream evidence
 
@@ -34,11 +34,12 @@ The previous combined plan records the runtime/bootstrap, anonymous-pipe transpo
 
 ## 3. Current P4.2 checkpoint
 
-At source baseline 2e98f47f0771815c1f940ed97748b1749b43dcf5:
-- Latest focused Mock regression: 101 passed, 4 skipped.
-- Latest opt-in Native endpoint connection probe: 8 passed in 0.67s.
-- Orchestrator design review is complete.
-- Next implementation slice: pure-Python Orchestrator model and Mock tests only.
+At source baseline `a45b47cf7555cfd573ab31799dba25d008540790`:
+- Pre-Orchestrator coordinator regression: 101 passed, 4 skipped.
+- Opt-in Native endpoint connection probe: 8 passed in 0.67s.
+- Orchestrator now has a pure-Python transition model and a separate owner-thread runtime composition façade.
+- User-reported local validation: `py_compile` passed; six focused test modules reported 88 passed in 2.23s.
+- Next: add three boundary-focused Mock tests, then design an opt-in Native integration probe that composes the existing disposable fixed-child components.
 - Stage 2D remains open. No authentication, authorization, production endpoint, Service, Worker activation, arbitrary user-code execution, or hard storage quota is established.
 
 ## 4. Historical record preservation

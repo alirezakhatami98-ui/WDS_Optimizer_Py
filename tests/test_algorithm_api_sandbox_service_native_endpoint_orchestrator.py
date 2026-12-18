@@ -235,6 +235,57 @@ def test_child_exit_uncertainty_quarantines_and_forbids_close_retry():
     assert endpoint.close_calls == 1
 
 
+def test_unrelated_endpoint_quarantine_does_not_change_safe_launch_failure():
+    unrelated = Endpoint()
+    quarantine_endpoint(unrelated, "unrelated endpoint cleanup uncertain")
+    failure = RuntimeError("this launch failed safely")
+    obj, _, _, _ = make(launch_error=failure)
+    with pytest.raises(RuntimeError, match="failed safely"):
+        obj.prepare()
+    assert obj.state is State.CLOSED
+    assert endpoint_is_quarantined(unrelated)
+
+
+def test_stream_is_not_called_after_endpoint_is_marked_retiring():
+    obj, _, _, stream = make()
+    endpoint = obj.prepare()
+    obj.connect_and_verify()
+    mark_endpoint_retiring(endpoint)
+    with pytest.raises(NativeEndpointOrchestratorError, match="retiring"):
+        obj.write_all(b"must-not-be-sent")
+    assert obj.state is State.RETIRING
+    assert stream.calls == []
+
+
+def test_reentrant_public_call_is_rejected_without_corrupting_outer_prepare():
+    endpoint = Endpoint()
+    class ReentrantLaunch:
+        def __init__(self):
+            self.orchestrator = None
+            self.inner_error = None
+            self.calls = 0
+        def prepare(self):
+            self.calls += 1
+            try:
+                self.orchestrator.prepare()
+            except BaseException as exc:
+                self.inner_error = exc
+            return endpoint
+
+    launch = ReentrantLaunch()
+    obj = NativeEndpointOrchestrator(
+        launch_coordinator=launch,
+        connection_coordinator=Connection(),
+        stream_coordinator=Stream(),
+    )
+    launch.orchestrator = obj
+    assert obj.prepare() is endpoint
+    assert launch.calls == 1
+    assert isinstance(launch.inner_error, NativeEndpointOrchestratorError)
+    assert "re-entrant" in str(launch.inner_error)
+    assert obj.state is State.PREPARED
+
+
 def test_primary_stream_error_survives_partial_cleanup_failure():
     primary = RuntimeError("primary stream failure")
     obj, _, _, _ = make(endpoint=Endpoint(close_failures=1), stream=Stream(error=primary))
