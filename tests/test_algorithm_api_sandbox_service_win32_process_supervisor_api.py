@@ -138,6 +138,39 @@ class _AttributeListFailureKernel32(_FakeKernel32):
 
 
 
+class _CreateProcessFailureKernel32(_AttributeListFailureKernel32):
+    """Complete attribute setup, then fail CreateProcessW deterministically."""
+
+    def __init__(self):
+        super().__init__(failed_update=0)
+
+        def create_process(*args):
+            self.CreateProcessW.calls.append(args)
+            return 0
+
+        self.CreateProcessW = _CallableFunction(create_process)
+
+
+def test_create_process_failure_deletes_attribute_list_and_returns_no_handles():
+    kernel32 = _CreateProcessFailureKernel32()
+    errors = iter((122, 5))
+    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: next(errors))
+
+    with pytest.raises(Exception, match="Win32 error 5"):
+        api.create_suspended_process_in_job(
+            sys.executable,
+            "python.exe -I -c pass",
+            inherited_handles=(101, 102),
+            job_handle=202,
+        )
+
+    assert kernel32.update_count == 2
+    assert len(kernel32.CreateProcessW.calls) == 1
+    assert kernel32.delete_count == 1
+    assert kernel32.CloseHandle.calls == []
+
+
+
 @pytest.mark.parametrize("failed_update", [1, 2])
 def test_attribute_list_failure_deletes_initialized_list_and_never_creates_process(failed_update):
     kernel32 = _AttributeListFailureKernel32(failed_update)
