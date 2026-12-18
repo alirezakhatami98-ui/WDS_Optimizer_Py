@@ -3440,3 +3440,21 @@ Store + Request Router + IPC **83 passed**; `git diff --check` clean.
 ## P4.2 dispatch failure semantics checkpoint (2026-12-18)
 
 The pure-Python dispatcher now distinguishes failures before and after a complete request is accepted. EOF/truncated-frame protocol failures close and propagate without a fabricated response; low-level transport loss yields no fabricated response. An unexpected authenticated-provider exception after request acceptance yields one bounded, request-correlated `INTERNAL_ERROR` frame, followed by terminal connection closure. A response validation failure closes and propagates; a failed/partial response write never triggers a replacement frame. Close uncertainty remains terminal. This is Python dispatch hardening only: no native Named Pipe accept/read/write backend, token inspection, dedicated OS-thread owner, or Service deployment is implemented or verified. Focused test execution is pending.
+
+## P4.2 connection cleanup uncertainty propagation — 2026-12-18
+
+The pure-Python Named Pipe connection lifecycle now routes protocol identity,
+sequence, and replay violations through checked terminal retirement. If the
+injected close callback fails, the caller receives a stable cleanup-uncertain
+transport error instead of seeing only the original protocol violation.
+`terminal_retire()` and the dispatcher close helper use the same checked
+path. The connection remains terminal and non-reusable.
+
+The connection class documentation now explicitly states that it is a
+Python lifecycle model, not an OS handle/thread owner: its injected close
+callback executes on whichever thread wins the close operation. A genuine
+dedicated OS-thread owner and native Named Pipe backend remain unimplemented.
+
+A focused regression test was added for protocol violation combined with
+close failure. **Execution is pending**; no Python test result, direct Windows
+native evidence, actual Named Pipe transport, or Service deployment is claimed.
