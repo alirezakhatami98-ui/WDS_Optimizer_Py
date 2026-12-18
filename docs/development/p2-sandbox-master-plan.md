@@ -3545,3 +3545,22 @@ kernel behavior, native handle ownership, DACLs, impersonation, or Service
 deployment. Stage 2B implementation is committed; local test execution is
 pending. Stage 2C and Stage 2D remain prerequisites before native
 authentication or endpoint adoption.
+
+
+## P4.2 verification checkpoint — Stage 2A passed; Stage 2B adapter committed
+
+The user locally verified commit `d11ab0e8fbf747c53eb11d98d66ef26af8a36d67`:
+
+- `test_algorithm_api_sandbox_service_native_pipe_owner_model.py`: **13 passed in 0.39s**.
+- inspection-thread owner + protocol-v2 handshake + native owner model:
+  **36 passed in 0.94s**.
+- `git diff --check`: clean.
+- Pull fast-forwarded to the branch head and reported synchronized. Git printed
+  pack-index unlink warnings, but the operation completed and tests ran.
+
+Stage 2A is now locally verified. Stage 2B adapter and mocked tests are
+committed at the current branch head; local execution is pending. The adapter
+does not load a DLL or invoke Win32 during construction. Its mocked contract
+suite must pass before any discussion of a real Windows pipe vertical slice.
+No native endpoint, DACL, impersonation, token inspection, Service activation,
+or production readiness is claimed.
