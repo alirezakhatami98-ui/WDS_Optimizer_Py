@@ -9,9 +9,9 @@
 
 ## 0. Live execution dashboard — authoritative project status
 
-**Last updated:** 2026-12-19  
+**Last updated:** 2026-12-19
 **Active branch:** `work/p2-windows-sandbox`  
-**Last reconciled remote HEAD:** `0ca180176cefee5570490fdb48432521304ba0cb`
+**Last reconciled remote HEAD:** `934f692d313cf0d6887b75716937f2412cec4a16`
 **P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and disposable endpoint launch/connection/stream/control probes are verified at their stated scopes. The latest focused endpoint regression reports **101 passed, 4 skipped**; the opt-in Windows Native endpoint connection probe reports **8 passed in 0.67s**, covering exact-child PID binding, valid correlated control flow, malformed-correlation rejection, peer disconnect while the child remains alive, and child exit before READY. Endpoint event-close failures now trigger process-lifetime quarantine without retrying `CloseHandle`; the focused Mock tests verify this policy. Stage 2D remains OPEN; no authenticated client session or production endpoint exists.
 **Protocol V2:** pure-Python contract and handshake tests passed; no native authenticated endpoint is registered.
 **Native Named Pipe:** strict local server creation, runtime-identity effective DACL read-back, exact child PID connection, bounded stream I/O, and correlated control exchange have narrow Native evidence. These do not establish a production listener, client-token authentication, authorization, or remote-client rejection from a second machine.
