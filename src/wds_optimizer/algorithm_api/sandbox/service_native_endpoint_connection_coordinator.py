@@ -83,7 +83,10 @@ class NativeEndpointConnectionCoordinator:
 
             peer_pid = self._pipe_api.get_named_pipe_client_process_id(pipe)
             if peer_pid != expected_pid:
-                raise NativeEndpointConnectionError("Connected peer PID does not match the exact CreateProcessW child.")
+                raise NativeEndpointConnectionError(
+                "Connected peer PID does not match the exact CreateProcessW child "
+                f"(expected={expected_pid}, observed={peer_pid})."
+            )
             if self._process_api.wait_for_single_object(process, 0) != WAIT_TIMEOUT:
                 raise NativeEndpointConnectionError("Retained child process handle is not independently unsignaled.")
             self._pipe_api.close_handle(event)

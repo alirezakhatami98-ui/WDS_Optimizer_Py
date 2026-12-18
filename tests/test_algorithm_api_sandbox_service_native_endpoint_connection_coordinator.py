@@ -60,7 +60,7 @@ def test_immediate_connect_still_checks_pid_and_process_liveness():
 
 def test_pid_mismatch_disconnects_and_closes_event():
     c,_,n=make(pipe=Pipe(pid=999))
-    with pytest.raises(NativeEndpointConnectionError,match="does not match"): c.connect_and_verify(Endpoint())
+    with pytest.raises(NativeEndpointConnectionError,match=r"expected=303, observed=999"): c.connect_and_verify(Endpoint())
     assert ("disconnect",101) in n.calls and ("close",501) in n.calls
 
 def test_dead_child_disconnects_and_fails_closed():
