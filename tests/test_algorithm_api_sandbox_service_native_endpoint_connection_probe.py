@@ -532,6 +532,7 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
             ) from exc
     finally:
         if orchestrator is not None:
-            orchestrator.close()
+            if orchestrator.state.value in {"PREPARED", "PEER_VERIFIED", "RETIRING"}:
+                orchestrator.close()
         else:
             prepared.close()
