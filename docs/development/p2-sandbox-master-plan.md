@@ -3564,3 +3564,11 @@ does not load a DLL or invoke Win32 during construction. Its mocked contract
 suite must pass before any discussion of a real Windows pipe vertical slice.
 No native endpoint, DACL, impersonation, token inspection, Service activation,
 or production readiness is claimed.
+
+
+Stage 2B adapter contract was tightened before local test handoff:
+pipe creation requires an explicit security-attributes pointer and
+`FILE_FLAG_OVERLAPPED`, max instances are bounded to 255, immediate
+ReadFile/WriteFile byte counts are preserved, and completion queries are
+nonblocking. The presence of an explicit security-attributes pointer does
+not prove its DACL is restrictive; that remains a separate native test gate.
