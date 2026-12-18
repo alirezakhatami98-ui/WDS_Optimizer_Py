@@ -11,7 +11,7 @@
 
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD at this update:** `818c27059f5214112f0940a635fd475272c648ed`
+**Verified remote HEAD at this update:** `3680a37af0de93c77e44d6d6449a2daa54907f0a`
 **P4.2 current position:** Stage 2A and 2B locally verified; Stage 2C native local-pipe vertical slice passed; Stage 2D-1 and 2D-2 local Windows evidence passed. Stage 2D-3 supervisor and endpoint design reviews are recorded. Commits `69bfc13` onward narrow the disposable endpoint DACL and add the injected effective security-descriptor reader/verifier. The Mock suite and local compile checks for the new reader are pending. Native descriptor behavior, endpoint orchestration, and remaining lifecycle/security evidence are still OPEN. Stage 2D overall remains OPEN.
 **Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.
 **Native Named Pipe:** one opt-in local Windows transport probe passed. This is not a production listener and does not establish effective DACL policy or remote-client rejection from a second machine.
