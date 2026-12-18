@@ -31,7 +31,7 @@
 
 ### P4.2 next action
 
-Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. The Stage 2D-3 supervisor-boundary review and disposable no-inheritance endpoint design review are recorded. The active implementation gate is now the disposable endpoint's security/Win32 adapter layer: correct the DACL access masks, add effective descriptor read-back and strict ACE verification, then add the endpoint orchestration and Mock/failure-injection tests. The disposable prototype uses the Coordinator's actual TokenUser SID as the creator/owner expectation and the actual logon SID from TokenGroups as the client principal; LocalSystem is not granted by default. The client ACE is data-only (`FILE_READ_DATA | FILE_WRITE_DATA`), not `FRFW`, because named-pipe `FILE_GENERIC_WRITE` also grants `FILE_CREATE_PIPE_INSTANCE`. The same-user child shares the creator's TokenUser SID, so this DACL is not a same-user isolation boundary; single-instance enforcement, FIRST_PIPE_INSTANCE, exact child-PID binding, and fail-closed retirement remain required. No Native endpoint probe is enabled until Mock/failure-injection coverage and this policy are reviewed.
+Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. The Stage 2D-3 supervisor-boundary and disposable no-inheritance endpoint design reviews are recorded. The active implementation gate is the disposable endpoint's effective security-descriptor reader/verifier, followed by endpoint orchestration and Mock/failure-injection tests. The reader uses `GetSecurityInfo` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates the owner, protected non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The reader does not derive token SIDs or authorize clients. The handle must carry `READ_CONTROL`; the endpoint factory must account for that explicitly. Native descriptor behavior remains unverified, and no Native endpoint probe is enabled.
 
 Stage 3 native caller-token inspection remains blocked until the complete Stage 2D gate is independently reviewed.
 
@@ -3989,3 +3989,23 @@ risk, not an authentication bypass accepted by the design.
 The next implementation unit is a dedicated injected security-descriptor
 read-back/verifier adapter with Mock/failure-injection coverage, followed by
 the endpoint orchestrator. Native endpoint probes remain blocked.
+
+
+## P4.2 effective Named Pipe security-descriptor reader checkpoint — baseline fbd272d
+
+Added `service_win32_security_descriptor_api.py` and its Mock/failure-injection
+suite. The reader queries the effective descriptor from the actual pipe handle
+using `GetSecurityInfo` with owner and DACL information only, parses the owner
+SID and bounded ACL/ACE data, and releases the descriptor through `LocalFree`
+in a `finally` path. The separate pure verifier requires the exact expected
+owner and ordered ACE list, protected and non-defaulted DACL, supported ACL
+revision, basic allow ACEs only, zero ACE flags, and exact trustee/mask pairs.
+Unknown, inherited, deny, object, callback, duplicate, missing, or extra ACEs
+are rejected.
+
+The adapter is injected; construction configures signatures but loads no DLL
+and makes no native calls. Tests are Mock contract evidence only. The Native
+GetSecurityInfo path is not yet verified. The eventual endpoint factory must
+open the pipe handle with `READ_CONTROL` so the owner/DACL query is authorized;
+it must not broaden access as a fallback. No endpoint, client authentication,
+or Service integration is enabled by this checkpoint.
