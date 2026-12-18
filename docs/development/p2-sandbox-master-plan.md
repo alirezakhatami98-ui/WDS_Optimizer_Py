@@ -14,13 +14,17 @@
 **Historical starting/checkpoint HEAD for this documentation reconciliation:** `702869dd6ff5af9621d3299944f8248369b36a17` was the independently verified HEAD at the start of this task. It is historical and is not a claim about the HEAD after this or any later documentation commit.
 **Live remote HEAD:** Git refs and commit history are authoritative. This document must not claim that it contains the exact current remote HEAD; re-read `origin/work/p2-windows-sandbox` after fetch.
 **P4.2 Python transport lifecycle substage:** **COMPLETE** for the bounded Python lifecycle scope, including lock-scope and deterministic close-completion regression coverage.
-**P4.2 native transport integration:** **PENDING**. Actual Windows Named Pipe accept/dispatch, authenticated native handshake, dedicated OS-thread ownership, native handle evidence, and production deployment are not implemented/verified. Architecture review is documented in `p4.2-native-named-pipe-architecture.md`.
-**Architecture remediation:** `P4.2 native Named Pipe architecture remediation and contract finalization` is the current task. Native implementation has not started, native authentication is unavailable for production, dedicated OS-thread ownership is not implemented, and hard storage quota remains unresolved. P4.2 remains open.
+**Architecture review:** **COMPLETE** for the current documentation pass.
+**Architecture remediation:** **COMPLETE** after this documentation pass.
+**Protocol v2 adoption/review:** **PENDING**; v1 runtime behavior is preserved and no adoption is claimed.
+**Stage 1 implementation:** **NOT STARTED**.
+**Native pipe implementation:** **NOT STARTED**.
+**Native authentication:** unavailable for production; dedicated OS-thread ownership is not implemented.
+**Hard storage quota:** unresolved release gate.
+**P4.2:** **OPEN**.
 **Preserved test evidence:** focused transport lifecycle suite **18 passed** (preserved 3.32s report); combined P4.2 suite **80 passed, 2 skipped** (preserved 3.55s report). Skips: non-Windows SDDL fail-closed test and opt-in native non-mutating SDDL conversion test (`WDS_RUN_WINDOWS_NAMED_PIPE_SDDL_TESTS != 1`).
-**Native transport architecture review:** architecture and feasibility review is the current task; no native Named Pipe implementation has started.
 **Historical P4.2 native cleanup remediation:** `7797c6521e60bc55b6ae8372abbe9d00e644e4d6` separated logical retirement from native handle close-attempt state.
-**Close-completion implementation:** remote commit `3aac36a21304aef307969e67ae22ab73683d80f5` synchronizes callback completion; bounded Python lock-scope and deterministic wait-registration corrections remain lifecycle evidence only.
-**Current task:** P4.2 native Named Pipe architecture remediation and contract finalization.
+**Historical close-completion implementation:** remote commit `3aac36a21304aef307969e67ae22ab73683d80f5` synchronizes callback completion; bounded Python lock-scope and deterministic wait-registration corrections remain historical lifecycle evidence only.
 **Starting repository HEAD for this remediation:** `d96057d`; `origin/work/p2-windows-sandbox` matched and the working tree was clean. **Previous P4.2 code-bearing commit:** `6ccb253`; documentation checkpoint `d96057d`. **P4.2 final memory/lifecycle checkpoint:** native SID layout parsing, dedicated-thread lease quarantine, token-close/revert cleanup, and stable external error handling are implemented as adapter/policy code. **Latest code-bearing commit:** `be5e874`. Native transport integration and direct evidence remain incomplete.
 **P4.2 remediation checkpoint (2026-12-17):** native TOKEN_USER/TOKEN_GROUPS inspection now retains original native buffers, validates embedded-pointer ranges and GROUPS layouts, and keeps handle/revert cleanup in the exception path. The authenticated router now requires a server-owned connection identifier; no live Named Pipe Service accept/dispatch path exists in repository source. Python/mocked native tests are not native transport evidence.
 **P4.2 integration checkpoint (2026-12-17):** an authenticated read-only Service-router wrapper now invokes a caller-snapshot provider, applies complete session/Run ownership policy, and scopes replay to connection/request identity. A native Named Pipe caller-token inspection adapter and fail-stop revert helpers exist, but native transport integration and direct Windows evidence remain pending. Session Resource Ledger is lock-protected and validates initial consistency.
