@@ -312,7 +312,13 @@ def test_reader_parses_owner_control_and_each_allowed_ace_then_frees_allocations
 
     def convert_sid(sid_pointer, string_out):
         address = sid_pointer.value if isinstance(sid_pointer, ctypes.c_void_p) else int(sid_pointer)
-        result = owner_string if address == ctypes.addressof(owner_sid) else client_string
+        sid_value = ctypes.string_at(address, len(owner_sid_bytes))
+        if sid_value == owner_sid_bytes:
+            result = owner_string
+        elif sid_value == client_sid_bytes:
+            result = client_string
+        else:
+            raise AssertionError("ConvertSidToStringSidW received an unexpected SID address.")
         ctypes.cast(string_out, ctypes.POINTER(ctypes.c_void_p)).contents.value = ctypes.addressof(result)
         return 1
 
