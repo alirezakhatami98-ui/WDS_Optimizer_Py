@@ -394,6 +394,62 @@ def test_sid_header_length_is_bounded_before_win32_sid_calls(
         assert _sid_payload_length(header, available=available, index=0) == expected
 
 
+def test_sid_conversion_failure_frees_non_null_output_pointer():
+    reader, advapi, kernel = make_reader()
+    sid = ctypes.create_string_buffer(bytes([1, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0]))
+    allocated_string = ctypes.create_unicode_buffer("S-1-5-21")
+    kernel.results["LocalFree"] = 0
+
+    advapi.GetLengthSid.callback = lambda _sid: 12
+
+    def convert_failure(_sid, output):
+        ctypes.cast(output, ctypes.POINTER(ctypes.c_void_p)).contents.value = (
+            ctypes.addressof(allocated_string)
+        )
+        return 0
+
+    advapi.ConvertSidToStringSidW.callback = convert_failure
+    with pytest.raises(Win32SecurityDescriptorError, match="ConvertSidToStringSidW"):
+        reader._sid_to_string(ctypes.addressof(sid))
+
+    assert [call[0] for call in kernel.calls] == ["LocalFree"]
+    assert kernel.calls[0][1][0].value == ctypes.addressof(allocated_string)
+
+
+def test_sid_conversion_surfaces_local_free_failure():
+    reader, advapi, kernel = make_reader()
+    sid = ctypes.create_string_buffer(bytes([1, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0]))
+    allocated_string = ctypes.create_unicode_buffer("S-1-5-21")
+    advapi.GetLengthSid.callback = lambda _sid: 12
+
+    def convert_success(_sid, output):
+        ctypes.cast(output, ctypes.POINTER(ctypes.c_void_p)).contents.value = (
+            ctypes.addressof(allocated_string)
+        )
+        return 1
+
+    advapi.ConvertSidToStringSidW.callback = convert_success
+    kernel.results["LocalFree"] = 0x9999
+
+    with pytest.raises(Win32SecurityDescriptorError, match="LocalFree"):
+        reader._sid_to_string(ctypes.addressof(sid))
+
+
+def test_descriptor_cleanup_failure_is_not_silently_ignored():
+    reader, advapi, kernel = make_reader()
+
+    def get_security_info(*args):
+        ctypes.cast(args[-1], ctypes.POINTER(ctypes.c_void_p)).contents.value = 0x7770
+        return 0
+
+    advapi.GetSecurityInfo.callback = get_security_info
+    advapi.GetSecurityDescriptorOwner.callback = lambda *_args: 0
+    kernel.results["LocalFree"] = 0x9999
+
+    with pytest.raises(Win32SecurityDescriptorError, match="LocalFree"):
+        reader.read_named_pipe_security_descriptor(0x1234)
+
+
 def test_verifier_accepts_defaulted_owner_when_sid_matches_token_owner():
     # A Named Pipe created from an SDDL descriptor without an explicit O:
     # owner can legitimately receive the creating token's TOKEN_OWNER SID.

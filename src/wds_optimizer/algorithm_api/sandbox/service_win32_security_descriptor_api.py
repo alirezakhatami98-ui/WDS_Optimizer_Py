@@ -248,17 +248,20 @@ class Win32SecurityDescriptorApi:
         if sid_length < 8 or sid_length > 68:
             raise Win32SecurityDescriptorError("SID length is outside the supported bounds.")
         string_pointer = ctypes.c_void_p()
-        if not self._advapi32.ConvertSidToStringSidW(
+        converted = bool(self._advapi32.ConvertSidToStringSidW(
             ctypes.c_void_p(sid_address), ctypes.byref(string_pointer)
-        ):
-            raise self._error("ConvertSidToStringSidW")
+        ))
         try:
+            if not converted:
+                raise self._error("ConvertSidToStringSidW")
             if not string_pointer.value:
                 raise Win32SecurityDescriptorError(
-                    "ConvertSidToStringSidW returned a null string pointer."
+                    "ConvertSidToStringSidW succeeded without returning a string pointer."
                 )
             return ctypes.wstring_at(string_pointer.value)
         finally:
+            # A failed API call must not leak an output allocation if it
+            # populated the out pointer before reporting failure.
             self._local_free(int(string_pointer.value or 0), "Free converted SID string")
 
     def read_named_pipe_security_descriptor(self, pipe_handle: int) -> SecurityDescriptorSnapshot:
