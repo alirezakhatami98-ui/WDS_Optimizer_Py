@@ -3925,3 +3925,19 @@ that retries only PermissionError/FileNotFoundError, detects early Coordinator
 exit, and fails with a diagnostic if access does not recover. This is test
 harness robustness only; it does not change the supervisor or prove a Job
 Object lifecycle result. Native re-execution is pending.
+
+
+## P4.2 Stage 2D-3 — Native Supervisor verification and no-inheritance next step (2026-12-18)
+
+The user pulled `70dda6299a2430aeb6c70560308094517a713763` and reported:
+- focused running-child Coordinator-crash probe: **1 passed in 1.90s**;
+- full opt-in Native Supervisor API module: **12 passed in 1.64s**;
+- local branch synchronized; `git show --check` and `py_compile` produced no reported errors.
+
+The 12 Native passes include the deliberate broad-inheritance negative control, Job membership/child lifecycle cases, last-Job-handle-close containment, and both Coordinator-crash cases. The readiness-marker regression is closed for this run. The broad-inheritance negative control still demonstrates that an unrelated broad-inheritance process creator can obtain the anonymous-pipe handles. It is a demonstrated exposure, not a security pass.
+
+The next prototype investigation is documented in
+`p4.2-stage-2d3-no-inheritance-named-pipe-prototype-contract.md`.
+It proposes a child-opened local named pipe, explicit and read-back-verified DACL, non-inheritable pipe handle, `PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE`, and server-side client-PID binding to the exact process created by the Coordinator. The process must be launched with `bInheritHandles=FALSE` and a Job-only extended startup attribute list; the current adapter hardcodes HANDLE_LIST + JOB_LIST and cannot be reused unchanged.
+
+This is a candidate disposable prototype contract, not production approval. Pipe name/nonce are correlation data, not authentication. Same-user connection-race denial of service remains possible and must fail closed. Native token inspection/impersonation, Service activation, production control-channel authentication, Worker activation, and hard storage quota enforcement remain disabled/unresolved. Stage 2D remains OPEN; Stage 3 remains BLOCKED.
