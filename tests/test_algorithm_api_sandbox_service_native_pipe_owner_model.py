@@ -155,3 +155,25 @@ def test_close_and_owner_thread_exit_are_distinct():
 def test_invalid_io_contract_is_rejected(direction, op_id):
     with pytest.raises(NativePipeOwnerModelError):
         connected().begin_io(direction, op_id)
+
+
+
+def test_handshake_and_auth_complete_markers_require_completed_io():
+    owner = connected()
+    with pytest.raises(NativePipeOwnerModelError):
+        owner.mark_hello_received()
+    owner.begin_io("READ", "hello-read")
+    owner.complete_io("hello-read", bytes_transferred=8, bytes_requested=8)
+    owner.mark_hello_received()
+    with pytest.raises(NativePipeOwnerModelError):
+        owner.mark_hello_ack_sent()
+    owner.begin_io("WRITE", "ack-write")
+    owner.complete_io("ack-write", bytes_transferred=8, bytes_requested=8)
+    owner.mark_hello_ack_sent()
+    owner.begin_authentication()
+    owner.authentication_succeeded()
+    with pytest.raises(NativePipeOwnerModelError):
+        owner.mark_auth_complete_sent()
+    owner.begin_io("WRITE", "auth-complete-write")
+    owner.complete_io("auth-complete-write", bytes_transferred=8, bytes_requested=8)
+    owner.mark_auth_complete_sent()

@@ -56,6 +56,7 @@ class NativePipeOwnerModel:
         self._pending_operation_id: str | None = None
         self._pending_direction: PipeIoDirection | None = None
         self._phase_before_io: NativePipeOwnerState | None = None
+        self._last_completed_direction: PipeIoDirection | None = None
         self._cancel_requested = False
         self._hello_received = False
         self._hello_ack_sent = False
@@ -120,6 +121,7 @@ class NativePipeOwnerModel:
                 raise NativePipeOwnerModelError("operation_id cannot be reused in one pipe instance.")
             self._used_operation_ids.add(operation_id)
             self._phase_before_io = self._state
+            self._last_completed_direction = None
             self._pending_operation_id = operation_id
             self._pending_direction = direction
             self._cancel_requested = False
@@ -137,29 +139,36 @@ class NativePipeOwnerModel:
             if operation_id != self._pending_operation_id:
                 raise NativePipeOwnerModelError("Completion does not match the outstanding operation.")
             phase = self._phase_before_io
+            completed_direction = self._pending_direction
             self._pending_operation_id = None
             self._pending_direction = None
             self._phase_before_io = None
             terminal = cancelled or failed or self._cancel_requested or self._state is NativePipeOwnerState.RETIRING
             self._cancel_requested = False
             if terminal:
+                self._last_completed_direction = None
                 self._state = NativePipeOwnerState.RETIRING
             else:
-                assert phase is not None
+                assert phase is not None and completed_direction is not None
+                self._last_completed_direction = completed_direction
                 self._state = phase
 
     def mark_hello_received(self) -> None:
         with self._lock:
             self._require(NativePipeOwnerState.HANDSHAKE)
-            if self._pending_operation_id is not None or self._hello_received:
-                raise NativePipeOwnerModelError("HELLO is pending or already recorded.")
+            if (self._pending_operation_id is not None or self._hello_received
+                    or self._last_completed_direction is not PipeIoDirection.READ):
+                raise NativePipeOwnerModelError("HELLO requires a completed read and may be recorded only once.")
+            self._last_completed_direction = None
             self._hello_received = True
 
     def mark_hello_ack_sent(self) -> None:
         with self._lock:
             self._require(NativePipeOwnerState.HANDSHAKE)
-            if self._pending_operation_id is not None or not self._hello_received or self._hello_ack_sent:
-                raise NativePipeOwnerModelError("HELLO_ACK cannot be recorded in this state.")
+            if (self._pending_operation_id is not None or not self._hello_received
+                    or self._hello_ack_sent or self._last_completed_direction is not PipeIoDirection.WRITE):
+                raise NativePipeOwnerModelError("HELLO_ACK requires a completed write in this state.")
+            self._last_completed_direction = None
             self._hello_ack_sent = True
 
     def begin_authentication(self) -> None:
@@ -177,8 +186,10 @@ class NativePipeOwnerModel:
     def mark_auth_complete_sent(self) -> None:
         with self._lock:
             self._require(NativePipeOwnerState.AUTHENTICATED)
-            if self._pending_operation_id is not None or self._auth_complete_sent:
-                raise NativePipeOwnerModelError("AUTH_COMPLETE cannot be recorded in this state.")
+            if (self._pending_operation_id is not None or self._auth_complete_sent
+                    or self._last_completed_direction is not PipeIoDirection.WRITE):
+                raise NativePipeOwnerModelError("AUTH_COMPLETE requires a completed write in this state.")
+            self._last_completed_direction = None
             self._auth_complete_sent = True
 
     def request_cancellation(self, operation_id: str) -> None:
