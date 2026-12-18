@@ -52,7 +52,7 @@ The current work is a prototype and security-foundation effort. It is not an aut
 - User-reported latest focused Mock regression: **101 passed, 4 skipped**.
 - User-reported opt-in Windows Native endpoint connection probe: **8 passed in 0.67s**.
 - Exact-child PID binding, bounded overlapped stream exchange, test-only correlated control flow, malformed-correlation rejection, peer disconnect, child exit, and quarantine behavior have evidence at their stated prototype scope.
-- Orchestrator is now split into a pure-Python transition model and a separate owner-thread runtime composition façade. User-reported local focused regression at `a45b47c`: 88 passed in 2.23s; `py_compile` passed. A composed Native Orchestrator integration probe remains outstanding.
+- Orchestrator is split into a pure-Python transition model and a separate owner-thread runtime composition façade. User-reported local focused regression at `cac9b06`: 91 passed in 1.62s; local `py_compile` passed for the state model, runtime façade, and state-model test module. An opt-in composed Native Orchestrator case has been added to the existing fixed-child probe; Native execution remains pending.
 - This is not client authentication, authorization, a production protocol, Service transport, Worker activation, or arbitrary algorithm execution.
 
 ## 4. Release blockers - do not waive
@@ -72,7 +72,7 @@ Until all applicable gates are closed, production Worker activation and arbitrar
 | Order | Workstream | Next action | Completion evidence |
 |---|---|---|---|
 | 1 | Documentation governance | Keep this roadmap, the workstream status, and execution log synchronized without duplicating history. | One authoritative phase map; current package statuses and blockers are explicit. |
-| 2 | P4.2 | Complete boundary-focused Mock coverage for the runtime Orchestrator, then run a composed Native integration probe using the existing disposable fixed child. | Focused regression passes; Native probe evidence remains limited to the exact exercised prototype path. |
+| 2 | P4.2 | Run the new opt-in composed Native Orchestrator probe using the existing disposable fixed child. | Native probe evidence remains limited to the exact exercised prototype path. |
 | 3 | P4.2 | Review the composed probe and confirm that it does not introduce authentication, authorization, production protocol, or arbitrary user-code execution claims. | Explicit scope review and evidence record. |
 | 4 | P3 | Continue the isolated test-only v2-to-v3 migration implementation and preservation/fault matrix. | Atomicity, rollback, uncertain-commit, and semantic-preservation evidence. |
 | 5 | P1/P4/P5 | Resolve remaining integration and native security gates in dependency order. | Evidence recorded per control; no gate inferred from mocks. |

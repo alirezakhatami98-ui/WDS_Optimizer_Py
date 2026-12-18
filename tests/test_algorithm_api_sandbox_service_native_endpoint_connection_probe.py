@@ -28,6 +28,9 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_connection_coordinator import (
     NativeEndpointConnectionCoordinator,
 )
+from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_orchestrator import (
+    NativeEndpointOrchestrator,
+)
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_launch_coordinator import (
     NativeEndpointLaunchCoordinator,
 )
@@ -272,6 +275,7 @@ def test_format_process_relationship_includes_parent_identity():
     "behavior",
     [
         "valid-control-flow",
+        "orchestrator-valid-control-flow",
         "reject-wrong-correlation",
         "peer-disconnect-before-ready",
         "child-exit-before-ready",
@@ -284,6 +288,7 @@ def test_format_process_relationship_includes_parent_identity():
 )
 def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
     malformed_ready = behavior == "reject-wrong-correlation"
+    use_orchestrator = behavior == "orchestrator-valid-control-flow"
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     last_error = ctypes.get_last_error
@@ -413,7 +418,19 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
         command_line=command_line,
     )
 
-    prepared = launch.prepare()
+    orchestrator = (
+        NativeEndpointOrchestrator(
+            launch_coordinator=launch,
+            connection_coordinator=NativeEndpointConnectionCoordinator(
+                process_api=process_api, pipe_api=pipe_api
+            ),
+            stream_coordinator=NativeEndpointStreamCoordinator(
+                process_api=process_api, pipe_api=pipe_api
+            ),
+        )
+        if use_orchestrator else None
+    )
+    prepared = orchestrator.prepare() if orchestrator is not None else launch.prepare()
     try:
         # Diagnostic only: independently bind PROCESS_INFORMATION's PID to
         # the retained process handle, and record the pytest parent PID.
@@ -429,27 +446,40 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
             connection = NativeEndpointConnectionCoordinator(
                 process_api=process_api, pipe_api=pipe_api
             )
-            verified = connection.connect_and_verify(prepared, timeout_ms=15000)
+            verified = (
+                orchestrator.connect_and_verify(timeout_ms=15000)
+                if orchestrator is not None
+                else connection.connect_and_verify(prepared, timeout_ms=15000)
+            )
             assert verified.process_id == prepared.process_id
 
             stream = NativeEndpointStreamCoordinator(
                 process_api=process_api, pipe_api=pipe_api
             )
+
+            def write_probe(payload: bytes) -> int:
+                if orchestrator is not None:
+                    return orchestrator.write_all(payload, timeout_ms=15000)
+                return stream.write_all(
+                    prepared, payload, verified_peer=verified, timeout_ms=15000
+                )
+
+            def read_probe(size: int) -> bytes:
+                if orchestrator is not None:
+                    return orchestrator.read_exact(size, timeout_ms=15000)
+                return stream.read_exact(
+                    prepared, size, verified_peer=verified, timeout_ms=15000
+                )
             if behavior in (
                 "peer-disconnect-before-ready",
                 "child-exit-before-ready",
             ):
                 # Release the already-verified peer to close its pipe handle.
-                assert stream.write_all(
-                    prepared, b"X", verified_peer=verified, timeout_ms=15000
-                ) == 1
+                assert write_probe(b"X") == 1
                 with pytest.raises(
                     (NativeEndpointStreamError, Win32NamedPipeApiError)
                 ) as lifecycle_error:
-                    stream.read_exact(
-                        prepared, _PROBE_FRAME.size,
-                        verified_peer=verified, timeout_ms=15000,
-                    )
+                    read_probe(_PROBE_FRAME.size)
                 if isinstance(lifecycle_error.value, Win32NamedPipeApiError):
                     assert lifecycle_error.value.error_code in (109, 232, 233)
                 else:
@@ -467,9 +497,7 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
                     ) == 0x00000000  # WAIT_OBJECT_0
                 return
 
-            ready = stream.read_exact(
-                prepared, _PROBE_FRAME.size, verified_peer=verified, timeout_ms=15000
-            )
+            ready = read_probe(_PROBE_FRAME.size)
             if malformed_ready:
                 with pytest.raises(ValueError, match="strict"):
                     _validate_probe_frame(
@@ -486,12 +514,8 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
                 ready, expected_type="READY", correlation_id=correlation_id
             )
             stop = _encode_probe_frame("STOP", correlation_id)
-            assert stream.write_all(
-                prepared, stop, verified_peer=verified, timeout_ms=15000
-            ) == len(stop)
-            stopped = stream.read_exact(
-                prepared, _PROBE_FRAME.size, verified_peer=verified, timeout_ms=15000
-            )
+            assert write_probe(stop) == len(stop)
+            stopped = read_probe(_PROBE_FRAME.size)
             _validate_probe_frame(
                 stopped, expected_type="STOPPED", correlation_id=correlation_id
             )
@@ -507,4 +531,7 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
                 f"retained_handle_pid={retained_handle_pid}, {peer_snapshot}; {exc}"
             ) from exc
     finally:
-        prepared.close()
+        if orchestrator is not None:
+            orchestrator.close()
+        else:
+            prepared.close()

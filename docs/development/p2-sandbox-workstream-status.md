@@ -107,7 +107,7 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 ## P4.2 - Native Endpoint work package
 
 **Status:** ACTIVE - CURRENT CODING FOCUS.
-**Current subtask:** validate the split pure state model and owner-thread runtime composition façade; design and implementation are committed in p4.2-native-endpoint-orchestrator-design.md.
+**Current subtask:** execute the newly added opt-in composed Native Orchestrator probe over the existing fixed-child Launch/Connection/Stream path; retain the exact design boundary in p4.2-native-endpoint-orchestrator-design.md.
 
 ### Verified at stated prototype scope
 - Stage 2A owner state model and Stage 2B injected Win32 adapter have focused Mock evidence.
@@ -120,7 +120,7 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 - Native endpoint exact-child connection, byte-stream echo, correlated control exchange, malformed-correlation rejection, peer disconnect, and child-exit-before-READY probes passed at their stated test scope.
 - Latest pre-Orchestrator focused coordinator Mock regression: 101 passed, 4 skipped in 1.68s.
 - Latest opt-in Native endpoint connection probe: 8 passed in 0.67s.
-- At commit `a45b47c`, user-reported local `py_compile` passed and the six-module Orchestrator/state/lifecycle/Launch/Connection/Stream regression passed: **88 passed in 2.23s**.
+- At commit `cac9b06`, user-reported local `py_compile` passed for the state model, runtime façade, and state-model test module; the six-module Orchestrator/state/lifecycle/Launch/Connection/Stream regression passed: **91 passed in 1.62s**.
 - Failed per-operation event CloseHandle is fail-stop: no retry; endpoint/resources remain quarantined. Mock tests cover this failure policy.
 
 ### Current design boundary
@@ -133,9 +133,9 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 - Probe-only READY/STOP/STOPPED frames remain test-only and are not a production protocol.
 
 ### Next tasks
-1. Add boundary-focused Mock coverage for re-entrant calls, externally retired endpoints, and isolation from unrelated global quarantine entries.
-2. Run the focused Mock regression and inspect the exact result before any Native test.
-3. Build an opt-in composed Native Orchestrator probe over the existing disposable fixed-child Launch/Connection/Stream components; do not introduce new Win32 calls into the Orchestrator façade.
+1. Boundary-focused Mock coverage is complete; the user-reported six-module regression is 91 passed in 1.62s.
+2. An opt-in `orchestrator-valid-control-flow` case now composes Launch, Connection, Stream, and Orchestrator over the existing fixed child. It uses Orchestrator prepare/connect/read/write/close; existing negative and lifecycle probe cases retain their direct coordinator path.
+3. Run the new Native case only after pulling and reviewing the change; no new Win32 calls were added to the Orchestrator façade.
 4. Keep authentication, authorization, production protocol, Service/Worker activation, and arbitrary user-code execution outside this probe.
 
 ### Explicit exclusions
