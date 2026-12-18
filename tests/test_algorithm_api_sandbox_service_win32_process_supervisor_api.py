@@ -223,8 +223,8 @@ def test_job_only_process_creation_disables_handle_inheritance():
 @pytest.mark.parametrize(
     "application_name,command_line",
     [
-        ("bad\\x00.exe", "python.exe -I -c pass"),
-        (sys.executable, "python.exe -I -c bad\\x00"),
+        ("bad\x00.exe", "python.exe -I -c pass"),
+        (sys.executable, "python.exe -I -c bad\x00"),
     ],
 )
 def test_job_only_process_creation_rejects_embedded_nul(application_name, command_line):
