@@ -82,7 +82,7 @@ A reproducible trusted-code end-to-end subprocess prototype with one authoritati
   - Verify RELEASED/FAILED cleanup invariants for every resource and unresolved legacy case.
   - Add Service-boundary concurrency, idempotency, crash-after-commit, uncertain-commit, and retry tests.
   - Decide external compatibility/deprecation policy for submodule-exported v2 store methods.
-  - Complete target-Windows verification for the latest GetServiceStatus router integration if not already recorded in the source contract.
+  - GetServiceStatus router integration has a recorded target-Windows run (12 focused router tests; 96 combined router/startup/readiness/recovery/store-dispatch/production-schema tests). Preserve the exact implementation-commit linkage when reconciling future changes.
 
 ### P3.3 - Migration implementation
 **Status:** NOT COMPLETE.
