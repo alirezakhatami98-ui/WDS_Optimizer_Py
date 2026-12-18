@@ -91,10 +91,10 @@ class FakeApis:
         returned_ptr = ctypes.cast(returned, ctypes.POINTER(ctypes.c_uint32))
         if not output:
             returned_ptr.contents.value = required
-            self.errors.append(self.sizing_error)
+            self.errors.insert(0, self.sizing_error)
             return 0
         if output_size < required:
-            self.errors.append(122)
+            self.errors.insert(0, 122)
             return 0
         base = ctypes.cast(output, ctypes.c_void_p).value
         returned_ptr.contents.value = required
