@@ -123,7 +123,8 @@ def test_peer_pid_must_be_valid_dword(pid):
     model = connected()
     with pytest.raises(EndpointModelError):
         model.peer_pid_observed(pid)
-    assert model.snapshot.state is EndpointState.CLIENT_CONNECTED
+    assert model.snapshot.state is EndpointState.RETIRING
+    assert model.snapshot.failure_code == "PEER_PID_INVALID"
 
 
 def test_peer_pid_mismatch_retires_endpoint():
@@ -178,3 +179,15 @@ def test_child_pid_must_be_positive_exact_dword():
             True, process_handle_retained=True, thread_handle_retained=True,
             created_suspended=True, handle_inheritance_disabled=True,
         )
+
+
+@pytest.mark.parametrize("pid", [0, -1, True, 2**32])
+def test_invalid_child_pid_retires_endpoint(pid):
+    model = pipe_ready()
+    with pytest.raises(EndpointModelError):
+        model.child_created_suspended(
+            pid, process_handle_retained=True, thread_handle_retained=True,
+            created_suspended=True, handle_inheritance_disabled=True,
+        )
+    assert model.snapshot.state is EndpointState.RETIRING
+    assert model.snapshot.failure_code == "CHILD_PID_INVALID"

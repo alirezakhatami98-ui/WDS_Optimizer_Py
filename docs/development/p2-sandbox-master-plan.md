@@ -4261,3 +4261,15 @@ or implement READY/STOP/STOPPED framing. Await local py_compile and Mock tests.
 Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
 unresolved.
 
+## P4.2 Pre-connect launch Coordinator — implementation added, local verification pending
+
+Added injected-adapter orchestration for runtime TOKEN_OWNER/logon-SID DACL
+construction, strict local pipe creation, effective security-descriptor
+read-back, private kill-on-close Job creation, suspended no-inheritance child
+creation, Job membership verification before resume, and post-resume liveness
+check. Failure cleanup attempts child termination/observation, closes pipe
+and process/thread handles, and closes the Job handle last; cleanup errors are
+chained to the primary failure. This slice stops before ConnectNamedPipe,
+client PID verification, client-token inspection, or authentication. Await
+local compile and focused Mock tests. Stage 2D remains OPEN; Stage 3 remains
+BLOCKED; hard storage quotas remain unresolved.

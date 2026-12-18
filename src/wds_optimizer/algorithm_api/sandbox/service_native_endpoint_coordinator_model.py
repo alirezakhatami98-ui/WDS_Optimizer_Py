@@ -108,7 +108,11 @@ class NativeEndpointCoordinatorModel:
     ) -> None:
         with self._lock:
             self._require(EndpointState.PIPE_READY)
-            child_pid = self._positive_pid(pid, "child_pid")
+            try:
+                child_pid = self._positive_pid(pid, "child_pid")
+            except EndpointModelError:
+                self._fail("CHILD_PID_INVALID")
+                raise
             if any(value is not True for value in (
                 process_handle_retained, thread_handle_retained,
                 created_suspended, handle_inheritance_disabled,
@@ -150,7 +154,11 @@ class NativeEndpointCoordinatorModel:
     def peer_pid_observed(self, pid: int) -> None:
         with self._lock:
             self._require(EndpointState.CLIENT_CONNECTED)
-            peer_pid = self._positive_pid(pid, "peer_pid")
+            try:
+                peer_pid = self._positive_pid(pid, "peer_pid")
+            except EndpointModelError:
+                self._fail("PEER_PID_INVALID")
+                raise
             self._observed_peer_pid = peer_pid
             if peer_pid != self._child_pid:
                 self._fail("PEER_PID_MISMATCH")
