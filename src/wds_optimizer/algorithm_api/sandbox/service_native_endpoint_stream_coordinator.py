@@ -1,0 +1,154 @@
+"""Bounded overlapped byte-stream I/O for a verified disposable pipe peer."""
+from __future__ import annotations
+import ctypes
+import threading
+import time
+from typing import Any
+from .service_win32_named_pipe_api import OVERLAPPED, PipeIoCompletionStatus, PipeIoStartStatus
+from .service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
+
+_WAIT_FAILED = 0xFFFFFFFF
+_CLEANUP_WAIT_MS = 5000
+_MAX_TIMEOUT_MS = 120000
+_MAX_BYTES = 65536
+
+class NativeEndpointStreamError(RuntimeError):
+    """Stream transfer failed or native cleanup could not be established."""
+
+class NativeEndpointStreamCoordinator:
+    """Owner-thread-bound exact reads and complete writes on a verified endpoint."""
+    def __init__(self, *, process_api: Any, pipe_api: Any) -> None:
+        if process_api is None or pipe_api is None:
+            raise TypeError("process_api and pipe_api are required.")
+        self._process_api, self._pipe_api = process_api, pipe_api
+
+    def _assert_owner_thread(self) -> None:
+        current = threading.get_native_id()
+        for label, api in (("process", self._process_api), ("pipe", self._pipe_api)):
+            if getattr(api, "owner_thread_id", None) != current:
+                raise NativeEndpointStreamError(
+                    f"{label} adapter must be used on its constructing owner OS thread."
+                )
+
+    @staticmethod
+    def _validate(endpoint: Any, timeout_ms: int) -> tuple[int, int]:
+        if getattr(endpoint, "_closed", True):
+            raise NativeEndpointStreamError("Endpoint is closed or not prepared.")
+        if type(timeout_ms) is not int or not 1 <= timeout_ms <= _MAX_TIMEOUT_MS:
+            raise ValueError("timeout_ms must be between 1 and 120000.")
+        pipe, process = getattr(endpoint, "pipe_handle", None), getattr(endpoint, "process_handle", None)
+        if type(pipe) is not int or pipe <= 0 or type(process) is not int or process <= 0:
+            raise NativeEndpointStreamError("Endpoint handles are invalid.")
+        return pipe, process
+
+    def write_all(self, endpoint: Any, data: bytes, *, timeout_ms: int = 30000) -> int:
+        self._assert_owner_thread()
+        pipe, process = self._validate(endpoint, timeout_ms)
+        if not isinstance(data, bytes) or not data:
+            raise ValueError("data must be non-empty bytes.")
+        if len(data) > _MAX_BYTES:
+            raise ValueError("data cannot exceed the 64 KiB prototype transfer cap.")
+        offset, deadline = 0, time.monotonic() + timeout_ms / 1000.0
+        while offset < len(data):
+            chunk = data[offset:]
+            buffer = ctypes.create_string_buffer(chunk, len(chunk))
+            count = self._transfer(pipe, process, buffer, len(chunk), True, deadline)
+            if count <= 0 or count > len(chunk):
+                raise NativeEndpointStreamError("WriteFile returned an invalid byte count.")
+            offset += count
+        return offset
+
+    def read_exact(self, endpoint: Any, size: int, *, timeout_ms: int = 30000) -> bytes:
+        self._assert_owner_thread()
+        pipe, process = self._validate(endpoint, timeout_ms)
+        if type(size) is not int or not 1 <= size <= _MAX_BYTES:
+            raise ValueError("size must be between 1 and 65536.")
+        output, deadline = bytearray(), time.monotonic() + timeout_ms / 1000.0
+        while len(output) < size:
+            remaining = size - len(output)
+            buffer = ctypes.create_string_buffer(remaining)
+            count = self._transfer(pipe, process, buffer, remaining, False, deadline)
+            if count <= 0 or count > remaining:
+                raise NativeEndpointStreamError("ReadFile returned zero bytes or an invalid byte count (EOF).")
+            output.extend(buffer.raw[:count])
+        return bytes(output)
+
+    def _transfer(self, pipe: int, process: int, buffer: Any, size: int,
+                  write: bool, deadline: float) -> int:
+        event, pending = 0, False
+        ov = OVERLAPPED()
+        operation = "WriteFile" if write else "ReadFile"
+        try:
+            event = self._pipe_api.create_event(manual_reset=True)
+            ov.hEvent = event
+            starter = self._pipe_api.write_file if write else self._pipe_api.read_file
+            started = starter(pipe, buffer, size, ov)
+            if started.status is PipeIoStartStatus.COMPLETED:
+                count = started.bytes_transferred
+            elif started.status is PipeIoStartStatus.PENDING:
+                pending = True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise NativeEndpointStreamError(f"{operation} deadline expired.")
+                wait_ms = max(1, min(_MAX_TIMEOUT_MS, int(remaining * 1000)))
+                result = self._pipe_api.wait_for_multiple_objects(
+                    (process, event), wait_all=False, timeout_ms=wait_ms
+                )
+                if result == WAIT_OBJECT_0:
+                    raise NativeEndpointStreamError(f"Child exited while {operation} was pending.")
+                if result == WAIT_TIMEOUT:
+                    raise NativeEndpointStreamError(f"{operation} deadline expired.")
+                if result == _WAIT_FAILED:
+                    raise NativeEndpointStreamError(f"WaitForMultipleObjects failed during {operation}.")
+                if result != WAIT_OBJECT_0 + 1:
+                    raise NativeEndpointStreamError(f"Unexpected {operation} wait result: 0x{result:08X}.")
+                completion = self._pipe_api.get_overlapped_result(pipe, ov)
+                if completion.status is PipeIoCompletionStatus.PENDING:
+                    raise NativeEndpointStreamError(f"{operation} event signaled without terminal completion.")
+                pending = False
+                if completion.status is PipeIoCompletionStatus.CANCELLED:
+                    raise NativeEndpointStreamError(f"{operation} was cancelled.")
+                count = completion.bytes_transferred
+            else:
+                raise NativeEndpointStreamError(f"{operation} returned an unknown start status.")
+            if type(count) is not int or not 0 <= count <= size:
+                raise NativeEndpointStreamError(f"{operation} returned an invalid byte count.")
+            if self._process_api.wait_for_single_object(process, 0) != WAIT_TIMEOUT:
+                raise NativeEndpointStreamError("Retained child process handle is no longer unsignaled.")
+            self._pipe_api.close_handle(event)
+            event = 0
+            return count
+        except BaseException as primary:
+            cleanup = []
+            if pending:
+                try:
+                    # False/ERROR_NOT_FOUND is not completion; always drain and query.
+                    self._pipe_api.cancel_io(pipe, ov)
+                    drained = self._pipe_api.wait_for_multiple_objects(
+                        (event,), wait_all=False, timeout_ms=_CLEANUP_WAIT_MS
+                    )
+                    if drained != WAIT_OBJECT_0:
+                        raise NativeEndpointStreamError(f"{operation} did not drain after cancellation.")
+                    completion = self._pipe_api.get_overlapped_result(pipe, ov)
+                    if completion.status is PipeIoCompletionStatus.PENDING:
+                        raise NativeEndpointStreamError(f"{operation} remained pending after event signal.")
+                    pending = False
+                except BaseException as exc:
+                    cleanup.append(exc)
+            try:
+                self._pipe_api.disconnect_named_pipe(pipe)
+            except BaseException as exc:
+                cleanup.append(exc)
+            if event:
+                try:
+                    self._pipe_api.close_handle(event)
+                except BaseException as exc:
+                    cleanup.append(exc)
+            if cleanup:
+                raise NativeEndpointStreamError(
+                    f"{operation} failed and cleanup is uncertain ({len(cleanup)} failure(s)); endpoint must be quarantined."
+                ) from cleanup[0]
+            raise primary
+        finally:
+            # Keep both objects alive until terminal completion or quarantine.
+            _ = buffer, ov

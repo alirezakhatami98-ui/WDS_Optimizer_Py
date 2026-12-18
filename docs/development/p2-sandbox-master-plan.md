@@ -4391,3 +4391,24 @@ read/write on the connected endpoint, including partial completion, bounded
 wait, cancellation/drain, and cleanup uncertainty. Then design the correlated
 READY/STOP/STOPPED probe. Stage 2D remains OPEN; Stage 3 remains BLOCKED;
 hard storage quotas remain unresolved.
+
+
+## P4.2 Native endpoint byte-stream I/O — implementation added, local verification pending
+
+Added a separate owner-thread-bound stream coordinator for the verified
+disposable endpoint. It provides bounded exact reads and complete writes with
+a 64 KiB prototype cap, tracks partial completions by byte offset, waits on
+the retained child process handle and per-operation event, and checks process
+liveness after each terminal completion. Each operation retains its buffer,
+OVERLAPPED, and event through terminal completion. Timeout, child exit,
+zero-byte read/write, invalid completion counts, and Win32 failures retire
+the one-shot pipe; cancellation is followed by bounded event wait and
+GetOverlappedResult, and ERROR_NOT_FOUND is never treated as completion.
+Uncertain cancellation/drain/disconnect/event cleanup requires quarantine.
+
+The Native echo probe is a separate follow-up task; this initial commit adds
+only the coordinator and Mock tests. No application framing, authentication,
+token inspection/impersonation, AccessCheck, Service, Worker, or user
+algorithm execution is added. Implementation and Mock tests are unverified
+until the user runs the focused compile/test commands. Stage 2D remains OPEN;
+Stage 3 remains BLOCKED; hard storage quotas remain unresolved.

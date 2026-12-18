@@ -1,0 +1,139 @@
+"""Mock tests for bounded overlapped endpoint byte-stream transfers."""
+import ctypes
+import threading
+import pytest
+from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_stream_coordinator import NativeEndpointStreamCoordinator, NativeEndpointStreamError
+from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import PipeIoCompletion, PipeIoCompletionStatus, PipeIoStartResult, PipeIoStartStatus
+from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
+
+class Endpoint:
+    pipe_handle, process_handle, _closed = 101, 202, False
+
+class Process:
+    def __init__(self, status=WAIT_TIMEOUT):
+        self.owner_thread_id, self.status, self.calls = threading.get_native_id(), status, []
+    def wait_for_single_object(self, handle, timeout):
+        self.calls.append((handle, timeout))
+        return self.status
+
+class Pipe:
+    def __init__(self, *, writes=(), reads=(), waits=(), completions=(), payloads=(), fail_close=False, fail_disconnect=False):
+        self.owner_thread_id = threading.get_native_id()
+        self.writes, self.reads = list(writes), list(reads)
+        self.waits, self.completions, self.payloads = list(waits), list(completions), list(payloads)
+        self.calls, self.fail_close, self.fail_disconnect = [], fail_close, fail_disconnect
+        self.event = 500
+        self.pending_buffer = None
+    def create_event(self, *, manual_reset, initial_state=False):
+        assert manual_reset and not initial_state
+        self.event += 1
+        self.calls.append(("event", self.event))
+        return self.event
+    def write_file(self, handle, buffer, size, ov):
+        self.calls.append(("write", size))
+        return self.writes.pop(0)
+    def read_file(self, handle, buffer, size, ov):
+        self.calls.append(("read", size))
+        item = self.reads.pop(0)
+        self.pending_buffer = buffer
+        if item.status is PipeIoStartStatus.COMPLETED and item.bytes_transferred:
+            ctypes.memmove(buffer, self.payloads.pop(0), item.bytes_transferred)
+        return item
+    def wait_for_multiple_objects(self, handles, *, wait_all, timeout_ms):
+        self.calls.append(("wait", handles, timeout_ms))
+        return self.waits.pop(0)
+    def get_overlapped_result(self, handle, ov):
+        self.calls.append(("completion", handle))
+        item = self.completions.pop(0)
+        if item.status is PipeIoCompletionStatus.COMPLETED and item.bytes_transferred and self.pending_buffer is not None:
+            ctypes.memmove(self.pending_buffer, self.payloads.pop(0), item.bytes_transferred)
+        return item
+    def cancel_io(self, handle, ov):
+        self.calls.append(("cancel", handle))
+        return False
+    def disconnect_named_pipe(self, handle):
+        self.calls.append(("disconnect", handle))
+        if self.fail_disconnect:
+            raise RuntimeError("disconnect failed")
+    def close_handle(self, handle):
+        self.calls.append(("close", handle))
+        if self.fail_close:
+            raise RuntimeError("close failed")
+
+def make(pipe=None, process=None):
+    p, n = process or Process(), pipe or Pipe()
+    return NativeEndpointStreamCoordinator(process_api=p, pipe_api=n), p, n
+
+def test_write_all_advances_after_partial_immediate_completions():
+    pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.COMPLETED, 3), PipeIoStartResult(PipeIoStartStatus.COMPLETED, 5)])
+    c, p, _ = make(pipe)
+    assert c.write_all(Endpoint(), b"abcdefgh") == 8
+    assert [x[1] for x in pipe.calls if x[0] == "write"] == [8, 5]
+    assert len(p.calls) == 2
+
+def test_read_exact_accumulates_partial_immediate_completions():
+    pipe = Pipe(reads=[PipeIoStartResult(PipeIoStartStatus.COMPLETED, 2), PipeIoStartResult(PipeIoStartStatus.COMPLETED, 3)], payloads=[b"ab", b"cde"])
+    c, _, _ = make(pipe)
+    assert c.read_exact(Endpoint(), 5) == b"abcde"
+
+def test_pending_write_waits_and_queries_terminal_completion():
+    pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_OBJECT_0 + 1], completions=[PipeIoCompletion(PipeIoCompletionStatus.COMPLETED, 4)])
+    c, _, _ = make(pipe)
+    assert c.write_all(Endpoint(), b"data") == 4
+    assert ("completion", 101) in pipe.calls
+
+def test_pending_read_copies_only_reported_completion_bytes():
+    pipe = Pipe(reads=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_OBJECT_0 + 1], completions=[PipeIoCompletion(PipeIoCompletionStatus.COMPLETED, 3)], payloads=[b"xyz"])
+    c, _, _ = make(pipe)
+    assert c.read_exact(Endpoint(), 3) == b"xyz"
+
+def test_zero_byte_read_is_eof_and_disconnects():
+    pipe = Pipe(reads=[PipeIoStartResult(PipeIoStartStatus.COMPLETED, 0)])
+    c, _, _ = make(pipe)
+    with pytest.raises(NativeEndpointStreamError, match="EOF"):
+        c.read_exact(Endpoint(), 1)
+    assert ("disconnect", 101) in pipe.calls
+
+def test_timeout_cancels_drains_queries_and_disconnects():
+    pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_TIMEOUT, WAIT_OBJECT_0], completions=[PipeIoCompletion(PipeIoCompletionStatus.CANCELLED, None)])
+    c, _, _ = make(pipe)
+    with pytest.raises(NativeEndpointStreamError, match="deadline"):
+        c.write_all(Endpoint(), b"x", timeout_ms=1)
+    assert ("cancel", 101) in pipe.calls and ("completion", 101) in pipe.calls
+    assert ("disconnect", 101) in pipe.calls
+
+def test_cancel_not_found_still_drains_successful_completion():
+    pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_TIMEOUT, WAIT_OBJECT_0], completions=[PipeIoCompletion(PipeIoCompletionStatus.COMPLETED, 1)])
+    c, _, _ = make(pipe)
+    with pytest.raises(NativeEndpointStreamError, match="deadline"):
+        c.write_all(Endpoint(), b"x", timeout_ms=1)
+    assert ("cancel", 101) in pipe.calls and ("completion", 101) in pipe.calls
+
+def test_child_exit_while_pending_cancels_and_drains():
+    pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_OBJECT_0, WAIT_OBJECT_0], completions=[PipeIoCompletion(PipeIoCompletionStatus.CANCELLED, None)])
+    c, _, _ = make(pipe)
+    with pytest.raises(NativeEndpointStreamError, match="Child exited"):
+        c.write_all(Endpoint(), b"x")
+    assert ("cancel", 101) in pipe.calls and ("completion", 101) in pipe.calls
+
+def test_uncertain_cancel_drain_requires_quarantine():
+    pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.PENDING, None)], waits=[WAIT_TIMEOUT, WAIT_TIMEOUT])
+    c, _, _ = make(pipe)
+    with pytest.raises(NativeEndpointStreamError, match="quarantined"):
+        c.write_all(Endpoint(), b"x", timeout_ms=1)
+
+@pytest.mark.parametrize("failure", ["close", "disconnect"])
+def test_cleanup_failure_requires_quarantine(failure):
+    pipe = Pipe(writes=[PipeIoStartResult(PipeIoStartStatus.COMPLETED, 0 if failure == "disconnect" else 1)], fail_close=failure == "close", fail_disconnect=failure == "disconnect")
+    c, _, _ = make(pipe)
+    with pytest.raises(NativeEndpointStreamError, match="quarantined"):
+        c.write_all(Endpoint(), b"x")
+
+def test_invalid_arguments_and_owner_thread_fail_before_native_calls():
+    c, _, pipe = make()
+    with pytest.raises(ValueError): c.write_all(Endpoint(), b"")
+    with pytest.raises(ValueError): c.read_exact(Endpoint(), 0)
+    endpoint = Endpoint()
+    endpoint._closed = True
+    with pytest.raises(NativeEndpointStreamError, match="closed"): c.read_exact(endpoint, 1)
+    assert pipe.calls == []
