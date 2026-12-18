@@ -88,6 +88,76 @@ def test_process_creation_rejects_duplicate_or_job_handle_in_inheritance_list():
         )
 
 
+class _CallableFunction:
+    def __init__(self, callback):
+        self.argtypes = None
+        self.restype = None
+        self.calls = []
+        self._callback = callback
+
+    def __call__(self, *args):
+        return self._callback(*args)
+
+
+
+class _AttributeListFailureKernel32(_FakeKernel32):
+    """Fake the attribute-list setup and fail a selected attribute update."""
+
+    def __init__(self, failed_update):
+        super().__init__()
+        self.failed_update = failed_update
+        self.update_count = 0
+        self.delete_count = 0
+
+        def initialize(*args):
+            self.InitializeProcThreadAttributeList.calls.append(args)
+            if args[0] is None:
+                ctypes.cast(args[3], ctypes.POINTER(ctypes.c_size_t)).contents.value = 128
+                return 0
+            return 1
+
+        def update(*args):
+            self.UpdateProcThreadAttribute.calls.append(args)
+            self.update_count += 1
+            return int(self.update_count != self.failed_update)
+
+        def delete(*args):
+            self.DeleteProcThreadAttributeList.calls.append(args)
+            self.delete_count += 1
+
+        def get_handle_information(handle, flags_pointer):
+            self.GetHandleInformation.calls.append((handle, flags_pointer))
+            flags = 0 if int(handle) == 202 else HANDLE_FLAG_INHERIT
+            ctypes.cast(flags_pointer, ctypes.POINTER(ctypes.c_uint32)).contents.value = flags
+            return 1
+
+        self.InitializeProcThreadAttributeList = _CallableFunction(initialize)
+        self.UpdateProcThreadAttribute = _CallableFunction(update)
+        self.DeleteProcThreadAttributeList = _CallableFunction(delete)
+        self.GetHandleInformation = _CallableFunction(get_handle_information)
+
+
+
+@pytest.mark.parametrize("failed_update", [1, 2])
+def test_attribute_list_failure_deletes_initialized_list_and_never_creates_process(failed_update):
+    kernel32 = _AttributeListFailureKernel32(failed_update)
+    errors = iter((122, 87))
+    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: next(errors))
+
+    with pytest.raises(Exception, match="Win32 error 87"):
+        api.create_suspended_process_in_job(
+            sys.executable,
+            "python.exe -I -c pass",
+            inherited_handles=(101, 102),
+            job_handle=202,
+        )
+
+    assert kernel32.update_count == failed_update
+    assert kernel32.delete_count == 1
+    assert kernel32.CreateProcessW.calls == []
+
+
+
 _CHILD_SCRIPT = r"""
 import ctypes, os, sys, time
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
