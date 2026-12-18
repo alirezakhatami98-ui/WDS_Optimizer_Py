@@ -4273,3 +4273,8 @@ chained to the primary failure. This slice stops before ConnectNamedPipe,
 client PID verification, client-token inspection, or authentication. Await
 local compile and focused Mock tests. Stage 2D remains OPEN; Stage 3 remains
 BLOCKED; hard storage quotas remain unresolved.
+
+
+## P4.2 Native endpoint connection Coordinator — implementation added, local verification pending
+
+Added an injected-adapter connection slice for the retained fixed child. It starts one overlapped ConnectNamedPipe operation, waits on both the retained process handle and the operation event under a bounded deadline, drains pending I/O after timeout or child exit, obtains the server-reported client PID, compares it to the exact CreateProcessW PID, and independently requires the retained process handle to remain unsignaled. Cancellation returning ERROR_NOT_FOUND is never treated as completion; the event and GetOverlappedResult must establish terminal I/O before OVERLAPPED/event release. A connected but rejected peer is disconnected. Uncertain cancellation, disconnect, or event cleanup requires quarantine. This slice does not inspect or impersonate a client token, authorize a user, exchange application frames, or activate a Service/Worker. Await local compile and Mock tests. Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain unresolved.

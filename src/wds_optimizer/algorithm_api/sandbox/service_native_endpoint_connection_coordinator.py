@@ -1,0 +1,124 @@
+"""Bounded overlapped connection and exact-child PID verification."""
+from __future__ import annotations
+from dataclasses import dataclass
+from typing import Any
+import threading
+
+from .service_win32_named_pipe_api import OVERLAPPED, PipeIoCompletionStatus, PipeIoStartStatus
+from .service_win32_process_supervisor_api import WAIT_OBJECT_0, WAIT_TIMEOUT
+
+_WAIT_FAILED = 0xFFFFFFFF
+_CLEANUP_WAIT_MS = 5000
+_MAX_CONNECT_WAIT_MS = 120000
+
+
+class NativeEndpointConnectionError(RuntimeError):
+    """Connection, peer binding, or overlapped-I/O cleanup failed."""
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedNativePipePeer:
+    process_id: int
+
+
+class NativeEndpointConnectionCoordinator:
+    """Connect one retained child and bind the server-side peer to its exact PID."""
+
+    def __init__(self, *, process_api: Any, pipe_api: Any) -> None:
+        if process_api is None or pipe_api is None:
+            raise TypeError("process_api and pipe_api are required.")
+        self._process_api, self._pipe_api = process_api, pipe_api
+
+    def _assert_owner_thread(self) -> None:
+        current = threading.get_native_id()
+        for label, api in (("process", self._process_api), ("pipe", self._pipe_api)):
+            if getattr(api, "owner_thread_id", None) != current:
+                raise NativeEndpointConnectionError(
+                    f"{label} adapter must be used on its constructing owner OS thread."
+                )
+
+    def connect_and_verify(self, endpoint: Any, *, timeout_ms: int = 30000) -> VerifiedNativePipePeer:
+        """Connect under a bounded deadline; drain pending I/O before releasing OVERLAPPED."""
+        self._assert_owner_thread()
+        if getattr(endpoint, "_closed", True):
+            raise NativeEndpointConnectionError("Endpoint is closed or not prepared.")
+        if type(timeout_ms) is not int or not 1 <= timeout_ms <= _MAX_CONNECT_WAIT_MS:
+            raise ValueError("timeout_ms must be between 1 and 120000.")
+        pipe, process, expected_pid = endpoint.pipe_handle, endpoint.process_handle, endpoint.process_id
+        if type(expected_pid) is not int or not 1 <= expected_pid <= 0xFFFFFFFF:
+            raise NativeEndpointConnectionError("Retained child PID is invalid.")
+
+        event = 0
+        ov = OVERLAPPED()
+        pending = connected = False
+        try:
+            event = self._pipe_api.create_event(manual_reset=True)
+            ov.hEvent = event
+            start = self._pipe_api.connect_named_pipe(pipe, ov)
+            if start is PipeIoStartStatus.PENDING:
+                pending = True
+                result = self._pipe_api.wait_for_multiple_objects(
+                    (process, event), wait_all=False, timeout_ms=timeout_ms
+                )
+                if result == WAIT_OBJECT_0:
+                    raise NativeEndpointConnectionError("Child exited while ConnectNamedPipe was pending.")
+                if result == WAIT_OBJECT_0 + 1:
+                    completion = self._pipe_api.get_overlapped_result(pipe, ov)
+                    if completion.status is PipeIoCompletionStatus.PENDING:
+                        raise NativeEndpointConnectionError("Connect event signaled without terminal I/O completion.")
+                    pending = False
+                    if completion.status is PipeIoCompletionStatus.CANCELLED:
+                        raise NativeEndpointConnectionError("ConnectNamedPipe was cancelled.")
+                    connected = True
+                elif result == WAIT_TIMEOUT:
+                    raise NativeEndpointConnectionError("ConnectNamedPipe deadline expired.")
+                elif result == _WAIT_FAILED:
+                    raise NativeEndpointConnectionError("WaitForMultipleObjects failed.")
+                else:
+                    raise NativeEndpointConnectionError(f"Unexpected connect wait result: 0x{result:08X}.")
+            elif start is PipeIoStartStatus.COMPLETED:
+                connected = True
+            else:
+                raise NativeEndpointConnectionError("ConnectNamedPipe returned an unknown status.")
+
+            peer_pid = self._pipe_api.get_named_pipe_client_process_id(pipe)
+            if peer_pid != expected_pid:
+                raise NativeEndpointConnectionError("Connected peer PID does not match the exact CreateProcessW child.")
+            if self._process_api.wait_for_single_object(process, 0) != WAIT_TIMEOUT:
+                raise NativeEndpointConnectionError("Retained child process handle is not independently unsignaled.")
+            self._pipe_api.close_handle(event)
+            event = 0
+            return VerifiedNativePipePeer(peer_pid)
+        except BaseException as primary:
+            cleanup: list[BaseException] = []
+            if pending:
+                try:
+                    # False/ERROR_NOT_FOUND is not completion; always wait and query.
+                    self._pipe_api.cancel_io(pipe, ov)
+                    waited = self._pipe_api.wait_for_multiple_objects(
+                        (event,), wait_all=False, timeout_ms=_CLEANUP_WAIT_MS
+                    )
+                    if waited != WAIT_OBJECT_0:
+                        raise NativeEndpointConnectionError("Pending connect did not drain after cancellation.")
+                    completion = self._pipe_api.get_overlapped_result(pipe, ov)
+                    if completion.status is PipeIoCompletionStatus.PENDING:
+                        raise NativeEndpointConnectionError("Connect remained pending after event signal.")
+                    pending = False
+                    connected = completion.status is PipeIoCompletionStatus.COMPLETED
+                except BaseException as exc:
+                    cleanup.append(exc)
+            if connected:
+                try:
+                    self._pipe_api.disconnect_named_pipe(pipe)
+                except BaseException as exc:
+                    cleanup.append(exc)
+            if event:
+                try:
+                    self._pipe_api.close_handle(event)
+                except BaseException as exc:
+                    cleanup.append(exc)
+            if cleanup:
+                raise NativeEndpointConnectionError(
+                    f"Connection failed and cleanup is uncertain ({len(cleanup)} failure(s)); endpoint must be quarantined."
+                ) from cleanup[0]
+            raise primary
