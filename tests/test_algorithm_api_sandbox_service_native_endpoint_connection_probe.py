@@ -1,4 +1,4 @@
-"""Opt-in Native Windows probe for exact-child Named Pipe stream echo.
+"""Opt-in Native Windows probe for a correlated READY/STOP/STOPPED exchange.
 
 Run only on Windows:
   $env:WDS_RUN_WINDOWS_NATIVE_ENDPOINT_CONNECTION_PROBE = "1"
@@ -6,17 +6,20 @@ Run only on Windows:
 
 This starts one fixed Python child in a private KILL_ON_JOB_CLOSE Job, connects
 it to one local first-instance pipe, verifies the server-reported peer PID
-against the exact CreateProcessW PID, and exchanges one fixed eight-byte
-payload in both directions through bounded overlapped stream I/O. It does not
-inspect/impersonate a client token, authorize a user, install a Service, or
-execute user code.
+against the exact CreateProcessW PID, and exchanges three fixed-size correlated
+control frames through bounded overlapped stream I/O. The control exchange is
+probe-only; it does not authenticate a client, authorize a user, install a
+Service, or execute user code.
 """
 from __future__ import annotations
 
 import ctypes
 import os
 import re
+import secrets
+import struct
 import subprocess
+import textwrap
 import sys
 import uuid
 
@@ -44,6 +47,68 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_token_identity_api import
 from wds_optimizer.algorithm_api.sandbox.windows_named_pipe_security import (
     build_named_pipe_security_attributes,
 )
+
+_PROBE_MAGIC = b"WDSP"
+_PROBE_VERSION = 1
+_PROBE_FRAME = struct.Struct("!4sBBH16sQ")
+_PROBE_MESSAGES = {"READY": (1, 1), "STOP": (2, 2), "STOPPED": (3, 3)}
+
+
+def _encode_probe_frame(message_type: str, correlation_id: bytes) -> bytes:
+    if message_type not in _PROBE_MESSAGES:
+        raise ValueError("Unknown probe message type.")
+    if not isinstance(correlation_id, bytes) or len(correlation_id) != 16:
+        raise ValueError("correlation_id must be exactly 16 bytes.")
+    kind, sequence = _PROBE_MESSAGES[message_type]
+    return _PROBE_FRAME.pack(
+        _PROBE_MAGIC, _PROBE_VERSION, kind, 0, correlation_id, sequence
+    )
+
+
+def _validate_probe_frame(
+    frame: bytes, *, expected_type: str, correlation_id: bytes
+) -> None:
+    if expected_type not in _PROBE_MESSAGES:
+        raise ValueError("Unknown expected probe message type.")
+    if not isinstance(correlation_id, bytes) or len(correlation_id) != 16:
+        raise ValueError("correlation_id must be exactly 16 bytes.")
+    if not isinstance(frame, bytes) or len(frame) != _PROBE_FRAME.size:
+        raise ValueError("Probe frame has an invalid fixed length.")
+    magic, version, kind, reserved, received_id, sequence = _PROBE_FRAME.unpack(frame)
+    expected_kind, expected_sequence = _PROBE_MESSAGES[expected_type]
+    if (
+        magic != _PROBE_MAGIC or version != _PROBE_VERSION
+        or kind != expected_kind or reserved != 0
+        or received_id != correlation_id or sequence != expected_sequence
+    ):
+        raise ValueError("Probe frame failed strict type/version/correlation validation.")
+
+
+def test_probe_control_frames_validate_type_sequence_and_correlation():
+    correlation_id = bytes(range(16))
+    for message_type in ("READY", "STOP", "STOPPED"):
+        frame = _encode_probe_frame(message_type, correlation_id)
+        assert len(frame) == _PROBE_FRAME.size == 32
+        _validate_probe_frame(
+            frame, expected_type=message_type, correlation_id=correlation_id
+        )
+
+
+def test_probe_control_frames_reject_wrong_type_sequence_and_correlation():
+    correlation_id = bytes(range(16))
+    ready = _encode_probe_frame("READY", correlation_id)
+    with pytest.raises(ValueError, match="strict"):
+        _validate_probe_frame(ready, expected_type="STOP", correlation_id=correlation_id)
+    with pytest.raises(ValueError, match="strict"):
+        _validate_probe_frame(ready, expected_type="READY", correlation_id=b"x" * 16)
+    with pytest.raises(ValueError, match="fixed length"):
+        _validate_probe_frame(ready + b"!", expected_type="READY", correlation_id=correlation_id)
+    reserved = bytearray(ready)
+    reserved[6] = 1
+    with pytest.raises(ValueError, match="strict"):
+        _validate_probe_frame(bytes(reserved), expected_type="READY", correlation_id=correlation_id)
+
+
 
 def _extract_observed_peer_pid(error: BaseException) -> int | None:
     """Extract the numeric peer PID from the coordinator's fail-closed error."""
@@ -207,35 +272,75 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
     )
 
     pipe_name = rf"\\.\pipe\wds-native-endpoint-{uuid.uuid4().hex}"
-    # The fixed child opens the pipe, reads exactly eight bytes, echoes them,
-    # then stays alive until the parent retires the private Job Object.
-    child_code = (
-        "import ctypes,sys,time\n"
-        "k=ctypes.WinDLL('kernel32',use_last_error=True)\n"
-        "k.CreateFileW.argtypes=[ctypes.c_wchar_p,ctypes.c_uint32,ctypes.c_uint32,"
-        "ctypes.c_void_p,ctypes.c_uint32,ctypes.c_uint32,ctypes.c_void_p]\n"
-        "k.CreateFileW.restype=ctypes.c_void_p\n"
-        "k.ReadFile.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint32,"
-        "ctypes.POINTER(ctypes.c_uint32),ctypes.c_void_p]\n"
-        "k.ReadFile.restype=ctypes.c_int\n"
-        "k.WriteFile.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint32,"
-        "ctypes.POINTER(ctypes.c_uint32),ctypes.c_void_p]\n"
-        "k.WriteFile.restype=ctypes.c_int\n"
-        "k.CloseHandle.argtypes=[ctypes.c_void_p]\n"
-        "k.CloseHandle.restype=ctypes.c_int\n"
-        "h=k.CreateFileW(sys.argv[1],3,0,None,3,0,None)\n"
-        "if h in (None,ctypes.c_void_p(-1).value):\n"
-        " raise OSError(ctypes.get_last_error(),'probe CreateFileW failed')\n"
-        "buf=ctypes.create_string_buffer(8); n=ctypes.c_uint32()\n"
-        "if not k.ReadFile(h,buf,8,ctypes.byref(n),None):\n"
-        " raise OSError(ctypes.get_last_error(),'probe ReadFile failed')\n"
-        "if n.value != 8: raise RuntimeError('probe received a short payload')\n"
-        "written=ctypes.c_uint32()\n"
-        "if not k.WriteFile(h,buf,8,ctypes.byref(written),None):\n"
-        " raise OSError(ctypes.get_last_error(),'probe WriteFile failed')\n"
-        "if written.value != 8: raise RuntimeError('probe wrote a short echo')\n"
-        "time.sleep(60)\n"
-        "if not k.CloseHandle(h): raise OSError(ctypes.get_last_error(),'CloseHandle failed')\n"
+    correlation_id = secrets.token_bytes(16)
+    # The fixed child sends READY, accepts only the matching STOP frame, then
+    # sends STOPPED. It remains idle afterward for parent-controlled Job cleanup.
+    child_code = textwrap.dedent(
+        """
+        import ctypes, struct, sys, time
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                                  ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                                  ctypes.c_void_p]
+        k.CreateFileW.restype = ctypes.c_void_p
+        k.ReadFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+                               ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+        k.ReadFile.restype = ctypes.c_int
+        k.WriteFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+                                ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+        k.WriteFile.restype = ctypes.c_int
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        k.CloseHandle.restype = ctypes.c_int
+
+        def read_exact(handle, size):
+            output = bytearray()
+            while len(output) < size:
+                buffer = ctypes.create_string_buffer(size - len(output))
+                count = ctypes.c_uint32()
+                if not k.ReadFile(handle, buffer, len(buffer), ctypes.byref(count), None):
+                    raise OSError(ctypes.get_last_error(), "probe ReadFile failed")
+                if count.value == 0 or count.value > len(buffer):
+                    raise RuntimeError("probe received an invalid/empty read")
+                output.extend(buffer.raw[:count.value])
+            return bytes(output)
+
+        def write_all(handle, payload):
+            offset = 0
+            while offset < len(payload):
+                chunk = payload[offset:]
+                buffer = ctypes.create_string_buffer(chunk, len(chunk))
+                count = ctypes.c_uint32()
+                if not k.WriteFile(handle, buffer, len(chunk), ctypes.byref(count), None):
+                    raise OSError(ctypes.get_last_error(), "probe WriteFile failed")
+                if count.value == 0 or count.value > len(chunk):
+                    raise RuntimeError("probe produced an invalid/empty write")
+                offset += count.value
+
+        correlation_id = bytes.fromhex(sys.argv[2])
+        if len(correlation_id) != 16:
+            raise RuntimeError("probe correlation ID must be 16 bytes")
+        h = k.CreateFileW(sys.argv[1], 3, 0, None, 3, 0, None)
+        if h in (None, ctypes.c_void_p(-1).value):
+            raise OSError(ctypes.get_last_error(), "probe CreateFileW failed")
+
+        def frame(kind, sequence):
+            return struct.pack("!4sBBH16sQ", b"WDSP", 1, kind, 0,
+                               correlation_id, sequence)
+
+        def require_frame(payload, kind, sequence):
+            if struct.unpack("!4sBBH16sQ", payload) != (
+                b"WDSP", 1, kind, 0, correlation_id, sequence
+            ):
+                raise RuntimeError("probe received an invalid control frame")
+
+        write_all(h, frame(1, 1))              # READY
+        require_frame(read_exact(h, 32), 2, 2)  # STOP
+        write_all(h, frame(3, 3))              # STOPPED
+        time.sleep(60)
+        if not k.CloseHandle(h):
+            raise OSError(ctypes.get_last_error(), "probe CloseHandle failed")
+        """
     )
     compile(child_code, "<native endpoint probe child>", "exec")
     # Launch the base interpreter directly. On Windows, a virtual-environment
@@ -244,7 +349,10 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
     # -I and -S keep the disposable client isolated from Python/site startup hooks.
     probe_executable = getattr(sys, "_base_executable", None) or sys.executable
     command_line = subprocess.list2cmdline(
-        [probe_executable, "-I", "-S", "-c", child_code, pipe_name]
+        [
+            probe_executable, "-I", "-S", "-c", child_code, pipe_name,
+            correlation_id.hex(),
+        ]
     )
     launch = NativeEndpointLaunchCoordinator(
         process_api=process_api,
@@ -279,14 +387,22 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
             stream = NativeEndpointStreamCoordinator(
                 process_api=process_api, pipe_api=pipe_api
             )
-            payload = b"WDS-PING"
-            assert stream.write_all(
-                prepared, payload, verified_peer=verified, timeout_ms=15000
-            ) == len(payload)
-            echoed = stream.read_exact(
-                prepared, len(payload), verified_peer=verified, timeout_ms=15000
+            ready = stream.read_exact(
+                prepared, _PROBE_FRAME.size, verified_peer=verified, timeout_ms=15000
             )
-            assert echoed == payload
+            _validate_probe_frame(
+                ready, expected_type="READY", correlation_id=correlation_id
+            )
+            stop = _encode_probe_frame("STOP", correlation_id)
+            assert stream.write_all(
+                prepared, stop, verified_peer=verified, timeout_ms=15000
+            ) == len(stop)
+            stopped = stream.read_exact(
+                prepared, _PROBE_FRAME.size, verified_peer=verified, timeout_ms=15000
+            )
+            _validate_probe_frame(
+                stopped, expected_type="STOPPED", correlation_id=correlation_id
+            )
         except Exception as exc:
             peer_pid = _extract_observed_peer_pid(exc)
             peer_snapshot = (
