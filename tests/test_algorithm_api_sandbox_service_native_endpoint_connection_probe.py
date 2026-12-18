@@ -54,8 +54,86 @@ def test_extract_observed_peer_pid_from_connection_error():
     assert _extract_observed_peer_pid("No peer PID was reported.") is None
 
 
+def _format_process_relationship(
+    process_id: int, entries: dict[int, tuple[int, str]]
+) -> str:
+    """Format peer/parent metadata from one Toolhelp process snapshot."""
+    peer = entries.get(process_id)
+    if peer is None:
+        return f"peer_process_tree(pid={process_id},entry=unavailable)"
+    parent_pid, peer_name = peer
+    parent = entries.get(parent_pid)
+    parent_name = parent[1] if parent is not None else "<not_in_snapshot>"
+    return (
+        f"peer_process_tree(pid={process_id},name={peer_name!r},"
+        f"parent_pid={parent_pid},parent_name={parent_name!r})"
+    )
+
+
+def _snapshot_process_relationship(kernel32, process_id: int) -> str:
+    """Capture peer and parent image names immediately using Toolhelp32."""
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", ctypes.c_uint32),
+            ("cntUsage", ctypes.c_uint32),
+            ("th32ProcessID", ctypes.c_uint32),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", ctypes.c_uint32),
+            ("cntThreads", ctypes.c_uint32),
+            ("th32ParentProcessID", ctypes.c_uint32),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", ctypes.c_uint32),
+            ("szExeFile", ctypes.c_wchar * 260),
+        ]
+
+    kernel32.CreateToolhelp32Snapshot.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    kernel32.Process32FirstW.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(PROCESSENTRY32W)
+    ]
+    kernel32.Process32FirstW.restype = ctypes.c_int
+    kernel32.Process32NextW.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(PROCESSENTRY32W)
+    ]
+    kernel32.Process32NextW.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+
+    invalid_handle = ctypes.c_void_p(-1).value
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if snapshot in (None, invalid_handle):
+        return (
+            f"peer_process_tree(pid={process_id},"
+            f"snapshot_error={ctypes.get_last_error()})"
+        )
+    entries: dict[int, tuple[int, str]] = {}
+    entry = PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+    try:
+        if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+            return (
+                f"peer_process_tree(pid={process_id},"
+                f"first_error={ctypes.get_last_error()})"
+            )
+        while True:
+            entries[int(entry.th32ProcessID)] = (
+                int(entry.th32ParentProcessID), str(entry.szExeFile)
+            )
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                break
+    finally:
+        if not kernel32.CloseHandle(snapshot):
+            close_error = ctypes.get_last_error()
+            return (
+                _format_process_relationship(process_id, entries)
+                + f",snapshot_close_error={close_error}"
+            )
+    return _format_process_relationship(process_id, entries)
+
+
 def _describe_process(kernel32, process_id: int) -> str:
-    """Best-effort, read-only identity snapshot for an unexpected pipe peer."""
+    """Best-effort, read-only process image, parent, and exit-state snapshot."""
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
     kernel32.OpenProcess.restype = ctypes.c_void_p
@@ -69,10 +147,11 @@ def _describe_process(kernel32, process_id: int) -> str:
     kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
     kernel32.CloseHandle.restype = ctypes.c_int
 
+    relationship = _snapshot_process_relationship(kernel32, process_id)
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, process_id)
     if not handle:
         error = ctypes.get_last_error()
-        return f"peer_process(pid={process_id},open_process_error={error})"
+        return f"{relationship},open_process_error={error}"
     capacity = ctypes.c_uint32(32768)
     image_path = ctypes.create_unicode_buffer(capacity.value)
     if kernel32.QueryFullProcessImageNameW(handle, 0, image_path, ctypes.byref(capacity)):
@@ -88,9 +167,20 @@ def _describe_process(kernel32, process_id: int) -> str:
         f"<close_error:{ctypes.get_last_error()}>"
     )
     return (
-        f"peer_process(pid={process_id},image={image!r},"
+        f"{relationship},peer_process(pid={process_id},image={image!r},"
         f"exit_code={exit_status},query_handle={close_status})"
     )
+
+
+def test_format_process_relationship_includes_parent_identity():
+    entries = {
+        17376: (14044, "python.exe"),
+        14044: (900, "pytest.exe"),
+    }
+    diagnostic = _format_process_relationship(17376, entries)
+    assert "pid=17376" in diagnostic
+    assert "parent_pid=14044" in diagnostic
+    assert "parent_name='pytest.exe'" in diagnostic
 
 
 @pytest.mark.skipif(

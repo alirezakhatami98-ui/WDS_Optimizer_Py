@@ -11,8 +11,8 @@
 
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD at this update:** `3680a37af0de93c77e44d6d6449a2daa54907f0a`
-**P4.2 current position:** Stage 2A and 2B locally verified; Stage 2C native local-pipe vertical slice passed; Stage 2D-1 and 2D-2 local Windows evidence passed. Stage 2D-3 supervisor and endpoint design reviews are recorded. Commits `69bfc13` onward narrow the disposable endpoint DACL and add the injected effective security-descriptor reader/verifier. The Mock suite and local compile checks for the new reader are pending. Native descriptor behavior, endpoint orchestration, and remaining lifecycle/security evidence are still OPEN. Stage 2D overall remains OPEN.
+**Verified remote HEAD at this update:** `77b2918fb8d14408f3366cdcbc8610a0c96ef289`
+**P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and the endpoint launch/connection Mock composition have user-reported passing evidence. The opt-in Native endpoint connection probe is **NOT PASSING**: the server reported a pipe client PID different from the exact CreateProcessW child PID. The mismatch remains fail-closed. A read-only diagnostic identified the unexpected PID as a live Python process at sampling time, but the process exited before post-run CIM inspection. Immediate peer/parent process-tree diagnostics are the next investigation step. Stage 2D remains OPEN.
 **Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.
 **Native Named Pipe:** one opt-in local Windows transport probe passed. This is not a production listener and does not establish effective DACL policy or remote-client rejection from a second machine.
 **Independent fail-stop:** the disposable supervisor probe passed termination, spontaneous-crash observation, and graceful-exit observation. Its inherited-stdin control channel remains test-only and unauthenticated.
@@ -27,7 +27,8 @@
 - Stage 2C opt-in native local Named Pipe vertical slice: **1 passed in 0.48s**.
 - Stage 2D-1 original independent-process fail-stop probe: **1 passed in 0.96s**.
 - Stage 2D-2 rerun after assertion correction: **21 passed in 2.20s** across the opt-in supervisor lifecycle probe, native pipe owner model, and inspection-thread owner suites. The three process cases covered supervisor termination, spontaneous crash observation, and graceful-exit observation.
-- Latest user-reported pull fast-forwarded to `2fe3195`; branch status showed synchronized with origin; `git diff --check` produced no reported errors.
+- Latest endpoint-connection focused Mock run: **75 passed, 1 skipped**. The pure peer-PID parser test passed; the Native probe remains opt-in.
+- Latest opt-in Native endpoint connection probe: **FAILED CLOSED**. CreateProcessW PID and retained hProcess PID both equaled `1544`; GetNamedPipeClientProcessId reported `17376`. A same-run read-only snapshot identified the peer image as Python and exit code `259` (STILL_ACTIVE). The process was no longer present when the user ran post-test CIM inspection. This does not establish the peer's parent or command line.
 
 ### P4.2 next action
 
@@ -4312,3 +4313,22 @@ are unchanged. Re-run the focused Mock test and then the opt-in Native probe
 before drawing conclusions about the unexpected peer process.
 Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
 unresolved.
+
+
+## Native endpoint unexpected-peer parent-process diagnostics — implementation added
+
+The latest focused endpoint-connection Mock run passed **75 tests with 1
+expected opt-in skip**. The Native probe still fails closed: the CreateProcessW
+PID and PID independently read from its retained process handle matched
+(`1544`), while GetNamedPipeClientProcessId reported `17376`. The same-run
+read-only process query identified a Python executable and
+`STILL_ACTIVE` exit status. A later CIM query found that PID had exited before
+post-run inspection, so its parent and command line remain unknown.
+
+The next diagnostic enhancement captures a Toolhelp32 process snapshot at the
+mismatch point and records the unexpected peer's parent PID and executable
+name alongside the existing full image path and exit status. This is
+diagnostic-only: it does not accept the peer, relax the DACL, alter the exact
+PID comparison, or change endpoint lifecycle behavior. Mock verification and
+one opt-in Native rerun are required. Stage 2D remains OPEN; Stage 3 remains
+BLOCKED; hard storage quotas remain unresolved.
