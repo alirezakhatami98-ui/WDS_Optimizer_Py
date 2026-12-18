@@ -288,12 +288,23 @@ class Win32SecurityDescriptorApi:
             ):
                 raise self._error("GetAclInformation")
             ace_count = int(acl_info.AceCount)
+            acl_size = int(acl_header.AclSize)
+            bytes_in_use = int(acl_info.AclBytesInUse)
+            bytes_free = int(acl_info.AclBytesFree)
             if ace_count > MAX_ACE_COUNT:
                 raise Win32SecurityDescriptorError("DACL ACE count exceeds the parser limit.")
             if ace_count != int(acl_header.AceCount):
                 raise Win32SecurityDescriptorError("ACL header and ACL size information disagree.")
+            if (
+                acl_size < ctypes.sizeof(_ACL_HEADER)
+                or bytes_in_use < ctypes.sizeof(_ACL_HEADER)
+                or bytes_in_use > acl_size
+                or bytes_in_use + bytes_free != acl_size
+            ):
+                raise Win32SecurityDescriptorError("ACL size accounting is inconsistent.")
 
             aces: list[AceSnapshot] = []
+            parsed_ace_bytes = ctypes.sizeof(_ACL_HEADER)
             for index in range(ace_count):
                 ace_pointer = ctypes.c_void_p()
                 if not self._advapi32.GetAce(
@@ -323,6 +334,10 @@ class Win32SecurityDescriptorApi:
                         ace_pointer, ctypes.POINTER(_ACCESS_ALLOWED_ACE)
                     ).contents
                     sid_address = int(ace_pointer.value) + ACCESS_ALLOWED_ACE_SID_OFFSET
+                    if not self._advapi32.IsValidSid(ctypes.c_void_p(sid_address)):
+                        raise Win32SecurityDescriptorError(
+                            f"Allowed ACE {index} contains an invalid SID."
+                        )
                     sid_length = int(self._advapi32.GetLengthSid(ctypes.c_void_p(sid_address)))
                     if sid_length < 8 or sid_length != ace_size - ACCESS_ALLOWED_ACE_SID_OFFSET:
                         raise Win32SecurityDescriptorError(
@@ -330,6 +345,9 @@ class Win32SecurityDescriptorApi:
                         )
                     access_mask = int(allowed.Mask)
                     trustee_sid = self._sid_to_string(sid_address)
+                parsed_ace_bytes += ace_size
+                if parsed_ace_bytes > bytes_in_use:
+                    raise Win32SecurityDescriptorError("ACE data exceeds ACL bytes-in-use.")
                 aces.append(AceSnapshot(
                     ace_type=ace_type,
                     ace_flags=ace_flags,
@@ -337,6 +355,8 @@ class Win32SecurityDescriptorApi:
                     access_mask=access_mask,
                     trustee_sid=trustee_sid,
                 ))
+            if parsed_ace_bytes != bytes_in_use:
+                raise Win32SecurityDescriptorError("ACL bytes-in-use does not match parsed ACE data.")
 
             return SecurityDescriptorSnapshot(
                 owner_sid=owner_sid,
