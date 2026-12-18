@@ -11,8 +11,8 @@
 
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD at this update:** `225377398365a2508fd8f8bdb0baac395b037f11`
-**P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and disposable endpoint launch/connection are verified at their stated scopes. The exact-child Native probe now passes PID binding, bounded stream echo, and correlated READY/STOP/STOPPED exchange. The next probe adds a malformed-correlation negative case to verify fail-closed framing over the real local pipe. Stage 2D remains OPEN; no authenticated client session or production endpoint exists.
+**Last reconciled remote HEAD before the current change:** `cc659cb2e72e88d2778431c5481ff0175bfb50c6`
+**P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and disposable endpoint launch/connection are verified at their stated scopes. The exact-child Native probe now passes PID binding, bounded stream I/O, valid correlated READY/STOP/STOPPED exchange, and rejection of a malformed READY correlation value. A new opt-in Native case exercises peer pipe-handle closure before READY while the child process remains alive; local verification is pending. Stage 2D remains OPEN; no authenticated client session or production endpoint exists.
 **Protocol V2:** pure-Python contract and handshake tests passed; no native authenticated endpoint is registered.
 **Native Named Pipe:** strict local server creation, runtime-identity effective DACL read-back, exact child PID connection, bounded stream I/O, and correlated control exchange have narrow Native evidence. These do not establish a production listener, client-token authentication, authorization, or remote-client rejection from a second machine.
 **Independent fail-stop:** the disposable supervisor probe passed termination, spontaneous-crash observation, and graceful-exit observation. Its inherited-stdin control channel remains test-only and unauthenticated.
@@ -28,14 +28,14 @@
 - Stage 2D-1 original independent-process fail-stop probe: **1 passed in 0.96s**.
 - Stage 2D-2 rerun after assertion correction: **21 passed in 2.20s** across the opt-in supervisor lifecycle probe, native pipe owner model, and inspection-thread owner suites. The three process cases covered supervisor termination, spontaneous-crash observation, and graceful-exit observation.
 - Runtime token identity and effective DACL read-back: focused Mock and opt-in Native probes previously reported passing evidence. This verifies the current-process identity/DACL construction and read-back path only; it is not connected-client token authentication.
-- Endpoint connection and stream Mock regression at `b145f24`: **89 passed, 1 skipped** in 1.51s; after correlated framing at `2253773`, the user reported **91 passed, 1 skipped** in 1.42s.
+- Endpoint connection/stream Mock regression at `2253773`: **91 passed, 1 skipped** in 1.42s. After malformed-correlation parameterization at `cc659cb`, the user reported **91 passed, 2 skipped** in 5.11s.
 - Opt-in Native exact-child stream echo probe at `b145f24`: **3 passed in 0.83s**. The server-reported peer PID matched the exact CreateProcessW PID and retained process handle; the fixed eight-byte `WDS-PING` payload was transferred and echoed byte-for-byte through overlapped server I/O.
-- At `2253773`, the user reported the opt-in Native endpoint probe passing **5 tests in 0.45s**, including the real correlated READY/STOP/STOPPED exchange and pure frame-validation negative cases.
+- At `2253773`, the user reported the opt-in Native endpoint probe passing **5 tests in 0.45s**. At `cc659cb`, the user reported **6 passed in 0.46s**, including valid READY/STOP/STOPPED, malformed-correlation rejection while the peer remained alive, and pure frame-validation diagnostics.
 - These Native probes use a fixed test child and test-only control frames. They do not inspect/impersonate a connected-client token, run AccessCheck, or activate a Service/Worker.
 
 ### P4.2 next action
 
-The exact-child connection, bounded byte-stream echo, and valid correlated READY/STOP/STOPPED gates are **PASS for the disposable local probe only**. The current change adds a Native negative case: a structurally valid READY frame with the wrong correlation ID must be rejected before STOP is sent, while the child remains alive waiting. Run py_compile and the focused Mock suite, then the explicit opt-in Native probe. This remains framing validation, not protocol-v2 adoption or authentication. Do not fold client-token inspection, impersonation, AccessCheck, Service activation, Worker activation, or arbitrary user-code execution into this slice.
+The exact-child connection, bounded byte-stream I/O, valid correlated READY/STOP/STOPPED exchange, and malformed-correlation rejection gates are **PASS for the disposable local probe only**. The next bounded Native case closes the child's pipe handle before READY while keeping the process alive. The parent must fail the pending/exact read, establish stream cleanup, and independently confirm the process handle remains unsignaled; expected disconnect outcomes are limited to EOF or the documented broken/no-data pipe errors. Run py_compile and the focused Mock suite, then the explicit opt-in Native probe. This remains transport-lifecycle evidence, not protocol-v2 adoption or authentication. Do not fold client-token inspection, impersonation, AccessCheck, Service activation, Worker activation, or arbitrary user-code execution into this slice.
 The runtime effective-DACL reader uses `GetSecurityInfo` with `SE_KERNEL_OBJECT` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates owner, protected/non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The Native runtime-identity DACL probe passed on the user's Windows machine. This does not prove the access decision for a connected client or authenticate the client token.
 
 Stage 3 native caller-token inspection remains blocked until the complete Stage 2D gate is independently reviewed.
@@ -4479,3 +4479,22 @@ value is not a credential and no untrusted algorithm code is executed. The
 change requires local py_compile and focused Mock verification, followed by
 the explicit opt-in Native run. Stage 2D remains OPEN; Stage 3 remains BLOCKED;
 hard storage quotas remain unresolved.
+
+
+## P4.2 Native peer-disconnect / EOF probe — implementation added, local verification pending
+
+Added a third opt-in Native endpoint behavior in which the exact verified child
+opens the pipe, closes its client pipe handle before sending READY, and then
+remains alive. The parent starts an overlapped exact read and must observe either
+a zero-byte EOF reported by the stream coordinator or the Win32 broken-pipe /
+no-data terminal error. The test separately confirms the retained child process
+handle is still unsignaled at the rejection point, distinguishing pipe closure
+from process exit. The existing exact-child PID check, runtime DACL read-back,
+bounded I/O, and Job-based cleanup are unchanged.
+
+This probe tests peer disconnect handling and stream retirement only. It does
+not add a production protocol, client authentication, token inspection or
+impersonation, AccessCheck, Service/Worker activation, or arbitrary user-code
+execution. Await local py_compile, focused Mock regression, and the explicit
+opt-in Native run. Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage
+quotas remain unresolved.

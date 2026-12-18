@@ -33,8 +33,12 @@ from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_launch_coordina
 )
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_stream_coordinator import (
     NativeEndpointStreamCoordinator,
+    NativeEndpointStreamError,
 )
-from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import Win32NamedPipeApi
+from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import (
+    Win32NamedPipeApi,
+    Win32NamedPipeApiError,
+)
 from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import (
     Win32ProcessSupervisorApi,
 )
@@ -264,13 +268,21 @@ def test_format_process_relationship_includes_parent_identity():
     assert "parent_name='pytest.exe'" in diagnostic
 
 
-@pytest.mark.parametrize("malformed_ready", [False, True], ids=["valid-control-flow", "reject-wrong-correlation"])
+@pytest.mark.parametrize(
+    "behavior",
+    [
+        "valid-control-flow",
+        "reject-wrong-correlation",
+        "peer-disconnect-before-ready",
+    ],
+)
 @pytest.mark.skipif(
     sys.platform != "win32"
     or os.environ.get("WDS_RUN_WINDOWS_NATIVE_ENDPOINT_CONNECTION_PROBE") != "1",
     reason="requires explicit opt-in on native Windows",
 )
-def test_native_child_connects_and_server_verifies_exact_process_pid(malformed_ready):
+def test_native_child_connects_and_server_verifies_exact_process_pid(behavior):
+    malformed_ready = behavior == "reject-wrong-correlation"
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     last_error = ctypes.get_last_error
@@ -333,7 +345,8 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(malformed_r
         correlation_id = bytes.fromhex(sys.argv[2])
         if len(correlation_id) != 16:
             raise RuntimeError("probe correlation ID must be 16 bytes")
-        malformed_ready = sys.argv[3] == "malformed"
+        behavior = sys.argv[3]
+        malformed_ready = behavior == "malformed"
         wire_correlation_id = (
             bytes([correlation_id[0] ^ 1]) + correlation_id[1:]
             if malformed_ready else correlation_id
@@ -341,6 +354,11 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(malformed_r
         h = k.CreateFileW(sys.argv[1], 3, 0, None, 3, 0, None)
         if h in (None, ctypes.c_void_p(-1).value):
             raise OSError(ctypes.get_last_error(), "probe CreateFileW failed")
+        if behavior == "disconnect":
+            if not k.CloseHandle(h):
+                raise OSError(ctypes.get_last_error(), "probe disconnect CloseHandle failed")
+            time.sleep(60)
+            raise SystemExit(0)
 
         def frame(kind, sequence):
             return struct.pack("!4sBBH16sQ", b"WDSP", 1, kind, 0,
@@ -370,7 +388,11 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(malformed_r
         [
             probe_executable, "-I", "-S", "-c", child_code, pipe_name,
             correlation_id.hex(),
-            "malformed" if malformed_ready else "normal",
+            (
+                "malformed" if malformed_ready
+                else "disconnect" if behavior == "peer-disconnect-before-ready"
+                else "normal"
+            ),
         ]
     )
     launch = NativeEndpointLaunchCoordinator(
@@ -406,6 +428,24 @@ def test_native_child_connects_and_server_verifies_exact_process_pid(malformed_r
             stream = NativeEndpointStreamCoordinator(
                 process_api=process_api, pipe_api=pipe_api
             )
+            if behavior == "peer-disconnect-before-ready":
+                with pytest.raises(
+                    (NativeEndpointStreamError, Win32NamedPipeApiError)
+                ) as disconnect_error:
+                    stream.read_exact(
+                        prepared, _PROBE_FRAME.size,
+                        verified_peer=verified, timeout_ms=15000,
+                    )
+                if isinstance(disconnect_error.value, Win32NamedPipeApiError):
+                    assert disconnect_error.value.error_code in (109, 232)
+                else:
+                    assert "EOF" in str(disconnect_error.value)
+                # The peer closed its pipe handle but deliberately remains alive.
+                assert process_api.wait_for_single_object(
+                    prepared.process_handle, 0
+                ) == 0x00000102  # WAIT_TIMEOUT
+                return
+
             ready = stream.read_exact(
                 prepared, _PROBE_FRAME.size, verified_peer=verified, timeout_ms=15000
             )
