@@ -156,6 +156,7 @@ def test_independent_supervisor_terminates_and_observes_disposable_target_exit(t
             "target_pid": target.pid,
             "wait_result": 0,
             "exit_code": 0xE0424242,
+            "mode": "terminated",
         }
 
         target.wait(timeout=5.0)
@@ -179,8 +180,8 @@ def test_independent_supervisor_terminates_and_observes_disposable_target_exit(t
 @pytest.mark.parametrize(
     ("target_kind", "expected_exit_code"),
     [
-        ("crash", 0xE0434343),
-        ("graceful", 0xE0444444),
+        ("crash", 73),
+        ("graceful", 74),
     ],
 )
 def test_independent_supervisor_observes_target_exit_without_terminating_it(
@@ -193,7 +194,7 @@ def test_independent_supervisor_observes_target_exit_without_terminating_it(
         target_code = (
             "import os,pathlib,time; "
             f"pathlib.Path({str(ready_file)!r}).write_text('READY', encoding='utf-8'); "
-            "time.sleep(0.25); os._exit(0xE0434343)"
+            "time.sleep(0.25); os._exit(73)"
         )
     else:
         target_code = (
@@ -203,7 +204,7 @@ def test_independent_supervisor_observes_target_exit_without_terminating_it(
             "ready.write_text('READY', encoding='utf-8'); "
             "deadline=time.monotonic()+8; "
             "exec('while not stop.exists() and time.monotonic()<deadline: time.sleep(0.01)'); "
-            "sys.exit(0xE0444444)"
+            "sys.exit(74)"
         )
 
     target = None
