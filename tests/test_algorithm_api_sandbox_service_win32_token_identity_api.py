@@ -296,7 +296,7 @@ def test_native_current_process_token_owner_and_logon_sid_are_readable():
 
     identity = reader.read_current_process_identity()
 
-    sid_pattern = re.compile(r"S-1-\\d+(?:-\\d+)+\\Z")
+    sid_pattern = re.compile(r"S-1-\d+(?:-\d+)+\Z")
     assert sid_pattern.fullmatch(identity.owner_sid)
     assert sid_pattern.fullmatch(identity.logon_sid)
     assert identity.owner_sid.startswith("S-1-")
