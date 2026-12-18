@@ -41,15 +41,6 @@ from wds_optimizer.algorithm_api.sandbox.windows_named_pipe_security import (
     build_named_pipe_security_attributes,
 )
 
-pytestmark = [
-    pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows"),
-    pytest.mark.skipif(
-        os.environ.get("WDS_RUN_WINDOWS_NATIVE_ENDPOINT_CONNECTION_PROBE") != "1",
-        reason="explicit opt-in native endpoint connection probe",
-    ),
-]
-
-
 def _extract_observed_peer_pid(error: BaseException) -> int | None:
     """Extract the numeric peer PID from the coordinator's fail-closed error."""
     match = re.search(r"observed=(\d+)", str(error))
@@ -102,6 +93,11 @@ def _describe_process(kernel32, process_id: int) -> str:
     )
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32"
+    or os.environ.get("WDS_RUN_WINDOWS_NATIVE_ENDPOINT_CONNECTION_PROBE") != "1",
+    reason="requires explicit opt-in on native Windows",
+)
 def test_native_child_connects_and_server_verifies_exact_process_pid():
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
