@@ -280,9 +280,17 @@ class Win32SecurityDescriptorApi:
             ctypes.byref(descriptor),
         ))
         if status != 0:
+            primary_error = self._error("GetSecurityInfo", status)
             if descriptor.value:
-                self._local_free(int(descriptor.value), "Free failed GetSecurityInfo descriptor")
-            raise self._error("GetSecurityInfo", status)
+                try:
+                    self._local_free(
+                        int(descriptor.value), "Free failed GetSecurityInfo descriptor"
+                    )
+                except Win32SecurityDescriptorError as cleanup_error:
+                    # Preserve the API status as the primary failure while
+                    # retaining cleanup failure as its explicit cause.
+                    raise primary_error from cleanup_error
+            raise primary_error
         if not descriptor.value:
             raise Win32SecurityDescriptorError(
                 "GetSecurityInfo succeeded without returning a security descriptor."

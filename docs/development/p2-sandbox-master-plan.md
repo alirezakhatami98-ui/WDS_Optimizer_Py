@@ -4015,11 +4015,12 @@ it must not broaden access as a fallback. No endpoint, client authentication,
 or Service integration is enabled by this checkpoint.
 
 
-Reader hardening follow-up: the verifier now rejects defaulted owner metadata,
-the parser rejects trailing opaque bytes in a basic allowed ACE, and a
-non-null descriptor pointer returned alongside a failed GetSecurityInfo
-status is freed before propagating the failure. These checks are covered by
-the Mock suite; native behavior remains unverified.
+Reader hardening follow-up: the parser rejects trailing opaque bytes in a
+basic allowed ACE, and a non-null descriptor pointer returned alongside a
+failed GetSecurityInfo status is freed before propagating the failure. Owner-
+defaulted metadata is recorded but is not rejected by itself; exact equality
+with the Coordinator token's TOKEN_OWNER SID is authoritative. These checks
+are covered by the Mock suite; native behavior remains unverified.
 
 
 Native API mapping correction: the reader now selects \`SE_KERNEL_OBJECT\`
@@ -4038,3 +4039,26 @@ SID. The \`SE_OWNER_DEFAULTED\` flag is retained as metadata but is not rejected
 on its own; exact equality with the runtime \`TOKEN_OWNER\` SID is required.
 This follows the Windows token contract: \`TOKEN_OWNER\` supplies the default
 owner SID for newly created objects and may be an eligible group SID.
+
+
+## P4.2 Security Descriptor reader cleanup semantics — 2026-12-18
+
+The reader's allocation ownership and failure precedence are now explicit.
+Every non-null string allocation returned by `ConvertSidToStringSidW` and
+every non-null descriptor allocation returned by `GetSecurityInfo` is
+released exactly once with `LocalFree`, including non-null outputs returned
+alongside failed API statuses. Null outputs are not passed to LocalFree.
+
+A failed LocalFree is surfaced. When cleanup fails during an existing parse
+or SID-conversion exception, the cleanup exception is raised and the original
+failure remains available as Python exception context. When GetSecurityInfo
+returns an error and freeing its partial output also fails, the GetSecurityInfo
+status remains the primary exception and the cleanup failure is chained as
+its cause. This avoids losing either diagnostic signal.
+
+The user reported **51 passed, 2 skipped** for the focused reader, Named Pipe
+security, and Named Pipe API suites at baseline `c7b1a6b`. The new
+failure-injection cases in this checkpoint still require local execution.
+All evidence remains Python/Mock only; Native GetSecurityInfo/LocalFree
+behavior and the endpoint remain unverified. Stage 2D remains OPEN and
+Stage 3 remains BLOCKED.

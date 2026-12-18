@@ -159,6 +159,24 @@ def test_get_security_info_failure_releases_any_partial_descriptor():
     assert kernel.calls[-1][1][0].value == 0x8880
 
 
+def test_get_security_info_error_remains_primary_when_partial_cleanup_fails():
+    reader, advapi, kernel = make_reader()
+
+    def get_info_failure(*args):
+        ctypes.cast(args[-1], ctypes.POINTER(ctypes.c_void_p)).contents.value = 0x8881
+        return 5
+
+    advapi.GetSecurityInfo.callback = get_info_failure
+    kernel.results["LocalFree"] = 0x9999
+
+    with pytest.raises(Win32SecurityDescriptorError, match="GetSecurityInfo failed with Win32 error 5") as caught:
+        reader.read_named_pipe_security_descriptor(0x1234)
+
+    assert isinstance(caught.value.__cause__, Win32SecurityDescriptorError)
+    assert "LocalFree" in str(caught.value.__cause__)
+    assert kernel.calls[-1][1][0].value == 0x8881
+
+
 def test_invalid_pipe_handle_is_rejected_before_api_call():
     reader, advapi, kernel = make_reader()
     with pytest.raises(ValueError):
@@ -446,8 +464,11 @@ def test_descriptor_cleanup_failure_is_not_silently_ignored():
     advapi.GetSecurityDescriptorOwner.callback = lambda *_args: 0
     kernel.results["LocalFree"] = 0x9999
 
-    with pytest.raises(Win32SecurityDescriptorError, match="LocalFree"):
+    with pytest.raises(Win32SecurityDescriptorError, match="LocalFree") as caught:
         reader.read_named_pipe_security_descriptor(0x1234)
+
+    assert isinstance(caught.value.__context__, Win32SecurityDescriptorError)
+    assert "GetSecurityDescriptorOwner" in str(caught.value.__context__)
 
 
 def test_verifier_accepts_defaulted_owner_when_sid_matches_token_owner():
