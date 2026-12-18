@@ -12,7 +12,7 @@
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
 **Verified remote HEAD at this update:** `2fe31951912c781692e66d1e69ea865d4d0d5b86`
-**P4.2 current position:** Stage 2A and 2B locally verified; Stage 2C native local-pipe vertical slice passed; Stage 2D-1 and 2D-2 local Windows evidence passed. Stage 2D remains OPEN pending the 2D-3 production supervisor boundary/control-channel and Service lifecycle design review.
+**P4.2 current position:** Stage 2A and 2B locally verified; Stage 2C native local-pipe vertical slice passed; Stage 2D-1 and 2D-2 local Windows evidence passed. Stage 2D-3 focused design review recommends a trusted per-pipe authentication child with child-local token inspection/AccessCheck and no token-handle transfer; disposable prototype and remaining lifecycle/security evidence are still OPEN. Stage 2D overall remains OPEN.
 **Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.
 **Native Named Pipe:** one opt-in local Windows transport probe passed. This is not a production listener and does not establish effective DACL policy or remote-client rejection from a second machine.
 **Independent fail-stop:** the disposable supervisor probe passed termination, spontaneous-crash observation, and graceful-exit observation. Its inherited-stdin control channel remains test-only and unauthenticated.
@@ -3709,3 +3709,29 @@ evidence across a process boundary. No production supervisor,
 Service configuration, token transfer, or native authentication is
 implemented by that review. Native token inspection and impersonation remain
 disabled pending explicit resolution and direct Windows evidence.
+
+
+## 7.XX — Stage 2D-3 token-provenance finding
+
+A focused review of Microsoft Win32 contracts was added to
+`p4.2-stage-2d3-supervisor-boundary-review.md`. The recommended prototype
+keeps `ImpersonateNamedPipeClient`, `OpenThreadToken`, token validation,
+`AccessCheck`, and `RevertToSelf` within the dedicated child pipe-owner
+thread. The child returns only a bounded authorization decision correlated
+to the connection and policy version; no raw token handle is transferred to
+the coordinator.
+
+The review distinguishes token-object inspection from token provenance:
+`DuplicateHandle` can transfer a token handle for independent querying, but
+does not independently prove that the child obtained that token from the
+last message read on the relevant pipe instance. The child is therefore
+explicitly treated as a small trusted computing base, not as an untrusted
+algorithm worker. If the threat model requires resilience after arbitrary
+compromise of that child, a stronger broker/kernel-mediated design is
+required; token duplication alone is insufficient.
+
+Microsoft's documented contract also says a failed `RevertToSelf` leaves
+the thread running as the client and the process should shut down. The
+proposed child boundary therefore requires process-fatal handling for
+revert failure. No native authentication code was enabled or implemented by
+this documentation update.
