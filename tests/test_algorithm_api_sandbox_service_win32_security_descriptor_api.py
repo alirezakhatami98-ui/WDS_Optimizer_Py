@@ -31,9 +31,12 @@ class FakeFunction:
         self.owner = owner
         self.argtypes = None
         self.restype = None
+        self.callback = None
 
     def __call__(self, *args):
         self.owner.calls.append((self.name, args))
+        if self.callback is not None:
+            return self.callback(*args)
         result = self.owner.results.get(self.name, 1)
         if isinstance(result, BaseException):
             raise result
@@ -78,6 +81,7 @@ def snapshot(
     control=SE_DACL_PRESENT | SE_DACL_PROTECTED,
     dacl_present=True,
     dacl_defaulted=False,
+    owner_defaulted=False,
     acl_revision=ACL_REVISION,
     aces=None,
 ):
@@ -89,7 +93,7 @@ def snapshot(
     )
     return SecurityDescriptorSnapshot(
         owner_sid=owner,
-        owner_defaulted=False,
+        owner_defaulted=owner_defaulted,
         control=control,
         descriptor_revision=1,
         dacl_present=dacl_present,
@@ -119,9 +123,6 @@ def test_reader_constructor_configures_signatures_without_native_calls():
 def test_get_security_info_requests_only_owner_and_dacl_and_returns_descriptor():
     reader, advapi, kernel = make_reader()
     # The fake writes a descriptor address through the final out pointer.
-    def get_info(handle, object_type, security_info, owner, group, dacl, sacl, out_sd):
-        ctypes.cast(out_sd, ctypes.POINTER(ctypes.c_void_p)).contents.value = 0x7770
-        return 0
     class GetInfo(FakeFunction):
         def __call__(self, *args):
             self.owner.calls.append((self.name, args))
@@ -142,7 +143,7 @@ def test_get_security_info_requests_only_owner_and_dacl_and_returns_descriptor()
     assert kernel.calls[-1][1][0].value == 0x7770
 
 
-def test_get_security_info_failure_is_reported_without_freeing_null_descriptor():
+def test_get_security_info_failure_releases_any_partial_descriptor():
     reader, advapi, kernel = make_reader()
     class GetInfoFailure(FakeFunction):
         def __call__(self, *args):
@@ -243,3 +244,98 @@ def test_verifier_rejects_inherited_or_extra_ace():
             extra, expected_owner_sid="S-1-5-21-1-2-3-1001",
             expected_aces=expected(),
         )
+
+
+def test_reader_parses_owner_control_and_each_allowed_ace_then_frees_allocations():
+    import struct
+
+    owner_sid_bytes = bytes([1, 1, 0, 0, 0, 0, 0, 5]) + struct.pack("<I", 21)
+    client_sid_bytes = bytes([1, 1, 0, 0, 0, 0, 0, 5]) + struct.pack("<I", 22)
+    owner_sid = ctypes.create_string_buffer(owner_sid_bytes)
+    ace1 = struct.pack("<BBHI", ACCESS_ALLOWED_ACE_TYPE, 0, 8 + len(owner_sid_bytes),
+                       GENERIC_READ | GENERIC_WRITE) + owner_sid_bytes
+    ace2 = struct.pack("<BBHI", ACCESS_ALLOWED_ACE_TYPE, 0, 8 + len(client_sid_bytes),
+                       PIPE_CLIENT_DATA_ACCESS) + client_sid_bytes
+    acl_bytes = (
+        struct.pack("<BBHHH", ACL_REVISION, 0, 8 + len(ace1) + len(ace2), 2, 0)
+        + ace1 + ace2
+    )
+    acl = ctypes.create_string_buffer(acl_bytes)
+    client_sid = ctypes.create_string_buffer(client_sid_bytes)
+    owner_string = ctypes.create_unicode_buffer("S-1-5-21")
+    client_string = ctypes.create_unicode_buffer("S-1-5-22")
+    descriptor_address = 0x7770
+
+    reader, advapi, kernel = make_reader()
+    kernel.results["LocalFree"] = 0
+
+    def get_security_info(*args):
+        ctypes.cast(args[-1], ctypes.POINTER(ctypes.c_void_p)).contents.value = descriptor_address
+        return 0
+
+    def get_owner(_descriptor, owner_out, defaulted_out):
+        ctypes.cast(owner_out, ctypes.POINTER(ctypes.c_void_p)).contents.value = ctypes.addressof(owner_sid)
+        ctypes.cast(defaulted_out, ctypes.POINTER(ctypes.c_int)).contents.value = 0
+        return 1
+
+    def get_control(_descriptor, control_out, revision_out):
+        ctypes.cast(control_out, ctypes.POINTER(ctypes.c_ushort)).contents.value = (
+            SE_DACL_PRESENT | SE_DACL_PROTECTED
+        )
+        ctypes.cast(revision_out, ctypes.POINTER(ctypes.c_uint32)).contents.value = 1
+        return 1
+
+    def get_dacl(_descriptor, present_out, dacl_out, defaulted_out):
+        ctypes.cast(present_out, ctypes.POINTER(ctypes.c_int)).contents.value = 1
+        ctypes.cast(dacl_out, ctypes.POINTER(ctypes.c_void_p)).contents.value = ctypes.addressof(acl)
+        ctypes.cast(defaulted_out, ctypes.POINTER(ctypes.c_int)).contents.value = 0
+        return 1
+
+    def get_acl_info(_acl, info_out, _length, _info_class):
+        values = ctypes.cast(info_out, ctypes.POINTER(ctypes.c_uint32))
+        values[0] = 2
+        values[1] = len(acl_bytes)
+        values[2] = 0
+        return 1
+
+    def get_ace(_acl, index, ace_out):
+        offset = 8 + (0 if index == 0 else len(ace1))
+        ctypes.cast(ace_out, ctypes.POINTER(ctypes.c_void_p)).contents.value = (
+            ctypes.addressof(acl) + offset
+        )
+        return 1
+
+    def is_valid_sid(_sid):
+        return 1
+
+    def get_length_sid(_sid):
+        return len(owner_sid_bytes)
+
+    def convert_sid(sid_pointer, string_out):
+        address = sid_pointer.value if isinstance(sid_pointer, ctypes.c_void_p) else int(sid_pointer)
+        result = owner_string if address == ctypes.addressof(owner_sid) else client_string
+        ctypes.cast(string_out, ctypes.POINTER(ctypes.c_void_p)).contents.value = ctypes.addressof(result)
+        return 1
+
+    advapi.GetSecurityInfo.callback = get_security_info
+    advapi.GetSecurityDescriptorOwner.callback = get_owner
+    advapi.GetSecurityDescriptorControl.callback = get_control
+    advapi.GetSecurityDescriptorDacl.callback = get_dacl
+    advapi.GetAclInformation.callback = get_acl_info
+    advapi.GetAce.callback = get_ace
+    advapi.IsValidSid.callback = is_valid_sid
+    advapi.GetLengthSid.callback = get_length_sid
+    advapi.ConvertSidToStringSidW.callback = convert_sid
+
+    actual = reader.read_named_pipe_security_descriptor(0x1234)
+    assert actual.owner_sid == "S-1-5-21"
+    assert actual.owner_defaulted is False
+    assert actual.dacl_present is True
+    assert actual.dacl_defaulted is False
+    assert actual.acl_revision == ACL_REVISION
+    assert actual.ace_count == 2
+    assert actual.aces[0].access_mask == GENERIC_READ | GENERIC_WRITE
+    assert actual.aces[0].trustee_sid == "S-1-5-21"
+    assert actual.aces[1].access_mask == PIPE_CLIENT_DATA_ACCESS
+    assert actual.aces[1].trustee_sid == "S-1-5-22"
+    assert len([call for call in kernel.calls if call[0] == "LocalFree"]) == 3
