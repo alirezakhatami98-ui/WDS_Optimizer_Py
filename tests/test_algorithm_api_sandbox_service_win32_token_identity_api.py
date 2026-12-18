@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import struct
+import threading
 
 import pytest
 
@@ -213,3 +214,23 @@ def test_local_free_failure_is_not_silently_ignored():
     fake.errors.append(8)
     with pytest.raises(Win32TokenIdentityError, match="LocalFree"):
         reader.read_current_process_identity()
+
+
+
+def test_native_token_calls_are_restricted_to_constructing_os_thread():
+    reader, fake = make_reader()
+    errors = []
+
+    def invoke():
+        try:
+            reader.read_current_process_identity()
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=invoke)
+    worker.start()
+    worker.join()
+    assert len(errors) == 1
+    assert isinstance(errors[0], RuntimeError)
+    assert "owner OS thread" in str(errors[0])
+    assert fake.kernel.GetCurrentProcess.calls == 0

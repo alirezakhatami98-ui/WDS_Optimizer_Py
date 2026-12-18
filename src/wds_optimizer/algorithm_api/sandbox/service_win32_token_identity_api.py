@@ -6,6 +6,7 @@ impersonate, authorize clients, or create/inspect named pipes.
 from __future__ import annotations
 
 import ctypes
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -94,6 +95,11 @@ class Win32TokenIdentityApi:
         self._kernel32 = kernel32
         self._advapi32 = advapi32
         self._last_error = last_error
+        self._owner_thread_id = threading.get_native_id()
+
+    def _assert_owner_thread(self) -> None:
+        if threading.get_native_id() != self._owner_thread_id:
+            raise RuntimeError("Win32 token identity API called outside its owner OS thread.")
 
     def _error(self, operation: str, code: int | None = None) -> Win32TokenIdentityError:
         captured = int(self._last_error()) if code is None else int(code)
@@ -254,6 +260,7 @@ class Win32TokenIdentityApi:
 
     def read_current_process_identity(self) -> TokenIdentity:
         """Return TOKEN_OWNER and the unique TokenGroups logon SID."""
+        self._assert_owner_thread()
         process = self._kernel32.GetCurrentProcess()
         token = ctypes.c_void_p()
         if not self._advapi32.OpenProcessToken(
