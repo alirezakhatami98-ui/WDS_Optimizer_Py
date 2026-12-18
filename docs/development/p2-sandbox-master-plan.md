@@ -11,8 +11,8 @@
 
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD at this update:** `b145f249f13099d22b1303cf2eb0cffd539bde3e`
-**P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and disposable endpoint launch/connection are verified at their stated scopes. The exact-child Native endpoint probe now passes both peer-PID verification and an eight-byte overlapped stream echo. The next probe-only step adds a bounded correlated READY/STOP/STOPPED control exchange. Stage 2D remains OPEN; no authenticated client session or production endpoint exists.
+**Verified remote HEAD at this update:** `d8d714a8f4f9fab168d203840235d30d31517e3a`
+**P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and disposable endpoint launch/connection are verified at their stated scopes. The exact-child Native endpoint probe now passes both peer-PID verification and an eight-byte overlapped stream echo. The probe-only fixed-size correlated READY/STOP/STOPPED control exchange is now implemented and awaits local verification. Stage 2D remains OPEN; no authenticated client session or production endpoint exists.
 **Protocol V2:** pure-Python contract and handshake tests passed; no native authenticated endpoint is registered.
 **Native Named Pipe:** strict local server creation, runtime-identity effective DACL read-back, exact child PID connection, and one bounded stream exchange have narrow Native evidence. These do not establish a production listener, client-token authentication, authorization, or remote-client rejection from a second machine.
 **Independent fail-stop:** the disposable supervisor probe passed termination, spontaneous-crash observation, and graceful-exit observation. Its inherited-stdin control channel remains test-only and unauthenticated.
@@ -34,7 +34,7 @@
 
 ### P4.2 next action
 
-The exact-child connection and bounded byte-stream echo gates are **PASS for the disposable local probe only**. The current change adds a probe-only fixed-size correlated READY/STOP/STOPPED exchange over that verified stream. First run py_compile and the focused Mock suite, then the explicit opt-in Native probe. The child remains alive after STOPPED so the parent can validate the final frame before deterministic Job cleanup. This control exchange is not protocol-v2 adoption or authentication. Do not fold client-token inspection, impersonation, AccessCheck, Service activation, Worker activation, or arbitrary user-code execution into this slice.
+The exact-child connection and bounded byte-stream echo gates are **PASS for the disposable local probe only**. The probe-only fixed-size correlated READY/STOP/STOPPED exchange is implemented and awaits local verification. First run py_compile and the focused Mock suite, then the explicit opt-in Native probe. The child remains alive after STOPPED so the parent can validate the final frame before deterministic Job cleanup. This control exchange is not protocol-v2 adoption or authentication. Do not fold client-token inspection, impersonation, AccessCheck, Service activation, Worker activation, or arbitrary user-code execution into this slice.
 The runtime effective-DACL reader uses `GetSecurityInfo` with `SE_KERNEL_OBJECT` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates owner, protected/non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The Native runtime-identity DACL probe passed on the user's Windows machine. This does not prove the access decision for a connected client or authenticate the client token.
 
 Stage 3 native caller-token inspection remains blocked until the complete Stage 2D gate is independently reviewed.
@@ -4413,7 +4413,7 @@ until the user runs the focused compile/test commands. Stage 2D remains OPEN;
 Stage 3 remains BLOCKED; hard storage quotas remain unresolved.
 
 
-## P4.2 Native endpoint byte-stream echo probe — implementation added, local verification pending
+## P4.2 Native endpoint byte-stream echo probe — locally verified
 
 Extended the existing opt-in disposable endpoint probe with a fixed eight-byte
 request/echo exchange. The fixed base-Python child opens the local pipe,
@@ -4424,13 +4424,14 @@ uses NativeEndpointStreamCoordinator for overlapped write_all/read_exact and
 asserts byte-for-byte equality. The PID check, DACL policy, no-inheritance
 launch, and fail-closed cleanup remain unchanged.
 
-This is a single fixed test payload, not a general application protocol. It
-does not add READY/STOP/STOPPED framing, client-token inspection or
+At commit `b145f24`, the user reported py_compile success, the focused Mock
+regression passing **89 tests with 1 expected opt-in skip in 1.51s**, and the
+opt-in Native endpoint probe passing **3 tests in 0.83s**. This establishes
+only the fixed eight-byte stream exchange on the disposable local endpoint.
+It does not add a general application protocol, client-token inspection or
 impersonation, AccessCheck, Service/Worker activation, or arbitrary user-code
-execution. The focused Mock suite passed 87 tests before this probe change;
-the updated probe and focused suite require local py_compile/Mock verification,
-followed by the explicit opt-in Native run. Stage 2D remains OPEN; Stage 3
-remains BLOCKED; hard storage quotas remain unresolved.
+execution. Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas
+remain unresolved.
 
 
 ## P4.2 Native endpoint correlated control exchange — implementation added, local verification pending

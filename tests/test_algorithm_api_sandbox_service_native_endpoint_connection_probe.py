@@ -19,8 +19,8 @@ import re
 import secrets
 import struct
 import subprocess
-import textwrap
 import sys
+import textwrap
 import uuid
 
 import pytest
@@ -107,6 +107,18 @@ def test_probe_control_frames_reject_wrong_type_sequence_and_correlation():
     reserved[6] = 1
     with pytest.raises(ValueError, match="strict"):
         _validate_probe_frame(bytes(reserved), expected_type="READY", correlation_id=correlation_id)
+    bad_magic = bytearray(ready)
+    bad_magic[0] ^= 1
+    with pytest.raises(ValueError, match="strict"):
+        _validate_probe_frame(bytes(bad_magic), expected_type="READY", correlation_id=correlation_id)
+    bad_version = bytearray(ready)
+    bad_version[4] = 2
+    with pytest.raises(ValueError, match="strict"):
+        _validate_probe_frame(bytes(bad_version), expected_type="READY", correlation_id=correlation_id)
+    bad_sequence = bytearray(ready)
+    bad_sequence[-1] = 2
+    with pytest.raises(ValueError, match="strict"):
+        _validate_probe_frame(bytes(bad_sequence), expected_type="READY", correlation_id=correlation_id)
 
 
 
