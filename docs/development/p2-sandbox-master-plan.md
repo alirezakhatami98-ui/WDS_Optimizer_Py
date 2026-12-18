@@ -4202,3 +4202,8 @@ The user must run the focused test module before this code is considered
 verified. Native token identity probing remains blocked until the Mock suite
 passes and any defects are corrected. No pipe endpoint, client authentication,
 Service, or Worker is enabled.
+
+
+## P4.2 Token Identity Reader — first local Mock run (2026-12-18)
+
+The user pulled implementation baseline `dd80674`; `py_compile` completed without reported errors. The first focused Mock run reported **9 passed, 2 failed**. Both failures were test-expectation defects rather than demonstrated adapter defects: the ABI assertion compared ctypes type identity instead of DWORD width, and the multiple-logon-SID fixture correctly reached the fail-closed “exactly one logon SID” check rather than the buffer-overrun check. The tests now assert DWORD-width compatibility and the actual uniqueness invariant. The corrected Mock suite requires a fresh local run before the Native identity probe can be considered. No Native token query has been run; no pipe endpoint, impersonation, Service, or Worker is enabled. Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain unresolved.

@@ -139,7 +139,7 @@ def make_reader(fake=None):
 def test_constructor_only_configures_signatures_without_native_calls():
     reader, fake = make_reader()
     assert fake.kernel.GetCurrentProcess.calls == 0
-    assert fake.advapi.OpenProcessToken.argtypes[1]._type_ is ctypes.c_uint
+    assert ctypes.sizeof(fake.advapi.OpenProcessToken.argtypes[1]) == ctypes.sizeof(ctypes.c_uint32)
     assert fake.advapi.GetTokenInformation.restype is ctypes.c_int
 
 
@@ -168,7 +168,7 @@ def test_zero_logon_sid_fails_closed_and_closes_token():
 
 def test_multiple_logon_sid_entries_fail_closed():
     reader, fake = make_reader(FakeApis(group_count=2))
-    with pytest.raises(Win32TokenIdentityError, match="entries exceed"):
+    with pytest.raises(Win32TokenIdentityError, match="exactly one"):
         reader.read_current_process_identity()
     assert fake.kernel.CloseHandle.calls == 1
 
