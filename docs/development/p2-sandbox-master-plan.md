@@ -3778,11 +3778,12 @@ HANDLE_LIST and creation-time JOB_LIST attributes, retains the returned
 process/thread handles, and exposes bounded pipe I/O, process wait/termination,
 and exit-code retrieval.
 
-The opt-in Windows test targets creation-time Job membership before resume,
-an explicit two-handle inheritance list with an excluded inheritable sentinel,
-graceful exit, and forced termination. **Local Windows execution is pending**;
-no Native test result is claimed at this checkpoint. The current test child
-is fixed repository-owned Python code, not user algorithm code.
+The user ran the opt-in Native Windows test on Python 3.12.10: **5 passed in
+1.31s**. The tests cover creation-time Job membership before resume, an
+explicit two-handle inheritance list with an excluded inheritable sentinel,
+graceful exit, and forced termination observed through the retained process
+handle. The child is fixed repository-owned Python code, not user algorithm
+code.
 
 The implementation is a prototype adapter/test slice only. Kill-on-close after
 coordinator crash, adversarial concurrent handle-inheritance testing, Service
