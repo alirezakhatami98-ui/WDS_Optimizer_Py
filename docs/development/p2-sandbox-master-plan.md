@@ -4186,3 +4186,19 @@ must not be attempted until those tests pass. No token mutation,
 impersonation, Service, Worker, or production endpoint is enabled.
 Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
 unresolved.
+
+
+### Token Identity Reader — implementation slice 1
+
+Added the initial injected read-only token adapter and focused Mock tests.
+The adapter opens the current process token with TOKEN_QUERY, reads
+TokenOwner and TokenGroups using bounded two-call GetTokenInformation
+queries, validates SID pointers and payload lengths against the returned
+buffers, requires exactly one SE_GROUP_LOGON_ID SID, and checks LocalFree
+and CloseHandle results. No token mutation or impersonation is present.
+
+This is an initial implementation slice, not yet locally compiled or tested.
+The user must run the focused test module before this code is considered
+verified. Native token identity probing remains blocked until the Mock suite
+passes and any defects are corrected. No pipe endpoint, client authentication,
+Service, or Worker is enabled.
