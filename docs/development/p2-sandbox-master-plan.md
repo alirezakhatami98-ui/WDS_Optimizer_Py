@@ -4412,3 +4412,23 @@ token inspection/impersonation, AccessCheck, Service, Worker, or user
 algorithm execution is added. Implementation and Mock tests are unverified
 until the user runs the focused compile/test commands. Stage 2D remains OPEN;
 Stage 3 remains BLOCKED; hard storage quotas remain unresolved.
+
+
+## P4.2 Native endpoint byte-stream echo probe — implementation added, local verification pending
+
+Extended the existing opt-in disposable endpoint probe with a fixed eight-byte
+request/echo exchange. The fixed base-Python child opens the local pipe,
+performs synchronous bounded-size ReadFile/WriteFile for exactly eight bytes,
+and then remains alive for parent-controlled Job cleanup. After the existing
+exact-child PID verification returns a VerifiedNativePipePeer, the parent
+uses NativeEndpointStreamCoordinator for overlapped write_all/read_exact and
+asserts byte-for-byte equality. The PID check, DACL policy, no-inheritance
+launch, and fail-closed cleanup remain unchanged.
+
+This is a single fixed test payload, not a general application protocol. It
+does not add READY/STOP/STOPPED framing, client-token inspection or
+impersonation, AccessCheck, Service/Worker activation, or arbitrary user-code
+execution. The focused Mock suite passed 87 tests before this probe change;
+the updated probe and focused suite require local py_compile/Mock verification,
+followed by the explicit opt-in Native run. Stage 2D remains OPEN; Stage 3
+remains BLOCKED; hard storage quotas remain unresolved.

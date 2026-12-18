@@ -1,4 +1,4 @@
-"""Opt-in Native Windows probe for exact-child Named Pipe connection.
+"""Opt-in Native Windows probe for exact-child Named Pipe stream echo.
 
 Run only on Windows:
   $env:WDS_RUN_WINDOWS_NATIVE_ENDPOINT_CONNECTION_PROBE = "1"
@@ -6,9 +6,10 @@ Run only on Windows:
 
 This starts one fixed Python child in a private KILL_ON_JOB_CLOSE Job, connects
 it to one local first-instance pipe, verifies the server-reported peer PID
-against the exact CreateProcessW PID, and confirms the retained process handle
-is unsignaled. It does not exchange application frames, inspect/impersonate a
-client token, authorize a user, install a Service, or execute user code.
+against the exact CreateProcessW PID, and exchanges one fixed eight-byte
+payload in both directions through bounded overlapped stream I/O. It does not
+inspect/impersonate a client token, authorize a user, install a Service, or
+execute user code.
 """
 from __future__ import annotations
 
@@ -26,6 +27,9 @@ from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_connection_coor
 )
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_launch_coordinator import (
     NativeEndpointLaunchCoordinator,
+)
+from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_stream_coordinator import (
+    NativeEndpointStreamCoordinator,
 )
 from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import Win32NamedPipeApi
 from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import (
@@ -203,21 +207,35 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
     )
 
     pipe_name = rf"\\.\pipe\wds-native-endpoint-{uuid.uuid4().hex}"
-    # This fixed probe child only opens the named pipe and stays alive until
-    # the parent terminates it through the private Job Object.
+    # The fixed child opens the pipe, reads exactly eight bytes, echoes them,
+    # then stays alive until the parent retires the private Job Object.
     child_code = (
-        "import ctypes,sys,time\n"
-        "k=ctypes.WinDLL('kernel32',use_last_error=True)\n"
+        "import ctypes,sys,time\\n"
+        "k=ctypes.WinDLL('kernel32',use_last_error=True)\\n"
         "k.CreateFileW.argtypes=[ctypes.c_wchar_p,ctypes.c_uint32,ctypes.c_uint32,"
-        "ctypes.c_void_p,ctypes.c_uint32,ctypes.c_uint32,ctypes.c_void_p]\n"
-        "k.CreateFileW.restype=ctypes.c_void_p\n"
-        "h=k.CreateFileW(sys.argv[1],3,0,None,3,0,None)\n"
-        "if h in (None,ctypes.c_void_p(-1).value):\n"
-        " raise OSError(ctypes.get_last_error(),'probe CreateFileW failed')\n"
-        "time.sleep(60)\n"
-        "k.CloseHandle.argtypes=[ctypes.c_void_p]\n"
-        "k.CloseHandle.restype=ctypes.c_int\n"
-        "if not k.CloseHandle(h): raise OSError(ctypes.get_last_error(),'CloseHandle failed')\n"
+        "ctypes.c_void_p,ctypes.c_uint32,ctypes.c_uint32,ctypes.c_void_p]\\n"
+        "k.CreateFileW.restype=ctypes.c_void_p\\n"
+        "k.ReadFile.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint32,"
+        "ctypes.POINTER(ctypes.c_uint32),ctypes.c_void_p]\\n"
+        "k.ReadFile.restype=ctypes.c_int\\n"
+        "k.WriteFile.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint32,"
+        "ctypes.POINTER(ctypes.c_uint32),ctypes.c_void_p]\\n"
+        "k.WriteFile.restype=ctypes.c_int\\n"
+        "k.CloseHandle.argtypes=[ctypes.c_void_p]\\n"
+        "k.CloseHandle.restype=ctypes.c_int\\n"
+        "h=k.CreateFileW(sys.argv[1],3,0,None,3,0,None)\\n"
+        "if h in (None,ctypes.c_void_p(-1).value):\\n"
+        " raise OSError(ctypes.get_last_error(),'probe CreateFileW failed')\\n"
+        "buf=ctypes.create_string_buffer(8); n=ctypes.c_uint32()\\n"
+        "if not k.ReadFile(h,buf,8,ctypes.byref(n),None):\\n"
+        " raise OSError(ctypes.get_last_error(),'probe ReadFile failed')\\n"
+        "if n.value != 8: raise RuntimeError('probe received a short payload')\\n"
+        "written=ctypes.c_uint32()\\n"
+        "if not k.WriteFile(h,buf,8,ctypes.byref(written),None):\\n"
+        " raise OSError(ctypes.get_last_error(),'probe WriteFile failed')\\n"
+        "if written.value != 8: raise RuntimeError('probe wrote a short echo')\\n"
+        "time.sleep(60)\\n"
+        "if not k.CloseHandle(h): raise OSError(ctypes.get_last_error(),'CloseHandle failed')\\n"
     )
     # Launch the base interpreter directly. On Windows, a virtual-environment
     # python.exe may be a redirector that starts the base interpreter as a
@@ -256,6 +274,18 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
             )
             verified = connection.connect_and_verify(prepared, timeout_ms=15000)
             assert verified.process_id == prepared.process_id
+
+            stream = NativeEndpointStreamCoordinator(
+                process_api=process_api, pipe_api=pipe_api
+            )
+            payload = b"WDS-PING"
+            assert stream.write_all(
+                prepared, payload, verified_peer=verified, timeout_ms=15000
+            ) == len(payload)
+            echoed = stream.read_exact(
+                prepared, len(payload), verified_peer=verified, timeout_ms=15000
+            )
+            assert echoed == payload
         except Exception as exc:
             peer_pid = _extract_observed_peer_pid(exc)
             peer_snapshot = (
