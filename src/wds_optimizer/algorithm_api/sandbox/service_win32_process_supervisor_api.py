@@ -258,6 +258,9 @@ class Win32ProcessSupervisorApi:
             error = self._failure("SetInformationJobObject")
             self._kernel32.CloseHandle(int(value))
             raise error
+        if self.is_handle_inheritable(int(value)):
+            self._kernel32.CloseHandle(int(value))
+            raise RuntimeError("The private Job Object handle must be non-inheritable.")
         return int(value)
 
     def create_pipe(self) -> tuple[int, int]:
@@ -363,14 +366,16 @@ class Win32ProcessSupervisorApi:
             raise ValueError("application_name must be a non-empty NUL-free string.")
         if not isinstance(command_line, str) or not command_line or "\x00" in command_line:
             raise ValueError("command_line must be a non-empty NUL-free string.")
-        if not isinstance(inherited_handles, tuple) or not inherited_handles:
-            raise ValueError("inherited_handles must be a non-empty tuple.")
+        if not isinstance(inherited_handles, tuple) or len(inherited_handles) != 2:
+            raise ValueError("inherited_handles must contain exactly the two directional child pipe handles.")
         handles = tuple(_handle_value(item, "inherited handle") for item in inherited_handles)
         if len(set(handles)) != len(handles):
             raise ValueError("inherited_handles cannot contain duplicates.")
         job = _handle_value(job_handle, "job_handle")
         if job in handles:
             raise ValueError("The Job Object handle must not be inherited by the child.")
+        if self.is_handle_inheritable(job):
+            raise ValueError("The private Job Object handle must be non-inheritable.")
         for handle in handles:
             if not self.is_handle_inheritable(handle):
                 raise ValueError("Every explicitly inherited handle must be inheritable.")
