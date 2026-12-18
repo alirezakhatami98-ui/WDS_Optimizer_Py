@@ -18,6 +18,7 @@ DWORD = ctypes.c_uint32
 BOOL = ctypes.c_int
 HANDLE = ctypes.c_void_p
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+FILE_FLAG_OVERLAPPED = 0x40000000
 
 ERROR_IO_PENDING = 997
 ERROR_PIPE_CONNECTED = 535
@@ -168,10 +169,19 @@ class Win32NamedPipeApi:
         self._assert_owner_thread()
         if not isinstance(name, str) or not name or "\x00" in name:
             raise ValueError("Pipe name must be a non-empty NUL-free string.")
+        open_mode = _uint32(open_mode, "open_mode")
+        if not open_mode & FILE_FLAG_OVERLAPPED:
+            raise ValueError("open_mode must include FILE_FLAG_OVERLAPPED.")
+        if security_attributes is None:
+            raise ValueError("An explicit SECURITY_ATTRIBUTES pointer is required.")
+        security_attributes = _handle_value(security_attributes, "security_attributes")
+        max_instances = _uint32(max_instances, "max_instances", allow_zero=False)
+        if max_instances > 255:
+            raise ValueError("max_instances cannot exceed the Win32 limit of 255.")
         values = (
-            _uint32(open_mode, "open_mode"),
+            open_mode,
             _uint32(pipe_mode, "pipe_mode"),
-            _uint32(max_instances, "max_instances", allow_zero=False),
+            max_instances,
             _uint32(out_buffer_size, "out_buffer_size"),
             _uint32(in_buffer_size, "in_buffer_size"),
             _uint32(default_timeout_ms, "default_timeout_ms"),
@@ -230,7 +240,7 @@ class Win32NamedPipeApi:
         return self._start_io("WriteFile", pipe_handle, buffer, size, overlapped)
 
     def get_overlapped_result(
-        self, pipe_handle: int, overlapped: OVERLAPPED, *, wait: bool = False,
+        self, pipe_handle: int, overlapped: OVERLAPPED,
     ) -> PipeIoCompletion:
         self._assert_owner_thread()
         handle = _handle_value(pipe_handle, "pipe_handle")
@@ -238,7 +248,7 @@ class Win32NamedPipeApi:
             raise TypeError("overlapped must be an OVERLAPPED instance.")
         transferred = DWORD()
         if self._kernel32.GetOverlappedResult(
-            handle, ctypes.byref(overlapped), ctypes.byref(transferred), bool(wait)
+            handle, ctypes.byref(overlapped), ctypes.byref(transferred), False
         ):
             return PipeIoCompletion(PipeIoCompletionStatus.COMPLETED, transferred.value)
         error = int(self._last_error())
@@ -278,8 +288,10 @@ class Win32NamedPipeApi:
         self, *, manual_reset: bool, initial_state: bool = False,
     ) -> int:
         self._assert_owner_thread()
+        if type(manual_reset) is not bool or type(initial_state) is not bool:
+            raise ValueError("Event reset and initial-state flags must be bool values.")
         result = self._kernel32.CreateEventW(
-            None, bool(manual_reset), bool(initial_state), None
+            None, manual_reset, initial_state, None
         )
         handle = result.value if isinstance(result, ctypes.c_void_p) else result
         if handle in (None, 0, INVALID_HANDLE_VALUE):
@@ -298,6 +310,8 @@ class Win32NamedPipeApi:
         self._assert_owner_thread()
         if not isinstance(handles, tuple) or not handles or len(handles) > 64:
             raise ValueError("handles must be a tuple containing 1 to 64 handles.")
+        if type(wait_all) is not bool:
+            raise ValueError("wait_all must be a bool.")
         timeout = _uint32(timeout_ms, "timeout_ms")
         native_handles = (HANDLE * len(handles))(
             *(_handle_value(item, "wait handle") for item in handles)

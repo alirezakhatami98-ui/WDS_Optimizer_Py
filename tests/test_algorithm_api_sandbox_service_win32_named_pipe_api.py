@@ -9,6 +9,7 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_named_pipe_api import (
     ERROR_NOT_FOUND,
     ERROR_OPERATION_ABORTED,
     ERROR_PIPE_CONNECTED,
+    FILE_FLAG_OVERLAPPED,
     OVERLAPPED,
     PipeIoCompletionStatus,
     PipeIoStartStatus,
@@ -82,8 +83,9 @@ def test_create_pipe_rejects_invalid_name_before_native_call(name):
     api, kernel = make_api()
     with pytest.raises(ValueError):
         api.create_named_pipe(
-            name, open_mode=0, pipe_mode=0, max_instances=1,
+            name, open_mode=FILE_FLAG_OVERLAPPED, pipe_mode=0, max_instances=1,
             out_buffer_size=0, in_buffer_size=0, default_timeout_ms=0,
+            security_attributes=0x55,
         )
     assert kernel.calls == []
 
@@ -210,3 +212,38 @@ def test_wait_failed_captures_error_immediately():
     with pytest.raises(Win32NamedPipeApiError) as caught:
         api.wait_for_multiple_objects((10,), wait_all=False, timeout_ms=100)
     assert caught.value.error_code == 6
+
+
+def test_create_pipe_requires_overlapped_mode_and_explicit_security_attributes():
+    api, kernel = make_api()
+    with pytest.raises(ValueError, match="FILE_FLAG_OVERLAPPED"):
+        api.create_named_pipe(
+            r"\\.\pipe\wds-test", open_mode=3, pipe_mode=0,
+            max_instances=1, out_buffer_size=0, in_buffer_size=0,
+            default_timeout_ms=0, security_attributes=0x55,
+        )
+    with pytest.raises(ValueError, match="SECURITY_ATTRIBUTES"):
+        api.create_named_pipe(
+            r"\\.\pipe\wds-test", open_mode=FILE_FLAG_OVERLAPPED,
+            pipe_mode=0, max_instances=1, out_buffer_size=0,
+            in_buffer_size=0, default_timeout_ms=0,
+        )
+    assert kernel.calls == []
+
+
+def test_create_pipe_rejects_more_than_win32_max_instances():
+    api, kernel = make_api()
+    with pytest.raises(ValueError, match="255"):
+        api.create_named_pipe(
+            r"\\.\pipe\wds-test", open_mode=FILE_FLAG_OVERLAPPED,
+            pipe_mode=0, max_instances=256, out_buffer_size=0,
+            in_buffer_size=0, default_timeout_ms=0, security_attributes=0x55,
+        )
+    assert kernel.calls == []
+
+
+def test_event_flags_must_be_exact_booleans():
+    api, kernel = make_api()
+    with pytest.raises(ValueError):
+        api.create_event(manual_reset=1)
+    assert kernel.calls == []
