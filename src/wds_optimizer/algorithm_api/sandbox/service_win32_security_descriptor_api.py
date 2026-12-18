@@ -396,8 +396,6 @@ def verify_named_pipe_security_descriptor(
 
     if snapshot.owner_sid != expected_owner_sid:
         raise SandboxSetupError("Named Pipe security descriptor owner does not match policy.")
-    if snapshot.owner_defaulted or (snapshot.control & SE_OWNER_DEFAULTED):
-        raise SandboxSetupError("Defaulted owner is not accepted.")
     if snapshot.descriptor_revision != 1:
         raise SandboxSetupError("Unsupported security descriptor revision.")
     if not snapshot.dacl_present or not (snapshot.control & SE_DACL_PRESENT):

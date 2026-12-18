@@ -174,8 +174,6 @@ def test_invalid_pipe_handle_is_rejected_before_api_call():
         (snapshot(control=0), "no DACL"),
         (snapshot(dacl_present=False), "no DACL"),
         (snapshot(dacl_defaulted=True), "Defaulted"),
-        (snapshot(owner_defaulted=True), "Defaulted owner"),
-        (snapshot(control=SE_DACL_PRESENT | SE_DACL_PROTECTED | SE_OWNER_DEFAULTED), "Defaulted owner"),
         (snapshot(acl_revision=4), "revision"),
         (snapshot(aces=(AceSnapshot(1, 0, 20, 1, "S-1-5-21-1-2-3-1001"),)), "ACE count"),
         (snapshot(aces=(
@@ -340,3 +338,18 @@ def test_reader_parses_owner_control_and_each_allowed_ace_then_frees_allocations
     assert actual.aces[1].access_mask == PIPE_CLIENT_DATA_ACCESS
     assert actual.aces[1].trustee_sid == "S-1-5-22"
     assert len([call for call in kernel.calls if call[0] == "LocalFree"]) == 3
+
+
+def test_verifier_accepts_defaulted_owner_when_sid_matches_token_owner():
+    # A Named Pipe created from an SDDL descriptor without an explicit O:
+    # owner can legitimately receive the creating token's TOKEN_OWNER SID.
+    # The defaulted flag is diagnostic; exact SID equality is authoritative.
+    candidate = snapshot(
+        owner_defaulted=True,
+        control=SE_DACL_PRESENT | SE_DACL_PROTECTED | SE_OWNER_DEFAULTED,
+    )
+    verify_named_pipe_security_descriptor(
+        candidate,
+        expected_owner_sid="S-1-5-21-1-2-3-1001",
+        expected_aces=expected(),
+    )

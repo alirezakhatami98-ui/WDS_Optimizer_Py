@@ -3978,9 +3978,13 @@ must request these specific data rights. This change is a DACL construction
 correction only; it does not yet inspect the effective descriptor returned by
 Windows or create an endpoint.
 
-For the disposable probe, expected owner is the Coordinator's actual TokenUser
-SID, the allowed client principal is its actual logon SID from TokenGroups, and
-LocalSystem is not granted by default. Because the child inherits the same
+For the disposable probe, expected owner is the Coordinator token's actual
+TOKEN_OWNER SID (queried with GetTokenInformation(TokenOwner)), the allowed
+client principal is its actual logon SID from TokenGroups, and LocalSystem is
+not granted by default. Do not assume TOKEN_OWNER always equals TokenUser:
+an eligible group SID can be the default owner. The verifier records the
+owner-defaulted flag but accepts it only when the returned owner SID exactly
+matches the runtime TOKEN_OWNER SID. Because the child inherits the same
 user token, the creator SID ACE also applies to it; this does not isolate
 same-user processes. Keep one instance, FIRST_PIPE_INSTANCE, PID binding, and
 fail-closed handling. Same-logon connection races remain a denial-of-service
@@ -4026,3 +4030,11 @@ The \`PIPE_ACCESS_DUPLEX\` handle already includes \`FILE_GENERIC_READ\`,
 which supplies the \`READ_CONTROL\` needed by \`GetSecurityInfo\`; no separate
 \`READ_CONTROL\` open-mode flag is to be added. Native verification remains
 pending.
+
+
+Owner identity refinement: the expected owner is now the actual
+\`TOKEN_OWNER\` SID from the Coordinator token, not an assumed \`TokenUser\`
+SID. The \`SE_OWNER_DEFAULTED\` flag is retained as metadata but is not rejected
+on its own; exact equality with the runtime \`TOKEN_OWNER\` SID is required.
+This follows the Windows token contract: \`TOKEN_OWNER\` supplies the default
+owner SID for newly created objects and may be an eligible group SID.
