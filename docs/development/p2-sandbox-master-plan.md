@@ -3479,3 +3479,34 @@ Ctypes token provider, impersonation/revert, native pipe-handle ownership,
 or native accept/read/write/close. The native provider remains disabled;
 no Native Windows enforcement, Service deployment, or Production readiness
 is claimed. Local Python tests are pending.
+
+
+## P4.2 verification and design checkpoint — 2026-12-18 (Protocol v2 + native owner boundary)
+
+**Verified remote branch HEAD before this checkpoint:** `95ffb4ca596b82cb7287bd51570d22cf72acbabc`.
+
+The user pulled this commit on Windows, confirmed a clean/synchronized branch and a clean `git diff --check`, then reported:
+
+- Protocol-v2 handshake suite: **18 passed in 1.05s**.
+- v1 IPC + Python Named Pipe transport + authenticated-router regression group: **63 passed in 6.91s**.
+
+This verifies the isolated Python v2 HELLO/HELLO_ACK/AUTH_COMPLETE schemas, downgrade rejection, nonce/connection binding, frame round trips, and the named v1 regression group. It does not verify a native endpoint, authentication, DACL, impersonation, token inspection, revert, or Service deployment.
+
+The protocol-v2 contract is implemented and locally verified as a pure-Python Stage 1 artifact. Runtime adoption remains pending; v1 remains the only active Service protocol.
+
+A source audit identified a critical boundary: `DedicatedInspectionThreadOwner` owns a Python thread but does not create or own a pipe handle; its callback accepts a handle supplied by another thread. `DedicatedNamedPipeInspectionThread` remains a fail-closed placeholder, and `CtypesNamedPipeCallerTokenProvider` still fails closed at construction. The Python owner foundation is not a native owner and must not be wired directly to the token provider.
+
+The new `p4.2-native-pipe-instance-owner-design.md` defines the next gates: per-instance owner creates/owns the handle; owner-only overlapped I/O and terminal completion; cancellation followed by observed completion; same-thread impersonation/token inspection/revert; independent process-level fail-stop supervisor for revert failure; then native session binding and v2 dispatch. Implementation has not started. Endpoint/DACL, concurrency limits, supervisor boundary, and deployment policy remain unresolved.
+
+**Current status:**
+- [x] Protocol-v2 pure-Python contract/codec implementation.
+- [x] User-reported Windows tests: 18 v2 tests + 63 v1 regressions passed.
+- [x] Native owner design/source-boundary audit recorded.
+- [ ] Native pipe-instance owner state model (Stage 2A).
+- [ ] Strict Win32 adapter and mocked call-order suite (Stage 2B).
+- [ ] Non-privileged Windows overlapped-pipe vertical slice (Stage 2C).
+- [ ] Independent fail-stop supervisor proof (Stage 2D).
+- [ ] Native token inspection and revert evidence (Stage 3).
+- [ ] Authenticated v2 session/router integration (Stage 4).
+
+P4.2 remains OPEN. No Service installation/activation, privileged operation, machine-wide ACL change, or production Worker activation was performed or authorized.
