@@ -4298,3 +4298,17 @@ remains mandatory; this diagnostic does not authorize or accept a peer and
 does not change the DACL. Await local py_compile and the opt-in Native probe.
 Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
 unresolved.
+
+
+## Native endpoint peer-PID diagnostic parser correction
+
+The first unexpected-peer diagnostic run exposed a test-harness defect: its
+regular expression searched for a literal backslash before the PID digits,
+so it never reached OpenProcess and always reported the process snapshot as
+unavailable. The probe now uses a dedicated numeric-PID extraction helper
+with a normal-case and no-match unit test. This changes diagnostics only; the
+coordinator's exact CreateProcessW PID comparison and fail-closed behavior
+are unchanged. Re-run the focused Mock test and then the opt-in Native probe
+before drawing conclusions about the unexpected peer process.
+Stage 2D remains OPEN; Stage 3 remains BLOCKED; hard storage quotas remain
+unresolved.

@@ -50,6 +50,19 @@ pytestmark = [
 ]
 
 
+def _extract_observed_peer_pid(error: BaseException) -> int | None:
+    """Extract the numeric peer PID from the coordinator's fail-closed error."""
+    match = re.search(r"observed=(\d+)", str(error))
+    return int(match.group(1)) if match else None
+
+
+def test_extract_observed_peer_pid_from_connection_error():
+    assert _extract_observed_peer_pid(
+        "Connected peer PID mismatch (expected=16560, observed=3636)."
+    ) == 3636
+    assert _extract_observed_peer_pid("No peer PID was reported.") is None
+
+
 def _describe_process(kernel32, process_id: int) -> str:
     """Best-effort, read-only identity snapshot for an unexpected pipe peer."""
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -153,10 +166,10 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
             verified = connection.connect_and_verify(prepared, timeout_ms=15000)
             assert verified.process_id == prepared.process_id
         except Exception as exc:
-            match = re.search(r"observed=(\\d+)", str(exc))
+            peer_pid = _extract_observed_peer_pid(exc)
             peer_snapshot = (
-                _describe_process(kernel32, int(match.group(1)))
-                if match else "peer_process_snapshot=unavailable"
+                _describe_process(kernel32, peer_pid)
+                if peer_pid is not None else "peer_process_snapshot=unavailable"
             )
             raise AssertionError(
                 "Native peer PID diagnostic: "
