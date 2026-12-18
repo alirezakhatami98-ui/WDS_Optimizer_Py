@@ -44,7 +44,6 @@ PROCESS_TERMINATE = 0x0001
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SYNCHRONIZE = 0x00100000
 WAIT_OBJECT_0 = 0x00000000
-WAIT_TIMEOUT = 0x00000102
 FAIL_STOP_EXIT_CODE = 0xE0424242
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -54,30 +53,27 @@ kernel32.TerminateProcess.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
 kernel32.TerminateProcess.restype = ctypes.c_int
 kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
 kernel32.WaitForSingleObject.restype = ctypes.c_uint32
-kernel32.GetExitCodeProcess.argtypes = (
-    ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)
-)
+kernel32.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))
 kernel32.GetExitCodeProcess.restype = ctypes.c_int
 kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
 kernel32.CloseHandle.restype = ctypes.c_int
 
 signal = sys.stdin.readline()
-if signal != "FAIL_STOP\n":
+if signal not in ("FAIL_STOP\n", "WAIT_FOR_EXIT\n"):
     print(json.dumps({"status": "error", "reason": "invalid control signal"}))
     raise SystemExit(2)
 
-handle = kernel32.OpenProcess(
-    PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
-    0,
-    pid,
-)
+access = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+if signal == "FAIL_STOP\n":
+    access |= PROCESS_TERMINATE
+handle = kernel32.OpenProcess(access, 0, pid)
 if not handle:
     error = ctypes.get_last_error()
     print(json.dumps({"status": "error", "operation": "OpenProcess", "winerror": error}))
     raise SystemExit(3)
 
 try:
-    if signal == "FAIL_STOP\\n":
+    if signal == "FAIL_STOP\n":
         if not kernel32.TerminateProcess(handle, FAIL_STOP_EXIT_CODE):
             error = ctypes.get_last_error()
             print(json.dumps({"status": "error", "operation": "TerminateProcess", "winerror": error}))
@@ -85,11 +81,7 @@ try:
 
     wait_result = int(kernel32.WaitForSingleObject(handle, 5000))
     if wait_result != WAIT_OBJECT_0:
-        print(json.dumps({
-            "status": "error",
-            "operation": "WaitForSingleObject",
-            "wait_result": wait_result,
-        }))
+        print(json.dumps({"status": "error", "operation": "WaitForSingleObject", "wait_result": wait_result}))
         raise SystemExit(5)
 
     exit_code = ctypes.c_uint32()
@@ -103,7 +95,7 @@ try:
         "target_pid": pid,
         "wait_result": wait_result,
         "exit_code": int(exit_code.value),
-        "mode": "terminated" if signal == "FAIL_STOP\\n" else "observed",
+        "mode": "terminated" if signal == "FAIL_STOP\n" else "observed",
     }))
 finally:
     kernel32.CloseHandle(handle)
@@ -237,7 +229,7 @@ def test_independent_supervisor_observes_target_exit_without_terminating_it(
         assert supervisor.pid != target.pid
         if target_kind == "graceful":
             shutdown_file.write_text("SHUTDOWN", encoding="utf-8")
-        stdout, stderr = supervisor.communicate("WAIT_FOR_EXIT\\n", timeout=10.0)
+        stdout, stderr = supervisor.communicate("WAIT_FOR_EXIT\n", timeout=10.0)
         assert supervisor.returncode == 0, (
             f"observer failed: rc={supervisor.returncode}, stdout={stdout!r}, stderr={stderr!r}"
         )
