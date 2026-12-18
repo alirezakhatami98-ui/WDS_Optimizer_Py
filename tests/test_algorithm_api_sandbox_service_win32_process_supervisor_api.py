@@ -328,6 +328,73 @@ def _cleanup_native_child(api, state):
                     pass
 
 
+
+_NATIVE_BROAD_INHERITANCE_PROBE = r"""
+import ctypes, sys
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GetHandleInformation.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+kernel32.GetHandleInformation.restype = ctypes.c_int
+results = []
+for raw in sys.argv[1:]:
+    flags = ctypes.c_uint32()
+    results.append("1" if kernel32.GetHandleInformation(ctypes.c_void_p(int(raw)), ctypes.byref(flags)) else "0")
+print(",".join(results))
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows APIs")
+@pytest.mark.skipif(
+    os.environ.get("WDS_RUN_WINDOWS_NATIVE_SUPERVISOR_PROBE") != "1",
+    reason="explicit opt-in native process/Job Object probe",
+)
+def test_native_broad_inheritance_creator_can_receive_supervisor_pipe_handles():
+    """Negative control: a broad-inheritance process creator receives inheritable pipe ends."""
+    api = _native_api()
+    parent_to_child_read, parent_to_child_write = api.create_pipe()
+    child_to_parent_read, child_to_parent_write = api.create_pipe()
+    try:
+        # Match the supervisor layout: parent-owned ends are non-inheritable;
+        # only the two intended child-side ends remain inheritable.
+        api.set_handle_inheritable(parent_to_child_write, False)
+        api.set_handle_inheritable(child_to_parent_read, False)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                _NATIVE_BROAD_INHERITANCE_PROBE,
+                str(parent_to_child_read),
+                str(child_to_parent_write),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            close_fds=False,
+            timeout=10.0,
+            check=False,
+        )
+        assert result.returncode == 0, (
+            f"broad-inheritance probe failed: rc={result.returncode}, stderr={result.stderr!r}"
+        )
+        assert result.stdout.strip() == "1,1", (
+            "The unrelated broad-inheritance child did not observe both intended "
+            f"child-side pipe handles: stdout={result.stdout!r}, stderr={result.stderr!r}"
+        )
+    finally:
+        for handle in (
+            parent_to_child_read,
+            parent_to_child_write,
+            child_to_parent_read,
+            child_to_parent_write,
+        ):
+            try:
+                api.close_handle(handle)
+            except Exception:
+                pass
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows APIs")
 @pytest.mark.skipif(
     os.environ.get("WDS_RUN_WINDOWS_NATIVE_SUPERVISOR_PROBE") != "1",

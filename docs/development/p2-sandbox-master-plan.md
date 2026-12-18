@@ -3906,3 +3906,12 @@ bootstrap and named-pipe DACL/identity semantics need separate review.
 Stage 2D remains OPEN; Stage 3 remains BLOCKED. Native token inspection,
 impersonation, Service activation, production control-channel authentication,
 and Worker activation remain disabled.
+
+A follow-up negative-control test has been added to the opt-in Native process
+supervisor suite. It creates the same two inheritable child-side pipe handles
+as the adapter, then starts an unrelated process using broad handle inheritance
+and checks whether that process can access both handles. The expected result
+is a demonstrated leak (both handles visible), not a security pass. Local
+execution is pending. The test is intended to make the process-wide race
+observable before a mitigation is selected; it does not change or close the
+production integration gate.
