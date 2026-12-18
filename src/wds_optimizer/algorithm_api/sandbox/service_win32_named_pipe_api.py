@@ -1,0 +1,300 @@
+"""Narrow, owner-thread-bound Win32 Named Pipe API adapter.
+
+The adapter configures explicit ctypes signatures but never loads a DLL,
+creates a pipe, or performs I/O during construction. A caller must inject the
+Win32 API object and instantiate/use this adapter on the dedicated owner OS
+thread. This module is an adapter foundation, not a native server.
+"""
+from __future__ import annotations
+
+import ctypes
+from dataclasses import dataclass
+from enum import Enum
+import threading
+from typing import Any
+
+
+DWORD = ctypes.c_uint32
+BOOL = ctypes.c_int
+HANDLE = ctypes.c_void_p
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+ERROR_IO_PENDING = 997
+ERROR_PIPE_CONNECTED = 535
+ERROR_IO_INCOMPLETE = 996
+ERROR_OPERATION_ABORTED = 995
+ERROR_NOT_FOUND = 1168
+_MAX_DWORD = 0xFFFFFFFF
+
+
+class Win32NamedPipeApiError(OSError):
+    """Stable Win32 adapter error retaining the captured last-error code."""
+
+    def __init__(self, operation: str, error_code: int) -> None:
+        self.operation = operation
+        self.error_code = error_code
+        super().__init__(f"{operation} failed with Win32 error {error_code}.")
+
+
+class PipeIoStartStatus(str, Enum):
+    COMPLETED = "COMPLETED"
+    PENDING = "PENDING"
+
+
+class PipeIoCompletionStatus(str, Enum):
+    COMPLETED = "COMPLETED"
+    PENDING = "PENDING"
+    CANCELLED = "CANCELLED"
+
+
+@dataclass(frozen=True, slots=True)
+class PipeIoCompletion:
+    status: PipeIoCompletionStatus
+    bytes_transferred: int | None
+
+
+class OVERLAPPED(ctypes.Structure):
+    """Windows OVERLAPPED layout (pointer-sized fields and event handle)."""
+
+    class _OffsetUnion(ctypes.Union):
+        _fields_ = [
+            ("_offset", ctypes.c_uint64),
+            ("Pointer", ctypes.c_void_p),
+        ]
+
+    _anonymous_ = ("_offset_union",)
+    _fields_ = [
+        ("Internal", ctypes.c_size_t),
+        ("InternalHigh", ctypes.c_size_t),
+        ("_offset_union", _OffsetUnion),
+        ("hEvent", ctypes.c_void_p),
+    ]
+
+
+def _configure_prototypes(kernel32: object) -> None:
+    signatures = {
+        "CreateNamedPipeW": (
+            [ctypes.c_wchar_p, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, HANDLE],
+            HANDLE,
+        ),
+        "ConnectNamedPipe": ([HANDLE, ctypes.POINTER(OVERLAPPED)], BOOL),
+        "ReadFile": (
+            [HANDLE, ctypes.c_void_p, DWORD, ctypes.POINTER(DWORD), ctypes.POINTER(OVERLAPPED)],
+            BOOL,
+        ),
+        "WriteFile": (
+            [HANDLE, ctypes.c_void_p, DWORD, ctypes.POINTER(DWORD), ctypes.POINTER(OVERLAPPED)],
+            BOOL,
+        ),
+        "GetOverlappedResult": (
+            [HANDLE, ctypes.POINTER(OVERLAPPED), ctypes.POINTER(DWORD), BOOL],
+            BOOL,
+        ),
+        "CancelIoEx": ([HANDLE, ctypes.POINTER(OVERLAPPED)], BOOL),
+        "DisconnectNamedPipe": ([HANDLE], BOOL),
+        "CloseHandle": ([HANDLE], BOOL),
+        "CreateEventW": ([HANDLE, BOOL, BOOL, ctypes.c_wchar_p], HANDLE),
+        "SetEvent": ([HANDLE], BOOL),
+        "WaitForMultipleObjects": (
+            [DWORD, ctypes.POINTER(HANDLE), BOOL, DWORD],
+            DWORD,
+        ),
+    }
+    for name, (argtypes, restype) in signatures.items():
+        function = getattr(kernel32, name, None)
+        if function is None:
+            raise TypeError(f"Injected Win32 API is missing {name}.")
+        function.argtypes = argtypes
+        function.restype = restype
+
+
+def _uint32(value: int, label: str, *, allow_zero: bool = True) -> int:
+    if type(value) is not int or not 0 <= value <= _MAX_DWORD:
+        raise ValueError(f"{label} must be an unsigned 32-bit integer.")
+    if not allow_zero and value == 0:
+        raise ValueError(f"{label} must be greater than zero.")
+    return value
+
+
+def _handle_value(value: Any, label: str) -> int:
+    if isinstance(value, ctypes.c_void_p):
+        value = value.value
+    if type(value) is not int or value in (0, INVALID_HANDLE_VALUE):
+        raise ValueError(f"{label} is not a valid handle.")
+    return value
+
+
+class Win32NamedPipeApi:
+    """Injected Win32 API adapter bound to the constructing native thread.
+
+    Construction configures function prototypes only. No native operation is
+    invoked until an explicit method is called. No DLL loader is provided.
+    """
+
+    def __init__(self, kernel32: object, *, last_error: Any) -> None:
+        if not callable(last_error):
+            raise TypeError("last_error must be callable.")
+        _configure_prototypes(kernel32)
+        self._kernel32 = kernel32
+        self._last_error = last_error
+        self._owner_thread_id = threading.get_native_id()
+
+    @property
+    def owner_thread_id(self) -> int:
+        return self._owner_thread_id
+
+    def _assert_owner_thread(self) -> None:
+        if threading.get_native_id() != self._owner_thread_id:
+            raise RuntimeError("Win32 Named Pipe API called outside its owner OS thread.")
+
+    def _failure(self, operation: str) -> Win32NamedPipeApiError:
+        # Capture immediately after the failed Win32 call; do not make another
+        # Win32 call between the operation and this callback.
+        return Win32NamedPipeApiError(operation, int(self._last_error()))
+
+    def create_named_pipe(
+        self, name: str, *, open_mode: int, pipe_mode: int,
+        max_instances: int, out_buffer_size: int, in_buffer_size: int,
+        default_timeout_ms: int, security_attributes: int | None = None,
+    ) -> int:
+        self._assert_owner_thread()
+        if not isinstance(name, str) or not name or "\x00" in name:
+            raise ValueError("Pipe name must be a non-empty NUL-free string.")
+        values = (
+            _uint32(open_mode, "open_mode"),
+            _uint32(pipe_mode, "pipe_mode"),
+            _uint32(max_instances, "max_instances", allow_zero=False),
+            _uint32(out_buffer_size, "out_buffer_size"),
+            _uint32(in_buffer_size, "in_buffer_size"),
+            _uint32(default_timeout_ms, "default_timeout_ms"),
+        )
+        result = self._kernel32.CreateNamedPipeW(
+            name, *values, security_attributes
+        )
+        handle = result.value if isinstance(result, ctypes.c_void_p) else result
+        if handle in (None, 0, INVALID_HANDLE_VALUE):
+            raise self._failure("CreateNamedPipeW")
+        return int(handle)
+
+    def connect_named_pipe(self, pipe_handle: int, overlapped: OVERLAPPED) -> PipeIoStartStatus:
+        self._assert_owner_thread()
+        handle = _handle_value(pipe_handle, "pipe_handle")
+        if not isinstance(overlapped, OVERLAPPED):
+            raise TypeError("overlapped must be an OVERLAPPED instance.")
+        if self._kernel32.ConnectNamedPipe(handle, ctypes.byref(overlapped)):
+            return PipeIoStartStatus.COMPLETED
+        error = int(self._last_error())
+        if error == ERROR_IO_PENDING:
+            return PipeIoStartStatus.PENDING
+        if error == ERROR_PIPE_CONNECTED:
+            return PipeIoStartStatus.COMPLETED
+        raise Win32NamedPipeApiError("ConnectNamedPipe", error)
+
+    def _start_io(
+        self, operation: str, pipe_handle: int, buffer: Any,
+        size: int, overlapped: OVERLAPPED,
+    ) -> PipeIoStartStatus:
+        self._assert_owner_thread()
+        handle = _handle_value(pipe_handle, "pipe_handle")
+        size = _uint32(size, "size", allow_zero=False)
+        if not isinstance(overlapped, OVERLAPPED):
+            raise TypeError("overlapped must be an OVERLAPPED instance.")
+        if buffer is None:
+            raise ValueError("I/O buffer cannot be None.")
+        transferred = DWORD()
+        function = getattr(self._kernel32, operation)
+        if function(handle, ctypes.cast(buffer, ctypes.c_void_p), size,
+                    ctypes.byref(transferred), ctypes.byref(overlapped)):
+            return PipeIoStartStatus.COMPLETED
+        error = int(self._last_error())
+        if error == ERROR_IO_PENDING:
+            return PipeIoStartStatus.PENDING
+        raise Win32NamedPipeApiError(operation, error)
+
+    def read_file(
+        self, pipe_handle: int, buffer: Any, size: int, overlapped: OVERLAPPED,
+    ) -> PipeIoStartStatus:
+        return self._start_io("ReadFile", pipe_handle, buffer, size, overlapped)
+
+    def write_file(
+        self, pipe_handle: int, buffer: Any, size: int, overlapped: OVERLAPPED,
+    ) -> PipeIoStartStatus:
+        return self._start_io("WriteFile", pipe_handle, buffer, size, overlapped)
+
+    def get_overlapped_result(
+        self, pipe_handle: int, overlapped: OVERLAPPED, *, wait: bool = False,
+    ) -> PipeIoCompletion:
+        self._assert_owner_thread()
+        handle = _handle_value(pipe_handle, "pipe_handle")
+        if not isinstance(overlapped, OVERLAPPED):
+            raise TypeError("overlapped must be an OVERLAPPED instance.")
+        transferred = DWORD()
+        if self._kernel32.GetOverlappedResult(
+            handle, ctypes.byref(overlapped), ctypes.byref(transferred), bool(wait)
+        ):
+            return PipeIoCompletion(PipeIoCompletionStatus.COMPLETED, transferred.value)
+        error = int(self._last_error())
+        if error == ERROR_IO_INCOMPLETE:
+            return PipeIoCompletion(PipeIoCompletionStatus.PENDING, None)
+        if error == ERROR_OPERATION_ABORTED:
+            return PipeIoCompletion(PipeIoCompletionStatus.CANCELLED, None)
+        raise Win32NamedPipeApiError("GetOverlappedResult", error)
+
+    def cancel_io(self, pipe_handle: int, overlapped: OVERLAPPED) -> bool:
+        self._assert_owner_thread()
+        handle = _handle_value(pipe_handle, "pipe_handle")
+        if not isinstance(overlapped, OVERLAPPED):
+            raise TypeError("overlapped must be an OVERLAPPED instance.")
+        if self._kernel32.CancelIoEx(handle, ctypes.byref(overlapped)):
+            return True
+        error = int(self._last_error())
+        if error == ERROR_NOT_FOUND:
+            # The operation may already have completed. Caller MUST still
+            # observe terminal completion before releasing OVERLAPPED/buffers.
+            return False
+        raise Win32NamedPipeApiError("CancelIoEx", error)
+
+    def disconnect_named_pipe(self, pipe_handle: int) -> None:
+        self._assert_owner_thread()
+        handle = _handle_value(pipe_handle, "pipe_handle")
+        if not self._kernel32.DisconnectNamedPipe(handle):
+            raise self._failure("DisconnectNamedPipe")
+
+    def close_handle(self, handle_value: int) -> None:
+        self._assert_owner_thread()
+        handle = _handle_value(handle_value, "handle")
+        if not self._kernel32.CloseHandle(handle):
+            raise self._failure("CloseHandle")
+
+    def create_event(
+        self, *, manual_reset: bool, initial_state: bool = False,
+    ) -> int:
+        self._assert_owner_thread()
+        result = self._kernel32.CreateEventW(
+            None, bool(manual_reset), bool(initial_state), None
+        )
+        handle = result.value if isinstance(result, ctypes.c_void_p) else result
+        if handle in (None, 0, INVALID_HANDLE_VALUE):
+            raise self._failure("CreateEventW")
+        return int(handle)
+
+    def set_event(self, event_handle: int) -> None:
+        self._assert_owner_thread()
+        handle = _handle_value(event_handle, "event_handle")
+        if not self._kernel32.SetEvent(handle):
+            raise self._failure("SetEvent")
+
+    def wait_for_multiple_objects(
+        self, handles: tuple[int, ...], *, wait_all: bool, timeout_ms: int,
+    ) -> int:
+        self._assert_owner_thread()
+        if not isinstance(handles, tuple) or not handles or len(handles) > 64:
+            raise ValueError("handles must be a tuple containing 1 to 64 handles.")
+        timeout = _uint32(timeout_ms, "timeout_ms")
+        native_handles = (HANDLE * len(handles))(
+            *(_handle_value(item, "wait handle") for item in handles)
+        )
+        result = int(self._kernel32.WaitForMultipleObjects(
+            len(handles), native_handles, bool(wait_all), timeout
+        ))
+        return result

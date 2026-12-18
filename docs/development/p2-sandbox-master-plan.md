@@ -3527,3 +3527,21 @@ This is a pure model with no Win32 calls or native handles. Its tests are
 committed but target-Windows execution is pending. Stage 2A is implemented,
 not yet locally verified. Stages 2B–2D, Stage 3 native token inspection, and
 Stage 4 authenticated v2 dispatch remain open.
+
+
+## P4.2 Stage 2B implementation checkpoint — injectable Win32 API adapter
+
+Added `service_win32_named_pipe_api.py` and
+`test_algorithm_api_sandbox_service_win32_named_pipe_api.py`. The adapter
+configures explicit ctypes prototypes for pipe creation/connect, overlapped
+read/write/completion/cancellation, disconnect/close, and event/wait APIs.
+It requires injected API and last-error dependencies, binds calls to the
+constructing OS thread, and performs no DLL loading or native operation at
+construction. Cancellation-not-found remains distinct from observed I/O
+completion.
+
+The focused suite uses fake API functions only. It does not exercise Windows
+kernel behavior, native handle ownership, DACLs, impersonation, or Service
+deployment. Stage 2B implementation is committed; local test execution is
+pending. Stage 2C and Stage 2D remain prerequisites before native
+authentication or endpoint adoption.
