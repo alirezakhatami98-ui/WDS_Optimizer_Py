@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import ctypes
+import os
+import re
+import sys
 import struct
 import threading
 
@@ -275,3 +278,26 @@ def test_native_token_calls_are_restricted_to_constructing_os_thread():
     assert isinstance(errors[0], RuntimeError)
     assert "owner OS thread" in str(errors[0])
     assert fake.kernel.GetCurrentProcess.calls == 0
+
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows token identity read")
+@pytest.mark.skipif(
+    os.environ.get("WDS_RUN_WINDOWS_TOKEN_IDENTITY_TESTS") != "1",
+    reason="Opt-in native read-only current-process token identity probe",
+)
+def test_native_current_process_token_owner_and_logon_sid_are_readable():
+    """Read current-process identity without printing or persisting SID values."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    reader = Win32TokenIdentityApi(
+        kernel32, advapi32, last_error=ctypes.get_last_error
+    )
+
+    identity = reader.read_current_process_identity()
+
+    sid_pattern = re.compile(r"S-1-\\d+(?:-\\d+)+\\Z")
+    assert sid_pattern.fullmatch(identity.owner_sid)
+    assert sid_pattern.fullmatch(identity.logon_sid)
+    assert identity.owner_sid.startswith("S-1-")
+    assert identity.logon_sid.startswith("S-1-")
