@@ -1,4 +1,4 @@
-"""Mock tests for the pure-Python native endpoint Orchestrator model."""
+"""Mock tests for the native endpoint runtime composition façade."""
 from dataclasses import dataclass, field
 import threading
 import pytest
@@ -7,9 +7,11 @@ from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_connection_coor
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_lifecycle import (
     endpoint_is_quarantined, mark_endpoint_retiring, quarantine_endpoint,
 )
+from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_orchestrator import (
+    NativeEndpointOrchestrator,
+)
 from wds_optimizer.algorithm_api.sandbox.service_native_endpoint_orchestrator_model import (
-    NativeEndpointOrchestrator, NativeEndpointOrchestratorError,
-    NativeEndpointOrchestratorState as State,
+    NativeEndpointOrchestratorError, NativeEndpointOrchestratorState as State,
 )
 
 
