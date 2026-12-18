@@ -12,7 +12,7 @@ This change hardens the existing pure-Python server-side connection lifecycle an
 
 ## Corrected failure semantics
 
-1. A clean EOF or transport loss returns `response=None`; the server does not fabricate a protocol response when no complete request exists.
+1. EOF or a truncated frame before a complete request closes the connection and propagates a protocol/transport failure; the server does not fabricate a protocol response when no complete request exists. Low-level broken-pipe/reset exceptions return `response=None`.
 2. An exception from the authenticated provider, after a complete request has been accepted, is logged to trusted diagnostics and converted to a bounded `INTERNAL_ERROR` response correlated to the accepted request.
 3. That error response is written at most once, then the connection is retired.
 4. A response validation failure retires the connection and propagates as a protocol failure.

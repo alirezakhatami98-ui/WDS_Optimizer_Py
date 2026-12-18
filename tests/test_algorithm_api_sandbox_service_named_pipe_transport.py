@@ -251,13 +251,13 @@ def test_dispatch_provider_exception_writes_correlated_stable_error_then_closes(
     assert wire_response == result.response
 
 
-def test_dispatch_clean_eof_returns_no_fabricated_response():
+def test_dispatch_eof_closes_without_fabricating_response():
     connection = ServerNamedPipeConnection(object(), close=lambda _handle: None)
     dispatcher = ServerNamedPipeDispatcher(authenticate_and_dispatch=lambda *_: {})
-    result = dispatcher.dispatch_one(connection, io.BytesIO(b""))
-    assert result.connection_closed
-    assert result.response is None
+    with pytest.raises(Exception):
+        dispatcher.dispatch_one(connection, io.BytesIO(b""))
     assert connection.closed
+    assert not connection.reusable
 
 
 def test_connection_isolation():
