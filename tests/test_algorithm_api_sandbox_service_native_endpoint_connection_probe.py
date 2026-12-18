@@ -96,10 +96,27 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
 
     prepared = launch.prepare()
     try:
-        connection = NativeEndpointConnectionCoordinator(
-            process_api=process_api, pipe_api=pipe_api
+        # Diagnostic only: independently bind PROCESS_INFORMATION's PID to
+        # the retained process handle, and record the pytest parent PID.
+        kernel32.GetProcessId.argtypes = [ctypes.c_void_p]
+        kernel32.GetProcessId.restype = ctypes.c_uint32
+        retained_handle_pid = int(kernel32.GetProcessId(prepared.process_handle))
+        parent_pid = os.getpid()
+        assert retained_handle_pid == prepared.process_id, (
+            "PROCESS_INFORMATION PID does not match GetProcessId(retained hProcess): "
+            f"created={prepared.process_id}, handle={retained_handle_pid}, parent={parent_pid}"
         )
-        verified = connection.connect_and_verify(prepared, timeout_ms=15000)
-        assert verified.process_id == prepared.process_id
+        try:
+            connection = NativeEndpointConnectionCoordinator(
+                process_api=process_api, pipe_api=pipe_api
+            )
+            verified = connection.connect_and_verify(prepared, timeout_ms=15000)
+            assert verified.process_id == prepared.process_id
+        except Exception as exc:
+            raise AssertionError(
+                "Native peer PID diagnostic: "
+                f"parent_pid={parent_pid}, created_pid={prepared.process_id}, "
+                f"retained_handle_pid={retained_handle_pid}; {exc}"
+            ) from exc
     finally:
         prepared.close()
