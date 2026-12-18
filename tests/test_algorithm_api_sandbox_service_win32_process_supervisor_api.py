@@ -252,3 +252,26 @@ def test_native_retained_process_handle_observes_forced_termination():
         assert api.get_exit_code_process(state["created"].process_handle) == 0xE0424242
     finally:
         _cleanup_native_child(api, state)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows APIs")
+@pytest.mark.skipif(
+    os.environ.get("WDS_RUN_WINDOWS_NATIVE_SUPERVISOR_PROBE") != "1",
+    reason="explicit opt-in native process/Job Object probe",
+)
+def test_native_closing_last_job_handle_terminates_child():
+    api = _native_api()
+    state = _start_native_child(api, "block")
+    try:
+        # The child is blocked on its private control pipe and has no inherited
+        # or duplicated Job handle. Closing this coordinator-owned handle is
+        # therefore the last-handle-close event under test.
+        job_handle = state["job"]
+        state["job"] = None
+        api.close_handle(job_handle)
+        assert (
+            api.wait_for_single_object(state["created"].process_handle, 10000)
+            == WAIT_OBJECT_0
+        )
+    finally:
+        _cleanup_native_child(api, state)

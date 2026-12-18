@@ -3788,3 +3788,24 @@ The implementation is a prototype adapter/test slice only. Kill-on-close after
 coordinator crash, adversarial concurrent handle-inheritance testing, Service
 integration, native impersonation/token provenance, production DACLs,
 AppContainer/restricted-token policy, and hard storage quotas remain open.
+
+
+## 7.XX — Native Job kill-on-close probe added
+
+The user ran the initial Native process-supervisor slice on Windows with Python
+3.12.10: **5 passed in 1.31s**. This includes injected-adapter construction,
+constant checks, invalid handle-list rejection, creation-time Job membership
+before resume, explicit handle allowlisting, graceful exit, and forced
+termination observed through the retained process handle.
+
+A separate opt-in test has now been added for the next evidence case:
+start the fixed repository-owned child in the Job, keep it blocked on its
+control pipe, close the coordinator's only verified non-inheritable Job
+handle, and require the retained process handle to become signaled. Local
+execution is pending. Parent/coordinator crash containment remains a distinct
+test and is not inferred from this last-handle-close probe.
+
+The implementation remains a disposable trusted-child prototype. No Service,
+production supervisor, native token inspection/impersonation, user algorithm
+execution, or hard storage quota enforcement is enabled. Stage 2D remains
+OPEN; Stage 3 remains BLOCKED.
