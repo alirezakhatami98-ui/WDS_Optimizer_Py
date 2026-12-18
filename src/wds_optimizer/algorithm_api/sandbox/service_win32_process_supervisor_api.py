@@ -319,10 +319,13 @@ class Win32ProcessSupervisorApi:
         return bool(flags.value & HANDLE_FLAG_INHERIT)
 
     @contextmanager
-    def _attribute_list(self, handle_list: tuple[int, ...], job_handle: int) -> Iterator[tuple[ctypes.Array, ctypes.c_void_p]]:
+    def _attribute_list(
+        self, handle_list: tuple[int, ...] | None, job_handle: int,
+    ) -> Iterator[tuple[ctypes.Array, ctypes.c_void_p]]:
+        attribute_count = 2 if handle_list is not None else 1
         size = SIZE_T()
         initialized = self._kernel32.InitializeProcThreadAttributeList(
-            None, 2, 0, ctypes.byref(size)
+            None, attribute_count, 0, ctypes.byref(size)
         )
         if initialized or size.value == 0:
             raise RuntimeError("InitializeProcThreadAttributeList sizing call returned an invalid result.")
@@ -334,14 +337,17 @@ class Win32ProcessSupervisorApi:
         storage = ctypes.create_string_buffer(size.value)
         pointer = ctypes.cast(storage, ctypes.c_void_p)
         if not self._kernel32.InitializeProcThreadAttributeList(
-            pointer, 2, 0, ctypes.byref(size)
+            pointer, attribute_count, 0, ctypes.byref(size)
         ):
             raise self._failure("InitializeProcThreadAttributeList")
 
-        handles_array = (HANDLE * len(handle_list))(*handle_list)
+        handles_array = (
+            (HANDLE * len(handle_list))(*handle_list)
+            if handle_list is not None else None
+        )
         job_array = (HANDLE * 1)(job_handle)
         try:
-            if not self._kernel32.UpdateProcThreadAttribute(
+            if handles_array is not None and not self._kernel32.UpdateProcThreadAttribute(
                 pointer, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                 ctypes.cast(handles_array, ctypes.c_void_p),
                 ctypes.sizeof(handles_array), None, None,
@@ -398,6 +404,64 @@ class Win32ProcessSupervisorApi:
                 None,
                 None,
                 True,
+                flags,
+                None,
+                None,
+                ctypes.cast(ctypes.byref(startup), ctypes.POINTER(STARTUPINFOW)),
+                ctypes.byref(process_info),
+            ):
+                raise self._failure("CreateProcessW")
+
+        process_handle = process_info.hProcess
+        thread_handle = process_info.hThread
+        if not process_handle or not thread_handle:
+            if process_handle:
+                self._kernel32.CloseHandle(process_handle)
+            if thread_handle:
+                self._kernel32.CloseHandle(thread_handle)
+            raise RuntimeError("CreateProcessW returned incomplete PROCESS_INFORMATION.")
+        return CreatedProcess(
+            process_handle=int(process_handle),
+            thread_handle=int(thread_handle),
+            process_id=int(process_info.dwProcessId),
+            thread_id=int(process_info.dwThreadId),
+        )
+
+    def create_suspended_process_in_job_without_inherited_handles(
+        self,
+        application_name: str,
+        command_line: str,
+        *,
+        job_handle: int,
+    ) -> CreatedProcess:
+        """Create a suspended Job child with handle inheritance disabled.
+
+        The extended startup attribute list contains JOB_LIST only. This is
+        the process-creation primitive for the no-inheritance named-pipe
+        prototype; the child must open its own control-channel endpoint.
+        """
+        self._assert_owner_thread()
+        if not isinstance(application_name, str) or not application_name or "\\x00" in application_name:
+            raise ValueError("application_name must be a non-empty NUL-free string.")
+        if not isinstance(command_line, str) or not command_line or "\\x00" in command_line:
+            raise ValueError("command_line must be a non-empty NUL-free string.")
+        job = _handle_value(job_handle, "job_handle")
+        if self.is_handle_inheritable(job):
+            raise ValueError("The private Job Object handle must be non-inheritable.")
+
+        startup = STARTUPINFOEXW()
+        startup.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEXW)
+        process_info = PROCESS_INFORMATION()
+        mutable_command_line = ctypes.create_unicode_buffer(command_line)
+        with self._attribute_list(None, job) as (_, attribute_pointer):
+            startup.lpAttributeList = attribute_pointer
+            flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW
+            if not self._kernel32.CreateProcessW(
+                application_name,
+                mutable_command_line,
+                None,
+                None,
+                False,
                 flags,
                 None,
                 None,

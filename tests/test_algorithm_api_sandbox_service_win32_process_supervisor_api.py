@@ -45,6 +45,7 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api im
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    PROCESS_INFORMATION,
     WAIT_OBJECT_0,
     WAIT_TIMEOUT,
     Win32ProcessSupervisorApi,
@@ -173,6 +174,65 @@ class _CreateProcessFailureKernel32(_AttributeListFailureKernel32):
             return 0
 
         self.CreateProcessW = _CallableFunction(create_process)
+
+
+class _JobOnlyProcessCreationKernel32(_AttributeListFailureKernel32):
+    """Capture a JOB_LIST-only suspended process creation with inheritance disabled."""
+
+    def __init__(self):
+        super().__init__(failed_update=0)
+
+        def create_process(*args):
+            self.CreateProcessW.calls.append(args)
+            info = ctypes.cast(
+                args[9], ctypes.POINTER(PROCESS_INFORMATION)
+            ).contents
+            info.hProcess = 0x303
+            info.hThread = 0x404
+            info.dwProcessId = 303
+            info.dwThreadId = 404
+            return 1
+
+        self.CreateProcessW = _CallableFunction(create_process)
+
+
+def test_job_only_process_creation_disables_handle_inheritance():
+    kernel32 = _JobOnlyProcessCreationKernel32()
+    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: 0)
+
+    created = api.create_suspended_process_in_job_without_inherited_handles(
+        sys.executable, "python.exe -I -c pass", job_handle=202,
+    )
+
+    assert created.process_handle == 0x303
+    assert created.thread_handle == 0x404
+    assert created.process_id == 303
+    assert created.thread_id == 404
+    assert kernel32.update_count == 1
+    assert len(kernel32.UpdateProcThreadAttribute.calls) == 1
+    update_args = kernel32.UpdateProcThreadAttribute.calls[0]
+    assert update_args[2] == PROC_THREAD_ATTRIBUTE_JOB_LIST
+    create_args = kernel32.CreateProcessW.calls[0]
+    assert create_args[4] is False
+    assert create_args[5] & EXTENDED_STARTUPINFO_PRESENT
+    assert create_args[5] & CREATE_SUSPENDED
+    assert kernel32.delete_count == 1
+    assert kernel32.CloseHandle.calls == []
+
+
+def test_job_only_attribute_failure_never_creates_process_and_deletes_list():
+    kernel32 = _AttributeListFailureKernel32(failed_update=1)
+    errors = iter((122, 87))
+    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: next(errors))
+
+    with pytest.raises(Exception, match="Win32 error 87"):
+        api.create_suspended_process_in_job_without_inherited_handles(
+            sys.executable, "python.exe -I -c pass", job_handle=202,
+        )
+
+    assert kernel32.update_count == 1
+    assert kernel32.delete_count == 1
+    assert kernel32.CreateProcessW.calls == []
 
 
 def test_create_process_failure_deletes_attribute_list_and_returns_no_handles():

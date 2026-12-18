@@ -3941,3 +3941,14 @@ The next prototype investigation is documented in
 It proposes a child-opened local named pipe, explicit and read-back-verified DACL, non-inheritable pipe handle, `PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE`, and server-side client-PID binding to the exact process created by the Coordinator. The process must be launched with `bInheritHandles=FALSE` and a Job-only extended startup attribute list; the current adapter hardcodes HANDLE_LIST + JOB_LIST and cannot be reused unchanged.
 
 This is a candidate disposable prototype contract, not production approval. Pipe name/nonce are correlation data, not authentication. Same-user connection-race denial of service remains possible and must fail closed. Native token inspection/impersonation, Service activation, production control-channel authentication, Worker activation, and hard storage quota enforcement remain disabled/unresolved. Stage 2D remains OPEN; Stage 3 remains BLOCKED.
+
+
+### No-inheritance process-creation adapter — implementation slice started
+
+A new process-creation path is being added for the candidate no-inheritance
+named-pipe prototype. It uses a JOB_LIST-only STARTUPINFOEX attribute list and
+`CreateProcessW(bInheritHandles=FALSE)`; it does not pass a HANDLE_LIST.
+The existing anonymous-pipe path remains available only for the historical
+disposable probes and broad-inheritance negative control. This adapter slice
+does not yet establish the named-pipe rendezvous, effective DACL, client PID
+binding, remote-client rejection, or Native Windows behavior.
