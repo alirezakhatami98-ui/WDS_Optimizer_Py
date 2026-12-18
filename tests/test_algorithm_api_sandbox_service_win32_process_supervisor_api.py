@@ -220,6 +220,25 @@ def test_job_only_process_creation_disables_handle_inheritance():
     assert kernel32.CloseHandle.calls == []
 
 
+@pytest.mark.parametrize(
+    "application_name,command_line",
+    [
+        ("bad\\x00.exe", "python.exe -I -c pass"),
+        (sys.executable, "python.exe -I -c bad\\x00"),
+    ],
+)
+def test_job_only_process_creation_rejects_embedded_nul(application_name, command_line):
+    kernel32 = _FakeKernel32()
+    api = Win32ProcessSupervisorApi(kernel32, last_error=lambda: 0)
+
+    with pytest.raises(ValueError, match="NUL-free"):
+        api.create_suspended_process_in_job_without_inherited_handles(
+            application_name, command_line, job_handle=202,
+        )
+
+    assert all(getattr(kernel32, name).calls == [] for name in kernel32._names)
+
+
 def test_job_only_attribute_failure_never_creates_process_and_deletes_list():
     kernel32 = _AttributeListFailureKernel32(failed_update=1)
     errors = iter((122, 87))

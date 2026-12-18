@@ -441,9 +441,9 @@ class Win32ProcessSupervisorApi:
         prototype; the child must open its own control-channel endpoint.
         """
         self._assert_owner_thread()
-        if not isinstance(application_name, str) or not application_name or "\\x00" in application_name:
+        if not isinstance(application_name, str) or not application_name or "\x00" in application_name:
             raise ValueError("application_name must be a non-empty NUL-free string.")
-        if not isinstance(command_line, str) or not command_line or "\\x00" in command_line:
+        if not isinstance(command_line, str) or not command_line or "\x00" in command_line:
             raise ValueError("command_line must be a non-empty NUL-free string.")
         job = _handle_value(job_handle, "job_handle")
         if self.is_handle_inheritable(job):
