@@ -14,14 +14,15 @@
 **Historical starting/checkpoint HEAD for this documentation reconciliation:** `702869dd6ff5af9621d3299944f8248369b36a17` was the independently verified HEAD at the start of this task. It is historical and is not a claim about the HEAD after this or any later documentation commit.
 **Live remote HEAD:** Git refs and commit history are authoritative. This document must not claim that it contains the exact current remote HEAD; re-read `origin/work/p2-windows-sandbox` after fetch.
 **P4.2 Python transport lifecycle substage:** **COMPLETE** for the bounded Python lifecycle scope, including lock-scope and deterministic close-completion regression coverage.
-**Architecture review:** **COMPLETE** for the current documentation pass.
-**Architecture remediation:** **COMPLETE** after this documentation pass.
-**Protocol v2 adoption/review:** **PENDING**; v1 runtime behavior is preserved and no adoption is claimed.
-**Stage 1 implementation:** **NOT STARTED**.
-**Native pipe implementation:** **NOT STARTED**.
-**Native authentication:** unavailable for production; dedicated OS-thread ownership is not implemented.
-**Hard storage quota:** unresolved release gate.
-**P4.2:** **OPEN**.
+**Architecture review:** **COMPLETE**.
+**Architecture remediation:** **COMPLETE**.
+**Protocol v2:** recommended, pending formal contract review and adoption decision; v1 runtime behavior is preserved.
+**Stage 1:** not started.
+**Native Named Pipe implementation:** not started.
+**Native authentication:** unavailable for production.
+**Dedicated native thread ownership:** not implemented.
+**Hard storage quotas:** unresolved release gate.
+**P4.2:** open.
 **Preserved test evidence:** focused transport lifecycle suite **18 passed** (preserved 3.32s report); combined P4.2 suite **80 passed, 2 skipped** (preserved 3.55s report). Skips: non-Windows SDDL fail-closed test and opt-in native non-mutating SDDL conversion test (`WDS_RUN_WINDOWS_NAMED_PIPE_SDDL_TESTS != 1`).
 **Historical P4.2 native cleanup remediation:** `7797c6521e60bc55b6ae8372abbe9d00e644e4d6` separated logical retirement from native handle close-attempt state.
 **Historical close-completion implementation:** remote commit `3aac36a21304aef307969e67ae22ab73683d80f5` synchronizes callback completion; bounded Python lock-scope and deterministic wait-registration corrections remain historical lifecycle evidence only.
@@ -33,8 +34,8 @@
 **P4 focused-plus-related baseline:** exact command `.\.venv\Scripts\python.exe -m pytest -q -rs tests/test_algorithm_api_sandbox_service_security.py tests/test_algorithm_api_sandbox_service_deployment.py tests/test_algorithm_api_sandbox_security_evidence.py tests/test_algorithm_api_sandbox_windows_named_pipe_security.py tests/test_algorithm_api_sandbox_windows_pipes.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_acl.py tests/test_algorithm_api_sandbox_windows_resource_factory.py tests/test_algorithm_api_sandbox_windows_run_resources.py` — **65 passed, 1 skipped in 2.98s**. The broader existing Windows/sandbox regression command reported **196 passed, 9 opt-in native probes skipped in 40.21s**.
 **P4/P1 Windows-adapter baseline (2026-12-17):** broader Windows/P4 modules — **196 passed, 9 opt-in native probes skipped in 36.52s**. The 50-test focused subset previously passed in 2.68s. These are Python-level/native-adapter checks, not direct Windows security enforcement evidence.
 **Dashboard lineage:** see the Git history for this file.  
-**Current workstream:** P4 native-security design-to-feasibility handoff and Master Plan reconciliation
-**Current sub-phase:** P4.1-P4.5 work-package decomposition; separately distinguish implemented Python/native-adapter coverage from direct Windows evidence. Do not install or activate a production Service.
+**Current workstream:** P4.2 Protocol v2 contract review and adoption decision
+**Current sub-phase:** Pre-Stage-1 architecture review; implementation not started.
 **Latest user-reported Windows code verification (2026-12-17):** at `9c78e26`, the Store suite passed (**38 passed in 2.55s**) and the Store + Request Router + IPC regression passed (**83 passed in 1.98s**). At `43d6827`, the user confirmed a clean working tree and `git diff --check`; the documentation-only commits after `9c78e26` have not required a code-test rerun. These results verify Python-level persistence/router/IPC paths only; they do not verify native authentication, Service deployment, immutable source ingress, hard quotas, native evidence authority, or capacity availability.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.

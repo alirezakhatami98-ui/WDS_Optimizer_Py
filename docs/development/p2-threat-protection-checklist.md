@@ -74,10 +74,10 @@ The document is a living engineering record. New threats may be added, existing 
   it does not start or claim native implementation. Native accept/dispatch,
   server-issued handshake integration, dedicated OS-thread ownership,
   authenticated native sessions and direct Windows evidence remain pending.
-- P4.2 architecture remediation documentation is complete. RevertToSelf failure
+- P4.2 architecture review and remediation documentation are complete. RevertToSelf failure
   requires Service supervisor escalation and process fail-stop policy;
   Python quarantine flags and native-adapter helpers are not sufficient.
-- Protocol v2 adoption/review is pending; Stage 1 and native implementation
+- Strict protocol v2 is the recommended future native endpoint, but adoption/review is pending; Stage 1 and native implementation
   have not started. Native transport, native authentication, dedicated thread
   ownership and direct Windows evidence remain unimplemented/unverified.
 - Hard per-Run and aggregate storage quota remains unresolved; Job Object,
