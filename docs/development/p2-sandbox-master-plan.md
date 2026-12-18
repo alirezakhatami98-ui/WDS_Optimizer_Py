@@ -3572,3 +3572,58 @@ pipe creation requires an explicit security-attributes pointer and
 ReadFile/WriteFile byte counts are preserved, and completion queries are
 nonblocking. The presence of an explicit security-attributes pointer does
 not prove its DACL is restrictive; that remains a separate native test gate.
+
+
+## P4.2 Stage 2B verification and Stage 2C native test handoff — 2026-12-18
+
+The user pulled branch commit 9292fa574d7a329b617a4ad6ee5d712eaf731256
+on Windows/Python 3.12.10. Reported results:
+
+- Strict Win32 API adapter mocked suite: **19 passed in 0.82s**.
+- Combined Stage 2B adapter + Stage 2A owner model + inspection owner +
+  protocol-v2 handshake + Python transport + Windows auth regression group:
+  **94 passed in 1.82s**.
+- Pull fast-forwarded; branch reported synchronized; git diff --check
+  produced no reported errors.
+
+Stage 2B's local mocked-contract gate is closed. No claim is made about real
+Win32 API execution, native pipe creation, actual OS-thread handle ownership,
+DACL enforcement, remote-client rejection, impersonation, token inspection,
+revert, or Service deployment.
+
+Added the opt-in Stage 2C test
+tests/test_algorithm_api_sandbox_service_native_named_pipe_vertical_slice.py.
+When explicitly enabled on Windows, it attempts one uniquely named local
+Named Pipe using a test-only restrictive DACL (SYSTEM + current user),
+PIPE_REJECT_REMOTE_CLIENTS, bounded overlapped server I/O, a local test
+client, cancellation followed by observed completion, disconnect, and close.
+It does not impersonate, install a Service, modify machine-wide ACLs, or run
+user-supplied code. Native execution is pending.
+
+Run only after pulling the commit:
+
+~~~powershell
+$env:WDS_RUN_WINDOWS_NAMED_PIPE_VERTICAL_SLICE = "1"
+python -m pytest -vv -s -rs tests/test_algorithm_api_sandbox_service_native_named_pipe_vertical_slice.py
+Remove-Item Env:WDS_RUN_WINDOWS_NAMED_PIPE_VERTICAL_SLICE
+~~~
+
+The test is deliberately opt-in. A pass would establish only the exercised
+local transport path on this machine. It would not prove effective DACL
+readback, remote-host rejection, authentication, token inspection/revert,
+independent fail-stop supervision, Service integration, or production
+readiness. If it fails or hangs, preserve the full output; do not broaden
+permissions or disable security flags as a workaround.
+
+**Current P4.2 gates:**
+- [x] Stage 2A Python owner state model and user-reported local tests.
+- [x] Stage 2B injectable Win32 adapter and user-reported mocked tests.
+- [ ] Stage 2C opt-in local native pipe vertical slice — implementation added;
+      target-Windows execution pending.
+- [ ] Stage 2D independent fail-stop supervisor proof.
+- [ ] Stage 3 native token inspection and successful revert evidence.
+- [ ] Stage 4 authenticated v2 session and read-only router integration.
+
+P4.2 remains OPEN. v1 remains the only active Service protocol. The v2
+endpoint, native caller-token provider, mutation routes, Service activation,
+and production Worker remain disabled.
