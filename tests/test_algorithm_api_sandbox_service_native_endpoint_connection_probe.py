@@ -264,12 +264,13 @@ def test_format_process_relationship_includes_parent_identity():
     assert "parent_name='pytest.exe'" in diagnostic
 
 
+@pytest.mark.parametrize("malformed_ready", [False, True], ids=["valid-control-flow", "reject-wrong-correlation"])
 @pytest.mark.skipif(
     sys.platform != "win32"
     or os.environ.get("WDS_RUN_WINDOWS_NATIVE_ENDPOINT_CONNECTION_PROBE") != "1",
     reason="requires explicit opt-in on native Windows",
 )
-def test_native_child_connects_and_server_verifies_exact_process_pid():
+def test_native_child_connects_and_server_verifies_exact_process_pid(malformed_ready):
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     last_error = ctypes.get_last_error
@@ -332,13 +333,18 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
         correlation_id = bytes.fromhex(sys.argv[2])
         if len(correlation_id) != 16:
             raise RuntimeError("probe correlation ID must be 16 bytes")
+        malformed_ready = sys.argv[3] == "malformed"
+        wire_correlation_id = (
+            bytes([correlation_id[0] ^ 1]) + correlation_id[1:]
+            if malformed_ready else correlation_id
+        )
         h = k.CreateFileW(sys.argv[1], 3, 0, None, 3, 0, None)
         if h in (None, ctypes.c_void_p(-1).value):
             raise OSError(ctypes.get_last_error(), "probe CreateFileW failed")
 
         def frame(kind, sequence):
             return struct.pack("!4sBBH16sQ", b"WDSP", 1, kind, 0,
-                               correlation_id, sequence)
+                               wire_correlation_id, sequence)
 
         def require_frame(payload, kind, sequence):
             if struct.unpack("!4sBBH16sQ", payload) != (
@@ -364,6 +370,7 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
         [
             probe_executable, "-I", "-S", "-c", child_code, pipe_name,
             correlation_id.hex(),
+            "malformed" if malformed_ready else "normal",
         ]
     )
     launch = NativeEndpointLaunchCoordinator(
@@ -402,6 +409,18 @@ def test_native_child_connects_and_server_verifies_exact_process_pid():
             ready = stream.read_exact(
                 prepared, _PROBE_FRAME.size, verified_peer=verified, timeout_ms=15000
             )
+            if malformed_ready:
+                with pytest.raises(ValueError, match="strict"):
+                    _validate_probe_frame(
+                        ready, expected_type="READY", correlation_id=correlation_id
+                    )
+                # The peer remains alive and waiting for STOP; rejection must
+                # happen before any control response is sent.
+                assert process_api.wait_for_single_object(
+                    prepared.process_handle, 0
+                ) == 0x00000102  # WAIT_TIMEOUT
+                return
+
             _validate_probe_frame(
                 ready, expected_type="READY", correlation_id=correlation_id
             )
