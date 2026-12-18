@@ -11,13 +11,13 @@
 
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD at this update:** `a3658f770107213b4abaddc64b417b1765494712`  
-**P4.2 current position:** Stage 2A and 2B locally verified; Stage 2C native local-pipe vertical slice passed; Stage 2D-1 independent-process fail-stop probe passed. Stage 2D remains OPEN because the lifecycle matrix and production supervisor design are incomplete.  
-**Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.  
-**Native Named Pipe:** one opt-in local Windows transport probe passed. This is not a production listener and does not establish effective DACL policy or remote-host rejection from a second machine.  
-**Independent fail-stop:** a disposable target was terminated by a separate disposable supervisor process; the supervisor observed the kernel signaled exit and expected exit code. The probe's inherited-stdin control channel is test-only and unauthenticated.  
-**Native authentication / impersonation / RevertToSelf:** NOT ENABLED; no production integration or direct evidence.  
-**Hard storage quotas:** unresolved release gate.  
+**Verified remote HEAD at this update:** `2fe31951912c781692e66d1e69ea865d4d0d5b86`
+**P4.2 current position:** Stage 2A and 2B locally verified; Stage 2C native local-pipe vertical slice passed; Stage 2D-1 and 2D-2 local Windows evidence passed. Stage 2D remains OPEN pending the 2D-3 production supervisor boundary/control-channel and Service lifecycle design review.
+**Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.
+**Native Named Pipe:** one opt-in local Windows transport probe passed. This is not a production listener and does not establish effective DACL policy or remote-client rejection from a second machine.
+**Independent fail-stop:** the disposable supervisor probe passed termination, spontaneous-crash observation, and graceful-exit observation. Its inherited-stdin control channel remains test-only and unauthenticated.
+**Native authentication / impersonation / RevertToSelf:** NOT ENABLED; no production integration or direct evidence.
+**Hard storage quotas:** unresolved release gate.
 **Windows Service activation / arbitrary user algorithm execution:** remain disabled and out of scope for the current stage.
 
 ### Current evidence (user-reported, Windows CPython 3.12.10)
@@ -25,14 +25,15 @@
 - Stage 2A owner state model: **13 passed**; combined inspection owner + V2 handshake + owner model: **36 passed**.
 - Stage 2B Win32 API adapter: **19 passed in 0.82s**; combined adapter/owner/inspection/V2/Python transport/auth regression: **94 passed in 1.82s**. Mocked adapter evidence only.
 - Stage 2C opt-in native local Named Pipe vertical slice: **1 passed in 0.48s**.
-- Stage 2D-1 opt-in independent-process fail-stop probe: **1 passed in 0.96s**.
-- Latest reported pull fast-forwarded to `a3658f7`; branch status showed synchronized with origin; `git diff --check` produced no reported errors.
+- Stage 2D-1 original independent-process fail-stop probe: **1 passed in 0.96s**.
+- Stage 2D-2 rerun after assertion correction: **21 passed in 2.20s** across the opt-in supervisor lifecycle probe, native pipe owner model, and inspection-thread owner suites. The three process cases covered supervisor termination, spontaneous crash observation, and graceful-exit observation.
+- Latest user-reported pull fast-forwarded to `2fe3195`; branch status showed synchronized with origin; `git diff --check` produced no reported errors.
 
 ### P4.2 next action
 
-Stage 2D-2 test expansion is committed and awaits local execution: the independent supervisor probe now has explicit observe-only mode and covers spontaneous target crash and graceful target exit, in addition to the prior fail-stop termination probe. Existing owner-model and inspection-thread tests cover cancellation/completion, quarantine, blocked-thread timeout, and shutdown acknowledgment. Run the focused suite and report exact outcomes before closing 2D-2.
+Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. Stage 2D-3 is now the active task: document and review the production supervisor boundary, protected parent/child control channel, process/job identity and termination evidence, and SCM restart/backoff responsibilities. The review must explicitly resolve whether client-token evidence can be trusted across a process boundary; a child-reported identity snapshot is not sufficient evidence by itself. Do not implement or enable native token inspection until this trust-boundary question and the remaining 2D-3 decisions are reviewed.
 
-After 2D-2, perform the 2D-3 supervisor boundary/control-channel and Service lifecycle design review. Stage 3 native caller-token inspection remains blocked until the complete 2D gate is independently reviewed.
+Stage 3 native caller-token inspection remains blocked until the complete Stage 2D gate is independently reviewed.
 
 > **Evidence rule:** a test pass proves only the exact behavior exercised. The 2C and 2D-1 opt-in tests are direct Windows evidence for their narrow disposable probes; they do not prove authentication, effective access policy, a production supervisor, Service deployment, or the sandbox security boundary.
 
@@ -3678,3 +3679,33 @@ Stage 2D is split into explicit evidence gates:
 A passing 2D-1 probe will prove only the tested same-user process-termination
 mechanism. It will not authorize or implement a production supervisor and
 does not satisfy 2D-2 or 2D-3. Native impersonation remains disabled.
+
+
+## 7.XX — P4.2 Stage 2D-2 Windows lifecycle evidence and Stage 2D-3 handoff
+
+The user reran the focused Windows/Python 3.12.10 suite after commit
+`2fe31951912c781692e66d1e69ea865d4d0d5b86` and reported **21 passed in
+2.20s**:
+
+- Three opt-in independent-process cases passed: supervisor termination
+  followed by kernel-observed target exit; observation of a spontaneous
+  target crash; and observation of a graceful target exit.
+- All 13 native pipe owner state-model tests passed.
+- All five inspection-thread owner tests passed.
+- The preceding `git pull --ff-only` fast-forwarded the local branch to
+  `2fe3195`; `git status --short --branch` showed the branch synchronized,
+  and `git diff --check` reported no errors.
+
+This closes Stage 2D-2 only for the explicit cases above. The process probe
+still uses an inherited-stdin test command channel, not an authenticated
+production supervisor channel. The Python model tests do not prove a native
+pipe-owner thread or handle lifecycle. Stage 2D overall remains OPEN.
+
+Stage 2D-3 design review is recorded in
+`p4.2-stage-2d3-supervisor-boundary-review.md`. The review evaluates
+supervisor topology, process/job ownership, inherited-handle control
+channels, SCM recovery, and—critically—the provenance of client-token
+evidence across a process boundary. No production supervisor,
+Service configuration, token transfer, or native authentication is
+implemented by that review. Native token inspection and impersonation remain
+disabled pending explicit resolution and direct Windows evidence.
