@@ -31,7 +31,7 @@
 
 ### P4.2 next action
 
-Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. Stage 2D-3 is now the active task: document and review the production supervisor boundary, protected parent/child control channel, process/job identity and termination evidence, and SCM restart/backoff responsibilities. The review must explicitly resolve whether client-token evidence can be trusted across a process boundary; a child-reported identity snapshot is not sufficient evidence by itself. Do not implement or enable native token inspection until this trust-boundary question and the remaining 2D-3 decisions are reviewed.
+Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. The Stage 2D-3 supervisor-boundary review and disposable no-inheritance endpoint design review are recorded. The active implementation gate is now the disposable endpoint's security/Win32 adapter layer: correct the DACL access masks, add effective descriptor read-back and strict ACE verification, then add the endpoint orchestration and Mock/failure-injection tests. The disposable prototype uses the Coordinator's actual TokenUser SID as the creator/owner expectation and the actual logon SID from TokenGroups as the client principal; LocalSystem is not granted by default. The client ACE is data-only (`FILE_READ_DATA | FILE_WRITE_DATA`), not `FRFW`, because named-pipe `FILE_GENERIC_WRITE` also grants `FILE_CREATE_PIPE_INSTANCE`. The same-user child shares the creator's TokenUser SID, so this DACL is not a same-user isolation boundary; single-instance enforcement, FIRST_PIPE_INSTANCE, exact child-PID binding, and fail-closed retirement remain required. No Native endpoint probe is enabled until Mock/failure-injection coverage and this policy are reviewed.
 
 Stage 3 native caller-token inspection remains blocked until the complete Stage 2D gate is independently reviewed.
 
@@ -3964,3 +3964,28 @@ binding, remote-client rejection, or Native Windows behavior.
 - [ ] Resolve exact test principal (user SID vs logon SID), expected owner, minimal access mask, security-descriptor query/free API pairing, and all partial-cleanup semantics before Native execution.
 
 The implementation design and test ladder are recorded in `p4.2-stage-2d3-named-pipe-native-endpoint-design-review.md`. These results do not close Stage 2D, do not verify token inspection/impersonation, and do not change the hard-storage-quota release blocker. Stage 3 remains blocked.
+
+
+## P4.2 endpoint DACL correction checkpoint — baseline 2bde659
+
+The first endpoint review resolved the disposable-prototype identity policy and
+found an access-mask issue in the existing SDDL helper. The previous client
+ACE `FRFW` mapped to FILE_GENERIC_READ | FILE_GENERIC_WRITE; for named pipes,
+FILE_GENERIC_WRITE includes FILE_CREATE_PIPE_INSTANCE. The helper now emits a
+narrower creator ACE (`GRGW`, required by the duplex server handle) and a
+client data ACE (`0x00000003`, FILE_READ_DATA | FILE_WRITE_DATA). The child
+must request these specific data rights. This change is a DACL construction
+correction only; it does not yet inspect the effective descriptor returned by
+Windows or create an endpoint.
+
+For the disposable probe, expected owner is the Coordinator's actual TokenUser
+SID, the allowed client principal is its actual logon SID from TokenGroups, and
+LocalSystem is not granted by default. Because the child inherits the same
+user token, the creator SID ACE also applies to it; this does not isolate
+same-user processes. Keep one instance, FIRST_PIPE_INSTANCE, PID binding, and
+fail-closed handling. Same-logon connection races remain a denial-of-service
+risk, not an authentication bypass accepted by the design.
+
+The next implementation unit is a dedicated injected security-descriptor
+read-back/verifier adapter with Mock/failure-injection coverage, followed by
+the endpoint orchestrator. Native endpoint probes remain blocked.

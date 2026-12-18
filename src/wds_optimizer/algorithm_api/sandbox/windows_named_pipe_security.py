@@ -36,11 +36,14 @@ class RestrictivePipeDacl:
 
     @property
     def sddl(self) -> str:
-        # Service: full pipe access. Allowed interactive principals: read/write
-        # access only. No Everyone, Authenticated Users, inherited, or other
-        # broad grant is present.
-        service = f"(A;;FA;;;{self.service_sid})"
-        users = "".join(f"(A;;FRFW;;;{sid})" for sid in self.allowed_user_sids)
+        # The pipe creator needs the access represented by the duplex server
+        # handle. GRGW is narrower than FA, but GENERIC_WRITE for named pipes
+        # includes FILE_CREATE_PIPE_INSTANCE (0x4).
+        service = f"(A;;GRGW;;;{self.service_sid})"
+        # A connecting client needs only the data rights used by ReadFile and
+        # WriteFile. Do not grant FRFW: FILE_GENERIC_WRITE also grants the
+        # FILE_CREATE_PIPE_INSTANCE right.
+        users = "".join(f"(A;;0x00000003;;;{sid})" for sid in self.allowed_user_sids)
         return f"D:P{service}{users}"
 
 

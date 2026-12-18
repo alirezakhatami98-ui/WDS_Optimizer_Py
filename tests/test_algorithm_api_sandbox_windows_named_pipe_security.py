@@ -18,9 +18,13 @@ def test_explicit_pipe_sddl_has_only_service_and_named_user_grants():
         allowed_user_sids=("S-1-5-21-100-200-300-1001",),
     )
     assert policy.sddl == (
-        "D:P(A;;FA;;;S-1-5-80-123)"
-        "(A;;FRFW;;;S-1-5-21-100-200-300-1001)"
+        "D:P(A;;GRGW;;;S-1-5-80-123)"
+        "(A;;0x00000003;;;S-1-5-21-100-200-300-1001)"
     )
+    # The client ACE grants only FILE_READ_DATA | FILE_WRITE_DATA. In
+    # particular, it does not grant FILE_CREATE_PIPE_INSTANCE (0x4).
+    assert "FRFW" not in policy.sddl
+    assert "FA" not in policy.sddl
     assert "WD" not in policy.sddl
     assert ";;;AU" not in policy.sddl
     assert ";;;WD" not in policy.sddl
