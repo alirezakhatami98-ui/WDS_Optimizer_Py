@@ -46,6 +46,7 @@ class PreparedNativeEndpoint:
     _quarantine_resources: list[Any] = field(default_factory=list)
     _retiring: bool = False
     _process_exit_confirmed: bool = False
+    _capability_identity: object = field(default_factory=object, repr=False)
 
     def close(self) -> None:
         """Confirm child exit before releasing handles; successful closes are never repeated."""

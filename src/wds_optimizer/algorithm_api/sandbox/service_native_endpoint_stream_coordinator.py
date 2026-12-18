@@ -44,6 +44,7 @@ class NativeEndpointStreamCoordinator:
         pipe, process = getattr(endpoint, "pipe_handle", None), getattr(endpoint, "process_handle", None)
         if (type(expected_pid) is not int or type(verified_peer) is not VerifiedNativePipePeer
                 or verified_peer.process_id != expected_pid
+                or verified_peer.endpoint_identity is not getattr(endpoint, "_capability_identity", None)
                 or verified_peer.pipe_handle != pipe
                 or verified_peer.process_handle != process):
             raise NativeEndpointStreamError("A verified peer bound to this exact endpoint handle pair is required before stream I/O.")

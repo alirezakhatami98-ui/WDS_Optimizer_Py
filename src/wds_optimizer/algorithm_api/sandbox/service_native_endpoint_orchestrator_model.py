@@ -170,6 +170,7 @@ class NativeEndpointOrchestrator:
             if (type(peer) is not VerifiedNativePipePeer
                     or type(getattr(self._endpoint, "process_id", None)) is not int
                     or peer.process_id != self._endpoint.process_id
+                    or peer.endpoint_identity is not getattr(self._endpoint, "_capability_identity", None)
                     or peer.pipe_handle != getattr(self._endpoint, "pipe_handle", None)
                     or peer.process_handle != getattr(self._endpoint, "process_handle", None)):
                 primary = NativeEndpointOrchestratorError(

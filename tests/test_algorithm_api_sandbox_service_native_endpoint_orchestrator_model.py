@@ -1,5 +1,5 @@
 """Mock tests for the pure-Python native endpoint Orchestrator model."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import threading
 import pytest
 
@@ -18,6 +18,7 @@ class Endpoint:
     process_id: int = 303
     pipe_handle: int = 101
     process_handle: int = 201
+    _capability_identity: object = field(default_factory=object, repr=False)
     _closed: bool = False
     close_calls: int = 0
     close_failures: int = 0
@@ -59,7 +60,7 @@ class Connection:
             elif self.retire:
                 mark_endpoint_retiring(endpoint)
             raise self.error
-        return self.peer or VerifiedNativePipePeer(endpoint.process_id, endpoint.pipe_handle, endpoint.process_handle)
+        return self.peer or VerifiedNativePipePeer(endpoint.process_id, endpoint._capability_identity, endpoint.pipe_handle, endpoint.process_handle)
 
 
 class Stream:
@@ -137,7 +138,7 @@ def test_connect_timeout_validation(timeout):
     assert connection.calls == []
 
 
-@pytest.mark.parametrize("peer", [object(), VerifiedNativePipePeer(999, 101, 201), VerifiedNativePipePeer(303, 999, 201)])
+@pytest.mark.parametrize("peer", [object(), VerifiedNativePipePeer(999, object(), 101, 201), VerifiedNativePipePeer(303, object(), 101, 201), VerifiedNativePipePeer(303, object(), 999, 201)])
 def test_invalid_connection_capability_quarantines_endpoint(peer):
     obj, _, _, _ = make(connection=Connection(peer=peer))
     endpoint = obj.prepare()

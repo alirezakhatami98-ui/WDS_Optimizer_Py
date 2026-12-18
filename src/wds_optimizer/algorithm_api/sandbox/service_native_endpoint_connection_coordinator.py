@@ -20,6 +20,7 @@ class NativeEndpointConnectionError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class VerifiedNativePipePeer:
     process_id: int
+    endpoint_identity: object
     pipe_handle: int
     process_handle: int
 
@@ -98,7 +99,10 @@ class NativeEndpointConnectionCoordinator:
             event_close_attempted = True
             self._pipe_api.close_handle(event)
             event = 0
-            return VerifiedNativePipePeer(peer_pid, pipe, process)
+            identity = getattr(endpoint, "_capability_identity", None)
+            if identity is None:
+                raise NativeEndpointConnectionError("Endpoint has no stable capability identity.")
+            return VerifiedNativePipePeer(peer_pid, identity, pipe, process)
         except BaseException as primary:
             cleanup: list[BaseException] = []
             if pending:
