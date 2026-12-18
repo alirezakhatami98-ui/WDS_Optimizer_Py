@@ -3866,3 +3866,43 @@ atomically renaming it into place, so the harness cannot observe a partially
 written PID. This test-only correction awaits a repeat Native run. Do not
 count the running-child crash case as closed until that rerun passes.
 
+
+
+## P4.2 Stage 2D-3 process-wide handle-inheritance finding — 2026-12-18
+
+The user pulled commit 6e6e3ef844c0d1636a00ccf53f18a1ef71b0c6c2, confirmed the local branch synchronized,
+and reported:
+- ordinary Win32 process-supervisor adapter suite: **6 passed, 5 skipped**;
+- opt-in Native Windows process-supervisor suite: **11 passed in 2.21s**;
+- py_compile and git show --check: no reported errors.
+
+A follow-up review of Microsoft Win32 and Python Windows subprocess contracts
+identified a remaining process-wide handle-inheritance race. The adapter's
+PROC_THREAD_ATTRIBUTE_HANDLE_LIST restricts inheritance into its own
+selected child, but does not stop a different concurrent process-creation
+path in the same process from inheriting all currently inheritable handles.
+The two child-side anonymous-pipe handles remain inheritable from pipe
+creation until the intended CreateProcessW completes. Python explicitly
+warns about this multithreaded pattern.
+
+The existing disposable Coordinator tests use a minimal process with one
+controlled child-launch path; they do not exercise a second broad-inheritance
+process creator in that same Coordinator. Consequently the current Native
+passes do not close the process-wide race. The adapter's owner-thread check
+does not constrain unrelated subprocess, os.system, native-library, or
+other-thread process creation.
+
+The detailed finding and alternatives are recorded in
+p4.2-stage-2d3-handle-inheritance-race-review.md. The current prototype
+is restricted to a dedicated minimal Coordinator with a single controlled
+process-creation authority; it must not be embedded in the general application
+process. A local adapter mutex is not an adequate mitigation. Production
+integration remains blocked pending either a complete process-wide launch
+discipline or a separately reviewed no-inheritance control-channel design.
+
+The review considered post-creation DuplicateHandle into a suspended child
+and child-opened named-pipe rendezvous. Neither is selected yet: remote-handle
+bootstrap and named-pipe DACL/identity semantics need separate review.
+Stage 2D remains OPEN; Stage 3 remains BLOCKED. Native token inspection,
+impersonation, Service activation, production control-channel authentication,
+and Worker activation remain disabled.
