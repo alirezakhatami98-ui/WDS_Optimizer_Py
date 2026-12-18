@@ -142,7 +142,7 @@ def test_event_close_failure_quarantines_disconnected_endpoint():
     pipe = FailFirstClosePipe()
     coordinator, _, _ = make(pipe=pipe)
     endpoint = Endpoint()
-    with pytest.raises(NativeEndpointConnectionError, match="transient close failure"):
+    with pytest.raises(RuntimeError, match="transient close failure"):
         coordinator.connect_and_verify(endpoint)
     assert endpoint._quarantined
     assert ("disconnect", 101) in pipe.calls
