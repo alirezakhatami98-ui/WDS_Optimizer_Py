@@ -11,10 +11,10 @@
 
 **Last updated:** 2026-12-18  
 **Active branch:** `work/p2-windows-sandbox`  
-**Verified remote HEAD at this update:** `3a9c75d1de315b7030512a64895d6b3fc9b5c4a7`
-**P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and the endpoint launch/connection Mock composition have user-reported passing evidence. The opt-in Native endpoint connection probe is **NOT PASSING**: the server reported a pipe client PID different from the exact CreateProcessW child PID. The mismatch remains fail-closed. A read-only diagnostic identified the unexpected PID as a live Python process at sampling time, but the process exited before post-run CIM inspection. Immediate peer/parent process-tree diagnostics are the next investigation step. Stage 2D remains OPEN.
+**Verified remote HEAD at this update:** `12f37ac3bef84bd0ad5efd83490c86c6c82d4bf3`  
+**P4.2 current position:** Stage 2A/2B Mock evidence, Stage 2C local Native pipe slice, Stage 2D-1/2D-2 lifecycle probes, runtime identity/DACL probes, and the disposable endpoint launch/connection composition have reported passing evidence at their stated scopes. The exact-child Native endpoint connection probe now **PASSES** after launching the base Python executable directly rather than the Windows virtual-environment executable. Stage 2D remains OPEN: bounded native byte-stream I/O, application handshake, authenticated client-token inspection/impersonation, and adversarial lifecycle verification are not complete.
 **Protocol V2:** contract and Python handshake tests passed; no native authenticated endpoint is registered.
-**Native Named Pipe:** one opt-in local Windows transport probe passed. This is not a production listener and does not establish effective DACL policy or remote-client rejection from a second machine.
+**Native Named Pipe:** strict local server creation, runtime-identity effective DACL read-back, and exact child PID connection have narrow Native evidence. These do not establish a production listener, application-frame exchange, client-token authentication, or remote-client rejection from a second machine.
 **Independent fail-stop:** the disposable supervisor probe passed termination, spontaneous-crash observation, and graceful-exit observation. Its inherited-stdin control channel remains test-only and unauthenticated.
 **Native authentication / impersonation / RevertToSelf:** NOT ENABLED; no production integration or direct evidence.
 **Hard storage quotas:** unresolved release gate.
@@ -27,16 +27,20 @@
 - Stage 2C opt-in native local Named Pipe vertical slice: **1 passed in 0.48s**.
 - Stage 2D-1 original independent-process fail-stop probe: **1 passed in 0.96s**.
 - Stage 2D-2 rerun after assertion correction: **21 passed in 2.20s** across the opt-in supervisor lifecycle probe, native pipe owner model, and inspection-thread owner suites. The three process cases covered supervisor termination, spontaneous crash observation, and graceful-exit observation.
-- Latest endpoint-connection focused Mock run at `3a9c75d`: **76 passed, 1 skipped** in 1.15s.
-- Latest opt-in Native endpoint connection probe: **FAILED CLOSED**. CreateProcessW PID and retained hProcess PID both equaled `16496`; GetNamedPipeClientProcessId reported `7668`. Toolhelp32 identified `7668` as a live Python child process whose direct parent was `16496`. Adding `-S` did not prevent this second process. A likely Windows-specific explanation is that the venv's `sys.executable` is a redirector that launches the base interpreter; this remains a hypothesis until tested by launching `sys._base_executable` directly.
+- Runtime token identity and effective DACL read-back: focused Mock and opt-in Native probes previously reported passing evidence. This verifies the current-process identity/DACL construction and read-back path only; it is not connected-client token authentication.
+- Endpoint connection focused Mock suite at `12f37ac`: **76 passed, 1 skipped** in 1.54s.
+- Opt-in Native endpoint connection probe at `12f37ac`: **3 passed in 0.37s**. The server-reported Named Pipe peer PID matched the exact CreateProcessW PID; the retained process handle independently remained unsignaled. The test now launches `sys._base_executable` directly (falling back to `sys.executable` only if unavailable), avoiding the extra Python child observed when the Windows venv executable acted as a redirector.
+- The successful Native connection probe transfers no application frames and does not inspect or impersonate a connected client's token, run AccessCheck, or activate a Service/Worker.
 
 ### P4.2 next action
 
-Stage 2D-2 is **PASS** for the exact lifecycle cases exercised. The Stage 2D-3 supervisor-boundary and disposable no-inheritance endpoint design reviews are recorded. The active Native endpoint investigation is to launch the probe using the base Python executable rather than the Windows virtual-environment executable, then rerun the exact-child PID check. The PID check remains mandatory and fail-closed. The reader uses `GetSecurityInfo` with `SE_KERNEL_OBJECT` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates the owner, protected non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The reader does not derive token SIDs or authorize clients. The `PIPE_ACCESS_DUPLEX` server handle already receives `FILE_GENERIC_READ`, which includes DACL-read access (`READ_CONTROL`); do not add a standalone `READ_CONTROL` bit to `dwOpenMode`. The creator ACE's effective read-back mask is the mapped `FILE_GENERIC_READ | FILE_GENERIC_WRITE` value `0x0012019F`, while the client ACE remains `0x00000003`. Native descriptor behavior remains unverified, and no Native endpoint probe is enabled.
+The exact-child Native connection gate is **PASS for the disposable local probe only**. Next bounded slice: add and test a small, fixed-size overlapped byte-stream exchange over this verified connection, with explicit partial-transfer handling, bounded waits, cancellation/drain, and fail-closed cleanup. Only after that low-level exchange is stable should the probe advance to a bounded correlated READY/STOP/STOPPED handshake. Do not fold client-token inspection, impersonation, AccessCheck, Service activation, Worker activation, or arbitrary user-code execution into this slice.
+
+The runtime effective-DACL reader uses `GetSecurityInfo` with `SE_KERNEL_OBJECT` on the actual Named Pipe handle, releases the returned descriptor with `LocalFree`, and validates owner, protected/non-defaulted DACL, ACL revision, and exact ordered ACE type/flags/SID/mask set. The Native runtime-identity DACL probe passed on the user's Windows machine. This does not prove the access decision for a connected client or authenticate the client token.
 
 Stage 3 native caller-token inspection remains blocked until the complete Stage 2D gate is independently reviewed.
 
-> **Evidence rule:** a test pass proves only the exact behavior exercised. The 2C and 2D-1 opt-in tests are direct Windows evidence for their narrow disposable probes; they do not prove authentication, effective access policy, a production supervisor, Service deployment, or the sandbox security boundary.
+> **Evidence rule:** a test pass proves only the exact behavior exercised. The Native endpoint probe is direct Windows evidence for one disposable local child/pipe connection; it does not prove application transport, authentication, a production supervisor, Service deployment, or the sandbox security boundary.
 
 > **How to use this document:** This dashboard is the current source of truth for project position, completed work, open work, blockers, and the next action. Sections 1–6 retain the accepted architecture and detailed contracts. Section 7 is the chronological implementation/evidence log; older entries are historical snapshots and may describe a previous next action. When the dashboard and an older log entry differ, use the dashboard and update the log in the next documentation pass.
 
@@ -4357,3 +4361,33 @@ redirector that starts the base interpreter as a second process. No PID
 comparison is relaxed; an unexpected peer continues to be rejected. Await
 focused Mock verification and a new opt-in Native run. Stage 2D remains OPEN;
 Stage 3 remains BLOCKED; hard storage quotas remain unresolved.
+
+
+## Native endpoint exact-child connection — locally verified
+
+At commit `12f37ac`, the user reported the focused endpoint-connection Mock
+suite passing **76 tests, 1 expected opt-in skip** in 1.54s. The opt-in
+Native endpoint connection module then passed **3 tests in 0.37s** on Windows
+CPython 3.12.10. The native test established that the peer PID returned by
+`GetNamedPipeClientProcessId` exactly matched the PID returned by the
+`CreateProcessW` call and independently read from its retained process
+handle; the retained process handle remained unsignaled.
+
+The earlier mismatches were traced to the test launching the virtual
+environment's `python.exe`, which spawned a second Python process that
+actually connected to the pipe. Launching `sys._base_executable` directly
+(with `sys.executable` only as a fallback) removed the observed extra
+process in this probe. The exact PID comparison remains mandatory.
+
+**Gate disposition:** disposable local endpoint creation, runtime-identity
+DACL read-back, and exact-child pipe connection now have narrow Native
+evidence. This is not a production listener or an authenticated client
+session. No application frames were exchanged; no connected-client token
+was inspected or impersonated; no AccessCheck, Service, Worker, or arbitrary
+algorithm execution occurred.
+
+**Next bounded slice:** implement and verify fixed-size overlapped byte-stream
+read/write on the connected endpoint, including partial completion, bounded
+wait, cancellation/drain, and cleanup uncertainty. Then design the correlated
+READY/STOP/STOPPED probe. Stage 2D remains OPEN; Stage 3 remains BLOCKED;
+hard storage quotas remain unresolved.
