@@ -3765,3 +3765,26 @@ This is a test-only trusted-child lifecycle prototype. It does not enable
 native impersonation, token inspection, production DACLs, Service installation,
 user algorithm execution, or hard storage enforcement. Stage 2D remains OPEN;
 Stage 3 remains BLOCKED.
+
+
+## 7.XX — Stage 2D-3 disposable Native Supervisor implementation slice
+
+Commit `93498ae02c4f274436794dc4a76db24577c16819` adds the injected
+`service_win32_process_supervisor_api.py` adapter and
+`test_algorithm_api_sandbox_service_win32_process_supervisor_api.py`.
+The adapter configures Win32 signatures without loading kernel32 or invoking
+native APIs during construction. It creates a suspended child with explicit
+HANDLE_LIST and creation-time JOB_LIST attributes, retains the returned
+process/thread handles, and exposes bounded pipe I/O, process wait/termination,
+and exit-code retrieval.
+
+The opt-in Windows test targets creation-time Job membership before resume,
+an explicit two-handle inheritance list with an excluded inheritable sentinel,
+graceful exit, and forced termination. **Local Windows execution is pending**;
+no Native test result is claimed at this checkpoint. The current test child
+is fixed repository-owned Python code, not user algorithm code.
+
+The implementation is a prototype adapter/test slice only. Kill-on-close after
+coordinator crash, adversarial concurrent handle-inheritance testing, Service
+integration, native impersonation/token provenance, production DACLs,
+AppContainer/restricted-token policy, and hard storage quotas remain open.
