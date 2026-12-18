@@ -3915,3 +3915,13 @@ is a demonstrated leak (both handles visible), not a security pass. Local
 execution is pending. The test is intended to make the process-wide race
 observable before a mitigation is selected; it does not change or close the
 production integration gate.
+
+
+The first Native execution of the broad-inheritance negative control passed,
+but one existing Coordinator-crash probe encountered a transient/underlying
+Windows PermissionError while reading its atomically published readiness
+marker. Both Coordinator-crash probes now use a bounded five-second reader
+that retries only PermissionError/FileNotFoundError, detects early Coordinator
+exit, and fails with a diagnostic if access does not recover. This is test
+harness robustness only; it does not change the supervisor or prove a Job
+Object lifecycle result. Native re-execution is pending.

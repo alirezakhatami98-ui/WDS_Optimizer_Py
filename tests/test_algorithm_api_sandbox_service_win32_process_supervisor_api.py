@@ -14,6 +14,30 @@ import time
 
 import pytest
 
+
+def _read_ascii_ready_marker(path: Path, coordinator: subprocess.Popen, *, timeout_seconds: float = 5.0) -> int:
+    """Read an atomically published marker despite transient Windows file-sharing denials."""
+    deadline = time.monotonic() + timeout_seconds
+    last_error: OSError | None = None
+    while True:
+        try:
+            return int(path.read_text(encoding="ascii").strip())
+        except (PermissionError, FileNotFoundError) as exc:
+            last_error = exc
+            if coordinator.poll() is not None:
+                stderr = coordinator.stderr.read() if coordinator.stderr else ""
+                raise AssertionError(
+                    "coordinator exited while its readiness marker was being read: "
+                    f"rc={coordinator.returncode}, stderr={stderr!r}"
+                ) from exc
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    f"readiness marker remained inaccessible after {timeout_seconds:.1f}s: "
+                    f"path={str(path)!r}, error={last_error!r}"
+                ) from exc
+            time.sleep(0.01)
+
+
 from wds_optimizer.algorithm_api.sandbox.service_win32_process_supervisor_api import (
     CREATE_SUSPENDED,
     EXTENDED_STARTUPINFO_PRESENT,
@@ -528,7 +552,7 @@ while True:
                     f"coordinator exited before readiness: rc={coordinator.returncode}, stderr={stderr!r}")
             time.sleep(0.01)
         assert ready_file.exists(), "coordinator did not publish child readiness"
-        child_pid = int(ready_file.read_text(encoding="ascii"))
+        child_pid = _read_ascii_ready_marker(ready_file, coordinator)
         child_handle = kernel32.OpenProcess(
             SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, child_pid)
         assert child_handle, f"OpenProcess(child) failed: {ctypes.get_last_error()}"
@@ -636,7 +660,7 @@ while True:
                     f"rc={coordinator.returncode}, stderr={stderr!r}")
             time.sleep(0.01)
         assert ready_file.exists(), "coordinator did not publish suspended child creation"
-        child_pid = int(ready_file.read_text(encoding="ascii"))
+        child_pid = _read_ascii_ready_marker(ready_file, coordinator)
         child_handle = kernel32.OpenProcess(
             SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
             0, child_pid)
