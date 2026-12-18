@@ -225,9 +225,9 @@ def _cleanup_native_child(api, state):
     os.environ.get("WDS_RUN_WINDOWS_NATIVE_SUPERVISOR_PROBE") != "1",
     reason="explicit opt-in native process/Job Object probe",
 )
-def test_native_suspended_child_job_membership_handle_allowlist_and_graceful_exit(mode):
+def test_native_suspended_child_job_membership_handle_allowlist_and_graceful_exit():
     api = _native_api()
-    state = _start_native_child(api, mode)
+    state = _start_native_child(api, "graceful")
     try:
         api.write_all(state["to_child"], b"STOP")
         assert api.wait_for_single_object(state["created"].process_handle, 10000) == WAIT_OBJECT_0
