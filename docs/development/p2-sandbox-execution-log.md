@@ -219,3 +219,14 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 
 
 - `441517a` — user-reported Windows regression after reconciliation audit-gap documentation: six-module suite **95 passed in 7.88s**. Source review then defined the next design target: append-only event-derived reconciliation, actor provenance, resource-specific evidence, revision CAS, revocation, and fail-closed lifecycle consumption. See migration-readiness Section 25.9.
+
+
+### 2026-12-19 — P3 quarantine reconciliation event-ledger design
+
+- Source baseline: `67a0ae8550f8f17947478c1ef281c1685b74ceb8`.
+- Reviewed the full-Service v3 schema fixture, production Store adapter, semantic verifier, and lifecycle reviewer.
+- Specified an append-only per-operation event chain with monotonic revision, prior-event binding, authenticated-principal and authorization-decision references, bounded rationale, resource-specific content-addressed evidence bundle, and canonical decision digest.
+- Effective quarantine state is event-derived; the legacy disposition column remains immutable at `UNRESOLVED`. `REOPENED` is a new event and restores the blocker.
+- Defined `BEGIN IMMEDIATE` revision CAS, exact retry idempotency, conflicting retry rejection, append-only database triggers, same-snapshot lifecycle consumption, and fail-closed behavior for missing/invalid actor or evidence verification.
+- Detailed design: `p2-sandbox-quarantine-reconciliation-design.md`.
+- Scope: documentation only. No source code, schema, database, Service route, authentication/evidence provider, migration, or native operation changed. Active database remains v2.

@@ -664,3 +664,17 @@ These are review targets, not claims that current code can collect this evidence
 10. Reconciliation never manufactures v3 action attempts, resource sequences, prerequisite completion, or native cleanup proof.
 
 **Approval boundary:** design review and disposable tests only. No production schema migration, active database edits, native resource cleanup, Service activation, or Worker execution is authorized by this section.
+
+
+## 25.10 — Quarantine reconciliation ledger: schema and API design
+
+The detailed design is maintained in `p2-sandbox-quarantine-reconciliation-design.md`. This section records its binding decisions.
+
+- The existing `legacy_operation_quarantine.disposition` field is not an authority. In the final pre-activation v3 contract, migrated rows remain immutable with the seed value `UNRESOLVED`; no workflow updates that column to `RECONCILED`.
+- Effective disposition is derived from a per-operation append-only event chain. The proposed `legacy_quarantine_reconciliation_events` table is keyed by decision ID and exact `(operation_id, run_id)`, with a monotonically increasing revision, prior-event link, event kind, trusted-principal reference, authorization-decision reference, UTC time, bounded rationale, resolution scope, resource type/key, evidence-bundle reference/digest, and canonical decision digest.
+- The event chain supports `RECONCILED` and `REOPENED`. A reconciliation can clear only the exact quarantine item and only when its resource-specific evidence bundle supports the declared resolution scope. Reopening is a new authorized event; it restores the blocker without deleting history.
+- Revision is derived from the verified chain head. Writers use `BEGIN IMMEDIATE`, compare the caller's expected revision, append revision + 1, and rely on unique constraints plus append-only triggers. Exact decision-ID/digest retries return the original result; same ID with different content conflicts. No mutable projection table is required.
+- The Store persists a principal reference supplied by a trusted Service authorization boundary; it does not authenticate a caller. The evidence verifier validates immutable, content-addressed evidence bundles and their provenance/freshness. A free-form actor string, rationale, PID, path, pipe name, or log line is not evidence.
+- Lifecycle must load archive row, complete event chain, v3 journal, and resource state in one SQLite read snapshot, then derive effective quarantine state. Invalid chain, missing verifier, unsupported evidence, expired evidence, actor/permission failure, ambiguous commit, or any unresolved sibling quarantine fails closed.
+- The event ledger must be incorporated into the final v3 schema fixture, full schema verifier, migration DDL, disposable migration harness, and preservation/fault tests before any production cutover. The existing active database remains v2; do not silently extend an already-created v3 database or auto-upgrade it.
+- This is a design contract only. No schema, Store method, migration, operator route, authentication provider, evidence provider, or lifecycle behavior has been implemented or activated.

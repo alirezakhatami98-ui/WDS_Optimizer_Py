@@ -334,3 +334,12 @@ Code review at `4090828` found that lifecycle treats `RECONCILED` as non-blockin
 ### P3.3.10 — Reconciliation contract design target
 
 The next design slice is a separate append-only, event-derived reconciliation ledger bound to `(operation_id, run_id)`, with authenticated actor provenance, decision reason/time, typed evidence reference/digest, revision-based CAS, revocation by a new event, and same-snapshot lifecycle consumption. A per-resource evidence matrix and adversarial test matrix are recorded in Section 25.9 of the migration-readiness review. No implementation or production authority is implied.
+
+
+### P3 — Quarantine reconciliation event-ledger design (2026-12-19)
+
+- Reviewed the current full-Service v3 schema, production Store adapter, semantic verifier, and lifecycle reviewer at source baseline `67a0ae8550f8f17947478c1ef281c1685b74ceb8`.
+- Defined a separate append-only, revisioned event chain for legacy quarantine decisions. The mutable `disposition` column is demoted to immutable migration seed data; effective state is derived from verified events.
+- Defined the event schema, actor/authorization provenance boundary, resource-scoped evidence-bundle contract, CAS/idempotency behavior, revocation semantics, lifecycle snapshot integration, and adversarial test matrix in `p2-sandbox-quarantine-reconciliation-design.md`.
+- Status: design only. The schema-v3 prototype is not deployed; the active Service database remains v2. No source code, database, startup path, native resource, or Service behavior changed.
+- Next: independent design review of the event-chain and evidence-verifier contracts, then isolated disposable-schema tests only. Do not implement an operator workflow or production migration as part of this design step.
