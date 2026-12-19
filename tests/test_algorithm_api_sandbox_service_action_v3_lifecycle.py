@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -8,6 +9,9 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.service_action_persistence import ActionIntentRequest
 from wds_optimizer.algorithm_api.sandbox.service_action_registry import (
     ActionKind, ActionPhase, ResourceEndpoint, ResourceType,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_legacy_quarantine_chain import (
+    decision_digest,
 )
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle import (
     LifecycleAssessmentStatus,
@@ -443,3 +447,86 @@ def test_archived_v2_release_cannot_close_a_v3_materialized_resource(tmp_path):
     assert tuple(item.resource_key for item in result.unclosed_resources) == (
         "workspace-1",
     )
+
+
+def test_lifecycle_does_not_clear_quarantine_from_structural_events_alone(tmp_path):
+    """A well-formed event chain is not actor or native-evidence verification."""
+    path = _database(tmp_path)
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("DROP TRIGGER legacy_archive_no_insert")
+    connection.execute(
+        """INSERT INTO legacy_resource_operations_v2
+           (operation_id, run_id, kind, resource_key, resource_type,
+            correlation_id, phase, attempt_count, created_at_utc,
+            updated_at_utc, result_code)
+           VALUES ('legacy-structural-only', 'run-life', 'CREATE_WORKSPACE',
+                   'old-ws-structural', 'WORKSPACE', 'old-corr-structural',
+                   'INTENT_RECORDED', 1, ?, ?, NULL)""",
+        ("2026-12-16T00:00:00Z", "2026-12-16T00:00:00Z"),
+    )
+    connection.execute(
+        """INSERT INTO legacy_operation_quarantine
+           (operation_id, run_id, reason_code, disposition, created_at_utc)
+           VALUES ('legacy-structural-only', 'run-life',
+                   'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED', '2026-12-16T00:00:00Z')"""
+    )
+    insert_policy_v1_obligations(
+        connection, operation_id="legacy-structural-only", run_id="run-life",
+        operation_kind="CREATE_WORKSPACE", resource_type="WORKSPACE",
+        resource_key="old-ws-structural", legacy_phase="INTENT_RECORDED",
+    )
+    obligations = connection.execute(
+        """SELECT obligation_id, operation_id, run_id, allowed_evidence_classes_json
+           FROM legacy_quarantine_obligations
+           WHERE operation_id='legacy-structural-only'
+           ORDER BY obligation_kind"""
+    ).fetchall()
+    for index, obligation in enumerate(obligations, start=1):
+        evidence_class = json.loads(obligation[3])[0]
+        event = {
+            "decision_id": f"structural-only-{index}",
+            "obligation_id": obligation[0],
+            "operation_id": obligation[1],
+            "run_id": obligation[2],
+            "event_kind": "RECONCILED",
+            "revision": 1,
+            "prior_decision_id": None,
+            "actor_ref": "operator:unverified",
+            "authorization_decision_ref": "authorization:unverified",
+            "rationale": "structural-only test event; no trusted authority",
+            "evidence_ref": f"evidence://unverified/{obligation[0]}",
+            "evidence_sha256": "a" * 64,
+            "evidence_class": evidence_class,
+            "created_at_utc": "2026-12-19T00:00:00Z",
+        }
+        event["decision_digest"] = decision_digest(event)
+        connection.execute(
+            """INSERT INTO legacy_quarantine_reconciliation_events (
+                decision_id, obligation_id, operation_id, run_id, event_kind,
+                revision, prior_decision_id, actor_ref, authorization_decision_ref,
+                rationale, evidence_ref, evidence_sha256, evidence_class,
+                created_at_utc, decision_digest
+            ) VALUES (
+                :decision_id, :obligation_id, :operation_id, :run_id, :event_kind,
+                :revision, :prior_decision_id, :actor_ref, :authorization_decision_ref,
+                :rationale, :evidence_ref, :evidence_sha256, :evidence_class,
+                :created_at_utc, :decision_digest
+            )""",
+            event,
+        )
+    connection.execute(
+        """CREATE TRIGGER legacy_archive_no_insert
+           BEFORE INSERT ON legacy_resource_operations_v2
+           BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END"""
+    )
+    connection.commit()
+    connection.close()
+
+    store, reviewer = _reviewer(path)
+    result = reviewer.assess_run("run-life")
+
+    assert result.journal_valid
+    assert result.status is LifecycleAssessmentStatus.LEGACY_QUARANTINE_PRESENT
+    assert result.unresolved_legacy_operation_ids == ("legacy-structural-only",)
+    assert "run-life" in {item.run_id for item in store.list_recovery_candidates()}
