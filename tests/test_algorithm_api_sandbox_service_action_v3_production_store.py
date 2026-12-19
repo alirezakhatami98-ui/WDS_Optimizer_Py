@@ -19,6 +19,7 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_store impo
     SQLiteProductionActionV3Verifier,
 )
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_store import (
+    ActionV3PrerequisiteError,
     ActionV3StoreError,
     LegacyQuarantineDisposition,
     PersistedResourceIncarnation,
@@ -273,3 +274,53 @@ def test_production_store_reads_resource_incarnations_in_stable_order_and_snapsh
             connection.rollback()
         connection.close()
 
+def test_archived_v2_operation_cannot_satisfy_v3_action_prerequisite(tmp_path):
+    path = _production_database(tmp_path)
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("DROP TRIGGER legacy_archive_no_insert")
+    connection.execute(
+        """INSERT INTO legacy_resource_operations_v2
+           (operation_id, run_id, kind, resource_key, resource_type,
+            correlation_id, phase, attempt_count, created_at_utc,
+            updated_at_utc, result_code)
+           VALUES ('legacy-prerequisite', 'run-test-1', 'CREATE_WORKSPACE',
+                   'legacy-workspace', 'WORKSPACE', 'legacy-correlation',
+                   'CONFIRMED', 1, '2026-12-15T00:00:00Z',
+                   '2026-12-15T00:00:00Z', NULL)"""
+    )
+    connection.execute(
+        """INSERT INTO legacy_operation_quarantine
+           (operation_id, run_id, reason_code, disposition, created_at_utc)
+           VALUES ('legacy-prerequisite', 'run-test-1',
+                   'UNSEQUENCED_V2_HISTORY', 'RECONCILED',
+                   '2026-12-15T00:00:00Z')"""
+    )
+    connection.execute(
+        """CREATE TRIGGER legacy_archive_no_insert
+           BEFORE INSERT ON legacy_resource_operations_v2
+           BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END"""
+    )
+    connection.commit()
+    connection.close()
+
+    store = SQLiteProductionActionV3Store(path)
+    assert store.list_legacy_resource_operations("run-test-1")[0].operation_id == (
+        "legacy-prerequisite"
+    )
+    assert store.list_action_attempts("run-test-1") == ()
+
+    request = ActionIntentRequest(
+        operation_id="v3-release-using-legacy-prerequisite",
+        run_id="run-test-1",
+        kind=ActionKind.RELEASE_WORKSPACE,
+        primary=ResourceEndpoint(
+            "run-test-1", "legacy-workspace", ResourceType.WORKSPACE
+        ),
+        correlation_id="corr-v3-release",
+        prerequisite_operation_ids=("legacy-prerequisite",),
+    )
+    with pytest.raises(ActionV3PrerequisiteError, match="does not exist"):
+        store.create_intent(request)
+
+    assert store.list_action_attempts("run-test-1") == ()
