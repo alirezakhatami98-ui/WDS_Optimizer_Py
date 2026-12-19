@@ -18,6 +18,7 @@ from wds_optimizer.algorithm_api.sandbox.service_state_store import (
 )
 
 from test_algorithm_api_sandbox_service_action_v3_migration_rename_contract import (
+    _capture_non_archive_service_contract,
     _make_v2_database,
 )
 
@@ -50,6 +51,13 @@ def test_disposable_migration_preserves_service_rows_and_quarantines_every_legac
     path = tmp_path / "disposable-migration.sqlite3"
     _make_v2_database(path, migrated_from_v1=migrated_from_v1)
     before = _snapshot_v2(path)
+    retained_contract_before_connection = sqlite3.connect(path)
+    try:
+        retained_contract_before = _capture_non_archive_service_contract(
+            retained_contract_before_connection
+        )
+    finally:
+        retained_contract_before_connection.close()
     store_before = SQLiteServiceStateStore(path, service_instance_id="service-rename-contract")
 
     result = migrate_disposable_v2_database(
@@ -103,6 +111,10 @@ def test_disposable_migration_preserves_service_rows_and_quarantines_every_legac
         ):
             assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert (
+            _capture_non_archive_service_contract(connection)
+            == retained_contract_before
+        )
     finally:
         connection.close()
 

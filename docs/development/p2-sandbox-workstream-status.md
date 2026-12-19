@@ -265,3 +265,10 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - Added the zero-legacy-operation case: archive and quarantine both remain empty while the full v3 schema verifies.
 - Exercised all three archive immutability triggers (INSERT, UPDATE, DELETE) after migration.
 - These tests are newly committed and require Windows execution. The active database and initializer remain v2; actual storage-engine COMMIT fault injection and independent review remain open.
+
+
+### P3.3.5 — Retained Service schema-object preservation
+
+- The disposable migration test now reuses the established retained-table contract snapshot before and after migration.
+- It compares exact DDL, rows, index metadata/SQL, foreign keys, table triggers, and complete `sqlite_sequence` contents for `runs`, `idempotency`, `transition_journal`, and `store_metadata`.
+- Windows execution is pending. Active database and initializer remain v2; this remains a disposable test harness.

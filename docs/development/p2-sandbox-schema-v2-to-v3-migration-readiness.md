@@ -534,3 +534,16 @@ The next harness test increment adds cases derived directly from Section 24:
 - The committed archive's INSERT, UPDATE, and DELETE triggers are exercised against the migrated database and must reject all three mutation classes.
 
 These additions expand fixture-level evidence only. They do not prove every retained table's full schema-object inventory, simulate a storage-engine COMMIT fault, or authorize active-database migration.
+
+
+### 25.2 — Full retained-Service object preservation assertion
+
+The disposable migration harness now captures and compares the existing rename-contract snapshot for the retained v2 Service tables before and after the v2→v3 transaction. The snapshot includes:
+
+- exact table DDL and all retained rows;
+- index names, uniqueness/origin/partial flags, ordered index metadata, and SQL;
+- foreign-key metadata;
+- triggers attached to each retained table;
+- the complete `sqlite_sequence` contents.
+
+This is stronger than comparing table rows alone. It remains fixture-level evidence using the current SQLite runtime; it does not establish compatibility across every supported SQLite build or replace the production migration verifier.

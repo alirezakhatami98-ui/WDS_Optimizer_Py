@@ -145,3 +145,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added empty-archive/empty-quarantine migration coverage.
 - Added post-migration INSERT/UPDATE/DELETE rejection checks for the immutable legacy archive.
 - Windows verification pending; these remain disposable-fixture tests, not production migration evidence.
+
+
+### 2026-12-19 — P3 retained Service object preservation assertion
+
+- Extended the migration harness test to compare the complete retained-Service contract snapshot before and after migration: DDL, rows, index metadata/SQL, foreign keys, triggers, and `sqlite_sequence`.
+- This closes a test-coverage gap between the standalone rename-contract module and the end-to-end disposable migration harness.
+- Windows verification pending; no active database migration or cutover.
