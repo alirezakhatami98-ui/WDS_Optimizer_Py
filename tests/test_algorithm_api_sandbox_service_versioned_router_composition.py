@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import pytest
 import sqlite3
 import uuid
 
@@ -14,6 +15,17 @@ from wds_optimizer.algorithm_api.sandbox.service_store_dispatch import (
     ServiceStoreDispatchError,
     V2ServiceStoreSelection,
     V3ServiceStoreSelection,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_persistence import ActionIntentRequest
+from wds_optimizer.algorithm_api.sandbox.service_action_registry import (
+    ActionKind, ActionPhase, ResourceEndpoint, ResourceType,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle import (
+    LifecycleAssessmentStatus,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle_guard import (
+    V3LifecycleGuardError,
+    V3LifecycleTransitionConflict,
 )
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
@@ -233,3 +245,149 @@ def test_factory_rejects_unknown_schema_without_modifying_database(tmp_path):
         raise AssertionError("Unsupported schema unexpectedly produced a router.")
 
     assert hashlib.sha256(path.read_bytes()).digest() == before
+
+
+
+def _set_v3_run_cleanup_pending(path) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            "UPDATE runs SET state='CLEANUP_PENDING', state_version=3 WHERE run_id=?",
+            (RUN_ID,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _confirm_v3_action(store, attempt):
+    applied = store.transition_phase(
+        attempt.operation_id,
+        expected_phase=ActionPhase.INTENT_RECORDED,
+        expected_version=0,
+        target_phase=ActionPhase.APPLIED_UNCONFIRMED,
+    )
+    return store.transition_phase(
+        applied.operation_id,
+        expected_phase=ActionPhase.APPLIED_UNCONFIRMED,
+        expected_version=1,
+        target_phase=ActionPhase.CONFIRMED,
+    )
+
+
+def test_selected_v3_controller_rejects_stale_run_version_without_mutation(tmp_path):
+    path = tmp_path / "selected-v3-stale-version.sqlite3"
+    _seed_v3_database(path)
+    _set_v3_run_cleanup_pending(path)
+    router = open_versioned_read_only_router(path)
+    selection = router.selection
+    assert isinstance(selection, V3ServiceStoreSelection)
+
+    with pytest.raises(V3LifecycleTransitionConflict, match="state/version"):
+        selection.lifecycle_controller.release_run(
+            RUN_ID,
+            expected_version=2,
+            reason=TransitionReason.CLEANUP_CONFIRMED,
+            now_utc="2026-12-19T01:00:00.000000Z",
+        )
+
+    connection = sqlite3.connect(path)
+    try:
+        run = connection.execute(
+            "SELECT state, state_version, recovery_required FROM runs WHERE run_id=?",
+            (RUN_ID,),
+        ).fetchone()
+        journal_count = connection.execute(
+            "SELECT COUNT(*) FROM transition_journal WHERE run_id=?", (RUN_ID,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert run == ("CLEANUP_PENDING", 3, 0)
+    assert journal_count == 0
+
+
+def test_selected_v3_controller_blocks_unresolved_action_attempt(tmp_path):
+    path = tmp_path / "selected-v3-unresolved-action.sqlite3"
+    _seed_v3_database(path)
+    _set_v3_run_cleanup_pending(path)
+    router = open_versioned_read_only_router(path)
+    selection = router.selection
+    assert isinstance(selection, V3ServiceStoreSelection)
+
+    pending = selection.store.create_intent(ActionIntentRequest(
+        operation_id="selected-pending-create",
+        run_id=RUN_ID,
+        kind=ActionKind.CREATE_WORKSPACE,
+        primary=ResourceEndpoint(RUN_ID, "selected-ws", ResourceType.WORKSPACE),
+        correlation_id="selected-pending-correlation",
+    ))
+
+    with __import__("pytest").raises(V3LifecycleGuardError) as error:
+        selection.lifecycle_controller.release_run(
+            RUN_ID,
+            expected_version=3,
+            reason=TransitionReason.CLEANUP_CONFIRMED,
+            now_utc="2026-12-19T01:00:00.000000Z",
+        )
+
+    assert error.value.assessment is not None
+    assert error.value.assessment.status is LifecycleAssessmentStatus.ACTION_ATTEMPTS_UNRESOLVED
+    assert error.value.assessment.unresolved_action_operation_ids == (pending.operation_id,)
+    connection = sqlite3.connect(path)
+    try:
+        run = connection.execute(
+            "SELECT state, state_version, recovery_required FROM runs WHERE run_id=?",
+            (RUN_ID,),
+        ).fetchone()
+        journal_count = connection.execute(
+            "SELECT COUNT(*) FROM transition_journal WHERE run_id=?", (RUN_ID,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert run == ("CLEANUP_PENDING", 3, 0)
+    assert journal_count == 0
+
+
+def test_selected_v3_controller_blocks_materialized_unclosed_resource(tmp_path):
+    path = tmp_path / "selected-v3-open-resource.sqlite3"
+    _seed_v3_database(path)
+    _set_v3_run_cleanup_pending(path)
+    router = open_versioned_read_only_router(path)
+    selection = router.selection
+    assert isinstance(selection, V3ServiceStoreSelection)
+
+    created = selection.store.create_intent(ActionIntentRequest(
+        operation_id="selected-create-workspace",
+        run_id=RUN_ID,
+        kind=ActionKind.CREATE_WORKSPACE,
+        primary=ResourceEndpoint(RUN_ID, "selected-open-ws", ResourceType.WORKSPACE),
+        correlation_id="selected-create-correlation",
+    ))
+    _confirm_v3_action(selection.store, created)
+
+    with __import__("pytest").raises(V3LifecycleGuardError) as error:
+        selection.lifecycle_controller.release_run(
+            RUN_ID,
+            expected_version=3,
+            reason=TransitionReason.CLEANUP_CONFIRMED,
+            now_utc="2026-12-19T01:00:00.000000Z",
+        )
+
+    assert error.value.assessment is not None
+    assert error.value.assessment.status is LifecycleAssessmentStatus.RESOURCE_CLOSURE_REQUIRED
+    assert tuple(item.resource_key for item in error.value.assessment.unclosed_resources) == (
+        "selected-open-ws",
+    )
+    connection = sqlite3.connect(path)
+    try:
+        run = connection.execute(
+            "SELECT state, state_version, recovery_required FROM runs WHERE run_id=?",
+            (RUN_ID,),
+        ).fetchone()
+        journal_count = connection.execute(
+            "SELECT COUNT(*) FROM transition_journal WHERE run_id=?", (RUN_ID,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert run == ("CLEANUP_PENDING", 3, 0)
+    assert journal_count == 0
