@@ -345,3 +345,11 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added a platform-neutral module implementing exact domain-separated signing bytes, SHA-256 digest preparation, strict unpadded Base64url/P1363 decoding, P-256 scalar-range and low-S checks, SEC1 point validation, CNG public-key blob conversion, and public-key thumbprints.
 - Added deterministic known-answer tests for the signing message/digest and P-256 generator-to-CNG blob conversion, plus malformed/high-S/off-curve rejection cases.
 - No signature verifier, provider registry, private key, crypto dependency, Service identity, native CNG call, or Lifecycle/event-write integration was added. Windows CNG known-answer interoperability remains a release gate for this evidence path.
+
+
+### 2026-12-19 — P3 Windows CNG signature adapter implementation
+
+- Added an injected CNG API protocol and a Windows-only ctypes implementation for ECDSA P-256 public-key import, signature verification, and handle cleanup.
+- Added a fixed RFC 6979 known-answer vector using test-only private scalar 1, with only the public key and signature represented in the production-independent test module.
+- Added fake-API tests for success, invalid signature, unexpected NTSTATUS, import failure, cleanup failures, and pre-native validation. Added an opt-in native Windows interoperability test.
+- No production private key, provider trust registry, authenticated Service ingress, evidence proposition verifier, Lifecycle integration, or quarantine clearance was added. Native probe execution is pending.

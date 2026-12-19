@@ -456,3 +456,10 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Implemented the profile's deterministic byte framing, SHA-256 digest preparation, canonical Base64url transport parsing, P-256 P1363 scalar/low-S validation, SEC1 public-point checks, and CNG public-blob conversion.
 - Added platform-neutral known-answer and adversarial unit tests. No crypto dependency or private key was introduced.
 - Signature verification, trusted provider/key registry, protected trust storage, Service identity, native CNG interoperability, and lifecycle integration remain unimplemented. This slice cannot satisfy or clear a quarantine obligation.
+
+
+### P3 evidence CNG adapter — implementation status
+
+- Added a public-key-only Windows CNG adapter and injected low-level API contract. The adapter opens the ECDSA P-256 provider, imports the SEC1 public key as a CNG ECC public blob, verifies the profile's SHA-256 digest/P1363 signature, and independently attempts both native handle cleanup operations.
+- Added deterministic fake-API tests plus an opt-in Windows known-answer probe using a fixed test-only public key/signature pair.
+- The adapter does not establish trust in the key/provider, does not authenticate or authorize evidence, and is not called by the evidence backend or Lifecycle. Native Windows interoperability and protected trust-registry work remain outstanding.

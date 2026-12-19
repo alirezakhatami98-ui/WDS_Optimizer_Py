@@ -696,3 +696,12 @@ No cryptography dependency is added: the selected verification primitive is Wind
 - Implemented SEC1 uncompressed P-256 public-point validation and conversion to the documented CNG ECC public-key blob; the thumbprint is SHA-256 over the exact 65-byte SEC1 encoding.
 - Added deterministic known-answer tests for signing bytes/digest and the P-256 generator public-key blob, plus malformed encoding, scalar-boundary, high-S, and off-curve rejection tests.
 - This module does not verify ECDSA signatures, import a key into Windows CNG, establish provider trust, authenticate a provider, or clear quarantine. The production evidence backend remains unavailable. Native Windows CNG interoperability and independent known-answer signature verification remain mandatory next gates.
+
+
+### P3 Windows CNG signature-verification adapter slice
+
+- Added an injected CNG API contract and a Windows-only ctypes adapter for BCryptOpenAlgorithmProvider, BCryptImportKeyPair, BCryptVerifySignature, BCryptDestroyKey, and BCryptCloseAlgorithmProvider.
+- Added strict public-key-only P-256 import and signature verification using the frozen profile's SHA-256 digest and 64-byte P1363 signature. STATUS_INVALID_SIGNATURE is a negative result; other NTSTATUS values fail explicitly.
+- Handle cleanup attempts key destruction and algorithm-provider closure independently. Any cleanup error is surfaced as uncertain native-handle state; it is never converted into a successful verification.
+- Added injected API tests and an opt-in native Windows known-answer probe (WDS_RUN_WINDOWS_CNG_SIGNATURE_PROBE=1) using a test-only RFC 6979 vector. No private key is included in production source.
+- This adapter is not a provider trust registry, does not authenticate caller/provider identity, does not establish evidence capability or proposition truth, and is not connected to Lifecycle or quarantine reconciliation. Native Windows execution remains pending.
