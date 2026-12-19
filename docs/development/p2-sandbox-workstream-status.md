@@ -449,3 +449,10 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Specified exact public-key encoding, thumbprint, closed provider/key registry fields, out-of-band trust provisioning, scoped capabilities, monotonic rotation/revocation, and fail-closed registry behavior.
 - No crypto dependency or private key was added. CNG adapter, protected registry, Service identity/ACL, provider ingress, and native interoperability tests remain unimplemented. Profile implementation must pass known-answer vectors and a native Windows CNG probe before acceptance.
 - The profile is not wired to Lifecycle or event writes; fake backend remains test-only and no quarantine can be cleared.
+
+
+### P3 evidence cryptographic profile — pure encoding implementation
+
+- Implemented the profile's deterministic byte framing, SHA-256 digest preparation, canonical Base64url transport parsing, P-256 P1363 scalar/low-S validation, SEC1 public-point checks, and CNG public-blob conversion.
+- Added platform-neutral known-answer and adversarial unit tests. No crypto dependency or private key was introduced.
+- Signature verification, trusted provider/key registry, protected trust storage, Service identity, native CNG interoperability, and lifecycle integration remain unimplemented. This slice cannot satisfy or clear a quarantine obligation.

@@ -687,3 +687,12 @@ Provider signature validity, provider identity/integrity, capability authorizati
 5. Keep the fake backend test-only. Do not connect this profile, CNG adapter, or registry to Lifecycle, reconciliation writes, active databases, migration, Worker, or native resource cleanup until independent security review approves the entire trust chain.
 
 No cryptography dependency is added: the selected verification primitive is Windows CNG. Non-Windows tests must use deterministic vectors and injected API doubles, not an alternate production crypto implementation. The actual signer/provider key lifecycle is outside this verifier and remains unimplemented. This decision does not assert FIPS validation, TPM-backed key storage, protected Service identity, or Stage 3 readiness.
+
+
+### P3 — Pure cryptographic profile encoding slice
+
+- Added a platform-neutral helper module for the frozen WDS-ECDSA-P256-SHA256-CNG-P1363-LOW-S-V1 wire profile.
+- Implemented domain-separated signing-message construction (domain || uint64_be(length) || canonical envelope), SHA-256 digest preparation, strict 86-character unpadded Base64url decoding, fixed-width P1363 scalar-range checks, and low-S enforcement.
+- Implemented SEC1 uncompressed P-256 public-point validation and conversion to the documented CNG ECC public-key blob; the thumbprint is SHA-256 over the exact 65-byte SEC1 encoding.
+- Added deterministic known-answer tests for signing bytes/digest and the P-256 generator public-key blob, plus malformed encoding, scalar-boundary, high-S, and off-curve rejection tests.
+- This module does not verify ECDSA signatures, import a key into Windows CNG, establish provider trust, authenticate a provider, or clear quarantine. The production evidence backend remains unavailable. Native Windows CNG interoperability and independent known-answer signature verification remain mandatory next gates.

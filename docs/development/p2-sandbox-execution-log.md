@@ -338,3 +338,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Defined exact public-key encoding and thumbprint, closed provider/key registry scope, out-of-band trust provisioning, protected-storage prerequisite, monotonic key rotation, and terminal revocation semantics.
 - Reviewed Microsoft CNG documentation for ECDSA P-256, ECC public-key blob layout, key import, and signature verification.
 - No crypto dependency, key material, CNG implementation, trust registry, Service identity, provider ingress, or Lifecycle integration was added. Known-answer vectors and native Windows interoperability are mandatory next gates; no quarantine can be cleared.
+
+
+### 2026-12-19 — P3 pure evidence signature-profile encoding
+
+- Added a platform-neutral module implementing exact domain-separated signing bytes, SHA-256 digest preparation, strict unpadded Base64url/P1363 decoding, P-256 scalar-range and low-S checks, SEC1 point validation, CNG public-key blob conversion, and public-key thumbprints.
+- Added deterministic known-answer tests for the signing message/digest and P-256 generator-to-CNG blob conversion, plus malformed/high-S/off-curve rejection cases.
+- No signature verifier, provider registry, private key, crypto dependency, Service identity, native CNG call, or Lifecycle/event-write integration was added. Windows CNG known-answer interoperability remains a release gate for this evidence path.
