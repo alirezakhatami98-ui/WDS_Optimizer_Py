@@ -96,6 +96,12 @@ def _normalized_index_sql(sql: str | None, table_name: str) -> str | None:
     normalized = normalized.replace(table_name, "resource_operations")
     return " ".join(normalized.split())
 
+def _normalized_index_name(name: str, table_name: str) -> str:
+    autoindex_prefix = f"sqlite_autoindex_{table_name}_"
+    if name.startswith(autoindex_prefix):
+        return f"sqlite_autoindex_resource_operations_{name[len(autoindex_prefix):]}"
+    return name
+
 
 @pytest.mark.parametrize("migrated_from_v1", [False, True], ids=["fresh-v2", "v1-to-v2"])
 def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, migrated_from_v1):
@@ -110,7 +116,7 @@ def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, mi
         ).fetchall()
         before_indexes = sorted(
             (
-                row[1],
+                _normalized_index_name(row[1], "resource_operations"),
                 bool(row[2]),
                 row[3],
                 bool(row[4]),
@@ -144,7 +150,7 @@ def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, mi
 
         after_indexes = sorted(
             (
-                row[1],
+                _normalized_index_name(row[1], "legacy_resource_operations_v2"),
                 bool(row[2]),
                 row[3],
                 bool(row[4]),
