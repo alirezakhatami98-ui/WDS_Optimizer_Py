@@ -356,6 +356,28 @@ Run the sequence independently for the Service-read branch and the Provisioner-i
 
 Repeat with the other branch as the active trial-session path. Both independent paths must produce their expected branch digest and the same final PolicyOR digest.
 
+### 15.2.1 Fixed command-marshalling profile to validate before implementation
+
+The following is the proposed bounded wire profile, not yet implemented or approved for native execution. All integer fields are big-endian TPM wire values; every command must have an exact computed `commandSize`, exact handle count, and no trailing bytes.
+
+| Command | Code | Fixed profile |
+|---|---:|---|
+| `TPM2_StartAuthSession` | `0x00000176` | `tpmKey=TPM_RH_NULL`, `bind=TPM_RH_NULL`, 32-byte caller nonce, empty encryptedSalt, `TPM_SE_TRIAL=0x03`, `TPM_ALG_NULL` symmetric definition, `TPM_ALG_SHA256=0x000B`. Parse both returned session handle and TPM nonce; reject malformed or unexpected nonce length. |
+| `TPM2_LoadExternal` | `0x00000167` | Empty `TPM2B_SENSITIVE`, one fixed public-only ECDSA P-256/SHA-256 signing public area, hierarchy `TPM_RH_NULL`. Parse transient object handle and returned Name; compare the complete Name byte-for-byte with the software-calculated Name. |
+| `TPM2_PolicyCommandCode` | `0x0000016C` | One policy-session handle and exactly `TPM_CC_NV_Read` or `TPM_CC_NV_Increment`, according to the branch under test. |
+| `TPM2_PolicySigned` | `0x00000160` | Handles are the loaded public-key object and trial-session handle. Supply the actual returned `nonceTPM`, empty `cpHashA` (not under test here), the exact branch `policyRef`, expiration zero, and a **structurally valid but deliberately non-verifying** ECDSA/SHA-256 `TPMT_SIGNATURE` with curve-width R and S values. The signature field is mandatory in the command encoding even though trial mode does not cryptographically validate it. |
+| `TPM2_PolicyGetDigest` | `0x00000189` | One policy-session handle. Parse one bounded `TPM2B_DIGEST`; require exactly 32 digest bytes. |
+| `TPM2_PolicyOR` | `0x00000171` | One policy-session handle and a `TPML_DIGEST` containing exactly the two 32-byte branch digests in the frozen order. |
+| `TPM2_FlushContext` | `0x00000165` | One transient handle at a time; flush the policy session and loaded external public object before closing the TBS context. |
+
+The test public key must be a fixed, valid P-256 point whose public-area encoding, object attributes, name algorithm, signing scheme, and unique X/Y coordinates are frozen in the test fixture. The TPM-returned Name is authoritative for the comparison; a locally computed Name mismatch aborts before any policy command. No private key is generated, imported, stored, or used.
+
+The trial-mode `PolicySigned` signature is **not** an empty or NULL signature structure: `TPMT_SIGNATURE` is a required command parameter. Use a deterministic dummy ECDSA structure with the correct scheme/hash identifiers and fixed-width R/S encodings; its cryptographic invalidity is intentional and safe only because the session is explicitly `TPM_SE_TRIAL`. A real `TPM_SE_POLICY` session must never use this dummy signature. The exact signature unmarshalling and public-key template compatibility must first be validated against the normative TPM structures and a disposable software TPM/emulator before any Windows TBS implementation.
+
+The trial digest is independent of `nonceTPM`, `cpHashA`, and expiration; those fields are nevertheless marshalled explicitly to exercise the command structure. This experiment does not cross-check the `aHash` signature calculation or the future NV command cpHashA. The software unit tests remain the only evidence for those helper calculations until a separately designed real authorization test is approved.
+
+TBS submission remains on locality zero and normal priority (`200`) as in the existing adapter, with the existing fixed response cap. Every command is submitted once. A TBS success code and a TPM success response are separate required checks; TBS can report success while the TPM returns a command error.
+
 ### 15.3 Interpretation limits of trial mode
 
 TCG specifies that policy commands in a trial session update the policy digest without performing the validations that would be performed in a real policy session. In particular, `TPM2_PolicySigned` does not validate the signature in trial mode. `TPM2_PolicyOR` also assumes that the current digest matches one of the supplied branch digests in trial mode; it does not prove branch-membership enforcement. The experiment therefore validates TPM-side digest calculation and command marshalling only.
@@ -396,5 +418,7 @@ A pass establishes only independent TPM agreement for this fixed digest profile.
 
 ### 15.6 Standards references
 
-- TCG, TPM 2.0 Library Specification, Part 3: Commands, v1.84: Enhanced Authorization trial-session behavior and `TPM2_PolicySigned` digest/signature semantics: https://trustedcomputinggroup.org/wp-content/uploads/TPM-Rev-2.0-Part-3-Commands-01.38.pdf
-- Microsoft, `Tbsip_Submit_Command`: TBS command submission interface and locality/priority parameters: https://learn.microsoft.com/en-us/windows/win32/api/tbs/nf-tbs-tbsip_submit_command
+- TCG, TPM 2.0 Library Specification, Part 3: Commands, v1.84, §§11, 12, 23, 25: `StartAuthSession`, `LoadExternal`, trial-session behavior, `PolicySigned`, `PolicyOR`, `PolicyGetDigest`, and `FlushContext`: https://medias.cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Version_184_pub_2337d80b91.pdf
+- TCG, TPM 2.0 Library Specification, Part 3: Commands, v1.85 (published 2026-03-12), current command specification baseline: https://cdn.trustedcomputinggroup.org/production/Trusted_Platform_Module_2_0_Library_Part_3_Commands_Version_185_pub_87a5c10230.pdf
+- Microsoft, `Tbsip_Submit_Command`: TBS command submission interface, locality/priority, and distinction between TBS return status and TPM response code: https://learn.microsoft.com/en-us/windows/win32/api/tbs/nf-tbs-tbsip_submit_command
+- Microsoft, `Using TBS`: context-scoped resource management and cleanup on context close: https://learn.microsoft.com/en-us/windows/win32/tbs/using-tbs

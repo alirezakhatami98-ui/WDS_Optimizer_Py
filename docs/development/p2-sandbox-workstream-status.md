@@ -14,8 +14,9 @@
 | P1 - Trusted Worker runtime/transport | Implemented in slices; integration gaps | Close remaining Windows verification and end-to-end coordinator conditions. |
 | P2 - Durable Service state/recovery | V2 foundation; V3 isolated model | Complete P3 migration and production integration only behind explicit gates. |
 | P3 - V2-to-V3 migration/cutover | **ACTIVE - INCOMPLETE** | Test-only migration entry point, preservation, rollback, uncertain commit, cutover review. |
-| P4.2 - Native Endpoint | **PROTOTYPE MATRIX PASSED; SECURITY GATES OPEN** | Reconcile evidence; no authentication/authorization claims. |
-| P4 remaining native controls | **BLOCKED / NOT VERIFIED** | Authentication, AppContainer/Job, production ACLs, storage limits, Service identity. |
+| P4.1 - Service identity/trust provisioning | **ACTIVE FEASIBILITY WORK; NOT TRUSTED/PROVISIONED** | TPM rollback-anchor trial-session digest cross-check design; protected ACL and Service identity gates remain open. |
+| P4.2 - Native Endpoint | **FIXED-CHILD PROTOTYPE MATRIX COMPLETE; AUTHENTICATION OPEN** | Preserve prototype boundary; next distinct task is connected-client authentication/session binding. |
+| P4.3-P4.5 - Remaining native controls | **BLOCKED / NOT VERIFIED** | AppContainer/Job, hard storage limits, authenticated evidence/recovery, production ACLs. |
 | P5 - End-to-end integration | Not complete | Wait for prerequisite P1/P2/P4 evidence and gates. |
 | P6 - Release qualification | Not started | Independent review and platform/adversarial matrix. |
 
@@ -116,8 +117,8 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 
 ## P4.2 - Native Endpoint work package
 
-**Status:** ACTIVE - CURRENT CODING FOCUS.
-**Current subtask:** complete the evidence review for the composed Orchestrator and full Native connection-probe matrix; keep all authentication and production security gates explicitly open.
+**Status:** FIXED-CHILD PROTOTYPE MATRIX COMPLETE; AUTHENTICATION/AUTHORIZATION GATES OPEN.
+**Current subtask:** preserve the prototype evidence and exclusions. Connected-client token inspection, session binding, impersonation/revert, and authorization are separate unfinished P4 security work; do not infer them from PEER_VERIFIED.
 
 ### Verified at stated prototype scope
 - Stage 2A owner state model and Stage 2B injected Win32 adapter have focused Mock evidence.
@@ -142,11 +143,12 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 - Lifecycle quarantine is authoritative. Quarantined endpoints must not be ordinarily closed or reused.
 - Probe-only READY/STOP/STOPPED frames remain test-only and are not a production protocol.
 
-### Next tasks
+### Completion and remaining work
 1. The composed Orchestrator valid-control-flow case and all four existing Native behavior cases passed together in the full opt-in matrix: **9 passed in 1.17s** at `a61d65b`.
 2. The adapter/Stream regression passed: **48 passed in 1.75s** at `a61d65b`.
-3. P4.2 probe-matrix acceptance is complete at the stated fixed-child prototype scope. Preserve the explicit exclusions below; this does not close P4 authentication, authorization, Service, AppContainer, or storage enforcement gates.
-4. Resume P3 with the separate test-only v2-to-v3 migration entry point and preservation/fault matrix. Do not change the default database initializer or enable migration-on-open.
+3. P4.2 fixed-child prototype-matrix acceptance is complete at the stated scope.
+4. Connected-client token inspection, impersonation/revert, session binding, authorization, and production protocol remain unimplemented/unverified. These are not part of the completed prototype matrix.
+5. P3 migration remains independently active; do not change the default database initializer or enable migration-on-open.
 
 ### Explicit exclusions
 - No connected-client token inspection, impersonation, RevertToSelf, or AccessCheck.
@@ -156,6 +158,18 @@ Atomic, reversible migration; preservation and auditability of all legacy record
 
 ### P4.2 historical substage labels
 The labels Stage 2A, 2B, 2C, 2D-1, 2D-2, and 2D-3 are retained only to identify existing contracts and test evidence. They are subordinate historical checkpoints inside this work package, not project-wide roadmap phases. Stage 2D remains open.
+
+## P4.1 - Service identity and protected trust provisioning feasibility
+
+**Status:** ACTIVE DESIGN/FEASIBILITY; NO TRUSTED STORE OR SERVICE IDENTITY EXISTS.
+
+- Fixed logical provider-registry path and ancestor-role model are documented. Exact production owner/ACE/mask policy, effective-access proof under the restricted Service token, root-handle provenance, and native relative-open implementation remain open.
+- Pure provider-registry validation and injected protected-store contracts are candidate-only. No candidate is trusted; no native protected-store attestation producer or SCM Service exists.
+- TPM 2.0 NV counter remains a feasibility candidate for anti-rollback. The user's native read-only discovery/public-area probes observed five pre-existing indices; none is approved for adoption or mutation.
+- Separate Service-read and Provisioner-increment PolicyCommandCode + PolicySigned branches combined by PolicyOR are a reference-policy candidate. Pure digest/cpHashA/aHash helpers and deterministic tests are implemented; the user reported **41 passed** at commit `be02144`.
+- Latest documentation specifies a trial-session digest cross-check only on a disposable VM. No native policy-session implementation exists; no TPM command/session has been run for this stage, and no NV contents or persistent TPM state have been changed.
+- Immediate next step: finish exact TPM command marshalling, public-only test-key Name construction, structurally valid trial-mode PolicySigned signature encoding, same-context TBS lifecycle, response parsing, and cleanup review before implementing any opt-in diagnostic.
+- This work does not establish Service identity, key custody, CNG key ACLs, provider trust, NV authorization, or production rollback resistance.
 
 ## P4 - Remaining native security work
 

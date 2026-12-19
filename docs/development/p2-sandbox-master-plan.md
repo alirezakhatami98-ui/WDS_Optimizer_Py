@@ -1,10 +1,10 @@
 # WDS Optimizer Sandbox - Master Plan
 
-**Last reconciled:** 2026-12-19
+**Last reconciled:** 2026-12-20
 **Branch:** work/p2-windows-sandbox
 **Status:** Active engineering; NOT production-ready
 **Authoritative roadmap:** P0-P6 below.
-**Current active work packages:** P3 (V2-to-V3 migration readiness/cutover) and P4.2 (Native Endpoint prototype).
+**Current active work packages:** P3 (V2-to-V3 migration readiness/cutover) and P4.1 (Service identity/trust-registry feasibility, currently TPM rollback-anchor validation). P4.2's fixed-child Native Endpoint prototype matrix is complete at its bounded scope; authentication/authorization remain open.
 
 > This is the short, authoritative project map. It answers where we are, where we are going, what remains, and what blocks release. Detailed implementation evidence belongs in the execution log; package-level detail belongs in the workstream status. Historical A/B/C and Stage 1/2A/2B/2C/2D labels are retained only when referring to older designs or test records. They are not a second roadmap.
 
@@ -27,7 +27,7 @@ The current work is a prototype and security-foundation effort. It is not an aut
 | **P1 - Trusted Worker runtime and transport** | Curated runtime/bootstrap, subprocess IPC, protocol, Host Evaluator RPC, Supervisor mechanics. | **IMPLEMENTED IN SLICES; integration and verification gaps remain.** | Reproducible trusted-code end-to-end subprocess prototype; correct ownership and cleanup; no in-process fallback; legacy public route unchanged. |
 | **P2 - Durable Service state and recovery** | Durable Run state, versioned stores, action journal, recovery review, conservative resource ownership. | **V2 FOUNDATION EXISTS; V3 MODEL/ADAPTERS ARE PARTIALLY BUILT; CUTOVER NOT DONE.** | Versioned production store, atomic migration, recovery/lifecycle integration, and verified restart semantics. |
 | **P3 - V2-to-V3 migration and consumer cutover** | Retire active v2 journal writes safely; migrate existing records to immutable archive/quarantine; move lifecycle and consumers to v3. | **ACTIVE; NOT COMPLETE.** P3.1 largely complete; P3.2 partial; P3.3 migration entry point and P3.4 cutover remain. | Atomic, reversible migration; preservation of all records; no post-cutover v2 writes; all consumers version-aware. |
-| **P4 - Native Windows security enforcement** | Service/client identity, authenticated IPC, AppContainer, Job Object, handle isolation, ACLs, storage limits, native recovery evidence. | **ACTIVE ENGINEERING; RELEASE GATES OPEN.** P4.2 is the current Native Endpoint work package. | Direct native evidence for every accepted control under the intended deployment identity and supported OS matrix. |
+| **P4 - Native Windows security enforcement** | Service/client identity, authenticated IPC, AppContainer, Job Object, handle isolation, ACLs, storage limits, native recovery evidence. | **ACTIVE ENGINEERING; RELEASE GATES OPEN.** P4.2's fixed-child prototype matrix is complete at its stated scope. Current P4 feasibility work is under P4.1 (protected Service identity/trust provisioning and TPM rollback-anchor validation); authenticated IPC and all other native enforcement gates remain open. | Direct native evidence for every accepted control under the intended deployment identity and supported OS matrix. |
 | **P5 - End-to-end controlled integration** | Compose the verified runtime, Service/Supervisor, IPC, Host Evaluator, and result validation behind explicit gates. | **NOT COMPLETE; production wiring remains gated.** | One reproducible, gated end-to-end path with all prerequisite P1/P2/P4 exits satisfied. |
 | **P6 - Release qualification** | Adversarial testing, supported-platform matrix, performance, UX, documentation, residual-risk acceptance. | **NOT STARTED AS A RELEASE PHASE.** | Independent review and explicit acceptance of all release evidence and residual risks. |
 
@@ -53,12 +53,11 @@ The current work is a prototype and security-foundation effort. It is not an aut
 - No production Service entry point or migration-on-open behavior is enabled.
 
 ### P4.2 - Native Endpoint work package
-- Existing Launch, Connection, Stream, and Lifecycle components have a narrow disposable local-pipe prototype.
-- User-reported latest Orchestrator-focused Mock regression: **91 passed in 1.62s** at `cac9b06`.
+- The fixed-child Launch, Connection, Stream, and Lifecycle prototype matrix is **complete at its bounded prototype scope**.
+- User-reported Orchestrator-focused Mock regression: **91 passed in 1.62s** at `cac9b06`.
 - At `a61d65b`, user-reported adapter/Stream Mock regression: **48 passed in 1.75s**; opt-in Windows Native endpoint connection probe: **9 passed in 1.17s**.
 - Exact-child PID binding, bounded overlapped stream exchange, test-only correlated control flow, malformed-correlation rejection, peer disconnect, child exit, and quarantine behavior have evidence at their stated prototype scope.
-- Orchestrator is split into a pure-Python transition model and a separate owner-thread runtime composition façade. Its composed fixed-child Native happy path and the complete existing Native connection-probe matrix have passed. At `a61d65b`, the user reported 48 focused adapter/Stream Mock tests passed and 9 opt-in Windows Native probe tests passed. These remain prototype-scope results only.
-- This is not client authentication, authorization, a production protocol, Service transport, Worker activation, or arbitrary algorithm execution.
+- This does not establish connected-client authentication, authorization, production protocol, Service transport, Worker activation, or arbitrary algorithm execution. These remain separate P4 release gates; P4.2 security work is not complete merely because the fixed-child prototype matrix passed.
 
 ## 4. Release blockers - do not waive
 
@@ -76,12 +75,13 @@ Until all applicable gates are closed, production Worker activation and arbitrar
 
 | Order | Workstream | Next action | Completion evidence |
 |---|---|---|---|
-| 1 | Documentation governance | Keep this roadmap, the workstream status, and execution log synchronized without duplicating history. | One authoritative phase map; current package statuses and blockers are explicit. |
-| 2 | P4.2 | Reconcile the complete Native probe evidence and retain explicit prototype/security boundaries. | Current design, status, and execution log agree on the 9-test Native result and remaining exclusions. |
-| 3 | P3 | Close the archive-index naming contract, then translate the documented v2→v3 preservation matrix into a disposable test-only migration harness and rollback/commit-ambiguity tests. Keep external API compatibility and production-Service lifecycle integration as cutover gates. | Exact preservation, quarantine coverage, empty v3-only journals at migration, atomic rollback, and verified commit classification; active schema remains v2. |
-| 5 | P1/P4/P5 | Resolve remaining integration and native security gates in dependency order. | Evidence recorded per control; no gate inferred from mocks. |
+| 1 | Documentation governance | Keep this roadmap, workstream status, and execution log synchronized; do not duplicate historical evidence. | One authoritative P0-P6 map with current package status and blockers. |
+| 2 | P3 | Continue the disposable v2-to-v3 migration harness and preservation/rollback/commit-ambiguity matrix. Keep the active database/default initializer on v2. | Exact preservation, quarantine coverage, empty v3-only journals, atomic rollback, and verified commit classification. |
+| 3 | P4.1 | Complete the TPM trial-session marshalling/lifecycle review, then independently cross-check the software policy digests only on a disposable VM. The normal development TPM remains read-only. | Both branch digests and final PolicyOR digest match TPM2_PolicyGetDigest; no NV contents or persistent TPM state touched. |
+| 4 | P4.2 | Resume connected-client authentication/session binding and authorization design separately from the completed fixed-child transport prototype. | Native token/session evidence, guaranteed impersonation revert, authorization tests, and independent review. |
+| 5 | P4.3-P4.5 | Address Worker AppContainer/Job enforcement, hard per-Run/aggregate storage limits, and authenticated native evidence/recovery. | Direct evidence for each mandatory control under the intended deployment identity. |
 
-The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child prototype scope. The immediate P3 focus is **turning the documented v2→v3 preservation matrix into an executable migration contract**, beginning with the archive-index naming decision and disposable migration fixture. Do not migrate the user's active database or change the default initializer. P4.2 and all P4 security gates remain open where authentication, authorization, Service integration, AppContainer enforcement, and storage quotas are concerned.
+The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child prototype scope; connected-client authentication and authorization have not. P3 remains active and incomplete. The current P4.1 feasibility subtask is the TPM-backed trust-registry revision anchor: the pure policy calculator has passed the user's 41-test local run at `be02144`, and the next step is a trial-session digest cross-check design for a disposable VM only. Do not use the normal development TPM for trial-session experiments, define/read/increment NV state, migrate the active database, change the default initializer, or activate a Service/Worker. Hard storage quotas and all production identity/authorization controls remain release blockers.
 
 ## 6. Document map
 
