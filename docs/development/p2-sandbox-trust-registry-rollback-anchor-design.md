@@ -154,3 +154,40 @@ The implementation is split deliberately:
 - The first native adapter, when added, will use normal TBS priority and locality zero, with a bounded response buffer and an explicit opt-in diagnostic only. TBS submission remains synchronous and has no documented completion deadline; it must not run at app startup or in a latency-sensitive path.
 
 This stage only establishes deterministic wire-format handling. It does not establish TBS command access, NV index public-area attributes, authorization, counter contents, counter monotonicity, restricted Service-token access, TPM identity, or rollback resistance. No TPM command is submitted by the pure encoder/parser tests.
+
+
+## 12. Native read-only NV public-area inspection
+
+The opt-in Windows TBS diagnostic was extended to issue one `TPM2_NV_ReadPublic` request for each handle returned by the preceding bounded NV-handle discovery query. The user ran this diagnostic on the development machine after updating to commit `52c5c3f`.
+
+Observed discovery result:
+
+- TBS submission result: zero.
+- TPM response: successful; five handles returned; `moreData=false`.
+- Handles, in the returned order: `0x01410001`, `0x01410002`, `0x01410004`, `0x01880001`, and `0x01880011`.
+- Each of the five `TPM2_NV_ReadPublic` requests returned a parsed public area; each TBS context was created and closed successfully.
+- All five public areas used name algorithm `0x000B` (SHA-256). The parser validated each returned Name against the exact public area.
+
+Observed public-area summary (attributes are shown as the raw 32-bit TPMA_NV value):
+
+| NV handle | TPMA_NV attributes | TPM_NT | dataSize | authPolicy |
+|---|---:|---|---:|---|
+| `0x01410001` | `0x26040014` | COUNTER (1) | 8 | empty |
+| `0x01410002` | `0x22040014` | COUNTER (1) | 8 | empty |
+| `0x01410004` | `0x22020002` | ORDINARY (0) | 8 | empty |
+| `0x01880001` | `0x20061028` | BITS (2) | 8 | 32-byte policy digest |
+| `0x01880011` | `0x20060006` | ORDINARY (0) | 32 | empty |
+
+The two counter indices both advertise `AUTHWRITE`, `AUTHREAD`, and `NO_DA`; neither public area exposes an authorization secret. The first counter additionally has `ORDERLY` set, while the second does not. The second counter is therefore the more interesting *metadata-only durability candidate* for further standards and platform analysis, but it is not a WDS-owned or provisioned index. Its existence does not establish that WDS can authenticate to it, that its authorization is available to the product, or that its lifecycle/monotonic behavior is acceptable.
+
+The other three indices are not counter indices: one is `ORDINARY`, one is `BITS` (with a non-empty policy digest and `POLICYWRITE`), and one is `ORDINARY`. They are not candidates for the selected increment-only counter design.
+
+Important interpretation limits:
+
+- `TPM2_NV_ReadPublic` reveals public metadata only. It does not read NV contents, prove index ownership, identify the creating application, reveal `authValue`, prove authorization under the restricted Service token, or establish a trusted WDS device lineage.
+- The observed handles are pre-existing TPM state. They must not be adopted, incremented, redefined, undefined, or otherwise modified by WDS.
+- The diagnostic performed only public-area reads. No NV contents were read and no TPM state was changed.
+- The result is hardware-specific feasibility evidence, not a supported TPM profile or production qualification. Other devices may expose different indices and attributes.
+- The earlier discovery handle values must be recorded using the exact hexadecimal values derived from the native decimal results above; do not treat an index handle as a stable cross-device identity.
+
+Disposition: discovery and public-area inspection are successful. No existing NV index is approved for WDS use. The next design work must assess the non-`ORDERLY` counter's exact TPM semantics and authorization model, and define a dedicated index provisioning/identity strategy in a disposable VM before any state-changing TPM operation is considered.
