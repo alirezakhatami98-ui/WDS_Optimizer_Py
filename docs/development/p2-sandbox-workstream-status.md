@@ -512,3 +512,12 @@ The injected reader contract now requires a canonical Windows service SID shape 
 ### Native protected-file handle reader — first bounded slice
 
 Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platform-neutral bounded snapshot coordinator for an already-open file handle. It checks disk-file type, full volume/file identity, standard and attribute/tag metadata, rejects directory/reparse/delete-pending/multi-hard-link files, reads exact bounded content, verifies EOF, and compares metadata before/after the read. It does not open paths or establish trust. Owner/DACL, token, parent-chain, fixed-path opening, share-mode proof, and protected anchor remain separate unimplemented gates. No native probe has been run on the user's workstation.
+
+
+### P4 — handle-relative protected registry path walk
+
+- Added a pure traversal coordinator that validates canonical single-component names and opens each directory/file relative to the previously retained handle.
+- Required native adapter semantics are explicit: one component per relative open, no-follow reparse handling, read-only desired access, FILE_SHARE_READ only, and no object creation.
+- Validates every directory handle's type, directory/reparse/delete-pending metadata, 128-bit file identity, and same-volume binding; final file uses the bounded snapshot reader.
+- Child handles remain pinned as a set; cleanup is reverse-order and uncertain close failures quarantine handles without retry.
+- Mock tests only. No native NtCreateFile implementation, root-path bootstrap, owner/DACL/token checks, revision anchor, trust, Service installation, or machine ACL change.

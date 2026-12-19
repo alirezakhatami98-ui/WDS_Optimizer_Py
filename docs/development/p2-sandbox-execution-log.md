@@ -408,3 +408,11 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Added strict metadata and content checks: disk type, full FILE_ID_INFO identity, FILE_STANDARD_INFO, FILE_ATTRIBUTE_TAG_INFO, one hard link, no directory/reparse/delete-pending state, bounded exact read, EOF check, and stable before/after metadata.
 - The adapter does not open paths, set ACLs, inspect tokens, authenticate the revision anchor, or produce trust. Handle open/share-mode guarantees remain a caller precondition and must be implemented by a separately reviewed fixed-path opener.
 - No native test was run; native verification is reserved for a disposable VM.
+
+
+### 2026-12-19 — P4 handle-relative protected registry path walk
+
+- Added a platform-neutral component walker rooted at a borrowed trusted directory handle; every child component is opened relative to the previously opened directory handle, never as a concatenated absolute path.
+- Added canonical component validation, same-volume and unique-directory identity checks, reparse/directory/delete-pending rejection, bounded final-file snapshot integration, and explicit child-handle ownership.
+- Added reverse-order cleanup and fail-stop quarantine for uncertain close failures, plus Mock tests for malformed paths, reparse parents, volume changes, ancestor aliases, open failures, and cleanup failures.
+- This is a traversal coordinator contract only. No native relative-open adapter, root-path bootstrap, owner/DACL/token verifier, revision-anchor source, trust decision, Service installation, or machine ACL change was added.
