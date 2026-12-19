@@ -105,11 +105,11 @@ def _seed_legacy(path, *, quarantine=False):
     connection.close()
 
 
-def test_startup_review_composes_v3_and_archived_v2_without_merging_records(tmp_path):
+def test_startup_review_composes_v3_and_quarantined_archived_v2_without_merging_records(tmp_path):
     path = _database(tmp_path)
     store, verifier = _store_verifier(path)
     attempt = _create_unresolved_action(store)
-    _seed_legacy(path)
+    _seed_legacy(path, quarantine=True)
     v3_calls = []
     legacy_calls = []
 
@@ -128,20 +128,18 @@ def test_startup_review_composes_v3_and_archived_v2_without_merging_records(tmp_
     assert report.unresolved_run_ids == ("run-startup",)
     assert len(report.run_reviews) == 1
     item = report.run_reviews[0]
-    assert item.status is StartupRunStatus.ACTION_ATTEMPTS_REQUIRE_REVIEW
+    assert item.status is StartupRunStatus.LEGACY_QUARANTINE_PRESENT
     assert [row.operation_id for row in item.recovery.recovery_assessment.unresolved_action_attempts] == [
         attempt.operation_id
     ]
-    assert item.legacy_recovery.status is LegacyRecoveryStatus.LEGACY_OPERATIONS_PENDING
-    assert item.legacy_evidence is not None
-    assert item.legacy_evidence.operation_assessments[0].status is (
-        LegacyEndpointEvidenceStatus.EVIDENCE_NOT_AVAILABLE
-    )
+    assert item.legacy_recovery.status is LegacyRecoveryStatus.LEGACY_QUARANTINE_PRESENT
+    assert item.legacy_evidence_suppressed_by_quarantine
+    assert item.legacy_evidence is None
     assert item.recovery.endpoint_assessments[0].status is (
         EndpointEvidenceReviewStatus.EVIDENCE_NOT_AVAILABLE
     )
     assert v3_calls == [("v3-pending-1", "workspace-v3")]
-    assert legacy_calls == ["legacy-pending-1"]
+    assert legacy_calls == []
 
 
 def test_unresolved_legacy_quarantine_suppresses_archived_evidence_provider(tmp_path):
