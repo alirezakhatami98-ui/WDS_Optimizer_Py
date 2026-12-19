@@ -466,3 +466,12 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Specified exact-generation matching, update ordering, crash/uncertain-increment recovery, fail-closed behavior, and explicit re-enrollment after TPM clear/replacement/key loss.
 - Documented TBS as a low-level TPM command transport; exact NV public area/authorization, hierarchy, command availability, restricted Service token access, and hardware qualification remain open.
 - Documentation only. No TBS call, TPM command, NV index, key, registry, provisioning, ACL mutation, Service activation, or machine state change. P3/Stage 3 remains blocked; disk quota unresolved.
+
+
+### 2026-12-20 — P4 read-only TPM/TBS availability probe
+
+- Added an injected, fail-closed coordinator and a Windows ctypes adapter for TPM device-version metadata and TPM 2.0 TBS context create/close.
+- The opt-in native probe submits no TPM command and does not enumerate/read/write NV or mutate TPM state.
+- Avoids interpreting the disputed `TPM_DEVICE_INFO.structVersion` field and reserved metadata; only the documented TPM version field is used.
+- Added Mock coverage for TPM 1.2/no TPM, TBS failures, malformed metadata, context lifecycle, and cleanup failure.
+- Native opt-in: `WDS_RUN_WINDOWS_TBS_READ_ONLY_PROBE=1`. User execution pending. The probe does not establish NV access/capacity, restricted Service identity, or rollback resistance.

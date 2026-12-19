@@ -572,3 +572,12 @@ Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platfo
 - Defined exact-generation acceptance, crash-safe update ordering, fail-closed handling for both mismatch directions, indeterminate TPM increment results, and explicit re-enrollment after TPM clear/replacement/key loss.
 - Reviewed Microsoft TBS command submission and TCG NV counter semantics. TBS is a command transport, not a high-level NV API; exact command authorization, availability, and restricted-token behavior remain unqualified.
 - Design only: no TBS/TPM command, NV index, key, registry, provisioning, ACL mutation, Service, or machine state change. Protected-store trust remains unavailable/candidate-only. Stage 3 is not ready.
+
+
+### P4 — Read-only TPM/TBS availability probe (first native boundary)
+
+- Added an injected coordinator and thin Windows ctypes adapter for `Tbsi_GetDeviceInfo`, TPM 2.0 `Tbsi_Context_Create`, and `Tbsip_Context_Close`.
+- Native probe is opt-in via `WDS_RUN_WINDOWS_TBS_READ_ONLY_PROBE=1`; it submits no TPM command and performs no NV operation or TPM state mutation.
+- Success is intentionally named `TBS_TPM20_CONTEXT_AVAILABLE`; it proves only reported TPM 2.0 metadata and successful context lifecycle for the current process identity.
+- No NV enumeration/capacity/read permission, counter existence, command submission, restricted Service identity, provisioning, or anti-rollback guarantee is established.
+- TBS API completion deadline is undocumented; do not call from app startup or latency-sensitive paths. Native user run pending.

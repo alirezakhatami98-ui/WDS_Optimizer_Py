@@ -407,3 +407,18 @@ The current feasibility candidate is specified in `p2-sandbox-trust-registry-rol
 A registry is acceptable only when its signed generation exactly equals the independently read TPM counter. Mismatch in either direction is unavailable/rejected; no old-registry fallback is permitted. TPM clear/replacement/key loss requires explicit re-enrollment and invalidates the old trust lineage. The design does not claim resistance to local Administrator/SYSTEM or platform-owner compromise.
 
 The candidate depends on exact NV authorization and lifecycle policy, TBS/TPM native qualification, crash/power-loss tests, protected path/ACL gates, and independent review. Until then, the protected-store result remains unavailable/candidate-only.
+
+
+## 14. Read-only TPM/TBS feasibility probe — first native boundary
+
+Added a deliberately narrow, opt-in Windows probe using only `Tbsi_GetDeviceInfo`, `Tbsi_Context_Create`, and `Tbsip_Context_Close`.
+
+- The probe reports TPM 2.0 metadata and whether the current process can create and close a TPM 2.0 TBS context.
+- It submits no TPM command and does not enumerate, read, define, increment, undefine, clear, or reconfigure NV indices or any TPM object.
+- It does not retrieve owner authorization, change TBS command-blocking policy, start/configure the product Service, or change machine security state.
+- It uses the returned `tpmVersion` field only. The public `TPM_DEVICE_INFO.structVersion` wording conflicts with the Windows SDK header's `structVersion = 1` comment; reserved fields are not interpreted.
+- A successful result means only `TBS_TPM20_CONTEXT_AVAILABLE`. It does not prove command submission, NV enumeration, NV read authorization, NV capacity, existence of a TPM counter, or anti-rollback behavior.
+- TBS APIs are synchronous and the published API contract does not provide a completion deadline. The native probe is therefore opt-in and must not run on application startup or a latency-sensitive path.
+- The adapter is injected/testable and fails closed on API errors, malformed outputs, missing context handles, or context-close failure.
+
+Native execution is gated by `WDS_RUN_WINDOWS_TBS_READ_ONLY_PROBE=1` and is intended for an explicit local diagnostic. The current workstation run is still required. This is not a Service-token test; actual restricted-Service-SID access remains a later disposable-VM gate.
