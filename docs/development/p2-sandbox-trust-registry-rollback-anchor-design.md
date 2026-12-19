@@ -302,9 +302,9 @@ A policy authorization is not a substitute for index-lifecycle protection. The S
 
 ### 14.5 Required implementation and qualification sequence
 
-1. Implement a pure-Python reference calculator for the selected policy branches and TPM2_PolicyOR, with strict fixed-width TPM encoding and no native calls.
-2. Add known-answer tests for policy command-code updates, signed-branch digest updates, TPM2_PolicyOR, branch ordering, wrong key Name, wrong command code, wrong policyRef, and malformed digest inputs.
-3. Independently reproduce the reference digests using TPM trial sessions and TPM2_PolicyGetDigest() on a disposable VM. Trial sessions must not define an NV index or modify persistent TPM state.
+1. **Completed:** implement a pure-Python reference calculator for the selected policy branches, TPM2_PolicyOR, NV_Read/NV_Increment cpHashA, and PolicySigned aHash, with strict fixed-width inputs and no native calls.
+2. **Completed:** add deterministic known-answer and rejection tests for command-code updates, signed-branch digest updates, TPM2_PolicyOR, branch ordering, key Names, command hashes, authorization qualifiers, and malformed inputs. The user's local run on commit `be02144` reported 41 passed.
+3. **Next, design-only until separately approved:** independently reproduce both branch digests and the final authPolicy using TPM trial sessions and TPM2_PolicyGetDigest() on a disposable VM. The trial-session command sequence and its limitations are specified in section 15. No NV index is defined, read, or incremented.
 4. Implement a read-only native policy-session diagnostic, gated by an explicit opt-in, and verify it under the actual restricted Service token. It may read public metadata and a purpose-built disposable test fixture only after that fixture has been separately approved and provisioned.
 5. In a disposable VM only, provision a dedicated test counter with the reviewed policy and distinct test keys. Verify that the Service-read key succeeds for NV_Read and fails for NV_Increment, and that the Provisioner key succeeds for NV_Increment but fails for NV_Read. Verify wrong-key, wrong-command, replayed nonce, expired authorization, wrong cpHashA, and wrong policyRef all fail closed.
 6. Verify that ordinary users cannot invoke the Service-read private key and that the Service cannot invoke the Provisioner private key or obtain increment authorization through IPC, CNG, or TBS.
@@ -312,8 +312,89 @@ A policy authorization is not a substitute for index-lifecycle protection. The S
 
 ### 14.6 Current disposition
 
-Selected for implementation as a reference-policy candidate: two PolicyCommandCode + PolicySigned branches combined by TPM2_PolicyOR, with policy-only NV read/write authorization and separate read/increment signing keys.
+Selected as the reference-policy candidate: two PolicyCommandCode + PolicySigned branches combined by TPM2_PolicyOR, with policy-only NV read/write authorization and separate read/increment signing keys.
 
-Not yet frozen or provisioned: exact key templates and names, signing algorithms, policy-reference bytes, authorization lifetime, TPM policy digest test vectors, CNG provider/ACL design, restricted-token behavior, TBS session command profile, index lifecycle protection, and independent security review.
+The pure reference calculator and its deterministic tests are implemented. The local test run on `be02144` reported 41 passed. The calculated cpHashA and aHash values are software known-answer results; they have not yet been independently reproduced by a TPM.
 
-The existing development TPM remains read-only. The next code change may add only the pure reference policy calculator and deterministic unit tests. TPM trial-session diagnostics, native policy sessions, NV definition, and all increment experiments remain separate opt-in stages; no local TPM test is requested at this point.
+Not yet frozen or provisioned: exact key templates and names, signing algorithms, authorization lifetime, CNG provider/ACL design, restricted-token behavior, TBS session command profile, index lifecycle protection, and independent security review.
+
+The existing development TPM remains read-only. The next permitted implementation stage is a separately reviewed, opt-in trial-session diagnostic on a disposable VM. It must use only transient session/public-object resources and must not access NV contents or issue NV mutation commands. Native policy sessions, NV definition, and all increment experiments remain separate later stages.
+
+
+## 15. Trial-session cross-check design — non-persistent feasibility stage
+
+### 15.1 Purpose and boundary
+
+The software reference calculator is now covered by deterministic known-answer tests. The next independent check is to ask a TPM to calculate the same policy digests using a **trial policy session**, then compare the returned values from `TPM2_PolicyGetDigest` with the software reference.
+
+This is a digest cross-check only. It is not an NV authorization test, an access-control test, a counter read, or evidence that either Windows identity can use a signing key. It must run only in a disposable VM whose TPM/vTPM state is dedicated to this experiment. The user's normal development TPM remains untouched.
+
+The experiment is limited to transient resources and these TPM commands:
+
+- `TPM2_StartAuthSession` with `sessionType = TPM_SE_TRIAL`;
+- `TPM2_LoadExternal` for fixed public-only test keys, if required to establish the exact key Names used by `TPM2_PolicySigned`;
+- `TPM2_PolicyCommandCode`;
+- `TPM2_PolicySigned` in trial mode;
+- `TPM2_PolicyGetDigest`;
+- `TPM2_PolicyOR`;
+- `TPM2_FlushContext` for explicit cleanup.
+
+No `TPM2_NV_Read`, `TPM2_NV_Increment`, `TPM2_NV_DefineSpace`, `TPM2_NV_UndefineSpace`, hierarchy command, key-persistence command, TPM clear, or provisioning action is in scope. No pre-existing NV handle is passed to this sequence. Public-only test keys are transient objects, not persistent keys; no private key or signing operation is required.
+
+### 15.2 Expected command sequence
+
+Run the sequence independently for the Service-read branch and the Provisioner-increment branch, using the corresponding fixed public test key and policyRef:
+
+1. Create a fresh TBS context and start a trial policy session using SHA-256. The session and all subsequent TPM handles must remain within that same TBS context; do not assume session or object handles survive context closure or are portable between contexts.
+2. Load the fixed public-only test key as a transient external object and obtain/verify its TPM Name. The Name must byte-for-byte equal the Name supplied to the software reference calculator. A mismatch aborts the experiment before policy evaluation.
+3. Issue `TPM2_PolicyCommandCode` with exactly `TPM_CC_NV_Read` for the read branch or `TPM_CC_NV_Increment` for the increment branch.
+4. Issue `TPM2_PolicySigned` with that transient public object, the branch-specific policyRef, and structurally valid command parameters. In trial mode the TPM does not validate the signature and does not produce an authorization ticket; it updates the policy digest as if a valid signed authorization had been supplied. Therefore this step must not be mistaken for proof that a signature is valid or that a private key is available.
+5. Call `TPM2_PolicyGetDigest` and compare the result with the corresponding software branch digest. A mismatch is a hard failure; do not continue to the PolicyOR comparison.
+6. Issue `TPM2_PolicyOR` with the two software-computed branch digests in the exact frozen order: Service-read first, Provisioner-increment second.
+7. Call `TPM2_PolicyGetDigest` again and compare the result with the software-computed final `authPolicy`.
+8. Flush the trial session and transient external public object, then close the TBS context. If explicit cleanup fails, discard the context and report cleanup failure; never reuse uncertain handles.
+
+Repeat with the other branch as the active trial-session path. Both independent paths must produce their expected branch digest and the same final PolicyOR digest.
+
+### 15.3 Interpretation limits of trial mode
+
+TCG specifies that policy commands in a trial session update the policy digest without performing the validations that would be performed in a real policy session. In particular, `TPM2_PolicySigned` does not validate the signature in trial mode. `TPM2_PolicyOR` also assumes that the current digest matches one of the supplied branch digests in trial mode; it does not prove branch-membership enforcement. The experiment therefore validates TPM-side digest calculation and command marshalling only.
+
+It does **not** validate:
+
+- the validity or freshness of a PolicySigned signature;
+- nonce replay resistance, expiration enforcement, or cpHashA enforcement;
+- the real-session PolicyOR branch-membership check;
+- NV index authorization, counter value, or counter durability;
+- CNG key ACLs, private-key custody, Service SID restrictions, or Provisioner separation;
+- TBS access under the actual restricted Service token;
+- any production TPM profile or hardware compatibility.
+
+Those require later, separately scoped tests. A successful trial-session result must not be described as authorization success or production readiness.
+
+### 15.4 TBS lifecycle and failure handling
+
+The diagnostic must own the complete TBS context, transient public-object handles, and trial-session handle. It must use a fixed command allowlist, bounded command/response buffers, strict TPM response parsing, and one submission per command. TBS transport status and TPM response code must be reported independently.
+
+No automatic retry is permitted for a failed or uncertain command. If a command response is malformed, the TPM response is nonzero, a context operation fails, or cleanup cannot be confirmed, stop the sequence, discard the TBS context, and report the exact stage as unavailable. Since the experiment contains no NV mutation command, it must not attempt recovery by issuing a second command.
+
+The diagnostic must be explicitly opt-in and must not run at application startup or in a latency-sensitive path. The TBS context/session lifecycle, command marshalling, public-key Name construction, and disposable-VM reset/reprovision procedure require code review before implementation. A trial session is non-persistent policy state, but it still consumes TPM/TBS transient resources and therefore requires bounded lifetime and cleanup.
+
+### 15.5 Acceptance criteria
+
+The trial-session stage is accepted only when all of the following hold on the disposable VM:
+
+- both public test-key Names exactly match the software inputs;
+- the read-branch digest returned by the TPM matches the software read-branch digest;
+- the increment-branch digest returned by the TPM matches the software increment-branch digest;
+- the TPM-computed PolicyOR digest matches the software final authPolicy from both branch paths;
+- TBS return values and TPM response codes are independently successful for every command;
+- all transient resources are explicitly flushed or the TBS context is discarded;
+- no NV index is read, defined, incremented, or otherwise changed.
+
+A pass establishes only independent TPM agreement for this fixed digest profile. It does not close key-custody, authorization, Service identity, protected-path, TPM lifecycle, or production qualification gates.
+
+### 15.6 Standards references
+
+- TCG, TPM 2.0 Library Specification, Part 3: Commands, v1.84: Enhanced Authorization trial-session behavior and `TPM2_PolicySigned` digest/signature semantics: https://trustedcomputinggroup.org/wp-content/uploads/TPM-Rev-2.0-Part-3-Commands-01.38.pdf
+- Microsoft, `Tbsip_Submit_Command`: TBS command submission interface and locality/priority parameters: https://learn.microsoft.com/en-us/windows/win32/api/tbs/nf-tbs-tbsip_submit_command
