@@ -473,3 +473,12 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - This is not native evidence. The current token reader does not inspect restricted SIDs/privileges, no SCM Service exists, no protected registry or CNG private key exists, and Host client authentication remains open.
 - Next: independently review the identity/provisioning design, then implement only a pure registry parser/validator with no default trusted keys and an injected protected-store interface that remains unavailable in production until native ACL/identity gates pass.
 - User-reported Windows evidence at `77ac615`: CNG native known-answer and altered-message rejection probe **1 passed in 0.28s**; focused CNG/profile tests **17 passed, 1 skipped**; full 24-file v3 sandbox suite **374 passed, 1 skipped in 21.00s**. These results validate only the stated cryptographic adapter/profile and current Python suite, not Service trust or production security.
+
+
+### P4 — Pure provider registry validation slice
+
+- Added a platform-neutral canonical JSON parser and semantic validator for the version-1 provider registry. It has no filesystem access and embeds no trusted keys.
+- Requires an externally supplied expected registry revision and trust-policy version; validates canonical encoding, duplicate keys, exact fields, freshness, closed signature profile, P-256 point/thumbprint, unique provider-key identities, unique key material, exact allowlists, and key activation/retirement/revocation intervals.
+- Candidate matching binds exact provider, key, build, service instance, evidence class, resource type, capability, and complete collection interval. Revoked keys are rejected; retired keys are only historical candidates when explicitly permitted and the collection interval is wholly within their validity window.
+- Every result remains `CANDIDATE_ONLY`; `ProviderKeyCandidate.trusted` is always false. No protected-store attestation, native ACL, provider authentication, signature verification, evidence backend, Lifecycle, or reconciliation integration exists.
+- User tests required: new registry test module plus crypto-profile/CNG/evidence regressions, followed by the full v3 sandbox test set.

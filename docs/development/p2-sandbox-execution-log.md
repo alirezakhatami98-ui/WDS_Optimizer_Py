@@ -362,3 +362,13 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added a proposed identity/provisioning design selecting LocalService plus a dedicated restricted service SID for feasibility testing, a protected Program Files Service image, a read-only ProgramData trust registry, explicit elevated provisioning, and fixed product-owned provider code.
 - No code, SCM configuration, machine ACL, registry, key material, active DB, migration, native resource, Service activation, or Worker behavior changed.
 - Next: independent review, then a pure registry parser/validator and injected protected-store contract that cannot return trusted keys without an explicit protected-store attestation. Native identity/ACL tests remain mandatory before production trust.
+
+
+### P4 — Pure provider registry validation slice
+
+- Added `service_action_v3_legacy_quarantine_registry.py` and its dedicated tests.
+- The parser accepts only canonical UTF-8 JSON, exact closed root/record schemas, bounded records, sorted unique allowlists, canonical timestamps, exact externally supplied revision/policy, and fresh snapshots.
+- Validates public P-256 points and thumbprints using the frozen profile helper; prohibits duplicate provider/key/policy identities and public-key material reuse.
+- Candidate selection checks exact provider/build/service/evidence/resource/capability binding and full collection interval. Revoked keys never match; retired keys can only be historical candidates when explicitly permitted.
+- All matches are explicitly untrusted candidates. No disk I/O, protected-store reader, native identity/ACL operation, CNG invocation, provider authentication, or Lifecycle wiring was added.
+- The tests use only the P-256 generator public point as a public fixture; no private key or production trust anchor is stored.

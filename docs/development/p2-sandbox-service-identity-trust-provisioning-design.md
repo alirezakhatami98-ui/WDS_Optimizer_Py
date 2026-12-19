@@ -174,3 +174,19 @@ The next safe sequence is:
 5. Only after native gates and independent review, implement protected provisioning and connect the registry to the evidence backend.
 
 Until those gates pass, `verify_evidence_bundle` without a trusted backend remains `UNAVAILABLE`, and no reconciliation event may clear quarantine.
+
+
+## 11. Pure registry parser and candidate-matching slice
+
+The first implementation slice is deliberately platform-neutral and performs no filesystem access:
+
+- Parse only canonical UTF-8 JSON with duplicate-key rejection, exact closed field sets, bounded document/record counts, and deterministic record ordering.
+- Bind every record to one provider/key/trust-policy identity, the frozen CNG signature profile, one provider build, exact evidence/resource/service/capability allowlists, a validated P-256 SEC1 public key, and its exact SHA-256 thumbprint.
+- Require the caller to supply the expected registry revision and trust-policy version from a separate protected source. The registry document cannot establish its own rollback anchor.
+- Validate canonical UTC activation/retirement/revocation times, explicit ACTIVE/RETIRED/REVOKED state, and bounded snapshot freshness.
+- Reject duplicate identities, public-key material reuse, unknown fields, unsupported algorithms, wildcard scopes, malformed key points, policy drift, stale snapshots, and revision mismatch.
+- Candidate selection checks exact provider/build/service/evidence/resource/capability scope and the entire signed collection interval. Revoked keys never produce a candidate. Retired keys are candidate-only for historical evidence wholly inside their validity interval and only when the record explicitly permits historical verification.
+
+The output is named `ProviderKeyCandidate` and its `trusted` property is permanently false. The parser does not read or authenticate the protected registry path, validate its owner/DACL, verify the revision anchor's provenance, authenticate a provider, verify a signature, authorize an actor, validate proposition semantics, or establish native resource truth. A candidate is not an evidence-verification result and cannot satisfy an obligation.
+
+No default keys or test trust anchors are embedded in production code. Tests use the public P-256 generator point solely as a public test vector. The next separate gate is an injected protected-store read contract whose production implementation remains unavailable until native Service identity, ACL readback, file identity, and monotonic revision-anchor tests pass.
