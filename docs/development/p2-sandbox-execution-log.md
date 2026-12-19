@@ -230,3 +230,11 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Defined `BEGIN IMMEDIATE` revision CAS, exact retry idempotency, conflicting retry rejection, append-only database triggers, same-snapshot lifecycle consumption, and fail-closed behavior for missing/invalid actor or evidence verification.
 - Detailed design: `p2-sandbox-quarantine-reconciliation-design.md`.
 - Scope: documentation only. No source code, schema, database, Service route, authentication/evidence provider, migration, or native operation changed. Active database remains v2.
+
+
+### 2026-12-19 — P3 independent design review: obligation-scoped reconciliation
+
+- Identified a semantic gap in the operation-scoped event chain: independent historical and native-resource uncertainties could not be represented safely by one effective state.
+- Revised the design to use a deterministic immutable obligation registry and one append-only revision chain per obligation.
+- Required lifecycle to evaluate all gating obligations in one SQLite snapshot; a historical-only clarification cannot clear current-state or cleanup blockers.
+- Updated migration-readiness and workstream records. Documentation only; active DB remains v2 and no implementation or migration occurred.

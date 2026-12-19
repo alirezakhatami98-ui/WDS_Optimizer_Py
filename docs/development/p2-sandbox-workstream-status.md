@@ -343,3 +343,12 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Defined the event schema, actor/authorization provenance boundary, resource-scoped evidence-bundle contract, CAS/idempotency behavior, revocation semantics, lifecycle snapshot integration, and adversarial test matrix in `p2-sandbox-quarantine-reconciliation-design.md`.
 - Status: design only. The schema-v3 prototype is not deployed; the active Service database remains v2. No source code, database, startup path, native resource, or Service behavior changed.
 - Next: independent design review of the event-chain and evidence-verifier contracts, then isolated disposable-schema tests only. Do not implement an operator workflow or production migration as part of this design step.
+
+
+### P3 — Independent review: obligation-scoped reconciliation (2026-12-19)
+
+- Review finding: one event chain per legacy operation could not safely distinguish historical interpretation from current resource identity/state and cleanup obligations.
+- Revised the design to materialize a complete, immutable, versioned obligation set per quarantine item and maintain an independent revision chain per obligation.
+- Lifecycle clears a quarantine item only when all policy-required obligations are independently reconciled with valid resource-appropriate evidence; informational obligations cannot override required blockers.
+- Added obligation coverage, partial-resolution, cross-obligation chain, and policy-mapping adversarial tests to the design contract.
+- Documentation only; no source code, schema, database, Service route, or runtime behavior changed.
