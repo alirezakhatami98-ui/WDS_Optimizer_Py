@@ -277,6 +277,12 @@ The policy itself does not understand Windows SIDs, Service SIDs, or process tok
 
 TPM2_PolicySigned() does not require authorization to use the public verification key; possession and protection of the corresponding private signing key are therefore the critical authority boundary. The public keys and their Names are not secrets. A key ACL or non-exportability claim must be validated independently and is not inferred from a TPM key's existence.
 
+### 14.3.1 Normative digest and expiration details
+
+The reference calculator follows the TCG PolicyUpdate rule for TPM2_PolicySigned: first extend the prior digest with TPM_CC_PolicySigned and the authObject Name, then perform a second hash extension with policyRef. This is intentionally two hash operations; TPM2B size fields are not included. The authorization signature is a separate calculation over nonceTPM, the signed 32-bit expiration value, cpHashA, and policyRef; those qualifiers do not become additional inputs to the policyDigest. The policy calculator does not generate or verify signatures.
+
+For the selected one-operation authorization profile, expiration is a positive, bounded number of seconds measured from generation of the fresh nonceTPM. The signature must include that exact expiration value. Negative expiration values are excluded because they request a non-NULL authorization ticket path and introduce additional ticket/timeout lifecycle that this design does not need. Zero expiration is excluded because it would remove the finite lifetime bound. The actual bound must be selected against measured TBS/TPM command latency and the supported platform matrix, then frozen in the policy version. A fresh session and nonce are still mandatory; expiration is not a substitute for nonce binding or cpHashA.
+
 ### 14.3 Replay, command binding, and policy-session lifecycle
 
 - Never use an empty nonceTPM, empty cpHashA, or unbounded authorization for either branch.
