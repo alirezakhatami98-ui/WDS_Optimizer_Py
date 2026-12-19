@@ -87,13 +87,14 @@ def attestation(raw: bytes) -> ProtectedRegistryAttestation:
         no_unexpected_aces=True,
         no_reparse_points=True,
         hard_link_count=1,
-        file_identity_before=(10, 20),
-        file_identity_after=(10, 20),
+        file_identity_before=(10, b"\x01" * 16),
+        file_identity_after=(10, b"\x01" * 16),
         opened_read_only=True,
         revision_anchor_authenticated=True,
         revision_anchor_source_id=REVISION_ANCHOR_ID,
         revision_anchor_revision=7,
         revision_anchor_policy_version=POLICY,
+        revision_anchor_registry_sha256=hashlib.sha256(raw).hexdigest(),
         registry_content_sha256=hashlib.sha256(raw).hexdigest(),
     )
 
@@ -172,8 +173,8 @@ def test_security_attestations_require_exact_boolean_type(field):
     ({"owner_sid": "S-1-5-21-1"}, "OWNER_MISMATCH"),
     ({"dacl_policy_id": "PERMISSIVE"}, "DACL_POLICY_MISMATCH"),
     ({"hard_link_count": 2}, "HARD_LINK_COUNT_INVALID"),
-    ({"file_identity_after": (10, 21)}, "FILE_IDENTITY_UNSTABLE"),
-    ({"file_identity_before": (True, 20)}, "FILE_IDENTITY_UNSTABLE"),
+    ({"file_identity_after": (10, b"\x02" * 16)}, "FILE_IDENTITY_UNSTABLE"),
+    ({"file_identity_before": (True, b"\x01" * 16)}, "FILE_IDENTITY_UNSTABLE"),
     ({"revision_anchor_source_id": "SAME_FILE"}, "ANCHOR_SOURCE_INVALID"),
     ({"revision_anchor_revision": 6}, "CONTENT_INVALID"),
     ({"revision_anchor_policy_version": "other-policy"}, "CONTENT_INVALID"),
@@ -189,6 +190,37 @@ def test_invalid_protected_store_claims_reject(changes, code):
     )
     assert result.status is ProtectedStoreStatus.REJECTED
     assert code in result.issue_code
+
+
+def test_registry_bytes_must_match_independent_revision_anchor_digest():
+    reader = valid_reader()
+    raw = reader.observation.raw_registry
+    bad = replace(reader.observation.attestation, revision_anchor_registry_sha256="0" * 64)
+    reader.observation = ProtectedRegistryRead(raw, bad)
+    result = read_protected_registry_candidate(
+        reader, expected_service_sid=bad.service_sid, now_utc=NOW
+    )
+    assert result.status is ProtectedStoreStatus.REJECTED
+    assert result.issue_code == "PROTECTED_REVISION_ANCHOR_CONTENT_MISMATCH"
+    assert result.registry is None
+
+
+@pytest.mark.parametrize("file_identity", [
+    (10, b"\x01" * 15),
+    (10, b"\x01" * 17),
+    (10, bytearray(b"\x01" * 16)),
+    (True, b"\x01" * 16),
+])
+def test_file_identity_requires_volume_serial_and_128_bit_file_id(file_identity):
+    reader = valid_reader()
+    raw = reader.observation.raw_registry
+    bad = replace(reader.observation.attestation, file_identity_before=file_identity)
+    reader.observation = ProtectedRegistryRead(raw, bad)
+    result = read_protected_registry_candidate(
+        reader, expected_service_sid=bad.service_sid, now_utc=NOW
+    )
+    assert result.status is ProtectedStoreStatus.REJECTED
+    assert result.issue_code == "PROTECTED_REGISTRY_FILE_IDENTITY_UNSTABLE"
 
 
 def test_service_sid_must_match_expected_running_identity():

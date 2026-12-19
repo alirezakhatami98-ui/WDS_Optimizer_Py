@@ -22,7 +22,8 @@ REGISTRY_PATH_ID = "WDS_PROVIDER_TRUST_REGISTRY_V1"
 DACL_POLICY_ID = "WDS_PROVIDER_REGISTRY_READONLY_V1"
 REVISION_ANCHOR_ID = "WDS_MACHINE_PROTECTED_REVISION_ANCHOR_V1"
 SYSTEM_SID = "S-1-5-18"
-MAX_FILE_ID = (1 << 64) - 1
+MAX_FILE_ID = (1 << 64) - 1  # FILE_ID_INFO.VolumeSerialNumber
+FILE_ID_BYTES = 16  # FILE_ID_INFO.FileId is FILE_ID_128
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _SERVICE_SID = re.compile(r"^S-1-5-80-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})$")
@@ -63,13 +64,14 @@ class ProtectedRegistryAttestation:
     no_unexpected_aces: bool
     no_reparse_points: bool
     hard_link_count: int
-    file_identity_before: tuple[int, int]
-    file_identity_after: tuple[int, int]
+    file_identity_before: tuple[int, bytes]
+    file_identity_after: tuple[int, bytes]
     opened_read_only: bool
     revision_anchor_authenticated: bool
     revision_anchor_source_id: str
     revision_anchor_revision: int
     revision_anchor_policy_version: str
+    revision_anchor_registry_sha256: str
     registry_content_sha256: str
 
 
@@ -126,7 +128,10 @@ def _valid_file_identity(value: object) -> bool:
     return (
         isinstance(value, tuple)
         and len(value) == 2
-        and all(type(part) is int and 0 <= part <= MAX_FILE_ID for part in value)
+        and type(value[0]) is int
+        and 0 <= value[0] <= MAX_FILE_ID
+        and type(value[1]) is bytes
+        and len(value[1]) == FILE_ID_BYTES
     )
 
 
@@ -188,8 +193,13 @@ def read_protected_registry_candidate(
         return _rejected("PROTECTED_REGISTRY_DACL_DIGEST_INVALID")
     if not isinstance(attestation.registry_content_sha256, str) or not _SHA256.fullmatch(attestation.registry_content_sha256):
         return _rejected("PROTECTED_REGISTRY_CONTENT_DIGEST_INVALID")
-    if hashlib.sha256(observation.raw_registry).hexdigest() != attestation.registry_content_sha256:
+    if not isinstance(attestation.revision_anchor_registry_sha256, str) or not _SHA256.fullmatch(attestation.revision_anchor_registry_sha256):
+        return _rejected("PROTECTED_REVISION_ANCHOR_CONTENT_DIGEST_INVALID")
+    actual_registry_sha256 = hashlib.sha256(observation.raw_registry).hexdigest()
+    if actual_registry_sha256 != attestation.registry_content_sha256:
         return _rejected("PROTECTED_REGISTRY_CONTENT_DIGEST_MISMATCH")
+    if actual_registry_sha256 != attestation.revision_anchor_registry_sha256:
+        return _rejected("PROTECTED_REVISION_ANCHOR_CONTENT_MISMATCH")
     if type(attestation.hard_link_count) is not int or attestation.hard_link_count != 1:
         return _rejected("PROTECTED_REGISTRY_HARD_LINK_COUNT_INVALID")
     if (
