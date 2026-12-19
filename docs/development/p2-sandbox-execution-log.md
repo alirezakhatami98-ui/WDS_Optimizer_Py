@@ -309,3 +309,12 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - User Windows evidence: focused tests **33 passed**; full v3 sandbox test set **320 passed**.
 - Updated the consumer-boundary record: current lifecycle and recovery-candidate queries both remain fail-closed on the immutable seed. Any future event-derived resolution must update both consumers against one verified effective-state model.
 - No authenticated actor ingress, provider registry/trust anchor, evidence store/verifier, Store event-write API, active DB migration, Service activation, Worker execution, or native resource action was added.
+
+### 2026-12-19 — P3 isolated evidence-envelope verifier contract
+
+- Added a pure immutable evidence envelope bound to the exact Service/Run/operation/obligation/policy/resource/evidence-class scope, provider metadata, challenge, sequence/epoch, collection interval, expiry, proposition, payload digest, and signature algorithm identifier.
+- Added canonical UTF-8 JSON payload validation, duplicate-key rejection, 1 MiB bound, exact object reference/digest checks, and class-specific freshness/collection-duration checks.
+- Added explicit provider backend gate states and closed structured outcomes. Missing backend and unavailable trust dependencies fail closed; only an explicit all-gates-accepted backend assessment can return ACCEPTED.
+- Added deterministic fake-backend tests only. The fake is not production trust and is not connected to Lifecycle, event writes, actor authorization, Service ingress, evidence storage, migration, or active DB.
+- No native provider, production crypto profile, trust root, challenge/revocation service, or resource-semantic verifier was implemented.
+- Local Windows test execution pending.

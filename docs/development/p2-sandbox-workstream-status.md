@@ -426,3 +426,12 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - User Windows evidence: focused tests **33 passed**; complete v3 sandbox test set **320 passed**.
 - This is fail-closed regression evidence only. Actor authentication, authorization, trusted provider provenance, evidence-object verification, freshness/revocation, resource-specific native truth, and event write API remain unimplemented.
 - Next: define and implement a non-production, pure evidence-verification contract with explicit unavailable/untrusted states and deterministic test providers; do not connect it to lifecycle authority or production trust until platform trust and independent review are complete.
+
+### P3 evidence-envelope verifier — isolated contract slice
+
+- Added an immutable exact-scope evidence envelope and canonical JSON payload validation (duplicate keys, non-canonical bytes, invalid UTF-8, and payloads over 1 MiB fail closed).
+- Bound evidence to the exact Service/Run/operation/obligation/policy/resource/evidence-class tuple and the event's expected immutable object reference and digest.
+- Added class-specific freshness/collection-duration checks and explicit backend gates for signature, provider trust, capability authorization, challenge/replay, revocation, and resource proposition.
+- Added closed result states ACCEPTED, REJECTED, INCOMPLETE, STALE, UNTRUSTED_PROVIDER, CONFLICT, and UNAVAILABLE. Without an injected backend the result is always UNAVAILABLE.
+- The deterministic fake backend is test-only. No production cryptographic profile, trust registry, challenge service, evidence store, provider, event-write API, actor authorization, Lifecycle integration, migration, or active DB behavior exists. No quarantine can be cleared by this slice.
+- Windows tests pending. Storage Policy and Service Identity remain blocked.
