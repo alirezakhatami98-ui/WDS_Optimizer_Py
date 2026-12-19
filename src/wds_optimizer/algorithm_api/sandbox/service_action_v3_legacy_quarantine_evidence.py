@@ -272,6 +272,19 @@ def canonical_envelope_bytes(envelope: EvidenceEnvelope) -> bytes:
     return json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
+def canonical_bundle_bytes(bundle: EvidenceBundle) -> bytes:
+    """Unambiguous content bytes covered by the immutable object digest."""
+    if not isinstance(bundle, EvidenceBundle):
+        raise EvidenceContractError("A typed EvidenceBundle is required.")
+    envelope = canonical_envelope_bytes(bundle.envelope)
+    signature = bundle.signature.encode("utf-8", errors="strict")
+    return (
+        len(envelope).to_bytes(8, "big") + envelope
+        + len(bundle.payload).to_bytes(8, "big") + bundle.payload
+        + len(signature).to_bytes(8, "big") + signature
+    )
+
+
 def _backend_status(value: BackendAssessment) -> tuple[VerificationStatus, tuple[str, ...]]:
     if not isinstance(value, BackendAssessment):
         return VerificationStatus.UNAVAILABLE, ("BACKEND_RESULT_INVALID",)
@@ -349,10 +362,16 @@ def verify_evidence_bundle(
         return result(VerificationStatus.UNAVAILABLE, "EVIDENCE_OR_TRUST_BACKEND_UNAVAILABLE")
     if bundle.object_ref != expected_object_ref or bundle.object_sha256 != expected_object_sha256:
         return result(VerificationStatus.REJECTED, "OBJECT_REFERENCE_OR_DIGEST_MISMATCH")
-    payload = _payload_object(bundle.payload)
-    digest = hashlib.sha256(bundle.payload).hexdigest()
-    if digest != envelope.payload_sha256 or digest != bundle.object_sha256:
-        return result(VerificationStatus.REJECTED, "PAYLOAD_OR_OBJECT_DIGEST_MISMATCH")
+    try:
+        payload = _payload_object(bundle.payload)
+    except EvidenceContractError:
+        return result(VerificationStatus.REJECTED, "PAYLOAD_CANONICALIZATION_INVALID")
+    payload_digest = hashlib.sha256(bundle.payload).hexdigest()
+    if payload_digest != envelope.payload_sha256:
+        return result(VerificationStatus.REJECTED, "PAYLOAD_DIGEST_MISMATCH")
+    object_digest = hashlib.sha256(canonical_bundle_bytes(bundle)).hexdigest()
+    if object_digest != bundle.object_sha256:
+        return result(VerificationStatus.REJECTED, "BUNDLE_OBJECT_DIGEST_MISMATCH")
     expected = (
         service_instance_id, obligation.run_id, obligation.operation_id,
         obligation.obligation_id, obligation.policy_version, obligation.resource_type,
@@ -392,6 +411,6 @@ __all__ = [
     "BackendAssessment", "Capability", "Challenge", "EvidenceBackend",
     "EvidenceBundle", "EvidenceClassPolicy", "EvidenceContractError",
     "EvidenceEnvelope", "Proposition", "ProviderTrust", "Revocation",
-    "VerificationResult", "VerificationStatus", "canonical_envelope_bytes",
-    "verify_evidence_bundle",
+    "VerificationResult", "VerificationStatus", "canonical_bundle_bytes",
+    "canonical_envelope_bytes", "verify_evidence_bundle",
 ]

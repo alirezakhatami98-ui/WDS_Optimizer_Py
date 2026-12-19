@@ -9,7 +9,7 @@ import pytest
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_legacy_quarantine_evidence import (
     BackendAssessment, Capability, Challenge, EvidenceBundle, EvidenceClassPolicy,
     EvidenceEnvelope, Proposition, ProviderTrust, Revocation, VerificationStatus,
-    verify_evidence_bundle,
+    canonical_bundle_bytes, verify_evidence_bundle,
 )
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_legacy_quarantine_policy import (
     build_legacy_quarantine_obligations,
@@ -49,7 +49,7 @@ def obligation():
 
 def bundle(ob=None, payload=b'{"complete":true,"file_id":"f-01"}', **changes):
     ob = ob or obligation()
-    digest = hashlib.sha256(payload).hexdigest()
+    payload_digest = hashlib.sha256(payload).hexdigest()
     fields = dict(
         schema_version=1, serialization="canonical-json-v1",
         verifier_policy_version=POLICY.verifier_policy_version,
@@ -69,9 +69,15 @@ def bundle(ob=None, payload=b'{"complete":true,"file_id":"f-01"}', **changes):
     )
     fields.update(changes)
     env = EvidenceEnvelope(**fields)
-    return EvidenceBundle(
-        f"evidence://sha256/{digest}", digest, env, payload,
+    provisional = EvidenceBundle(
+        "evidence://pending", "0" * 64, env, payload,
         "test-signature-not-cryptographic",
+    )
+    digest = hashlib.sha256(canonical_bundle_bytes(provisional)).hexdigest()
+    return replace(
+        provisional,
+        object_ref=f"evidence://sha256/{digest}",
+        object_sha256=digest,
     )
 
 
@@ -120,8 +126,7 @@ def test_digest_or_object_reference_substitution_rejected():
     b'{"a":1,"a":2}', b'{"a":1, "b":2}', b'{"a":NaN}', b'[]', b'',
 ])
 def test_duplicate_noncanonical_or_invalid_payload_rejected(payload):
-    with pytest.raises(ValueError):
-        verify(bundle(payload=payload), FakeBackend())
+    assert verify(bundle(payload=payload), FakeBackend()).status is VerificationStatus.REJECTED
 
 
 def test_oversized_payload_rejected():
