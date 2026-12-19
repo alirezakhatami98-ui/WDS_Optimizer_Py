@@ -65,6 +65,8 @@ _REQUIRED_TABLES = frozenset({
     "runs",
     "legacy_resource_operations_v2",
     "legacy_operation_quarantine",
+    "legacy_quarantine_obligations",
+    "legacy_quarantine_reconciliation_events",
     "action_attempts",
     "resource_incarnations",
     "resource_sequence_counters",

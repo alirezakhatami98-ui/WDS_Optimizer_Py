@@ -115,6 +115,68 @@ class SQLiteActionSchemaV3:
             FOREIGN KEY (operation_id) REFERENCES legacy_resource_operations_v2(operation_id),
             FOREIGN KEY (run_id) REFERENCES runs(run_id)
         );
+        CREATE TABLE legacy_quarantine_obligations (
+            obligation_id TEXT PRIMARY KEY,
+            operation_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            obligation_kind TEXT NOT NULL,
+            resource_type TEXT NOT NULL,
+            resource_key TEXT NOT NULL,
+            policy_version TEXT NOT NULL,
+            blocks_lifecycle INTEGER NOT NULL CHECK (blocks_lifecycle IN (0, 1)),
+            resolution_scope TEXT NOT NULL,
+            allowed_evidence_classes_json TEXT NOT NULL,
+            UNIQUE (operation_id, run_id, obligation_kind),
+            UNIQUE (obligation_id, operation_id, run_id),
+            FOREIGN KEY (operation_id)
+                REFERENCES legacy_operation_quarantine(operation_id)
+        );
+        CREATE TABLE legacy_quarantine_reconciliation_events (
+            decision_id TEXT PRIMARY KEY,
+            obligation_id TEXT NOT NULL,
+            operation_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            event_kind TEXT NOT NULL CHECK (event_kind IN ('RECONCILED', 'REOPENED')),
+            revision INTEGER NOT NULL CHECK (revision >= 1),
+            prior_decision_id TEXT,
+            actor_ref TEXT NOT NULL,
+            authorization_decision_ref TEXT NOT NULL,
+            rationale TEXT NOT NULL,
+            evidence_ref TEXT,
+            evidence_sha256 TEXT,
+            evidence_class TEXT,
+            created_at_utc TEXT NOT NULL,
+            decision_digest TEXT NOT NULL,
+            UNIQUE (decision_id, obligation_id),
+            UNIQUE (obligation_id, revision),
+            FOREIGN KEY (obligation_id, operation_id, run_id)
+                REFERENCES legacy_quarantine_obligations(
+                    obligation_id, operation_id, run_id
+                ),
+            FOREIGN KEY (prior_decision_id, obligation_id)
+                REFERENCES legacy_quarantine_reconciliation_events(
+                    decision_id, obligation_id
+                )
+        );
+        CREATE INDEX idx_legacy_quarantine_obligations_operation
+            ON legacy_quarantine_obligations(operation_id, run_id, blocks_lifecycle);
+        CREATE INDEX idx_legacy_quarantine_events_chain
+            ON legacy_quarantine_reconciliation_events(obligation_id, revision);
+        CREATE TRIGGER legacy_quarantine_obligations_no_insert
+            BEFORE INSERT ON legacy_quarantine_obligations
+            BEGIN SELECT RAISE(ABORT, 'legacy quarantine obligations are immutable'); END;
+        CREATE TRIGGER legacy_quarantine_obligations_no_update
+            BEFORE UPDATE ON legacy_quarantine_obligations
+            BEGIN SELECT RAISE(ABORT, 'legacy quarantine obligations are immutable'); END;
+        CREATE TRIGGER legacy_quarantine_obligations_no_delete
+            BEFORE DELETE ON legacy_quarantine_obligations
+            BEGIN SELECT RAISE(ABORT, 'legacy quarantine obligations are immutable'); END;
+        CREATE TRIGGER legacy_quarantine_events_no_update
+            BEFORE UPDATE ON legacy_quarantine_reconciliation_events
+            BEGIN SELECT RAISE(ABORT, 'legacy reconciliation events are append-only'); END;
+        CREATE TRIGGER legacy_quarantine_events_no_delete
+            BEFORE DELETE ON legacy_quarantine_reconciliation_events
+            BEGIN SELECT RAISE(ABORT, 'legacy reconciliation events are append-only'); END;
         CREATE TABLE action_attempts (
             journal_order INTEGER PRIMARY KEY AUTOINCREMENT,
             operation_id TEXT NOT NULL UNIQUE,
@@ -221,6 +283,8 @@ class SQLiteActionSchemaV3:
             "runs",
             "legacy_resource_operations_v2",
             "legacy_operation_quarantine",
+            "legacy_quarantine_obligations",
+            "legacy_quarantine_reconciliation_events",
             "action_attempts",
             "resource_incarnations",
             "resource_sequence_counters",

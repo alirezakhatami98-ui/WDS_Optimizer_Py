@@ -13,6 +13,8 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle import (
     LifecycleAssessmentStatus,
     SQLiteProductionV3LifecycleReviewer,
 )
+from _legacy_quarantine_test_support import insert_policy_v1_obligations
+
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
 )
@@ -161,6 +163,11 @@ def test_lifecycle_keeps_legacy_quarantine_as_an_independent_blocker(tmp_path):
            (operation_id, run_id, reason_code, disposition, created_at_utc)
            VALUES ('legacy-life', 'run-life', 'UNSEQUENCED_V2_HISTORY',
                    'UNRESOLVED', '2026-12-16T00:00:00Z')"""
+    )
+    insert_policy_v1_obligations(
+        connection, operation_id="legacy-life", run_id="run-life",
+        operation_kind="CREATE_WORKSPACE", resource_type="WORKSPACE",
+        resource_key="old-ws", legacy_phase="INTENT_RECORDED",
     )
     connection.execute(
         """CREATE TRIGGER legacy_archive_no_insert
@@ -362,6 +369,11 @@ def _insert_legacy_operation_with_quarantine_seed(
                VALUES (?, 'run-life', 'UNSEQUENCED_V2_HISTORY',
                        'UNRESOLVED', '2026-12-16T00:00:00Z')""",
             (operation_id,),
+        )
+        insert_policy_v1_obligations(
+            connection, operation_id=operation_id, run_id="run-life",
+            operation_kind=kind, resource_type="WORKSPACE",
+            resource_key=resource_key, legacy_phase=phase,
         )
         connection.execute(
             """CREATE TRIGGER legacy_archive_no_insert

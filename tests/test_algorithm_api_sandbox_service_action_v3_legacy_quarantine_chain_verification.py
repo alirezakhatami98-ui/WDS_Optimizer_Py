@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import sqlite3
 
+import pytest
+
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_legacy_quarantine_chain import (
     decision_digest,
 )
@@ -209,7 +211,7 @@ def test_verifier_reports_missing_policy_obligation(tmp_path):
     }
 
 
-def test_verifier_reports_extra_and_duplicate_logical_obligation(tmp_path):
+def test_verifier_reports_unexpected_extra_obligation(tmp_path):
     path = _database(tmp_path)
     connection = sqlite3.connect(path)
     connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_insert")
@@ -219,9 +221,9 @@ def test_verifier_reports_extra_and_duplicate_logical_obligation(tmp_path):
             resource_type, resource_key, policy_version, blocks_lifecycle,
             resolution_scope, allowed_evidence_classes_json
         ) VALUES (
-            'extra-obligation', 'legacy-1', 'run-1', 'RESOURCE_IDENTITY',
+            'extra-obligation', 'legacy-1', 'run-1', 'POLICY_EFFECTIVENESS',
             'WORKSPACE', 'workspace-1', 'LEGACY_QUARANTINE_OBLIGATIONS_V1',
-            1, 'RESOURCE_IDENTITY', '["WORKSPACE_IDENTITY"]'
+            1, 'POLICY_EFFECTIVENESS', '["WORKSPACE_IDENTITY"]'
         )"""
     )
     connection.commit()
@@ -230,7 +232,36 @@ def test_verifier_reports_extra_and_duplicate_logical_obligation(tmp_path):
     report = SQLiteActionV3Verifier(path).verify()
     codes = {issue.code for issue in report.issues}
     assert "LEGACY_QUARANTINE_OBLIGATION_UNEXPECTED" in codes
-    assert "LEGACY_QUARANTINE_OBLIGATION_DUPLICATE_KIND" in codes
+
+
+def test_schema_rejects_duplicate_logical_obligation(tmp_path):
+    path = _database(tmp_path)
+    connection = sqlite3.connect(path)
+    connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_insert")
+    duplicate = next(
+        item for item in _expected_obligations()
+        if item.obligation_kind == "RESOURCE_IDENTITY"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
+        connection.execute(
+            """INSERT INTO legacy_quarantine_obligations (
+                obligation_id, operation_id, run_id, obligation_kind,
+                resource_type, resource_key, policy_version, blocks_lifecycle,
+                resolution_scope, allowed_evidence_classes_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "duplicate-logical-obligation", duplicate.operation_id, duplicate.run_id,
+                duplicate.obligation_kind, duplicate.resource_type, duplicate.resource_key,
+                duplicate.policy_version, int(duplicate.blocks_lifecycle),
+                duplicate.resolution_scope,
+                json.dumps(list(duplicate.allowed_evidence_classes), separators=(",", ":")),
+            ),
+        )
+    connection.rollback()
+    connection.close()
+
+    report = SQLiteActionV3Verifier(path).verify()
+    assert report.valid
 
 
 def test_verifier_reports_policy_field_mismatch(tmp_path):

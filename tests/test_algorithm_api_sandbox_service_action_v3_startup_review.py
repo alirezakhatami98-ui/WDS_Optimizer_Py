@@ -8,6 +8,8 @@ from wds_optimizer.algorithm_api.sandbox.service_action_persistence import Actio
 from wds_optimizer.algorithm_api.sandbox.service_action_registry import (
     ActionKind, ResourceEndpoint, ResourceType,
 )
+from _legacy_quarantine_test_support import insert_policy_v1_obligations
+
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
 )
@@ -95,6 +97,11 @@ def _seed_legacy(path, *, quarantine=False):
                VALUES ('legacy-pending-1', 'run-startup',
                        'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED', ?)""",
             ("2026-12-16T00:00:00Z",),
+        )
+        insert_policy_v1_obligations(
+            connection, operation_id="legacy-pending-1", run_id="run-startup",
+            operation_kind="CREATE_WORKSPACE", resource_type="WORKSPACE",
+            resource_key="workspace-v2", legacy_phase="INTENT_RECORDED",
         )
     connection.execute(
         """CREATE TRIGGER legacy_archive_no_insert

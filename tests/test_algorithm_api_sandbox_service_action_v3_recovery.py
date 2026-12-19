@@ -11,6 +11,8 @@ from wds_optimizer.algorithm_api.sandbox.service_action_registry import (
     ResourceEndpoint,
     ResourceType,
 )
+from _legacy_quarantine_test_support import insert_policy_v1_obligations
+
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
 )
@@ -120,6 +122,11 @@ def test_recovery_reviewer_classifies_legacy_quarantine_without_merging_it_into_
            (operation_id, run_id, reason_code, disposition, created_at_utc)
            VALUES ('legacy-1', 'run-1', 'UNSEQUENCED_V2_HISTORY',
                    'UNRESOLVED', '2026-12-15T00:00:00Z')"""
+    )
+    insert_policy_v1_obligations(
+        connection, operation_id="legacy-1", run_id="run-1",
+        operation_kind="CREATE_WORKSPACE", resource_type="WORKSPACE",
+        resource_key="old-ws", legacy_phase="INTENT_RECORDED",
     )
     connection.execute(
         """CREATE TRIGGER legacy_archive_no_insert

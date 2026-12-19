@@ -16,6 +16,8 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle_guard impor
     V3LifecycleGuardError,
     V3LifecycleTransitionConflict,
 )
+from _legacy_quarantine_test_support import insert_policy_v1_obligations
+
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
 )
@@ -294,6 +296,11 @@ def test_release_is_blocked_by_unresolved_legacy_quarantine(tmp_path):
            VALUES ('legacy-guard', 'run-guard', 'UNSEQUENCED_V2_HISTORY',
                    'UNRESOLVED', '2026-12-16T00:00:00Z')"""
     )
+    insert_policy_v1_obligations(
+        connection, operation_id="legacy-guard", run_id="run-guard",
+        operation_kind="CREATE_WORKSPACE", resource_type="WORKSPACE",
+        resource_key="old-ws", legacy_phase="INTENT_RECORDED",
+    )
     connection.execute(
         """CREATE TRIGGER legacy_archive_no_insert
            BEFORE INSERT ON legacy_resource_operations_v2
@@ -367,6 +374,11 @@ def test_failed_cleanup_is_blocked_by_unresolved_legacy_quarantine(tmp_path):
            VALUES ('legacy-failed-cleanup', 'run-guard',
                    'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED',
                    '2026-12-16T00:00:00Z')"""
+    )
+    insert_policy_v1_obligations(
+        connection, operation_id="legacy-failed-cleanup", run_id="run-guard",
+        operation_kind="CREATE_WORKSPACE", resource_type="WORKSPACE",
+        resource_key="old-failed-ws", legacy_phase="INTENT_RECORDED",
     )
     connection.execute(
         """CREATE TRIGGER legacy_archive_no_insert
