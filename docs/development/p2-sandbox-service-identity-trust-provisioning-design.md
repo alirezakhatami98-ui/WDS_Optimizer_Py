@@ -235,3 +235,10 @@ The injected Python attestation is only a data contract; it is not evidence that
 - The probe is read-only and runs only in a disposable VM with a test directory and test identity. It must not create or alter a Windows Service, machine ACL, ProgramData registry, revision anchor, certificate store, or CNG key container on the user's workstation.
 
 The implementation review must account for the exact semantics of `GetSecurityInfo`, `GetFileInformationByHandleEx/FileIdInfo`, `GetTokenInformation/TokenRestrictedSids`, and `NtCreateFile/RootDirectory`. Relative-open and reparse behavior must be validated on the target Windows matrix before adoption.
+
+
+## 14. Bounded opened-file-handle reader slice
+
+Added a low-level Windows handle reader that accepts an already-open handle and reads a bounded file snapshot. It queries `GetFileType`, `GetFileInformationByHandleEx(FileIdInfo)`, `FileStandardInfo`, and `FileAttributeTagInfo`; rejects non-disk handles, directories, reparse-point files, delete-pending files, multiple hard links, malformed 128-bit file identities, and files outside the size limit; reads the exact reported byte count with bounded synchronous `ReadFile` calls; checks EOF; then re-reads metadata and requires an unchanged identity and metadata tuple.
+
+This is deliberately not the Protected Registry Reader. It does not open a path, prove the handle's requested access/share flags, inspect owner/DACL, inspect the process token, validate parent directories, read a revision anchor, or issue a trust attestation. The caller must supply a handle already opened under the separately reviewed fixed-path/read-only/no-write-share policy. The adapter does not close or own that handle. Mock tests exercise its bounded read and rejection behavior; native tests must run only in a disposable VM.

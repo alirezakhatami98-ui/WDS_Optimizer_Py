@@ -73,7 +73,8 @@ def _valid_identity(value: object) -> bool:
 
 
 def _read_metadata(api: ProtectedFileHandleApi, handle: int):
-    if api.get_file_type(handle) != FILE_TYPE_DISK:
+    file_type = api.get_file_type(handle)
+    if type(file_type) is not int or file_type != FILE_TYPE_DISK:
         raise ProtectedFileReadError("Handle is not a disk file.")
     identity = api.get_file_id_info(handle)
     standard = api.get_file_standard_info(handle)

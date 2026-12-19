@@ -400,3 +400,11 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Added an independent revision-anchor registry digest and require it to equal SHA-256 of the exact bytes returned by the reader. Revision and policy equality alone are not sufficient content binding.
 - Documented native-reader constraints: same-handle bounded read, owner/DACL retrieval from handles, restricted token inspection, parent-component/reparse validation, hard-link and file identity checks, and anchor provenance.
 - No native reader, SCM Service, ACL change, machine registry, protected anchor, or privileged operation was implemented or executed.
+
+
+### P4 — bounded protected-file handle reader
+
+- Added a low-level adapter for an already-open synchronous Windows file handle.
+- Added strict metadata and content checks: disk type, full FILE_ID_INFO identity, FILE_STANDARD_INFO, FILE_ATTRIBUTE_TAG_INFO, one hard link, no directory/reparse/delete-pending state, bounded exact read, EOF check, and stable before/after metadata.
+- The adapter does not open paths, set ACLs, inspect tokens, authenticate the revision anchor, or produce trust. Handle open/share-mode guarantees remain a caller precondition and must be implemented by a separately reviewed fixed-path opener.
+- No native test was run; native verification is reserved for a disposable VM.

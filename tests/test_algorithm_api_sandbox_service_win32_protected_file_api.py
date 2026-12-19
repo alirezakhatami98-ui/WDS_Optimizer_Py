@@ -104,7 +104,7 @@ def test_rejects_file_larger_than_bound_before_reading():
     assert api.read_calls == 0
 
 
-def test_rejects_short_or_premature_read():
+def test_accepts_valid_partial_reads_until_exact_eof():
     api = FakeApi(b"x" * 100)
     api.short_read = True
     result = read_protected_file_handle_snapshot(api, 42)
@@ -143,4 +143,24 @@ def test_rejects_unexpected_read_type():
     api = FakeApi()
     api.read_file = lambda handle, size: bytearray(b"x")
     with pytest.raises(ProtectedFileReadError, match="invalid or premature"):
+        read_protected_file_handle_snapshot(api, 42)
+
+
+class PrematureEofApi(FakeApi):
+    def read_file(self, handle, size):
+        if self.read_calls == 0:
+            self.read_calls += 1
+            return b""
+        return super().read_file(handle, size)
+
+
+def test_rejects_premature_eof_before_reported_file_size():
+    with pytest.raises(ProtectedFileReadError, match="invalid or premature"):
+        read_protected_file_handle_snapshot(PrematureEofApi(), 42)
+
+
+def test_rejects_boolean_file_type_even_though_true_equals_disk_type():
+    api = FakeApi()
+    api.file_type = True
+    with pytest.raises(ProtectedFileReadError, match="not a disk"):
         read_protected_file_handle_snapshot(api, 42)

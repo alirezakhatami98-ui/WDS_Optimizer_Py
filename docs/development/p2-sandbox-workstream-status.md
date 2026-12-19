@@ -507,3 +507,8 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - The independently protected revision anchor now binds the exact registry SHA-256 as well as revision and trust-policy version; the Python candidate contract rejects a mismatch between anchor digest and bytes returned.
 - These are contract-level checks only. All attestations remain untrusted claims, every successful result remains CANDIDATE_ONLY, and no native reader or protected anchor exists.
 - Native implementation must use same-handle bounded reads, OS owner/DACL readback, actual restricted-token inspection, protected parent traversal, and independently verified anchor provenance. Native tests belong in a disposable VM, not the user's workstation.
+
+
+### Native protected-file handle reader — first bounded slice
+
+Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platform-neutral bounded snapshot coordinator for an already-open file handle. It checks disk-file type, full volume/file identity, standard and attribute/tag metadata, rejects directory/reparse/delete-pending/multi-hard-link files, reads exact bounded content, verifies EOF, and compares metadata before/after the read. It does not open paths or establish trust. Owner/DACL, token, parent-chain, fixed-path opening, share-mode proof, and protected anchor remain separate unimplemented gates. No native probe has been run on the user's workstation.
