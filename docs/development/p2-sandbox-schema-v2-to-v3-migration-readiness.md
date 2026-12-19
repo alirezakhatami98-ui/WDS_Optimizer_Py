@@ -499,3 +499,13 @@ The harness:
 Pre-commit failpoints cover archive rename, v3 table creation, quarantine insertion, and immediately before commit. The tests require each failure to reopen as an unchanged valid v2 database. The harness is still a disposable test utility: it is not a production migration API, does not alter the default initializer, does not retire v2 writers/readers, and does not authorize cutover or native operations.
 
 **Next validation gate:** user-run focused migration-harness tests, followed by preservation/rollback regression. Actual SQLite COMMIT error injection, mixed/indeterminate commit classification, corruption cases, and independent review remain open; the post-commit acknowledgement-loss test is not a substitute for every storage-engine failure mode.
+
+
+### P3 — controlled COMMIT-boundary fault injection
+
+- Added two deterministic test-only COMMIT-boundary injections to the disposable harness:
+  - exception before calling SQLite COMMIT: closing/reopening must classify the unchanged source as valid v2 and raise `MigrationHarnessNotCommitted`;
+  - exception after SQLite COMMIT returns: read-only reopen must classify the complete target as valid v3 and report an observed acknowledgement error.
+- These tests exercise both sides of the COMMIT acknowledgement boundary, but **do not simulate a SQLite storage-engine or filesystem failure during COMMIT**.
+- The existing `after_commit` case remains a separate post-commit acknowledgement-loss probe.
+- Active database, initializer, v2 writers/readers, and Service composition remain unchanged. Mixed/corrupt-state classification and real storage-engine failure testing remain open.

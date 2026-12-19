@@ -169,14 +169,16 @@ def migrate_disposable_v2_database(
 ) -> MigrationHarnessResult:
     """Migrate only a disposable v2 fixture; never use with an active Service DB.
 
-    Supported failpoints: after_archive_rename, after_v3_tables,
-    after_quarantine, before_commit, and after_commit (commit-ambiguity probe).
+    Supported failpoints include pre-commit rollback, post-commit acknowledgement
+    loss, and injected exceptions immediately before/after the durable COMMIT call.
+    These boundary injections do not simulate a storage-engine failure.
     """
     path = _validate_disposable_path(database_path)
     timestamp = _validate_timestamp(migration_timestamp_utc)
     supported_failpoints = {
         None, "after_archive_rename", "after_v3_tables",
         "after_quarantine", "before_commit", "after_commit",
+        "commit_error_before_durable", "commit_error_after_durable",
     }
     if failpoint not in supported_failpoints:
         raise ValueError("Unknown migration harness failpoint.")
@@ -267,8 +269,20 @@ def migrate_disposable_v2_database(
             raise RuntimeError("Injected failure immediately before commit.")
 
         try:
+            if failpoint == "commit_error_before_durable":
+                # Inject an acknowledgement-path exception before SQLite COMMIT.
+                # Closing the connection must roll back and reopen as valid v2.
+                raise sqlite3.OperationalError(
+                    "Injected COMMIT failure before durable commit."
+                )
             connection.commit()
             committed = True
+            if failpoint == "commit_error_after_durable":
+                # SQLite COMMIT completed; only its acknowledgement is simulated
+                # as lost. Reopen classification must identify the complete v3 DB.
+                raise sqlite3.OperationalError(
+                    "Injected COMMIT acknowledgement loss after durable commit."
+                )
         except Exception as exc:
             connection.close()
             classification = _classify_database(path)

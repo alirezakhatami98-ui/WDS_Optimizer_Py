@@ -120,3 +120,13 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added post-COMMIT acknowledgement-loss classification through read-only reopen.
 - Scope remains test-only; active Service initializer/schema v2 unchanged.
 - User test evidence pending.
+
+
+### 2026-12-19 — P3 disposable migration harness verification
+
+- Source baseline `84c87503d8d9b9269956f0f9c8c1daf525698d2c`.
+- User-reported focused harness + rename-contract tests: **14 passed in 2.26s**.
+- User-reported five-module migration/schema/store regression: **59 passed in 4.15s**.
+- Added deterministic COMMIT-boundary exception probes: before durable COMMIT (must reopen as unchanged v2) and after durable COMMIT (must reopen and verify complete v3).
+- Boundary injections are not storage-engine COMMIT failures. Mixed/corrupt-state classification, actual storage-layer fault testing, and independent review remain open.
+- Active Service database/default initializer remain v2; no production migration or cutover.

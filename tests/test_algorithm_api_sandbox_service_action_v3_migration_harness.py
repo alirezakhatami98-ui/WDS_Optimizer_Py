@@ -5,6 +5,7 @@ import pytest
 
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_migration_test_harness import (
     MigrationHarnessError,
+    MigrationHarnessNotCommitted,
     migrate_disposable_v2_database,
 )
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
@@ -121,6 +122,39 @@ def test_precommit_failure_reopens_as_unchanged_valid_v2(tmp_path, failpoint):
         assert "legacy_operation_quarantine" not in names
     finally:
         connection.close()
+
+
+def test_commit_error_before_durable_reopens_as_unchanged_v2(tmp_path):
+    path = tmp_path / "commit-error-before-durable.sqlite3"
+    _make_v2_database(path)
+    before = _snapshot_v2(path)
+
+    with pytest.raises(MigrationHarnessNotCommitted):
+        migrate_disposable_v2_database(
+            path,
+            migration_timestamp_utc=MIGRATION_TIME,
+            failpoint="commit_error_before_durable",
+        )
+
+    assert _snapshot_v2(path) == before
+    store = SQLiteServiceStateStore(path, service_instance_id="service-rename-contract")
+    assert store.list_legacy_resource_operations("run-rename")[0].operation_id == "op-rename"
+
+
+def test_commit_error_after_durable_is_classified_as_v3(tmp_path):
+    path = tmp_path / "commit-error-after-durable.sqlite3"
+    _make_v2_database(path)
+
+    result = migrate_disposable_v2_database(
+        path,
+        migration_timestamp_utc=MIGRATION_TIME,
+        failpoint="commit_error_after_durable",
+    )
+
+    assert result.target_schema_version == 3
+    assert result.commit_error_observed
+    assert result.quarantine_record_count == 3
+    SQLiteProductionActionSchemaV3(path)
 
 
 def test_postcommit_acknowledgement_loss_is_classified_by_readonly_reopen(tmp_path):
