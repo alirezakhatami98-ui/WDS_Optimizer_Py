@@ -612,3 +612,13 @@ The schema-v3 semantic verifier now rebuilds the deterministic obligation set fo
 The verifier reports missing, unexpected, duplicate logical, orphaned, and policy-mismatched obligations. Unsupported or inconsistent archived source rows are reported as policy-source errors; the verifier never repairs or manufactures obligations. All reads and comparisons use the same caller-owned SQLite read transaction as archive, quarantine, and event-chain verification.
 
 This establishes persisted set completeness and consistency only. It does not authenticate operators, authorize reconciliation, validate provider trust or evidence semantics, prove current native state, or clear any quarantine. An informational historical obligation is still required by policy even though its blocks_lifecycle flag is false.
+
+## 19. Lifecycle fail-closed regression — structural events are not authority
+
+The production v3 lifecycle classifier continues to treat every immutable legacy quarantine seed as unresolved. This is intentionally conservative: neither a structurally valid RECONCILED event chain nor a matching decision digest authenticates the actor, authorizes the decision, verifies an evidence provider, or establishes current native resource state.
+
+A regression test now seeds a complete Policy-v1 obligation set and a structurally valid RECONCILED event for every obligation while deliberately using untrusted actor/authorization references and unverified evidence references. The semantic verifier accepts the persisted structure, but lifecycle remains `LEGACY_QUARANTINE_PRESENT`; the Run remains in the recovery-candidate set.
+
+The recovery-candidate Store query also continues to treat the immutable `UNRESOLVED` quarantine seed as a blocker. This is safe for the current stage because the schema and semantic verifier require that seed to remain unchanged. When event-derived resolution is eventually implemented, the lifecycle classifier and recovery-candidate query must be changed together and must consume the same verified effective state; changing only one would create inconsistent recovery semantics.
+
+Windows test evidence supplied for commit `d8cd986`: focused lifecycle/event-chain-verification tests **33 passed**; complete `test_algorithm_api_sandbox_service_action_v3_*.py` suite **320 passed**. This verifies the current fail-closed behavior only. It does not demonstrate actor authentication, provider trust, evidence semantics, event-write authorization, or native cleanup.

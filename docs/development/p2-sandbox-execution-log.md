@@ -300,3 +300,12 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Integrated deterministic policy-v1 obligation reconstruction into the schema-v3 semantic verifier.
 - Added checks for complete exact obligation coverage, duplicate logical identities, orphan rows, and field-level policy drift.
 - Added adversarial verifier tests for missing, extra, and mutated obligations. Local Windows execution pending.
+
+### 2026-12-19 — P3 lifecycle fail-closed regression for structural reconciliation events
+
+- Reviewed lifecycle and recovery-candidate consumers after policy-v1 obligation coverage integration.
+- Added a disposable regression case with valid event-chain digests for every obligation but deliberately untrusted actor/authorization references and unverified evidence references.
+- Verified that structural semantic verification does not clear the immutable quarantine seed, lifecycle remains `LEGACY_QUARANTINE_PRESENT`, and the Run remains a recovery candidate.
+- User Windows evidence: focused tests **33 passed**; full v3 sandbox test set **320 passed**.
+- Updated the consumer-boundary record: current lifecycle and recovery-candidate queries both remain fail-closed on the immutable seed. Any future event-derived resolution must update both consumers against one verified effective-state model.
+- No authenticated actor ingress, provider registry/trust anchor, evidence store/verifier, Store event-write API, active DB migration, Service activation, Worker execution, or native resource action was added.

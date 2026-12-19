@@ -369,7 +369,7 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Verified all twelve current legacy operation kinds and their seven mapped resource types against the source enum and mapping function.
 - Required 72-case kind × six-phase disposable coverage; obligation sets remain invariant across phase, including `RELEASED_CONFIRMED`.
 - Confirmed `APPCONTAINER_SID`, unknown kinds, kind/resource mismatch, and invalid policy/resource bindings must fail migration preflight with the source database unchanged at v2.
-- Reviewed consumer boundaries: unresolved quarantine currently precedes the legacy pending-phase filter; legacy evidence skips released rows and remains `ACCEPTED_UNVERIFIED`; v3 lifecycle currently reads mutable disposition as authoritative.
+- Reviewed consumer boundaries: unresolved quarantine currently precedes the legacy pending-phase filter; legacy evidence skips released rows and remains `ACCEPTED_UNVERIFIED`. The v3 quarantine seed is now immutable at `UNRESOLVED`; lifecycle and recovery-candidate queries conservatively keep every seed blocking pending authenticated event/evidence integration.
 - Recorded the target integration requirement: event-derived per-obligation state and evidence verification must be added to the same pinned lifecycle snapshot. Current disposition-only lifecycle logic is not implementation-compatible with the design.
 - Documentation/source review only; no source code, schema, database, migration, native operation, Service activation, or Worker execution changed.
 
@@ -417,3 +417,12 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Schema-v3 semantic verification rebuilds policy-v1 obligations for each archived operation and checks the exact deterministic ID set and all persisted policy fields.
 - Missing, unexpected, duplicate logical, orphaned, and mismatched obligations become verification issues; no automatic repair or inferred evidence is performed.
 - Coverage verification shares the existing caller-owned read-only SQLite snapshot. It does not authenticate actors/providers or resolve quarantine.
+
+### P3 lifecycle fail-closed regression — structural events are not authority
+
+- Added a regression fixture with a complete Policy-v1 obligation set and a structurally valid `RECONCILED` event chain for every obligation, but untrusted actor/authorization references and unverified evidence objects.
+- Confirmed the semantic verifier accepts the structure while lifecycle remains `LEGACY_QUARANTINE_PRESENT`; the Run remains a recovery candidate.
+- Confirmed current lifecycle and recovery-candidate behavior both conservatively honor the immutable `UNRESOLVED` quarantine seed. Future event-derived resolution must update both consumers atomically at the semantic level and use the same verified effective state.
+- User Windows evidence: focused tests **33 passed**; complete v3 sandbox test set **320 passed**.
+- This is fail-closed regression evidence only. Actor authentication, authorization, trusted provider provenance, evidence-object verification, freshness/revocation, resource-specific native truth, and event write API remain unimplemented.
+- Next: define and implement a non-production, pure evidence-verification contract with explicit unavailable/untrusted states and deterministic test providers; do not connect it to lifecycle authority or production trust until platform trust and independent review are complete.
