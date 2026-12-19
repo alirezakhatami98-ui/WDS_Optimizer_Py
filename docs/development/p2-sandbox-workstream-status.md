@@ -394,3 +394,6 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Expanded exact v3 schema verification for tables, indexes, CHECK fragments, composite FKs, and trigger inventory.
 - This remains disposable schema/harness work only. No Store write API, actor/provider authentication, evidence verifier, lifecycle integration, active DB migration, Service activation, or Worker execution.
 - Next: run focused Windows/Python tests, then implement the pure event-chain validator and deterministic Store-facing contracts before lifecycle integration.
+
+
+- Hardened event insertion against SQLite INSERT OR REPLACE identity collisions; actor, authorization, and rationale references reject blank/whitespace-only values.

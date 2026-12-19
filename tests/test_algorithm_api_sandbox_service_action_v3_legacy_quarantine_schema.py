@@ -263,3 +263,38 @@ def test_event_schema_rejects_missing_reconciliation_evidence_and_bad_binding(tm
             )
     finally:
         connection.close()
+
+
+def test_event_chain_rejects_insert_or_replace_identity_collision(tmp_path):
+    store = SQLiteProductionActionSchemaV3(tmp_path / "replace.sqlite3")
+    connection = sqlite3.connect(store.database_path)
+    try:
+        _seed_workspace_obligation(connection)
+        _insert_event(
+            connection, decision_id="decision-1", event_kind="RECONCILED",
+            revision=1, prior_decision_id=None,
+        )
+        connection.commit()
+
+        with pytest.raises(sqlite3.IntegrityError, match="event identity already exists"):
+            connection.execute(
+                """INSERT OR REPLACE INTO legacy_quarantine_reconciliation_events (
+                    decision_id, obligation_id, operation_id, run_id, event_kind,
+                    revision, prior_decision_id, actor_ref, authorization_decision_ref,
+                    rationale, evidence_ref, evidence_sha256, evidence_class,
+                    created_at_utc, decision_digest
+                ) VALUES (
+                    'decision-1', 'obligation-1', 'legacy-1', 'run-1',
+                    'RECONCILED', 1, NULL, 'operator:1', 'authorization:1',
+                    'replacement attempt', 'evidence://bundle/2', ?, 'WORKSPACE_IDENTITY',
+                    '2026-12-19T00:00:00Z', ?
+                )""",
+                ("d" * 64, "e" * 64),
+            )
+        connection.rollback()
+        assert connection.execute(
+            "SELECT rationale FROM legacy_quarantine_reconciliation_events "
+            "WHERE decision_id='decision-1'"
+        ).fetchone()[0] == "reviewed evidence"
+    finally:
+        connection.close()

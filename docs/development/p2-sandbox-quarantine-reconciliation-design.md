@@ -571,7 +571,8 @@ Composite foreign keys bind each event to its exact obligation and bind a predec
 - the predecessor is exactly the current chain head;
 - the first event is RECONCILED;
 - subsequent RECONCILED and REOPENED events alternate;
-- existing events cannot be updated or deleted.
+- existing events cannot be updated or deleted;
+- conflicting decision IDs or obligation/revision identities are rejected before SQLite conflict handling, preventing INSERT OR REPLACE from rewriting an existing event.
 
 The schema stores actor/authorization references and evidence metadata only. It does not authenticate the actor, verify provider provenance, validate the evidence object, or establish native truth. Those checks remain separate implementation gates.
 

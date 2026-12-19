@@ -245,11 +245,11 @@ class SQLiteProductionActionSchemaV3:
             event_kind TEXT NOT NULL CHECK (event_kind IN ('RECONCILED', 'REOPENED')),
             revision INTEGER NOT NULL CHECK (revision >= 1),
             prior_decision_id TEXT,
-            actor_ref TEXT NOT NULL CHECK (length(actor_ref) BETWEEN 1 AND 128),
+            actor_ref TEXT NOT NULL CHECK (length(trim(actor_ref)) BETWEEN 1 AND 128),
             authorization_decision_ref TEXT NOT NULL CHECK (
-                length(authorization_decision_ref) BETWEEN 1 AND 128
+                length(trim(authorization_decision_ref)) BETWEEN 1 AND 128
             ),
-            rationale TEXT NOT NULL CHECK (length(rationale) BETWEEN 1 AND 2048),
+            rationale TEXT NOT NULL CHECK (length(trim(rationale)) BETWEEN 1 AND 2048),
             evidence_ref TEXT,
             evidence_sha256 TEXT CHECK (
                 evidence_sha256 IS NULL OR (
@@ -257,7 +257,9 @@ class SQLiteProductionActionSchemaV3:
                     AND evidence_sha256 NOT GLOB '*[^0-9a-f]*'
                 )
             ),
-            evidence_class TEXT,
+            evidence_class TEXT CHECK (
+                evidence_class IS NULL OR length(trim(evidence_class)) BETWEEN 1 AND 128
+            ),
             created_at_utc TEXT NOT NULL,
             decision_digest TEXT NOT NULL CHECK (
                 length(decision_digest) = 64
@@ -395,6 +397,18 @@ class SQLiteProductionActionSchemaV3:
             BEFORE INSERT ON legacy_quarantine_reconciliation_events
             BEGIN
                 SELECT CASE
+                    WHEN EXISTS (
+                        SELECT 1
+                        FROM legacy_quarantine_reconciliation_events
+                        WHERE decision_id = NEW.decision_id
+                           OR (
+                               obligation_id = NEW.obligation_id
+                               AND revision = NEW.revision
+                           )
+                    )
+                    THEN RAISE(ABORT, 'legacy reconciliation event identity already exists')
+                END;
+                SELECT CASE
                     WHEN NEW.revision != COALESCE((
                         SELECT MAX(revision) + 1
                         FROM legacy_quarantine_reconciliation_events
@@ -525,7 +539,7 @@ class SQLiteProductionActionSchemaV3:
             "legacy_quarantine_reconciliation_events": (
                 "CHECK(EVENT_KINDIN('RECONCILED','REOPENED'))",
                 "CHECK(REVISION>=1)",
-                "CHECK(LENGTH(RATIONALE)BETWEEN1AND2048)",
+                "CHECK(LENGTH(TRIM(RATIONALE))BETWEEN1AND2048)",
             ),
             "action_attempts": ("CHECK(PHASE_VERSION>=0)", "CHECK(LENGTH(SEMANTIC_DIGEST)=64)"),
             "resource_sequence_counters": ("CHECK(LAST_SEQUENCE>=1)",),
