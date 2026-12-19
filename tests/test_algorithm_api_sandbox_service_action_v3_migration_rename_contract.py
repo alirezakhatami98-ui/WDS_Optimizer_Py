@@ -267,9 +267,10 @@ def _capture_non_archive_service_contract(connection):
     return snapshot
 
 
-def test_transactional_rename_preserves_other_service_tables_and_data(tmp_path):
+@pytest.mark.parametrize("migrated_from_v1", [False, True], ids=["fresh-v2", "v1-to-v2"])
+def test_transactional_rename_preserves_other_service_tables_and_data(tmp_path, migrated_from_v1):
     path = tmp_path / "rename-service-preservation.sqlite3"
-    _make_v2_database(path)
+    _make_v2_database(path, migrated_from_v1=migrated_from_v1)
 
     connection = sqlite3.connect(path)
     try:
