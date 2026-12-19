@@ -234,3 +234,80 @@ A disposable-VM provisioning experiment must explicitly establish and record the
 5. Continue to keep the Service runtime read-only. Definition and increment remain confined to a separately reviewed provisioning component and disposable test environment.
 
 These findings refine the candidate profile; they do not authorize TPM state changes, NV definition, counter reads, counter increments, key creation, or machine provisioning.
+
+
+## 14. Authorization-policy architecture: separate read and increment authorities
+
+The shared AUTHREAD + AUTHWRITE model observed on the two pre-existing counters is rejected for a WDS-owned counter. A single NV authValue would authorize both reading and incrementing. Giving that value to the Service would therefore also give the Service the ability to increment, while withholding it would prevent ordinary Service reads.
+
+### 14.1 Selected design candidate: command-scoped signed policy branches
+
+For a dedicated WDS counter, use policy authorization for both operation classes and do not enable password/HMAC authorization through the NV index authValue:
+
+- Set TPMA_NV_POLICYREAD and TPMA_NV_POLICYWRITE.
+- Clear TPMA_NV_AUTHREAD, TPMA_NV_AUTHWRITE, TPMA_NV_OWNERREAD, TPMA_NV_OWNERWRITE, TPMA_NV_PPREAD, and TPMA_NV_PPWRITE.
+- Keep the counter type TPM_NT_COUNTER, data size 8, TPMA_NV_ORDERLY CLEAR, and the selected name algorithm.
+- Construct one authPolicy as a TPM2_PolicyOR over exactly two independently constrained policy branches.
+
+Branch A — Service read:
+1. TPM2_PolicyCommandCode(TPM_CC_NV_Read).
+2. TPM2_PolicySigned() using a dedicated Service-read public key Name.
+3. The signed authorization is bound to the current nonceTPM, the exact cpHashA for the intended TPM2_NV_Read command (including the target NV handle, size, and offset), a WDS-specific non-empty policyRef, and a short finite expiration.
+4. The branch is combined through TPM2_PolicyOR.
+
+Branch B — Provisioner increment:
+1. TPM2_PolicyCommandCode(TPM_CC_NV_Increment).
+2. TPM2_PolicySigned() using a different Provisioner-only public key Name.
+3. The signed authorization is bound to the current nonceTPM, the exact cpHashA for the intended TPM2_NV_Increment command (including the target NV handle), a distinct WDS-specific non-empty policyRef, and a short finite expiration.
+4. The branch is combined through the same TPM2_PolicyOR.
+
+The exact policy digest must be computed and independently checked against a TPM trial policy session and TPM2_PolicyGetDigest() before it is accepted for provisioning. The public key Names, policy references, branch ordering, policy hash algorithm, and all command parameter encodings must be frozen in a versioned provisioning manifest. Any change requires a new policy version and a separately reviewed migration/re-enrollment path.
+
+This structure is based on the TPM policy model: TPMA_NV_POLICYREAD and TPMA_NV_POLICYWRITE select policy authorization for their respective operations; policy branches can distinguish commands with TPM2_PolicyCommandCode() and can be combined with TPM2_PolicyOR(); TPM2_PolicySigned() binds a branch to a signing-key Name and can bind the authorization to a session nonce and command-parameter hash. The TPM checks the final policy digest and command-code restriction when authorizing the NV operation.
+
+### 14.2 Key custody and Windows identity binding
+
+The policy itself does not understand Windows SIDs, Service SIDs, or process tokens. The TPM verifies cryptographic authorization, not the identity of the Windows process that submitted the command. Separation therefore depends on two distinct signing authorities and independently verified Windows key-use controls:
+
+- Service-read key: a non-exportable TPM-backed signing key whose private-key use is granted only to the actual restricted Service identity. Its public key is pinned in the NV policy. A compromised Service may be able to authorize reads, but the TPM command-code branch must still prevent that key from authorizing NV_Increment.
+- Provisioner key: a different signing key whose private-key use is unavailable to the Service identity. Prefer an external or separately protected provisioning authority; do not place its private key in Service-readable files, environment variables, registry values, or IPC payloads. Its public key is pinned in the NV policy. The Provisioner branch is limited to NV_Increment.
+- The private keys must not be interchangeable, derived from a shared secret, or accessible through a generic signing broker that accepts arbitrary caller-supplied digests.
+- Windows CNG/TPM key ACLs, key provider behavior, key usage restrictions, service-token access, and proof that a normal user cannot invoke the Service-read key must be demonstrated on the supported Windows/TPM matrix. A successful CNG key-open call under an administrator token is not evidence of restricted Service access.
+- The provisioning authority must authenticate and validate the complete candidate registry transition before producing the one-command increment authorization. It must not expose an arbitrary PolicySigned signing oracle.
+
+TPM2_PolicySigned() does not require authorization to use the public verification key; possession and protection of the corresponding private signing key are therefore the critical authority boundary. The public keys and their Names are not secrets. A key ACL or non-exportability claim must be validated independently and is not inferred from a TPM key's existence.
+
+### 14.3 Replay, command binding, and policy-session lifecycle
+
+- Never use an empty nonceTPM, empty cpHashA, or unbounded authorization for either branch.
+- Compute cpHashA from the exact target TPM command, its command code, handles, and parameters using the policy session's hash algorithm. Reject a mismatch before submitting the final NV command.
+- Use a fresh policy session and nonce for each authorization. Apply a short finite expiry; do not cache signed authorization blobs or policy sessions across operations.
+- Keep the signed policyRef branch-specific and domain-separated (for example, distinct fixed identifiers for Service-read and Provisioner-increment). The exact byte encoding is part of the policy version.
+- After the authorized NV operation, flush the policy session and any transient public-key object. If cleanup cannot be confirmed, discard the TBS context and report the operation outcome according to the command's independent TPM result; do not silently reuse a possibly live session.
+- A policy session is single-operation by design in this adapter. No session handle or signature is accepted from Host, Worker, plugin code, or untrusted IPC.
+
+### 14.4 TBS and command-adapter boundary
+
+The Windows TBS layer is a command transport/resource-virtualization boundary, not the authorization policy. TBS virtualizes authorization-session handles within a context; session state may be invalidated or need recreation. The adapter must therefore own the complete session lifecycle and must not accept caller-supplied TPM handles.
+
+The future Service adapter's allowlist is limited to the read path and the TPM policy/session commands strictly needed to authorize it. The separate Provisioner adapter has a distinct allowlist that additionally permits exactly one TPM2_NV_Increment after validating a signed next-generation package. No generic raw-command API is exposed. TPM2_NV_DefineSpace, TPM2_NV_UndefineSpace, hierarchy authorization changes, TPM2_Clear, and TBS command-blocking changes are outside normal Service operation.
+
+A policy authorization is not a substitute for index-lifecycle protection. The Service must not possess owner/platform hierarchy authorization or any ability to redefine/delete the counter. The protected provisioning and recovery design must separately prevent unauthorized NV index replacement and must treat index disappearance, Name change, policy change, or hierarchy lifecycle change as lineage loss.
+
+### 14.5 Required implementation and qualification sequence
+
+1. Implement a pure-Python reference calculator for the selected policy branches and TPM2_PolicyOR, with strict fixed-width TPM encoding and no native calls.
+2. Add known-answer tests for policy command-code updates, signed-branch digest updates, TPM2_PolicyOR, branch ordering, wrong key Name, wrong command code, wrong policyRef, and malformed digest inputs.
+3. Independently reproduce the reference digests using TPM trial sessions and TPM2_PolicyGetDigest() on a disposable VM. Trial sessions must not define an NV index or modify persistent TPM state.
+4. Implement a read-only native policy-session diagnostic, gated by an explicit opt-in, and verify it under the actual restricted Service token. It may read public metadata and a purpose-built disposable test fixture only after that fixture has been separately approved and provisioned.
+5. In a disposable VM only, provision a dedicated test counter with the reviewed policy and distinct test keys. Verify that the Service-read key succeeds for NV_Read and fails for NV_Increment, and that the Provisioner key succeeds for NV_Increment but fails for NV_Read. Verify wrong-key, wrong-command, replayed nonce, expired authorization, wrong cpHashA, and wrong policyRef all fail closed.
+6. Verify that ordinary users cannot invoke the Service-read private key and that the Service cannot invoke the Provisioner private key or obtain increment authorization through IPC, CNG, or TBS.
+7. Independently review the policy digest, key custody, TBS context lifecycle, index lifecycle, and native Windows token tests before any production integration.
+
+### 14.6 Current disposition
+
+Selected for implementation as a reference-policy candidate: two PolicyCommandCode + PolicySigned branches combined by TPM2_PolicyOR, with policy-only NV read/write authorization and separate read/increment signing keys.
+
+Not yet frozen or provisioned: exact key templates and names, signing algorithms, policy-reference bytes, authorization lifetime, TPM policy digest test vectors, CNG provider/ACL design, restricted-token behavior, TBS session command profile, index lifecycle protection, and independent security review.
+
+The existing development TPM remains read-only. The next code change may add only the pure reference policy calculator and deterministic unit tests. TPM trial-session diagnostics, native policy sessions, NV definition, and all increment experiments remain separate opt-in stages; no local TPM test is requested at this point.
