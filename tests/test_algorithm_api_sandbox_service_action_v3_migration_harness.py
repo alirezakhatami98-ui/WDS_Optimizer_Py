@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -136,11 +137,9 @@ def test_postcommit_acknowledgement_loss_is_classified_by_readonly_reopen(tmp_pa
     SQLiteProductionActionSchemaV3(path)
 
 
-def test_harness_refuses_database_outside_system_temp_directory(tmp_path):
-    path = tmp_path / "outside.sqlite3"
-    _make_v2_database(path)
+def test_harness_refuses_database_outside_system_temp_directory():
+    path = Path.cwd() / "outside-migration-harness.sqlite3"
     with pytest.raises(ValueError, match="temporary directory"):
         migrate_disposable_v2_database(
-            path.parent.parent / "outside.sqlite3",
-            migration_timestamp_utc=MIGRATION_TIME,
+            path, migration_timestamp_utc=MIGRATION_TIME,
         )
