@@ -88,13 +88,14 @@ def _seed_legacy(path, *, quarantine=False):
                    'INTENT_RECORDED', 1, ?, ?, NULL)""",
         ("2026-12-16T00:00:00Z", "2026-12-16T00:00:00Z"),
     )
-    connection.execute(
-        """INSERT INTO legacy_operation_quarantine
-           (operation_id, run_id, reason_code, disposition, created_at_utc)
-           VALUES ('legacy-pending-1', 'run-startup',
-                   'UNSEQUENCED_V2_HISTORY', ?, ?)""",
-        ("UNRESOLVED" if quarantine else "RECONCILED", "2026-12-16T00:00:00Z"),
-    )
+    if quarantine:
+        connection.execute(
+            """INSERT INTO legacy_operation_quarantine
+               (operation_id, run_id, reason_code, disposition, created_at_utc)
+               VALUES ('legacy-pending-1', 'run-startup',
+                       'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED', ?)""",
+            ("2026-12-16T00:00:00Z",),
+        )
     connection.execute(
         """CREATE TRIGGER legacy_archive_no_insert
            BEFORE INSERT ON legacy_resource_operations_v2

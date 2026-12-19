@@ -234,6 +234,7 @@ def test_disposable_migration_handles_empty_legacy_archive(tmp_path):
         "after_v3_tables",
         "after_v3_indexes",
         "after_quarantine",
+        "after_obligations",
         "after_v3_triggers",
         "after_schema_marker",
         "after_schema_verification",
@@ -721,3 +722,77 @@ def test_harness_refuses_database_outside_system_temp_directory():
         migrate_disposable_v2_database(
             path, migration_timestamp_utc=MIGRATION_TIME,
         )
+
+
+def test_migration_materializes_exact_policy_obligations_for_every_archived_row(tmp_path):
+    import json
+
+    from wds_optimizer.algorithm_api.sandbox.service_action_v3_legacy_quarantine_policy import (
+        build_legacy_quarantine_obligations,
+    )
+
+    path = tmp_path / "obligation-materialization.sqlite3"
+    _make_v2_database(path)
+    migrate_disposable_v2_database(path, migration_timestamp_utc=MIGRATION_TIME)
+
+    connection = sqlite3.connect(path)
+    try:
+        archives = connection.execute(
+            """SELECT operation_id, run_id, kind, resource_type, resource_key, phase
+               FROM legacy_resource_operations_v2 ORDER BY operation_id"""
+        ).fetchall()
+        observed = connection.execute(
+            """SELECT obligation_id, operation_id, run_id, obligation_kind,
+                      resource_type, resource_key, policy_version, blocks_lifecycle,
+                      resolution_scope, allowed_evidence_classes_json
+               FROM legacy_quarantine_obligations
+               ORDER BY operation_id, obligation_kind"""
+        ).fetchall()
+        expected = []
+        for operation_id, run_id, kind, resource_type, resource_key, phase in archives:
+            for item in build_legacy_quarantine_obligations(
+                operation_id=operation_id,
+                run_id=run_id,
+                operation_kind=kind,
+                resource_type=resource_type,
+                resource_key=resource_key,
+                quarantine_reason_code="UNSEQUENCED_V2_HISTORY",
+                legacy_phase=phase,
+            ):
+                expected.append((
+                    item.obligation_id, item.operation_id, item.run_id,
+                    item.obligation_kind, item.resource_type, item.resource_key,
+                    item.policy_version, int(item.blocks_lifecycle),
+                    item.resolution_scope,
+                    json.dumps(item.allowed_evidence_classes, separators=(",", ":")),
+                ))
+        assert observed == sorted(expected, key=lambda row: (row[1], row[3]))
+        assert connection.execute(
+            "SELECT COUNT(*) FROM legacy_quarantine_reconciliation_events"
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM legacy_quarantine_obligations WHERE blocks_lifecycle=0"
+        ).fetchone()[0] == len(archives)
+    finally:
+        connection.close()
+
+
+def test_unsupported_legacy_resource_type_aborts_migration_and_preserves_v2(tmp_path):
+    path = tmp_path / "unsupported-sid.sqlite3"
+    _make_v2_database(path)
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            "UPDATE resource_operations SET resource_type='APPCONTAINER_SID' "
+            "WHERE operation_id='op-rename'"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    before = _snapshot_v2(path)
+    with pytest.raises(MigrationHarnessError):
+        migrate_disposable_v2_database(path, migration_timestamp_utc=MIGRATION_TIME)
+
+    assert _classify_database(path) == "v2"
+    assert _snapshot_v2(path) == before

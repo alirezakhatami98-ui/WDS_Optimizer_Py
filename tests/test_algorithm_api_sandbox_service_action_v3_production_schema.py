@@ -227,7 +227,7 @@ def test_verifier_rejects_incorrect_quarantine_foreign_key_shape(tmp_path):
                 operation_id TEXT PRIMARY KEY,
                 run_id TEXT NOT NULL,
                 reason_code TEXT NOT NULL CHECK (reason_code = 'UNSEQUENCED_V2_HISTORY'),
-                disposition TEXT NOT NULL CHECK (disposition IN ('UNRESOLVED', 'RECONCILED')),
+                disposition TEXT NOT NULL CHECK (disposition = 'UNRESOLVED'),
                 created_at_utc TEXT NOT NULL,
                 FOREIGN KEY (operation_id)
                     REFERENCES legacy_resource_operations_v2(operation_id)

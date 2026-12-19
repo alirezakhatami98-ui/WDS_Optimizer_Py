@@ -383,3 +383,14 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Audited current RecoveryEvidence/V3RecoveryEvidence: shape/binding/freshness only, no provider authentication; v3 authority remains `UNVERIFIED`.
 - Recorded resource-specific semantic criteria and adversarial test matrix. Storage enforcement and Service Identity remain blocked.
 - Documentation only; no provider, trust root, Service ingress, source code, schema, active DB, migration, native operation, or Worker execution changed.
+
+
+### P3 — Disposable quarantine obligation/event schema (2026-12-19)
+
+- Added legacy_quarantine_obligations with deterministic Policy-v1 identity, exact operation/Run/resource binding, required evidence-class allowlist, and immutable migration-seeded rows.
+- Added legacy_quarantine_reconciliation_events with composite obligation/predecessor foreign keys, monotonic per-obligation revisions, exact predecessor checks, alternating RECONCILED/REOPENED events, and append-only triggers.
+- Constrained quarantine disposition to immutable UNRESOLVED migration seed; lifecycle still treats it as blocking until event-derived verification is integrated.
+- Extended disposable v2→v3 migration harness to materialize the exact policy obligation set and fail closed on unsupported source mappings; added rollback failpoint after materialization.
+- Expanded exact v3 schema verification for tables, indexes, CHECK fragments, composite FKs, and trigger inventory.
+- This remains disposable schema/harness work only. No Store write API, actor/provider authentication, evidence verifier, lifecycle integration, active DB migration, Service activation, or Worker execution.
+- Next: run focused Windows/Python tests, then implement the pure event-chain validator and deterministic Store-facing contracts before lifecycle integration.

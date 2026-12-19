@@ -266,3 +266,13 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Defined resource-specific semantic verification requirements and closed fail-closed verifier outcomes.
 - Confirmed current legacy/v3 evidence models remain untrusted shape/binding validators; no authenticated provider exists.
 - Added adversarial test and implementation-gate matrix. No source/schema/database/provider/Service/migration changes.
+
+
+### 2026-12-19 — P3 disposable obligation/event schema implementation
+
+- Extended the isolated full-Service v3 schema fixture with policy-v1 obligation rows and obligation-scoped reconciliation event chains.
+- Added exact composite foreign-key bindings, immutable obligation/quarantine seed triggers, append-only event triggers, and SQLite revision/predecessor/alternation guards.
+- Extended the disposable migration harness to materialize policy-v1 obligations for every archived operation before installing immutability triggers; unsupported resource mappings abort and preserve valid v2.
+- Added schema, event-chain, immutability, materialization, and unsupported-source rollback tests; added an after_obligations rollback failpoint.
+- Updated pre-ledger tests so RECONCILED is no longer written into the immutable quarantine seed. Existing lifecycle remains fail-closed and has not been integrated with event-derived state.
+- Scope remains isolated fixture/harness only. No active DB, Service ingress, Worker, native resource, actor authentication, evidence provider, or production migration was changed.

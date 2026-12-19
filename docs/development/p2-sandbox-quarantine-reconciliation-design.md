@@ -550,3 +550,39 @@ After independent review, implementation must proceed in isolated, separately te
 7. Extend migration harness and fault injection; conduct independent security review before considering Service ingress or schema cutover.
 
 This contract is design-only. It authorizes no native provider, production trust root, Service ingress, Worker execution, active database change, or migration.
+
+
+## 15. Disposable schema implementation checkpoint — obligation and event ledger
+
+The first schema slice is implemented in the isolated full-Service schema-v3 fixture and disposable migration harness. It does not activate the schema in the Service or mutate an active database.
+
+### 15.1 Persisted obligation set
+
+The table legacy_quarantine_obligations stores the deterministic policy-v1 obligation identity and exact archive/quarantine binding: obligation ID, operation ID, Run ID, obligation kind, resource type, opaque resource key, policy version, lifecycle-gating flag, resolution scope, and the bounded evidence-class allowlist serialization.
+
+The table has composite foreign-key binding to the exact quarantine operation/Run pair, uniqueness for (operation_id, run_id, obligation_kind), and uniqueness for the complete event-parent identity. The obligation set is migration-seeded: INSERT is permitted only during the migration transaction before immutability triggers are installed; subsequent INSERT/UPDATE/DELETE attempts are rejected.
+
+### 15.2 Append-only event chain
+
+The table legacy_quarantine_reconciliation_events stores the decision ID, exact obligation/archive/Run binding, event kind, monotonic revision, prior decision ID, actor and authorization references, bounded rationale, optional evidence reference/digest/class, UTC timestamp, and decision digest.
+
+Composite foreign keys bind each event to its exact obligation and bind a predecessor to an event on the same obligation chain. SQLite triggers enforce:
+- revision starts at one and remains contiguous;
+- the predecessor is exactly the current chain head;
+- the first event is RECONCILED;
+- subsequent RECONCILED and REOPENED events alternate;
+- existing events cannot be updated or deleted.
+
+The schema stores actor/authorization references and evidence metadata only. It does not authenticate the actor, verify provider provenance, validate the evidence object, or establish native truth. Those checks remain separate implementation gates.
+
+### 15.3 Immutable quarantine seed and migration materialization
+
+The quarantine disposition is constrained to UNRESOLVED and the quarantine seed rows cannot be updated or deleted. The disposable migration harness now uses Policy v1 to materialize the complete deterministic obligation set for every archived row before installing immutability triggers. Unsupported kind/resource pairs, including APPCONTAINER_SID, abort the transaction and must reopen as unchanged valid v2.
+
+The full schema verifier now checks exact table/column inventories, indexes, constraints, composite foreign keys, and trigger inventory. Existing schema-v3 fixture files that lack these exact objects are rejected; no in-place schema revision is attempted.
+
+### 15.4 Scope and next gate
+
+Implemented: schema fixture, exact schema verification, deterministic obligation materialization in the disposable migration harness, append-only/chain triggers, and rollback failpoint after obligation materialization.
+
+Not implemented: Store append/read APIs, actor authentication/authorization, cryptographic evidence verification, evidence-object storage, event-chain semantic verifier, lifecycle aggregation, or Service ingress. The migration harness creates no reconciliation events and clears no obligation. Active Service databases remain v2; no production migration, Service activation, Worker execution, or native operation is authorized.

@@ -171,19 +171,19 @@ def test_missing_observation_for_archived_operation_fails_closed(tmp_path):
     assert "no authoritative observation" in item.reasons[0]
 
 
-def test_reconciled_quarantine_and_released_archive_row_are_not_pending(tmp_path):
+def test_released_archive_row_with_immutable_quarantine_seed_remains_blocked(tmp_path):
     path = _database(tmp_path)
     _seed_archive(path, phase=ResourceOperationPhase.RELEASED_CONFIRMED.value,
-                  disposition="RECONCILED")
+                  disposition="UNRESOLVED")
     store = SQLiteProductionActionV3Store(path)
 
     item = review_v3_archived_legacy_recovery(store)[0]
 
-    assert item.status is LegacyRecoveryStatus.NO_LEGACY_WORK
+    assert item.status is LegacyRecoveryStatus.LEGACY_QUARANTINE_PRESENT
     assert item.archived_operation_count == 1
     assert item.pending_archived_operation_count == 0
-    assert item.unresolved_quarantine == ()
-    assert item.decision is None
+    assert len(item.unresolved_quarantine) == 1
+    assert item.decision is RecoveryDecision.QUARANTINE
 
 
 def test_unknown_run_or_resource_observations_are_rejected(tmp_path):

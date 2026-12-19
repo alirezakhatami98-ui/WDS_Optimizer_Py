@@ -337,7 +337,7 @@ def test_lifecycle_accepts_worker_closure_by_exact_job_worker_pair():
     assert result.unclosed_resources == ()
 
 
-def _insert_reconciled_legacy_operation(
+def _insert_legacy_operation_with_quarantine_seed(
     path, *, operation_id, kind, resource_key, phase,
 ):
     """Seed an archived-v2 row and its reconciled quarantine without v3 conversion."""
@@ -360,7 +360,7 @@ def _insert_reconciled_legacy_operation(
             """INSERT INTO legacy_operation_quarantine
                (operation_id, run_id, reason_code, disposition, created_at_utc)
                VALUES (?, 'run-life', 'UNSEQUENCED_V2_HISTORY',
-                       'RECONCILED', '2026-12-16T00:00:00Z')""",
+                       'UNRESOLVED', '2026-12-16T00:00:00Z')""",
             (operation_id,),
         )
         connection.execute(
@@ -376,7 +376,7 @@ def _insert_reconciled_legacy_operation(
 def test_archived_v2_operation_cannot_satisfy_v3_action_prerequisite(tmp_path):
     path = _database(tmp_path)
     store, _ = _reviewer(path)
-    _insert_reconciled_legacy_operation(
+    _insert_legacy_operation_with_quarantine_seed(
         path,
         operation_id="legacy-create-ws",
         kind="CREATE_WORKSPACE",
@@ -406,7 +406,7 @@ def test_archived_v2_release_cannot_close_a_v3_materialized_resource(tmp_path):
     path = _database(tmp_path)
     store, reviewer = _reviewer(path)
     _confirm(store, _create_workspace(store))
-    _insert_reconciled_legacy_operation(
+    _insert_legacy_operation_with_quarantine_seed(
         path,
         operation_id="legacy-release-ws",
         kind="RELEASE_WORKSPACE",
@@ -425,7 +425,9 @@ def test_archived_v2_release_cannot_close_a_v3_materialized_resource(tmp_path):
 
     result = reviewer.assess_run("run-life")
 
-    assert result.status is LifecycleAssessmentStatus.RESOURCE_CLOSURE_REQUIRED
+    assert result.status is LifecycleAssessmentStatus.LEGACY_QUARANTINE_PRESENT
+    # The archived v2 release record does not close the independently
+    # materialized v3 resource; the quarantine also remains a blocker.
     assert tuple(item.resource_key for item in result.unclosed_resources) == (
         "workspace-1",
     )

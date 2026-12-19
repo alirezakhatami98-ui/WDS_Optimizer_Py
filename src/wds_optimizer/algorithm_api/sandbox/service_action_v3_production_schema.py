@@ -38,6 +38,17 @@ _ACTION_TABLE_COLUMNS = {
     "legacy_operation_quarantine": (
         "operation_id", "run_id", "reason_code", "disposition", "created_at_utc",
     ),
+    "legacy_quarantine_obligations": (
+        "obligation_id", "operation_id", "run_id", "obligation_kind",
+        "resource_type", "resource_key", "policy_version", "blocks_lifecycle",
+        "resolution_scope", "allowed_evidence_classes_json",
+    ),
+    "legacy_quarantine_reconciliation_events": (
+        "decision_id", "obligation_id", "operation_id", "run_id", "event_kind",
+        "revision", "prior_decision_id", "actor_ref", "authorization_decision_ref",
+        "rationale", "evidence_ref", "evidence_sha256", "evidence_class",
+        "created_at_utc", "decision_digest",
+    ),
     "action_attempts": (
         "journal_order", "operation_id", "run_id", "kind", "phase",
         "phase_version", "correlation_id", "semantic_digest", "semantic_payload",
@@ -192,10 +203,85 @@ class SQLiteProductionActionSchemaV3:
             operation_id TEXT PRIMARY KEY,
             run_id TEXT NOT NULL,
             reason_code TEXT NOT NULL CHECK (reason_code = 'UNSEQUENCED_V2_HISTORY'),
-            disposition TEXT NOT NULL CHECK (disposition IN ('UNRESOLVED', 'RECONCILED')),
+            disposition TEXT NOT NULL CHECK (disposition = 'UNRESOLVED'),
             created_at_utc TEXT NOT NULL,
             FOREIGN KEY (operation_id, run_id)
-                REFERENCES legacy_resource_operations_v2(operation_id, run_id)
+                REFERENCES legacy_resource_operations_v2(operation_id, run_id),
+            UNIQUE (operation_id, run_id)
+        );
+        CREATE TABLE legacy_quarantine_obligations (
+            obligation_id TEXT PRIMARY KEY,
+            operation_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            obligation_kind TEXT NOT NULL CHECK (obligation_kind IN (
+                'HISTORICAL_INTERPRETATION', 'RESOURCE_IDENTITY',
+                'CURRENT_RESOURCE_STATE', 'CLEANUP_OR_ABSENCE',
+                'POLICY_EFFECTIVENESS', 'AUTHORIZATION_EFFECTIVENESS'
+            )),
+            resource_type TEXT NOT NULL CHECK (resource_type IN (
+                'WORKER_PROCESS', 'JOB_OBJECT', 'IPC_ENDPOINT',
+                'APPCONTAINER_PROFILE', 'WORKSPACE', 'STORAGE_POLICY',
+                'SERVICE_IDENTITY'
+            )),
+            resource_key TEXT NOT NULL CHECK (length(resource_key) BETWEEN 1 AND 1024),
+            policy_version TEXT NOT NULL CHECK (
+                policy_version = 'LEGACY_QUARANTINE_OBLIGATIONS_V1'
+            ),
+            blocks_lifecycle INTEGER NOT NULL CHECK (blocks_lifecycle IN (0, 1)),
+            resolution_scope TEXT NOT NULL CHECK (length(resolution_scope) BETWEEN 1 AND 64),
+            allowed_evidence_classes_json TEXT NOT NULL CHECK (
+                length(allowed_evidence_classes_json) BETWEEN 2 AND 1024
+            ),
+            UNIQUE (operation_id, run_id, obligation_kind),
+            UNIQUE (obligation_id, operation_id, run_id),
+            FOREIGN KEY (operation_id, run_id)
+                REFERENCES legacy_operation_quarantine(operation_id, run_id)
+        );
+        CREATE TABLE legacy_quarantine_reconciliation_events (
+            decision_id TEXT PRIMARY KEY,
+            obligation_id TEXT NOT NULL,
+            operation_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            event_kind TEXT NOT NULL CHECK (event_kind IN ('RECONCILED', 'REOPENED')),
+            revision INTEGER NOT NULL CHECK (revision >= 1),
+            prior_decision_id TEXT,
+            actor_ref TEXT NOT NULL CHECK (length(actor_ref) BETWEEN 1 AND 128),
+            authorization_decision_ref TEXT NOT NULL CHECK (
+                length(authorization_decision_ref) BETWEEN 1 AND 128
+            ),
+            rationale TEXT NOT NULL CHECK (length(rationale) BETWEEN 1 AND 2048),
+            evidence_ref TEXT,
+            evidence_sha256 TEXT CHECK (
+                evidence_sha256 IS NULL OR (
+                    length(evidence_sha256) = 64
+                    AND evidence_sha256 NOT GLOB '*[^0-9a-f]*'
+                )
+            ),
+            evidence_class TEXT,
+            created_at_utc TEXT NOT NULL,
+            decision_digest TEXT NOT NULL CHECK (
+                length(decision_digest) = 64
+                AND decision_digest NOT GLOB '*[^0-9a-f]*'
+            ),
+            CHECK ((evidence_ref IS NULL) = (evidence_sha256 IS NULL)),
+            CHECK (
+                event_kind != 'RECONCILED'
+                OR (evidence_ref IS NOT NULL AND evidence_class IS NOT NULL)
+            ),
+            CHECK (
+                event_kind != 'REOPENED'
+                OR (evidence_ref IS NULL AND evidence_class IS NULL)
+            ),
+            UNIQUE (decision_id, obligation_id),
+            UNIQUE (obligation_id, revision),
+            FOREIGN KEY (obligation_id, operation_id, run_id)
+                REFERENCES legacy_quarantine_obligations(
+                    obligation_id, operation_id, run_id
+                ),
+            FOREIGN KEY (prior_decision_id, obligation_id)
+                REFERENCES legacy_quarantine_reconciliation_events(
+                    decision_id, obligation_id
+                )
         );
         CREATE TABLE action_attempts (
             journal_order INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -274,12 +360,71 @@ class SQLiteProductionActionSchemaV3:
             ON action_attempt_endpoints(run_id, resource_key, resource_sequence);
         CREATE INDEX idx_legacy_quarantine_run
             ON legacy_operation_quarantine(run_id, disposition);
+        CREATE INDEX idx_legacy_quarantine_obligations_operation
+            ON legacy_quarantine_obligations(operation_id, run_id, blocks_lifecycle);
+        CREATE INDEX idx_legacy_quarantine_events_chain
+            ON legacy_quarantine_reconciliation_events(obligation_id, revision);
         CREATE TRIGGER action_transitions_no_update
             BEFORE UPDATE ON action_attempt_transitions
             BEGIN SELECT RAISE(ABORT, 'action transition journal is append-only'); END;
         CREATE TRIGGER action_transitions_no_delete
             BEFORE DELETE ON action_attempt_transitions
             BEGIN SELECT RAISE(ABORT, 'action transition journal is append-only'); END;
+        CREATE TRIGGER legacy_quarantine_obligations_no_insert
+            BEFORE INSERT ON legacy_quarantine_obligations
+            BEGIN SELECT RAISE(ABORT, 'legacy quarantine obligations are immutable'); END;
+        CREATE TRIGGER legacy_quarantine_obligations_no_update
+            BEFORE UPDATE ON legacy_quarantine_obligations
+            BEGIN SELECT RAISE(ABORT, 'legacy quarantine obligations are immutable'); END;
+        CREATE TRIGGER legacy_quarantine_obligations_no_delete
+            BEFORE DELETE ON legacy_quarantine_obligations
+            BEGIN SELECT RAISE(ABORT, 'legacy quarantine obligations are immutable'); END;
+        CREATE TRIGGER legacy_quarantine_events_no_update
+            BEFORE UPDATE ON legacy_quarantine_reconciliation_events
+            BEGIN SELECT RAISE(ABORT, 'legacy reconciliation events are append-only'); END;
+        CREATE TRIGGER legacy_quarantine_events_no_delete
+            BEFORE DELETE ON legacy_quarantine_reconciliation_events
+            BEGIN SELECT RAISE(ABORT, 'legacy reconciliation events are append-only'); END;
+        CREATE TRIGGER legacy_quarantine_no_update
+            BEFORE UPDATE ON legacy_operation_quarantine
+            BEGIN SELECT RAISE(ABORT, 'legacy quarantine seed is immutable'); END;
+        CREATE TRIGGER legacy_quarantine_no_delete
+            BEFORE DELETE ON legacy_operation_quarantine
+            BEGIN SELECT RAISE(ABORT, 'legacy quarantine seed is immutable'); END;
+        CREATE TRIGGER legacy_quarantine_event_chain_insert
+            BEFORE INSERT ON legacy_quarantine_reconciliation_events
+            BEGIN
+                SELECT CASE
+                    WHEN NEW.revision != COALESCE((
+                        SELECT MAX(revision) + 1
+                        FROM legacy_quarantine_reconciliation_events
+                        WHERE obligation_id = NEW.obligation_id
+                    ), 1)
+                    THEN RAISE(ABORT, 'legacy reconciliation revision is not contiguous')
+                END;
+                SELECT CASE
+                    WHEN NEW.prior_decision_id IS NOT (
+                        SELECT decision_id
+                        FROM legacy_quarantine_reconciliation_events
+                        WHERE obligation_id = NEW.obligation_id
+                        ORDER BY revision DESC LIMIT 1
+                    )
+                    THEN RAISE(ABORT, 'legacy reconciliation predecessor is not the chain head')
+                END;
+                SELECT CASE
+                    WHEN NEW.revision = 1 AND NEW.event_kind != 'RECONCILED'
+                    THEN RAISE(ABORT, 'legacy reconciliation chain must begin with RECONCILED')
+                END;
+                SELECT CASE
+                    WHEN NEW.revision > 1 AND NEW.event_kind = (
+                        SELECT event_kind
+                        FROM legacy_quarantine_reconciliation_events
+                        WHERE obligation_id = NEW.obligation_id
+                        ORDER BY revision DESC LIMIT 1
+                    )
+                    THEN RAISE(ABORT, 'legacy reconciliation event kinds must alternate')
+                END;
+            END;
         CREATE TRIGGER legacy_archive_no_insert
             BEFORE INSERT ON legacy_resource_operations_v2
             BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END;
@@ -326,6 +471,8 @@ class SQLiteProductionActionSchemaV3:
             "idx_runs_recovery", "idx_legacy_resource_ops_run",
             "idx_action_attempts_run_order", "idx_action_endpoints_resource",
             "idx_legacy_quarantine_run", "uq_legacy_operation_run",
+            "idx_legacy_quarantine_obligations_operation",
+            "idx_legacy_quarantine_events_chain",
         }
         actual_indexes = {
             row["name"] for row in connection.execute(
@@ -341,6 +488,13 @@ class SQLiteProductionActionSchemaV3:
             "idx_action_attempts_run_order": ("action_attempts", ("run_id", "journal_order"), False),
             "idx_action_endpoints_resource": ("action_attempt_endpoints", ("run_id", "resource_key", "resource_sequence"), False),
             "idx_legacy_quarantine_run": ("legacy_operation_quarantine", ("run_id", "disposition"), False),
+            "idx_legacy_quarantine_obligations_operation": (
+                "legacy_quarantine_obligations",
+                ("operation_id", "run_id", "blocks_lifecycle"), False,
+            ),
+            "idx_legacy_quarantine_events_chain": (
+                "legacy_quarantine_reconciliation_events", ("obligation_id", "revision"), False,
+            ),
         }
         for index_name, (table, columns, unique) in expected_index_columns.items():
             index_rows = connection.execute(f"PRAGMA index_list({table})").fetchall()
@@ -361,7 +515,17 @@ class SQLiteProductionActionSchemaV3:
             ),
             "legacy_operation_quarantine": (
                 "CHECK(REASON_CODE='UNSEQUENCED_V2_HISTORY')",
-                "CHECK(DISPOSITIONIN('UNRESOLVED','RECONCILED'))",
+                "CHECK(DISPOSITION='UNRESOLVED')",
+            ),
+            "legacy_quarantine_obligations": (
+                "CHECK(OBLIGATION_KINDIN(",
+                "CHECK(BLOCKS_LIFECYCLEIN(0,1))",
+                "CHECK(POLICY_VERSION='LEGACY_QUARANTINE_OBLIGATIONS_V1')",
+            ),
+            "legacy_quarantine_reconciliation_events": (
+                "CHECK(EVENT_KINDIN('RECONCILED','REOPENED'))",
+                "CHECK(REVISION>=1)",
+                "CHECK(LENGTH(RATIONALE)BETWEEN1AND2048)",
             ),
             "action_attempts": ("CHECK(PHASE_VERSION>=0)", "CHECK(LENGTH(SEMANTIC_DIGEST)=64)"),
             "resource_sequence_counters": ("CHECK(LAST_SEQUENCE>=1)",),
@@ -386,6 +550,13 @@ class SQLiteProductionActionSchemaV3:
             "transition_journal": (("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),),
             "legacy_resource_operations_v2": (("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),),
             "legacy_operation_quarantine": (("legacy_resource_operations_v2", (("operation_id", "operation_id"), ("run_id", "run_id")), "NO ACTION", "NO ACTION", "NONE"),),
+            "legacy_quarantine_obligations": (
+                ("legacy_operation_quarantine", (("operation_id", "operation_id"), ("run_id", "run_id")), "NO ACTION", "NO ACTION", "NONE"),
+            ),
+            "legacy_quarantine_reconciliation_events": (
+                ("legacy_quarantine_obligations", (("obligation_id", "obligation_id"), ("operation_id", "operation_id"), ("run_id", "run_id")), "NO ACTION", "NO ACTION", "NONE"),
+                ("legacy_quarantine_reconciliation_events", (("prior_decision_id", "decision_id"), ("obligation_id", "obligation_id")), "NO ACTION", "NO ACTION", "NONE"),
+            ),
             "action_attempts": (("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),),
             "resource_incarnations": (
                 ("runs", (("run_id", "run_id"),), "NO ACTION", "NO ACTION", "NONE"),
@@ -430,6 +601,11 @@ class SQLiteProductionActionSchemaV3:
         required_triggers = {
             "action_transitions_no_update", "action_transitions_no_delete",
             "legacy_archive_no_insert", "legacy_archive_no_update", "legacy_archive_no_delete",
+            "legacy_quarantine_obligations_no_insert",
+            "legacy_quarantine_obligations_no_update", "legacy_quarantine_obligations_no_delete",
+            "legacy_quarantine_events_no_update", "legacy_quarantine_events_no_delete",
+            "legacy_quarantine_no_update", "legacy_quarantine_no_delete",
+            "legacy_quarantine_event_chain_insert",
         }
         actual_triggers = {
             row["name"] for row in connection.execute(

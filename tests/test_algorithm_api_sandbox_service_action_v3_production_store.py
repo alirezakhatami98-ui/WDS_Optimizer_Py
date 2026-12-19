@@ -293,7 +293,7 @@ def test_archived_v2_operation_cannot_satisfy_v3_action_prerequisite(tmp_path):
         """INSERT INTO legacy_operation_quarantine
            (operation_id, run_id, reason_code, disposition, created_at_utc)
            VALUES ('legacy-prerequisite', 'run-test-1',
-                   'UNSEQUENCED_V2_HISTORY', 'RECONCILED',
+                   'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED',
                    '2026-12-15T00:00:00Z')"""
     )
     connection.execute(

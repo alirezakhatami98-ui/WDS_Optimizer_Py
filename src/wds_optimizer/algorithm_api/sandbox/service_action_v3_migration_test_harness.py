@@ -7,6 +7,7 @@ It is not a production migration entry point.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 from dataclasses import dataclass
@@ -23,9 +24,14 @@ from .service_state_store import (
     SQLiteServiceStateStore,
     ServiceStateStoreError,
 )
+from .service_action_v3_legacy_quarantine_policy import (
+    build_legacy_quarantine_obligations,
+)
 
 _ACTION_TABLES: Final = (
     "legacy_operation_quarantine",
+    "legacy_quarantine_obligations",
+    "legacy_quarantine_reconciliation_events",
     "action_attempts",
     "resource_incarnations",
     "resource_sequence_counters",
@@ -40,6 +46,8 @@ _INDEXES: Final = (
     "idx_action_attempts_run_order",
     "idx_action_endpoints_resource",
     "idx_legacy_quarantine_run",
+    "idx_legacy_quarantine_obligations_operation",
+    "idx_legacy_quarantine_events_chain",
 )
 _TRIGGERS: Final = (
     "action_transitions_no_update",
@@ -47,6 +55,14 @@ _TRIGGERS: Final = (
     "legacy_archive_no_insert",
     "legacy_archive_no_update",
     "legacy_archive_no_delete",
+    "legacy_quarantine_obligations_no_insert",
+    "legacy_quarantine_obligations_no_update",
+    "legacy_quarantine_obligations_no_delete",
+    "legacy_quarantine_events_no_update",
+    "legacy_quarantine_events_no_delete",
+    "legacy_quarantine_no_update",
+    "legacy_quarantine_no_delete",
+    "legacy_quarantine_event_chain_insert",
 )
 
 
@@ -183,6 +199,7 @@ def migrate_disposable_v2_database(
         "after_v3_tables",
         "after_v3_indexes",
         "after_quarantine",
+        "after_obligations",
         "after_v3_triggers",
         "after_schema_marker",
         "after_schema_verification",
@@ -304,8 +321,56 @@ def migrate_disposable_v2_database(
         ).fetchone()[0]
         if mismatches:
             raise MigrationHarnessError("Legacy quarantine does not bind one-to-one to the archive.")
-        if failpoint == "after_quarantine":
-            raise RuntimeError("Injected failure after quarantine insertion.")
+        obligation_rows = connection.execute(
+            """SELECT operation_id, run_id, kind, resource_type, resource_key, phase
+               FROM legacy_resource_operations_v2 ORDER BY operation_id"""
+        ).fetchall()
+        expected_obligations = 0
+        for archive in obligation_rows:
+            obligations = build_legacy_quarantine_obligations(
+                operation_id=archive["operation_id"],
+                run_id=archive["run_id"],
+                operation_kind=archive["kind"],
+                resource_type=archive["resource_type"],
+                resource_key=archive["resource_key"],
+                quarantine_reason_code="UNSEQUENCED_V2_HISTORY",
+                legacy_phase=archive["phase"],
+            )
+            expected_obligations += len(obligations)
+            for obligation in obligations:
+                connection.execute(
+                    """INSERT INTO legacy_quarantine_obligations (
+                           obligation_id, operation_id, run_id, obligation_kind,
+                           resource_type, resource_key, policy_version,
+                           blocks_lifecycle, resolution_scope,
+                           allowed_evidence_classes_json
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        obligation.obligation_id,
+                        obligation.operation_id,
+                        obligation.run_id,
+                        obligation.obligation_kind,
+                        obligation.resource_type,
+                        obligation.resource_key,
+                        obligation.policy_version,
+                        int(obligation.blocks_lifecycle),
+                        obligation.resolution_scope,
+                        json.dumps(
+                            obligation.allowed_evidence_classes,
+                            ensure_ascii=True,
+                            separators=(",", ":"),
+                        ),
+                    ),
+                )
+        actual_obligations = connection.execute(
+            "SELECT COUNT(*) FROM legacy_quarantine_obligations"
+        ).fetchone()[0]
+        if actual_obligations != expected_obligations:
+            raise MigrationHarnessError(
+                "Legacy quarantine obligation materialization is incomplete."
+            )
+        if failpoint == "after_obligations":
+            raise RuntimeError("Injected failure after obligation materialization.")
 
         for trigger_name in _TRIGGERS:
             connection.execute(template_ddl["trigger"][trigger_name])
