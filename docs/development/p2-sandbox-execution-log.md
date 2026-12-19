@@ -324,3 +324,9 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 
 - Rejected non-Boolean values for the backend `signature_valid` field, including integers `0` and `1` that compare equal to Python Booleans.
 - Added adversarial tests for integer and string substitutes. No backend trust, provider authentication, Lifecycle integration, or production authority was added.
+
+ 
+### P3 evidence backend signature input correction
+
+- Corrected the Backend protocol/invocation to pass `EvidenceBundle.signature`; previously the backend could not verify the detached signature because it was not supplied.
+- Added a regression test for exact signature delivery. No cryptographic verification or production trust was added.

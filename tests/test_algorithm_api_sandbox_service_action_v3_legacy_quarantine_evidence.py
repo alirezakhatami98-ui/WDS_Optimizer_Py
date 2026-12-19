@@ -31,9 +31,11 @@ class FakeBackend:
             Challenge.VALID, Revocation.CURRENT, Proposition.ACCEPTED,
         )
         self.calls = 0
+        self.last_kwargs = None
 
     def assess(self, **kwargs):
         self.calls += 1
+        self.last_kwargs = kwargs
         return self.assessment
 
 
@@ -102,6 +104,14 @@ def test_all_explicit_test_backend_gates_are_required_for_acceptance():
     assert result.status is VerificationStatus.ACCEPTED
     assert result.satisfies_obligation
     assert backend.calls == 1
+
+def test_backend_receives_exact_bundle_signature_for_cryptographic_verification():
+    item = bundle()
+    backend = FakeBackend()
+    result = verify(item, backend)
+    assert result.status is VerificationStatus.ACCEPTED
+    assert backend.last_kwargs["signature"] == item.signature
+    assert backend.last_kwargs["signed_bytes"]
 
 
 @pytest.mark.parametrize("field,value", [

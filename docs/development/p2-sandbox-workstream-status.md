@@ -438,3 +438,6 @@ The next design slice is a separate append-only, event-derived reconciliation le
 
 
 - Evidence verifier contract follow-up: backend signature validity is now strictly typed as Boolean-or-unavailable; integer/string substitutes are rejected. This remains a pure contract, not production trust.
+
+ 
+- Evidence backend interface now receives the exact detached bundle signature alongside canonical signed bytes; signature verification remains unimplemented pending a reviewed cryptographic profile and trusted provider implementation.

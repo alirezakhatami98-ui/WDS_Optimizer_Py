@@ -195,7 +195,7 @@ class BackendAssessment:
 class EvidenceBackend(Protocol):
     """Privileged boundary; only a reviewed Service-owned implementation is trusted."""
 
-    def assess(self, *, envelope: EvidenceEnvelope, signed_bytes: bytes,
+    def assess(self, *, envelope: EvidenceEnvelope, signed_bytes: bytes, signature: str,
                payload: Mapping[str, object], obligation: LegacyQuarantineObligation,
                now_utc: str) -> BackendAssessment: ...
 
@@ -399,7 +399,8 @@ def verify_evidence_bundle(
     try:
         assessment = backend.assess(
             envelope=envelope, signed_bytes=canonical_envelope_bytes(envelope),
-            payload=payload, obligation=obligation, now_utc=now_utc,
+            signature=bundle.signature, payload=payload,
+            obligation=obligation, now_utc=now_utc,
         )
     except Exception:
         return result(VerificationStatus.UNAVAILABLE, "TRUST_BACKEND_FAILURE")

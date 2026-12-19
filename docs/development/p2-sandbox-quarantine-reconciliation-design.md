@@ -638,3 +638,10 @@ Freshness is supplied by a versioned evidence-class policy; the verifier rejects
 
 - Tightened the backend assessment contract so `signature_valid` accepts only an actual Boolean or `None`; Python integers such as `0` and `1` are not accepted through Boolean equality semantics.
 - Added negative tests for integer and string substitutes. This is input-contract hardening only; it does not authenticate a backend or make a test backend trusted.
+
+ 
+### P3 evidence verifier — pass the detached signature to the trust backend
+
+- Source review found the backend received canonical signed bytes but not the detached `EvidenceBundle.signature`, making cryptographic signature verification impossible through the declared interface.
+- The backend protocol and invocation now pass the exact bundle signature separately; a regression test asserts exact delivery.
+- This closes an interface omission only. It does not choose a cryptographic algorithm, implement signature verification, establish provider trust, or enable lifecycle reconciliation.
