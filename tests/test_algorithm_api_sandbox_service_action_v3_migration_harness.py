@@ -73,6 +73,21 @@ def test_disposable_migration_preserves_service_rows_and_quarantines_every_legac
         assert connection.execute(
             "SELECT * FROM legacy_resource_operations_v2 ORDER BY rowid"
         ).fetchall() == before["resource_operations"][0]
+
+        with pytest.raises(sqlite3.IntegrityError, match="legacy archive is immutable"):
+            connection.execute(
+                "UPDATE legacy_resource_operations_v2 SET result_code='MUTATED' "
+                "WHERE operation_id='op-rename'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="legacy archive is immutable"):
+            connection.execute(
+                "DELETE FROM legacy_resource_operations_v2 WHERE operation_id='op-rename'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="legacy archive is immutable"):
+            connection.execute(
+                "INSERT INTO legacy_resource_operations_v2 "
+                "SELECT * FROM legacy_resource_operations_v2 WHERE operation_id='op-rename'"
+            )
         assert connection.execute(
             """SELECT operation_id, run_id, reason_code, disposition, created_at_utc
                FROM legacy_operation_quarantine ORDER BY operation_id"""
@@ -93,6 +108,100 @@ def test_disposable_migration_preserves_service_rows_and_quarantines_every_legac
 
     assert store_before.service_instance_id == "service-rename-contract"
     SQLiteProductionActionSchemaV3(path)
+
+
+def test_migration_preserves_all_legacy_phases_and_transition_sequence_high_water(tmp_path):
+    path = tmp_path / "all-phases-and-sequence.sqlite3"
+    _make_v2_database(path)
+    phases = (
+        "APPLIED_UNCONFIRMED",
+        "CONFIRMED",
+        "RELEASE_INTENT_RECORDED",
+    )
+    connection = sqlite3.connect(path)
+    try:
+        for index, phase in enumerate(phases, start=4):
+            connection.execute(
+                """INSERT INTO resource_operations
+                   (operation_id, run_id, kind, resource_key, resource_type,
+                    correlation_id, phase, attempt_count, created_at_utc,
+                    updated_at_utc, result_code)
+                   VALUES (?, 'run-rename', 'CREATE_WORKSPACE', ?, 'WORKSPACE',
+                           ?, ?, 1, ?, ?, NULL)""",
+                (
+                    f"op-phase-{index}",
+                    f"workspace-phase-{index}",
+                    f"corr-phase-{index}",
+                    phase,
+                    MIGRATION_TIME,
+                    MIGRATION_TIME,
+                ),
+            )
+        connection.execute(
+            "UPDATE sqlite_sequence SET seq=91 WHERE name='transition_journal'"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = migrate_disposable_v2_database(
+        path, migration_timestamp_utc=MIGRATION_TIME
+    )
+
+    assert result.archived_operation_count == 6
+    assert result.quarantine_record_count == 6
+    connection = sqlite3.connect(path)
+    try:
+        observed_phases = {
+            row[0] for row in connection.execute(
+                "SELECT phase FROM legacy_resource_operations_v2"
+            )
+        }
+        assert observed_phases == {
+            "INTENT_RECORDED",
+            "APPLIED_UNCONFIRMED",
+            "CONFIRMED",
+            "RELEASE_INTENT_RECORDED",
+            "RELEASED_CONFIRMED",
+            "AMBIGUOUS",
+        }
+        assert connection.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='transition_journal'"
+        ).fetchone()[0] == 91
+        assert connection.execute(
+            "SELECT COUNT(*) FROM legacy_operation_quarantine"
+        ).fetchone()[0] == 6
+    finally:
+        connection.close()
+
+
+def test_disposable_migration_handles_empty_legacy_archive(tmp_path):
+    path = tmp_path / "empty-legacy-archive.sqlite3"
+    _make_v2_database(path)
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("DELETE FROM resource_operations")
+        connection.commit()
+    finally:
+        connection.close()
+
+    result = migrate_disposable_v2_database(
+        path, migration_timestamp_utc=MIGRATION_TIME
+    )
+
+    assert result.archived_operation_count == 0
+    assert result.quarantine_record_count == 0
+    assert _classify_database(path) == "v3"
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM legacy_resource_operations_v2"
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM legacy_operation_quarantine"
+        ).fetchone()[0] == 0
+    finally:
+        connection.close()
 
 
 @pytest.mark.parametrize(

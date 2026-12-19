@@ -257,3 +257,11 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - An ambiguous-COMMIT probe with a deliberately damaged disposable v3 fixture must raise `MigrationHarnessIndeterminate`.
 - User verification at `bdfcb32`: focused tests **16 passed in 1.51s**; five-module regression **61 passed in 5.18s**. New classification tests are pending Windows execution.
 - Active schema/initializer remain v2; this remains a test-only harness.
+
+
+### P3.3.4 — Migration preservation edge cases added
+
+- Added disposable-harness coverage for all six v2 resource-operation phases, including exact preservation of the non-default `transition_journal` AUTOINCREMENT high-water mark.
+- Added the zero-legacy-operation case: archive and quarantine both remain empty while the full v3 schema verifies.
+- Exercised all three archive immutability triggers (INSERT, UPDATE, DELETE) after migration.
+- These tests are newly committed and require Windows execution. The active database and initializer remain v2; actual storage-engine COMMIT fault injection and independent review remain open.

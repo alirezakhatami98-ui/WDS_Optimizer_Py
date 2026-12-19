@@ -137,3 +137,11 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added read-only classifier cases for valid v2/v3, unsupported marker, missing required tables, v2/v3 marker mismatch, unexpected schema object, and malformed SQLite input.
 - Added an ambiguous-COMMIT probe proving that incomplete post-COMMIT schema evidence raises the indeterminate outcome.
 - New Windows test execution pending. These are schema-verifier/classifier tests, not storage-engine COMMIT fault simulation.
+
+
+### 2026-12-19 — P3 migration preservation edge cases
+
+- Added all-six-phase archive preservation and a non-default transition-journal sequence high-water assertion.
+- Added empty-archive/empty-quarantine migration coverage.
+- Added post-migration INSERT/UPDATE/DELETE rejection checks for the immutable legacy archive.
+- Windows verification pending; these remain disposable-fixture tests, not production migration evidence.

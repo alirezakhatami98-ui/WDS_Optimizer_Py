@@ -522,3 +522,15 @@ Pre-commit failpoints cover archive rename, v3 table creation, quarantine insert
   - malformed SQLite file.
 - Added an end-to-end ambiguous-COMMIT probe that deliberately damages only its disposable post-COMMIT fixture, then requires read-only reopen classification to raise `MigrationHarnessIndeterminate`.
 - This proves the harness does not report an incomplete v3 schema as committed. It does not simulate actual storage-engine COMMIT failure or authorize migration of an active database.
+
+
+### 25.1 — Expanded disposable-harness preservation cases
+
+The next harness test increment adds cases derived directly from Section 24:
+
+- All six legacy operation phases are present in one disposable source and must survive unchanged in the archive; quarantine cardinality must match all six rows.
+- A non-default `transition_journal` AUTOINCREMENT high-water mark must survive v2→v3 unchanged.
+- An empty legacy operation table must migrate to an empty immutable archive and an empty quarantine ledger; zero rows is a valid one-to-one mapping.
+- The committed archive's INSERT, UPDATE, and DELETE triggers are exercised against the migrated database and must reject all three mutation classes.
+
+These additions expand fixture-level evidence only. They do not prove every retained table's full schema-object inventory, simulate a storage-engine COMMIT fault, or authorize active-database migration.
