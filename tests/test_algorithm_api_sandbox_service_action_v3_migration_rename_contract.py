@@ -101,6 +101,13 @@ def _make_v2_database(path, *, migrated_from_v1: bool = False):
             """INSERT INTO transition_journal
                (run_id, from_state, to_state, from_version, to_version,
                 reason, timestamp_utc, failure_code)
+               VALUES ('run-rename-2', NULL, 'REQUESTED', NULL, 0,
+                       'CREATE_RESERVED', '2026-12-16T01:00:00.000000Z', NULL)"""
+        )
+        connection.execute(
+            """INSERT INTO transition_journal
+               (run_id, from_state, to_state, from_version, to_version,
+                reason, timestamp_utc, failure_code)
                VALUES ('run-rename-2', 'REQUESTED', 'PROVISIONING', 0, 1,
                        'PROVISIONING_STARTED', '2026-12-16T01:00:00.000000Z', NULL)"""
         )
