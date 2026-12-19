@@ -323,3 +323,17 @@ The tracked in-repository inventory is sufficient to define a conservative write
 Still out of scope: downstream package consumers, untracked local integrations, runtime plugin imports of the internal sandbox submodule, and any reflection/dynamic access. Do not claim external API usage is absent.
 
 **Decision:** proceed with a design-only V2 Writer Retirement contract. Do not modify the active v2 store, remove methods, emit deprecation warnings, change the default initializer, or implement migration in this step.
+
+
+## 7. Implementation reconciliation — 2026-12-19
+
+Reviewed against source baseline `a6bc2d7717e7a193295d9a098e26afb10b500a2b`:
+
+- The package initializer labels the sandbox package internal and not plugin-facing; `service_state_store.__all__` still exposes `SQLiteServiceStateStore` and `ResourceOperationRecord`. `LegacyResourceOperationRecord` is a direct-import alias, not a member of `__all__`. External direct submodule imports remain an unknown compatibility surface.
+- The generic reader wrappers are documented as deprecated and delegate only to explicit v2 legacy readers. No runtime warning is emitted. Their semantics are not version dispatch.
+- Internal recovery consumers remain typed to v2: `ServiceRecoveryOrchestrator` and `service_recovery_review` use the v2 Store, legacy records, and `plan_restart_recovery`. The v3 aggregate startup reviewer is a separate adapter and keeps v3 attempts, archived-v2 operations, and legacy-quarantine records distinct.
+- The v3 aggregate reviewer captures candidate/action/archive/quarantine data in one read snapshot and invokes supplied evidence providers only after closing the snapshot. Its accepted evidence remains unverified authority and cannot trigger native cleanup.
+- Versioned dispatch exposes a v3 lifecycle controller alongside the selected v3 Store and Verifier. The current Router remains deliberately read-only: only GetRunStatus/GetServiceStatus are routed; state-changing operations are rejected. Thus versioned selection and direct controller composition are verified, but production Service lifecycle integration remains incomplete.
+- No internal production-source call site of the two v2 writers was identified by the tracked-source audit recorded in this document. This does not cover external/downstream, untracked, dynamically resolved, or reflection-based consumers.
+
+The audit is sufficient to move from internal consumer inventory to an explicit external compatibility decision and migration-contract review. It does not authorize v2 writer removal, deprecation warnings, migration, or cutover.

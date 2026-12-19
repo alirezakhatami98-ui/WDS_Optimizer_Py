@@ -395,3 +395,18 @@ marking this slice verified.
 - Next: complete target-Windows execution and adversarial lifecycle coverage through the selected v3 Controller; then review remaining consumer/API compatibility before migration design. Migration remains gated.
 
 No migration, initializer change, writer removal, deprecation warning, Service activation, or native operation is included.
+
+
+## 23. Versioned composition and legacy-consumer review — 2026-12-19
+
+At source baseline `a6bc2d7717e7a193295d9a098e26afb10b500a2b`, the current boundary is:
+
+1. The schema dispatcher selects a v2 Store or the full-Service v3 Store/Verifier/LifecycleController only after read-only schema inspection and version-specific validation. No v2→v3 migration or cross-version fallback occurs.
+2. The read-only Router exposes GetRunStatus and GetServiceStatus. State-changing operations are rejected. The selected v3 LifecycleController is not invoked by this Router; it is available through the typed v3 selection and is directly exercised by focused composition tests.
+3. V2 startup assessment remains bound to `ServiceRecoveryOrchestrator`, the v2 Store, legacy operation records, and the legacy planner. V3 startup assessment uses the aggregate v3 reviewer, which keeps v3 action attempts, archived v2 rows, and legacy quarantine separate and captures database-derived inputs from one read snapshot.
+4. Internal source inventory found no production call site of `begin_resource_operation` or `advance_resource_operation` outside their definitions. The writers remain methods on the exported submodule Store class; external/downstream use cannot be inferred from this repository.
+5. The compatibility reader wrappers are documented as deprecated aliases to legacy readers, but do not currently emit warnings. `LegacyResourceOperationRecord` is explicitly importable but is not included in `service_state_store.__all__`.
+
+User-reported Windows verification at `a6bc2d7`: the focused versioned-composition/lifecycle/schema/dispatch/router/status set completed with **67 passed in 4.99s**. New selected-controller rejection cases cover stale Run version, unresolved action attempt, and materialized unclosed resource, with assertions that rejected transitions do not mutate Run state or the transition journal.
+
+**Next gate:** settle the supported external submodule API and deprecation/versioning policy, then complete the production-Service lifecycle integration contract and migration preservation/fault matrix. Keep schema v2 active; do not implement or wire migration in this checkpoint.

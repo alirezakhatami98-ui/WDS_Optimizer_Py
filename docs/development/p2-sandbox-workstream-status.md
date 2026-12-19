@@ -1,7 +1,7 @@
 # WDS Optimizer Sandbox - Workstream Status
 
 **Last reconciled:** 2026-12-19
-**Source baseline:** 70bc296e2ba66649259a9775da62861f78932e1
+**Source baseline:** a6bc2d7717e7a193295d9a098e26afb10b500a2b
 **Branch:** work/p2-windows-sandbox
 
 > This file is the operational detail behind the P0-P6 roadmap. It records current work, remaining tasks, dependencies, and evidence boundaries. The master plan remains the single source for the top-level phase map.
@@ -64,8 +64,8 @@ A reproducible trusted-code end-to-end subprocess prototype with one authoritati
 **Status:** ACTIVE - INCOMPLETE.
 
 ### P3.1 - Consumer inventory and read-path separation
-**Status:** Largely complete.
-- Tracked-file lexical inventory and public import/export review completed; no internal production-source call site of the two v2 resource-operation writers was found outside their definitions.
+**Status:** Internal inventory complete; external compatibility decision open.
+- Tracked-file lexical inventory and public import/export review found no internal production-source call site of the two v2 resource-operation writers outside their definitions. External/downstream and dynamic/reflection-based use remain unknown.
 - External/downstream callers, untracked local integrations, and dynamic/reflection-based use remain unknown compatibility limits.
 - Immutable v2 archive and separate legacy-quarantine model defined.
 - Read-only archive, legacy recovery, typed-evidence review, and aggregate startup-report adapters implemented in slices.
@@ -86,13 +86,14 @@ A reproducible trusted-code end-to-end subprocess prototype with one authoritati
   - Decide external compatibility/deprecation policy for submodule-exported v2 store methods.
   - Added read-only versioned Router composition in `service_request_router.py`; the factory selects the existing v2 or full-Service v3 stack and exposes only GetRunStatus/GetServiceStatus.
   - User-reported tests: v2 Store + v3 lifecycle guard + v3 production schema: **67 passed in 4.45s**; Store dispatcher: **12 passed in 1.14s**; router/startup/readiness/dispatch/lifecycle regression: **74 passed in 4.77s**; initial versioned Router composition: **3 passed in 0.66s**.
-  - Commit `70bc296` adds three further tests for v2 API isolation, exact v3 Controller/Store/Verifier composition, and a real RELEASED transition through the selected v3 Controller. These latest tests are pending local execution.
-  - Remaining: run the new composition/lifecycle tests on target Windows; extend adversarial coverage for lifecycle failures through the selected Controller; decide external compatibility/deprecation policy for submodule-exported v2 Store methods.
+  - At `a6bc2d7`, user-reported focused composition/lifecycle/schema/dispatch/router/status regression: **67 passed in 4.99s** (Windows, Python 3.12.10, pytest 9.2.0). The selected v3 Controller tests include a real guarded RELEASED transition plus stale-version, unresolved-action, and unclosed-resource rejection paths.
+  - Source review confirms that the selected v3 Controller is bound to the exact selected Store/Verifier/database, but the read-only Router does not invoke it; state-changing operations remain rejected and active Service lifecycle integration is incomplete.
+  - Remaining: decide whether the submodule-level `SQLiteServiceStateStore` API is supported externally and define a release/deprecation policy; complete production-Service lifecycle integration and concurrency/crash/uncertain-commit/retry tests.
   - GetServiceStatus remains read-only. No state-changing request is exposed by the Router, and this composition is not an active Service/transport integration.
 
 ### P3.3 - Migration implementation
 **Status:** NOT COMPLETE.
-- Migration remains gated on the pending versioned-composition lifecycle tests, the remaining P3.2 API/consumer review, and explicit migration preservation/fault contracts.
+- Versioned-composition lifecycle tests have passed at `a6bc2d7`. Migration remains gated on the external API compatibility decision, production-Service lifecycle integration, and explicit migration preservation/fault contracts.
 - A transactional SQLite rename feasibility test exists, including commit/reopen and rollback/reopen paths.
 - Remaining:
   - Implement a separate test-only v2-to-v3 migration entry point; do not wire it into default initialization.
@@ -199,3 +200,13 @@ The labels Stage 2A, 2B, 2C, 2D-1, 2D-2, and 2D-3 are retained only to identify 
 | Production evidence | The integrated control under the intended identity, package, configuration, and supported OS matrix. | Untested adversarial cases or unreviewed residual risk. |
 
 A test result must always be recorded with commit, exact command, OS/build, runtime, pass/skip/fail counts, and scope. Never promote a Mock result into a Native or production claim.
+
+
+## P3 source/API audit reconciliation — 2026-12-19
+
+- The v2 Store's generic reader wrappers are documented as deprecated and delegate only to explicit legacy readers; no runtime deprecation warning is currently emitted.
+- `LegacyResourceOperationRecord` is an explicit alias used by internal legacy consumers but is not included in `service_state_store.__all__`. The Store class itself and `ResourceOperationRecord` remain exported from that submodule.
+- The sandbox package initializer calls the package internal and not plugin-facing. This does not rule out downstream direct imports of submodules.
+- The v3 aggregate startup reviewer separates v3 attempts, archived v2 operations, and legacy quarantine in one read snapshot; evidence providers run after snapshot closure. Its results do not authorize native actions.
+- The typed v3 selection exposes its lifecycle controller, but the read-only Router rejects state-changing operations and does not invoke that controller. Active Service lifecycle integration remains a P3.2/P3.4 gate.
+- User verification at `a6bc2d7`: **67 passed in 4.99s** across the focused versioned-composition and lifecycle regression set.

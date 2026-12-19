@@ -172,3 +172,20 @@ The following implementation facts were checked against source at baseline `78c7
 **Next verification gate:** run the full v3 lifecycle-guard module and add/run a focused test proving that opening a v3-marked database through `SQLiteServiceStateStore` raises the schema-version error without changing database bytes/schema/data. Keep the existing v2 state-store and recovery suites as compatibility regressions.
 
 No source/API behavior, active initializer, database, or production Service wiring changed in this review.
+
+
+## 11. Review addendum — 2026-12-19 (versioned composition and API audit)
+
+The following was checked against source at baseline `a6bc2d7717e7a193295d9a098e26afb10b500a2b`:
+
+- `sandbox/__init__.py` explicitly describes the sandbox package as internal and not a plugin-facing API. It exports no Store symbols. This does not establish that downstream code never imports submodules directly.
+- `service_state_store.__all__` exports `SQLiteServiceStateStore` and `ResourceOperationRecord`, but does not export the `LegacyResourceOperationRecord` alias. The alias is nevertheless importable by its explicit submodule name and is used by internal legacy-typed consumers. The class's v2 writer and lifecycle methods remain callable public Python methods.
+- `list_resource_operations` and `list_recovery_candidates` are explicitly described as deprecated compatibility wrappers and delegate only to the corresponding `list_legacy_*` methods. They do not dispatch to v3 and do not produce mixed record families. No deprecation warning is currently emitted.
+- `service_recovery.py`, `service_recovery_review.py`, and the v2 branch of `service_startup_assessment.py` remain explicitly bound to `SQLiteServiceStateStore` and its v2 legacy reader/planner model. The v3 startup reviewer separately reads v3 action attempts, archived v2 rows, and legacy quarantine under one SQLite snapshot; evidence-provider calls occur after that snapshot closes.
+- `V3ServiceStoreSelection` exposes the full-Service v3 Store, Verifier, and lifecycle controller for the same selected database. The current `ReadOnlyServiceRequestRouter` uses that selection only for `GetRunStatus` and `GetServiceStatus`; it rejects state-changing operations. The router does not call the lifecycle controller, and this composition is not an active Service/transport integration.
+- The v3 lifecycle controller is directly callable through the selected v3 selection and has now been exercised by the composition tests. This proves selected-object binding and the tested lifecycle paths; it does not close the active Service integration gate.
+- User-reported target-Windows regression at `a6bc2d7`: **67 passed in 4.99s** across versioned-router composition, v3 lifecycle guard, v3 production schema, Store dispatch, request router, and Run status. The three newly added selected-controller cases cover stale Run version, unresolved action attempt, and materialized unclosed resource. They assert no Run transition or journal mutation on rejection.
+
+**Remaining compatibility decision:** the repository can establish internal call sites and Python export behavior, but cannot establish whether external/downstream projects import `service_state_store.SQLiteServiceStateStore` or call its methods. Decide whether this submodule API is supported and define a release/deprecation policy before removing methods or changing `__all__`. Do not add warnings or break callers as part of this audit-only checkpoint.
+
+No source/API behavior, initializer, database, active Service, or migration behavior changed in this review.

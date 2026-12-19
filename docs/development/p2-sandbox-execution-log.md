@@ -80,3 +80,14 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - `70bc296` adds three boundary tests: the v2 selection has no v3 lifecycle/action-writer API; the v3 lifecycle controller is bound to the exact selected Store and Verifier/database; and the selected v3 controller can perform the guarded CLEANUP_PENDING→RELEASED transition with the Run update and transition-journal row committed together.
 - The new `70bc296` tests are committed but **awaiting user execution**. No pass claim is made for them yet.
 - Scope boundary: this is in-process read-only Router composition plus direct testing of the isolated v3 lifecycle controller. It is not a production Service, native endpoint, authenticated lifecycle authority, or migration/cutover. Active schema/default initialization remains v2.
+
+
+## 7. P3 selected lifecycle composition and API audit checkpoint
+
+- Source baseline: `a6bc2d7717e7a193295d9a098e26afb10b500a2b` (`work/p2-windows-sandbox`).
+- The user pulled the branch and confirmed clean/synced status. `git fsck --full` completed all object, commit-graph, multi-pack-index, and offset checks without a corruption/error report; it listed dangling blobs and tags only. No garbage collection or manual pack cleanup was performed.
+- The user ran the focused six-module P3 regression command covering versioned Router composition, v3 lifecycle guard, v3 production schema, Store dispatch, request router, and Run status: **67 passed in 4.99s** (Windows, Python 3.12.10, pytest 9.2.0).
+- The three new selected-controller tests exercise stale Run version rejection, unresolved action-attempt blocking, and materialized unclosed-resource blocking. Each checks that rejected terminalization leaves Run state/version and transition journal unchanged.
+- The source audit confirms that v2 recovery orchestration remains v2-specific; v3 startup review separately handles v3 attempts, archived-v2 operations, and legacy quarantine; and the versioned Router is still read-only. The selected v3 lifecycle controller is directly tested but is not yet called by an active Service state-changing route.
+- The internal tracked-source inventory has no known production call sites of the two v2 resource-operation writers outside their definitions. External/downstream and dynamic/reflection-based callers remain unknown. Generic reader wrappers are documented as deprecated aliases but emit no warning; `LegacyResourceOperationRecord` is not in `service_state_store.__all__`.
+- Next P3 gate: explicit external API compatibility/deprecation decision and production-Service lifecycle integration contract. Migration remains separate, test-only, and not wired into initialization.
