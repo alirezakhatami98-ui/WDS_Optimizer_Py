@@ -596,3 +596,10 @@ A platform-neutral pure validator is added in `service_action_v3_legacy_quaranti
 The validator deliberately reports `RECONCILED_EVENT_RECORDED`, not a resolved/accepted state. It has no actor authenticator, authorization authority, evidence-object reader, provider trust registry, freshness/revocation service, or native semantic verifier. A valid digest proves only that the supplied event fields match that digest. Lifecycle must continue to treat every quarantine seed as blocking until those independent gates are implemented and integrated.
 
 Tests cover empty and reconciled/reopened chains, binding substitution, revision/predecessor errors, non-alternation, invalid timestamps, evidence-class substitution, digest tampering, and informational non-gating obligations. The module is not yet wired into Store writes, production schema verification, migration execution, or Lifecycle.
+
+
+## 17. Snapshot verifier integration for obligation event chains
+
+The schema-v3 semantic verifier now loads all immutable obligation rows and all reconciliation events through the caller-supplied active SQLite transaction, groups events by obligation, and runs the pure chain validator for each obligation. Events with no obligation are reported separately. The production lifecycle reviewer already invokes this verifier on its pinned read transaction before reading Run-scoped quarantine and resource projections; therefore chain structure is checked against that same SQLite snapshot.
+
+This is structural verification only. The verifier does not authenticate actor or authorization references, open evidence objects, verify provider signatures/trust/freshness/revocation, or establish native resource state. A valid chain does not clear the immutable quarantine seed and does not change lifecycle classification. Missing policy-obligation coverage is a separate follow-on invariant; this slice validates every persisted obligation and rejects orphan events without treating a partial set as complete.

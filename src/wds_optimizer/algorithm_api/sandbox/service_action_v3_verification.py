@@ -20,6 +20,10 @@ from .service_action_registry import (
     get_action_definition,
 )
 from .service_action_v3_schema import ACTION_SCHEMA_VERSION
+from .service_action_v3_legacy_quarantine_chain import (
+    LegacyQuarantineChainError,
+    validate_reconciliation_event_chain,
+)
 
 
 class ActionV3VerificationError(RuntimeError):
@@ -150,6 +154,7 @@ class SQLiteActionV3Verifier:
             self._verify_resources(connection, issues)
             self._verify_prerequisites(connection, issues)
             self._verify_legacy_archive(connection, issues)
+            self._verify_legacy_quarantine_event_chains(connection, issues)
 
             if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 self._issue(issues, "SQLITE_QUICK_CHECK_FAILED", "database", "database",
@@ -492,6 +497,58 @@ class SQLiteActionV3Verifier:
                         )
             except (TypeError, ValueError, AttributeError, KeyError):
                 continue
+
+
+    def _verify_legacy_quarantine_event_chains(
+        self, connection: sqlite3.Connection, issues: list[VerificationIssue]
+    ) -> None:
+        """Validate every persisted obligation chain in this caller-owned snapshot.
+
+        A structurally valid RECONCILED event is not evidence acceptance and
+        never clears a quarantine seed. This method checks chain integrity only.
+        """
+        obligations = connection.execute(
+            """SELECT obligation_id, operation_id, run_id, obligation_kind,
+                      resource_type, resource_key, policy_version, blocks_lifecycle,
+                      resolution_scope, allowed_evidence_classes_json
+               FROM legacy_quarantine_obligations ORDER BY obligation_id"""
+        ).fetchall()
+        event_rows = connection.execute(
+            """SELECT decision_id, obligation_id, operation_id, run_id, event_kind,
+                      revision, prior_decision_id, actor_ref, authorization_decision_ref,
+                      rationale, evidence_ref, evidence_sha256, evidence_class,
+                      created_at_utc, decision_digest
+               FROM legacy_quarantine_reconciliation_events
+               ORDER BY obligation_id, revision, decision_id"""
+        ).fetchall()
+        events_by_obligation: dict[str, list[dict[str, Any]]] = {}
+        for row in event_rows:
+            obligation_id = row["obligation_id"]
+            events_by_obligation.setdefault(obligation_id, []).append(dict(row))
+
+        known_obligation_ids: set[str] = set()
+        for row in obligations:
+            obligation = dict(row)
+            obligation_id = obligation["obligation_id"]
+            known_obligation_ids.add(obligation_id)
+            try:
+                validate_reconciliation_event_chain(
+                    obligation, events_by_obligation.pop(obligation_id, [])
+                )
+            except (LegacyQuarantineChainError, TypeError, ValueError, KeyError) as exc:
+                self._issue(
+                    issues, "LEGACY_QUARANTINE_EVENT_CHAIN_INVALID",
+                    "legacy_quarantine_reconciliation_events",
+                    str(obligation_id),
+                    f"Obligation event chain failed structural validation: {exc}",
+                )
+
+        for orphan_id, orphan_events in events_by_obligation.items():
+            self._issue(
+                issues, "LEGACY_QUARANTINE_EVENT_WITHOUT_OBLIGATION",
+                "legacy_quarantine_reconciliation_events", str(orphan_id),
+                "Reconciliation events do not resolve to a persisted immutable obligation.",
+            )
 
     def _verify_legacy_archive(
         self, connection: sqlite3.Connection, issues: list[VerificationIssue]

@@ -287,3 +287,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Enforced exact obligation/operation/Run binding, contiguous revisions, exact predecessor, RECONCILED/REOPENED alternation, bounded audit references, canonical UTC timestamp form, evidence-class allowlist, evidence-field semantics, and canonical SHA-256 decision digest.
 - Kept the output explicitly non-authoritative: a recorded RECONCILED event is not evidence acceptance or lifecycle clearance. Actor authentication, authorization, provider trust, evidence storage/verification, revocation, and native truth remain separate gates.
 - Added adversarial unit tests. Windows execution pending. No Store/Lifecycle integration, active DB change, migration, Service ingress, Worker, or native operation.
+
+
+### 2026-12-19 — P3 verifier integration for quarantine event chains
+- Integrated the pure obligation-chain validator into schema-v3 semantic verification using the existing caller-owned SQLite read transaction.
+- Added explicit issues for malformed chains and events lacking an immutable obligation.
+- Lifecycle's existing verifier-first snapshot flow now includes event-chain reads within that same snapshot; no quarantine disposition or lifecycle authority is changed.
+- Added focused verifier integration tests. Local Windows execution pending.

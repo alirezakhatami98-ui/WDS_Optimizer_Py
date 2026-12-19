@@ -405,3 +405,9 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - The result is explicitly only an event-chain state candidate; it does not authenticate actors, authorize decisions, verify evidence provenance/freshness/revocation, or establish native resource truth.
 - Lifecycle and Store behavior remain fail-closed; no event can yet clear a quarantine seed.
 - Focused Windows test execution pending. No active database, Service ingress, migration activation, Worker, or native operation changed.
+
+
+### P3 obligation-chain verifier integration
+- The schema-v3 semantic verifier now validates every persisted obligation event chain using the caller-owned read transaction; orphan events and malformed chains become explicit verification issues.
+- Lifecycle calls this verifier inside its pinned SQLite snapshot, so the structural chain assessment shares the same snapshot as Run, quarantine, action, and resource reads.
+- No chain result clears quarantine. Actor/authz authentication, evidence-provider trust and semantic verification, and exact policy-obligation-set coverage remain outstanding.
