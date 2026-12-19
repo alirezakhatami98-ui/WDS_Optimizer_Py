@@ -1,0 +1,327 @@
+"""Disposable, test-only v2-to-v3 migration harness.
+
+This module is deliberately isolated from SQLiteServiceStateStore and refuses
+database paths outside the operating-system temporary directory. It exercises
+the full-Service v3 schema contract against disposable v2 fixtures only.
+It is not a production migration entry point.
+"""
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Final
+
+from .service_action_v3_production_schema import (
+    ProductionActionSchemaV3Error,
+    SQLiteProductionActionSchemaV3,
+)
+from .service_state_store import (
+    STORE_SCHEMA_VERSION,
+    SQLiteServiceStateStore,
+    ServiceStateStoreError,
+)
+
+_ACTION_TABLES: Final = (
+    "legacy_operation_quarantine",
+    "action_attempts",
+    "resource_incarnations",
+    "resource_sequence_counters",
+    "action_attempt_endpoints",
+    "action_attempt_transitions",
+    "action_attempt_prerequisites",
+)
+_INDEXES: Final = (
+    "uq_legacy_operation_run",
+    "idx_legacy_resource_ops_run",
+    "idx_action_attempts_run_order",
+    "idx_action_endpoints_resource",
+    "idx_legacy_quarantine_run",
+)
+_TRIGGERS: Final = (
+    "action_transitions_no_update",
+    "action_transitions_no_delete",
+    "legacy_archive_no_insert",
+    "legacy_archive_no_update",
+    "legacy_archive_no_delete",
+)
+
+
+class MigrationHarnessError(RuntimeError):
+    """The disposable migration simulation could not safely complete."""
+
+
+class MigrationHarnessNotCommitted(MigrationHarnessError):
+    """The migration is verified to remain at schema v2."""
+
+
+class MigrationHarnessIndeterminate(MigrationHarnessError):
+    """The database cannot be classified as a complete v2 or v3 schema."""
+
+
+@dataclass(frozen=True)
+class MigrationHarnessResult:
+    database_path: Path
+    source_schema_version: int
+    target_schema_version: int
+    archived_operation_count: int
+    quarantine_record_count: int
+    commit_error_observed: bool = False
+
+
+def _validate_disposable_path(database_path: str | Path) -> Path:
+    path = Path(database_path).resolve()
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    try:
+        path.relative_to(temp_root)
+    except ValueError as exc:
+        raise ValueError(
+            "The migration test harness accepts disposable database paths "
+            "inside the operating-system temporary directory only."
+        ) from exc
+    if not path.is_file():
+        raise ValueError("The disposable v2 database must already exist as a file.")
+    if path.suffix.lower() not in {".sqlite", ".sqlite3", ".db"}:
+        raise ValueError("The disposable database must use a SQLite file extension.")
+    return path
+
+
+def _validate_timestamp(value: str) -> str:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise ValueError("migration_timestamp_utc must be an ISO-8601 UTC value ending in Z.")
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError as exc:
+        raise ValueError("migration_timestamp_utc is invalid.") from exc
+    if parsed.utcoffset() is None or parsed.utcoffset().total_seconds() != 0:
+        raise ValueError("migration_timestamp_utc must be UTC.")
+    return value
+
+
+def _read_template_ddl() -> dict[str, dict[str, str]]:
+    """Read only v3 additions' DDL from the authoritative fresh-schema fixture."""
+    with tempfile.TemporaryDirectory(prefix="wds-v3-schema-template-") as directory:
+        template_path = Path(directory) / "schema-v3-template.sqlite3"
+        SQLiteProductionActionSchemaV3(template_path)
+        connection = sqlite3.connect(str(template_path))
+        try:
+            result: dict[str, dict[str, str]] = {
+                "table": {},
+                "index": {},
+                "trigger": {},
+            }
+            for object_type, names in (
+                ("table", _ACTION_TABLES),
+                ("index", _INDEXES),
+                ("trigger", _TRIGGERS),
+            ):
+                for name in names:
+                    row = connection.execute(
+                        "SELECT sql FROM sqlite_master WHERE type=? AND name=?",
+                        (object_type, name),
+                    ).fetchone()
+                    if row is None or not row[0]:
+                        raise MigrationHarnessError(
+                            f"The full-Service schema fixture is missing {object_type} {name}."
+                        )
+                    result[object_type][name] = row[0]
+            return result
+        finally:
+            connection.close()
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(str(path), timeout=5.0, isolation_level=None)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=5000")
+    connection.execute("PRAGMA synchronous=FULL")
+    return connection
+
+
+def _classify_database(path: Path) -> str:
+    """Classify a reopened database using complete schema verifiers."""
+    connection = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version == 3:
+            SQLiteProductionActionSchemaV3.verify_connection(connection)
+            return "v3"
+        if version == STORE_SCHEMA_VERSION:
+            SQLiteServiceStateStore._verify_schema(connection)
+            return "v2"
+        return "indeterminate"
+    except (sqlite3.Error, ServiceStateStoreError, ProductionActionSchemaV3Error):
+        return "indeterminate"
+    finally:
+        connection.close()
+
+
+def migrate_disposable_v2_database(
+    database_path: str | Path,
+    *,
+    migration_timestamp_utc: str,
+    failpoint: str | None = None,
+) -> MigrationHarnessResult:
+    """Migrate only a disposable v2 fixture; never use with an active Service DB.
+
+    Supported failpoints: after_archive_rename, after_v3_tables,
+    after_quarantine, before_commit, and after_commit (commit-ambiguity probe).
+    """
+    path = _validate_disposable_path(database_path)
+    timestamp = _validate_timestamp(migration_timestamp_utc)
+    supported_failpoints = {
+        None, "after_archive_rename", "after_v3_tables",
+        "after_quarantine", "before_commit", "after_commit",
+    }
+    if failpoint not in supported_failpoints:
+        raise ValueError("Unknown migration harness failpoint.")
+
+    template_ddl = _read_template_ddl()
+    connection = _connect(path)
+    archived_count = 0
+    committed = False
+    try:
+        connection.execute("PRAGMA journal_mode=DELETE")
+        connection.execute("BEGIN IMMEDIATE")
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version != STORE_SCHEMA_VERSION:
+            raise MigrationHarnessError("The disposable source database must be schema v2.")
+        SQLiteServiceStateStore._verify_schema(connection)
+
+        source_rows = tuple(
+            tuple(row) for row in connection.execute(
+                "SELECT * FROM resource_operations ORDER BY rowid"
+            )
+        )
+        archived_count = len(source_rows)
+
+        connection.execute(
+            "ALTER TABLE resource_operations RENAME TO legacy_resource_operations_v2"
+        )
+        if failpoint == "after_archive_rename":
+            raise RuntimeError("Injected failure after archive rename.")
+
+        connection.execute("DROP INDEX idx_resource_ops_run")
+        connection.execute(template_ddl["index"]["idx_legacy_resource_ops_run"])
+        connection.execute(template_ddl["index"]["uq_legacy_operation_run"])
+
+        for table_name in _ACTION_TABLES:
+            connection.execute(template_ddl["table"][table_name])
+        if failpoint == "after_v3_tables":
+            raise RuntimeError("Injected failure after v3 table creation.")
+
+        archived_rows_after_rename = tuple(
+            tuple(row) for row in connection.execute(
+                "SELECT * FROM legacy_resource_operations_v2 ORDER BY rowid"
+            )
+        )
+        if archived_rows_after_rename != source_rows:
+            raise MigrationHarnessError("Legacy archive rows changed during table rename.")
+
+        connection.execute(
+            """INSERT INTO legacy_operation_quarantine
+               (operation_id, run_id, reason_code, disposition, created_at_utc)
+               SELECT operation_id, run_id, 'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED', ?
+               FROM legacy_resource_operations_v2""",
+            (timestamp,),
+        )
+        quarantine_count = connection.execute(
+            "SELECT COUNT(*) FROM legacy_operation_quarantine"
+        ).fetchone()[0]
+        if quarantine_count != archived_count:
+            raise MigrationHarnessError("Legacy archive/quarantine cardinality mismatch.")
+        mismatches = connection.execute(
+            """SELECT COUNT(*) FROM legacy_resource_operations_v2 AS archive
+               LEFT JOIN legacy_operation_quarantine AS quarantine
+                 ON quarantine.operation_id=archive.operation_id
+                AND quarantine.run_id=archive.run_id
+               WHERE quarantine.operation_id IS NULL
+                  OR quarantine.reason_code!='UNSEQUENCED_V2_HISTORY'
+                  OR quarantine.disposition!='UNRESOLVED'"""
+        ).fetchone()[0]
+        if mismatches:
+            raise MigrationHarnessError("Legacy quarantine does not bind one-to-one to the archive.")
+        if failpoint == "after_quarantine":
+            raise RuntimeError("Injected failure after quarantine insertion.")
+
+        for trigger_name in _TRIGGERS:
+            connection.execute(template_ddl["trigger"][trigger_name])
+
+        # The schema marker is the final schema mutation before verification/commit.
+        connection.execute("PRAGMA user_version=3")
+        SQLiteProductionActionSchemaV3.verify_connection(connection)
+        if failpoint == "before_commit":
+            raise RuntimeError("Injected failure immediately before commit.")
+
+        try:
+            connection.commit()
+            committed = True
+        except Exception as exc:
+            connection.close()
+            classification = _classify_database(path)
+            if classification == "v3":
+                return MigrationHarnessResult(
+                    path, 2, 3, archived_count, archived_count,
+                    commit_error_observed=True,
+                )
+            if classification == "v2":
+                raise MigrationHarnessNotCommitted(
+                    "COMMIT reported an error and read-only reopen verified schema v2."
+                ) from exc
+            raise MigrationHarnessIndeterminate(
+                "COMMIT outcome is indeterminate; database mutation must remain blocked."
+            ) from exc
+
+        if failpoint == "after_commit":
+            # Simulate a lost/ambiguous commit acknowledgement after durable commit.
+            connection.close()
+            classification = _classify_database(path)
+            if classification == "v3":
+                return MigrationHarnessResult(
+                    path, 2, 3, archived_count, archived_count,
+                    commit_error_observed=True,
+                )
+            raise MigrationHarnessIndeterminate(
+                "Post-commit ambiguity could not be classified as complete schema v3."
+            )
+
+        return MigrationHarnessResult(path, 2, 3, archived_count, archived_count)
+    except MigrationHarnessError:
+        if not committed:
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
+        raise
+    except Exception as exc:
+        if not committed:
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
+            classification = _classify_database(path)
+            if classification != "v2":
+                raise MigrationHarnessIndeterminate(
+                    "A pre-commit failure did not reopen as a valid schema-v2 database."
+                ) from exc
+        raise MigrationHarnessError(
+            "Disposable migration simulation failed; the source database was rolled back."
+        ) from exc
+    finally:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
+
+
+__all__ = [
+    "MigrationHarnessError",
+    "MigrationHarnessIndeterminate",
+    "MigrationHarnessNotCommitted",
+    "MigrationHarnessResult",
+    "migrate_disposable_v2_database",
+]

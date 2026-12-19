@@ -229,3 +229,14 @@ A test result must always be recorded with commit, exact command, OS/build, runt
 ### P3.3.1 — Archive lookup index contract decision
 
 The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration must replace the v2 `idx_resource_ops_run` within the same transaction after table rename, preserving non-unique/non-partial ordinary index semantics and ordered columns `(run_id, phase)`. The focused contract test exercises replacement and rollback; it is not migration execution.
+
+
+### P3 — disposable v2→v3 migration harness (first slice)
+
+- Added an isolated test-only harness that refuses database paths outside the OS temporary directory.
+- Verifies schema-v2 under \`BEGIN IMMEDIATE\`, preserves all existing Service tables, archives the v2 operation table, rebuilds its canonical lookup index, and creates one unresolved quarantine row per archived operation.
+- Adds only the v3-only tables/indexes/triggers from the authoritative full-Service v3 schema fixture; it does not copy fixture rows or replace the v2 Service tables.
+- Verifies full v3 schema and integrity before commit; pre-commit failpoints must restore an unchanged valid v2 database.
+- Includes a post-commit acknowledgement-loss/read-only-reopen classification probe.
+- **Not production migration readiness:** active initializer/database remains v2; v2 writers/readers remain; no Service cutover or native operation.
+- Awaiting user-run focused and regression tests. Real COMMIT error injection, mixed-state corruption, and independent review remain open.

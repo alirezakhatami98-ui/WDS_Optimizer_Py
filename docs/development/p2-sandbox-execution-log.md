@@ -110,3 +110,13 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - The replacement must retain non-unique, non-partial ordinary-index semantics and equivalent SQL behavior. The migration rollback must restore the original v2 table and index name.
 - Added a test-only DDL contract case for index replacement and extended the rollback test to include the index replacement operations.
 - This remains a test contract, not production migration code; active schema and default initializer remain v2.
+
+
+### 2026-12-19 — P3 disposable migration harness, first slice
+
+- Added \`service_action_v3_migration_test_harness.py\`, constrained to SQLite files under the OS temporary directory.
+- Added fresh-v2 and v1→v2 migration fixture coverage for full Service-row preservation, archive/quarantine one-to-one mapping, empty v3-only tables, and full production schema verification.
+- Added rollback failpoints after archive rename, v3 table creation, quarantine insertion, and pre-COMMIT.
+- Added post-COMMIT acknowledgement-loss classification through read-only reopen.
+- Scope remains test-only; active Service initializer/schema v2 unchanged.
+- User test evidence pending.

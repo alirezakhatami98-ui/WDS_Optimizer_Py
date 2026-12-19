@@ -478,3 +478,24 @@ The v3 schema's canonical index name is `idx_legacy_resource_ops_run`. The migra
 5. Continue with quarantine and v3 schema installation; commit only after the complete preservation and production-verifier checks pass.
 
 This is an intentional index-object rename by transactional replacement, not a claim that SQLite renames index objects. The source v2 database remains fully recoverable on any pre-commit failure: rollback must restore both the original table name and `idx_resource_ops_run`. The focused rename-contract tests exercise the index replacement and rollback DDL sequence only; they do not constitute a migration implementation.
+
+
+## 25. Disposable migration harness — first executable slice
+
+**Implemented as a test-only simulation on 2026-12-19; active Service schema remains v2.**
+
+Added \`service_action_v3_migration_test_harness.py\`. Its explicit entry point accepts only an existing SQLite file located beneath the operating-system temporary directory. It is not imported by \`SQLiteServiceStateStore\` or any Service startup path.
+
+The harness:
+
+1. Opens the disposable source with \`BEGIN IMMEDIATE\` and re-reads \`user_version=2\` under the write reservation.
+2. Runs the existing v2 schema and semantic journal verifier against that transaction snapshot.
+3. Reads v3-only DDL from a newly created \`SQLiteProductionActionSchemaV3\` contract fixture. It does not copy fixture data or replace the full v2 Service tables.
+4. Renames \`resource_operations\` to \`legacy_resource_operations_v2\`, intentionally replaces the legacy lookup index with the canonical v3 index name, and adds the v3-only tables, indexes, and triggers.
+5. Creates exactly one \`UNRESOLVED / UNSEQUENCED_V2_HISTORY\` quarantine record for each archived operation, preserving the operation/run composite binding.
+6. Verifies the full production schema-v3 contract, foreign keys, integrity, exact archive rows, and empty v3 action/resource tables before commit.
+7. Classifies an injected post-commit acknowledgement-loss probe by closing and reopening read-only; only a complete v3 verifier result is accepted as committed.
+
+Pre-commit failpoints cover archive rename, v3 table creation, quarantine insertion, and immediately before commit. The tests require each failure to reopen as an unchanged valid v2 database. The harness is still a disposable test utility: it is not a production migration API, does not alter the default initializer, does not retire v2 writers/readers, and does not authorize cutover or native operations.
+
+**Next validation gate:** user-run focused migration-harness tests, followed by preservation/rollback regression. Actual SQLite COMMIT error injection, mixed/indeterminate commit classification, corruption cases, and independent review remain open; the post-commit acknowledgement-loss test is not a substitute for every storage-engine failure mode.
