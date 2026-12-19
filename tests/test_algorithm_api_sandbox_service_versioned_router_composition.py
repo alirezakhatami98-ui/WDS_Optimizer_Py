@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import hashlib
-import pytest
 import sqlite3
+import pytest
 import uuid
 
 from wds_optimizer.algorithm_api.sandbox.service_ipc import (
@@ -322,7 +322,7 @@ def test_selected_v3_controller_blocks_unresolved_action_attempt(tmp_path):
         correlation_id="selected-pending-correlation",
     ))
 
-    with __import__("pytest").raises(V3LifecycleGuardError) as error:
+    with pytest.raises(V3LifecycleGuardError) as error:
         selection.lifecycle_controller.release_run(
             RUN_ID,
             expected_version=3,
@@ -365,7 +365,7 @@ def test_selected_v3_controller_blocks_materialized_unclosed_resource(tmp_path):
     ))
     _confirm_v3_action(selection.store, created)
 
-    with __import__("pytest").raises(V3LifecycleGuardError) as error:
+    with pytest.raises(V3LifecycleGuardError) as error:
         selection.lifecycle_controller.release_run(
             RUN_ID,
             expected_version=3,
