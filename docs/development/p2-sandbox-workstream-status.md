@@ -99,7 +99,9 @@ A reproducible trusted-code end-to-end subprocess prototype with one authoritati
   - Implement a separate test-only v2-to-v3 migration entry point; do not wire it into default initialization.
   - Preserve every v2 row, ID, field, index/constraint, Run, idempotency record, transition journal entry, and Service instance identity.
   - Migrate legacy operations only into immutable archive and explicit quarantine; do not invent v3 action attempts or resource sequences.
-  - Exercise rollback at each boundary, malformed/corrupt databases, foreign-key violations, duplicate IDs, missing metadata, unknown enum values, uncertain commit, concurrent readers/writers, and migration locks.
+  - Expand rollback injection across archive-index replacement, v3 table/index/trigger DDL, quarantine, schema marker, full schema verification, and pre-COMMIT; verify the reopened database is exactly v2 and the original index is restored.
+  - Existing evidence now includes an engine-generated SQLITE_BUSY COMMIT caused by a concurrent reader, with read-only reopen proving unchanged v2. Still add explicit writer-lock/BEGIN IMMEDIATE contention, foreign-key/duplicate-ID/unknown-value fixtures, and independent review.
+  - Do not describe synthetic acknowledgement loss or the SQLITE_BUSY lock conflict as disk/VFS/fsync/power-loss fault injection.
   - Verify the result with the full-Service schema contract and semantic verifier.
 
 ### P3.4 - Controlled cutover

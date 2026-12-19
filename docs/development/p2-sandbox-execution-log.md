@@ -172,3 +172,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 
 - The reader-lock COMMIT probe now validates SQLite's actual error code, not merely the existence of an exception.
 - Unexpected success and unrelated SQLite errors are fail-closed as indeterminate; only SQLITE_BUSY proceeds to the unchanged-v2 reopen assertion.
+
+
+### 2026-12-19 — P3 pre-COMMIT DDL-boundary rollback matrix expanded
+
+- Added explicit disposable failpoints after archive-index replacement, v3 table creation, v3 index creation, quarantine insertion, v3 trigger creation, schema-version marker update, full schema verification, and immediately before COMMIT; the earlier archive-rename boundary remains.
+- The rollback test now checks the original v2 archive index name is restored and no v3-only tables remain after every pre-COMMIT failure.
+- User verification pending. These are deterministic transaction-boundary injections; they do not simulate storage-device, VFS, fsync, or power-loss faults.

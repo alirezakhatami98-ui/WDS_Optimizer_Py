@@ -177,8 +177,17 @@ def migrate_disposable_v2_database(
     path = _validate_disposable_path(database_path)
     timestamp = _validate_timestamp(migration_timestamp_utc)
     supported_failpoints = {
-        None, "after_archive_rename", "after_v3_tables",
-        "after_quarantine", "before_commit", "after_commit",
+        None,
+        "after_archive_rename",
+        "after_archive_index_replacement",
+        "after_v3_tables",
+        "after_v3_indexes",
+        "after_quarantine",
+        "after_v3_triggers",
+        "after_schema_marker",
+        "after_schema_verification",
+        "before_commit",
+        "after_commit",
         "commit_error_before_durable", "commit_error_after_durable",
         "commit_error_indeterminate", "commit_busy_reader_lock",
     }
@@ -211,11 +220,18 @@ def migrate_disposable_v2_database(
             raise RuntimeError("Injected failure after archive rename.")
 
         connection.execute("DROP INDEX idx_resource_ops_run")
+        connection.execute(template_ddl["index"]["idx_legacy_resource_ops_run"])
+        if failpoint == "after_archive_index_replacement":
+            raise RuntimeError("Injected failure after archive index replacement.")
+
         for table_name in _ACTION_TABLES:
             connection.execute(template_ddl["table"][table_name])
 
         # Index DDL may reference v3 tables (for example action_attempts), so
         # create every required table before installing any missing index.
+        if failpoint == "after_v3_tables":
+            raise RuntimeError("Injected failure after v3 table creation.")
+
         existing_indexes = {
             row["name"] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='index'"
@@ -224,8 +240,8 @@ def migrate_disposable_v2_database(
         for index_name in _INDEXES:
             if index_name not in existing_indexes:
                 connection.execute(template_ddl["index"][index_name])
-        if failpoint == "after_v3_tables":
-            raise RuntimeError("Injected failure after v3 table creation.")
+        if failpoint == "after_v3_indexes":
+            raise RuntimeError("Injected failure after v3 index creation.")
 
         archived_rows_after_rename = tuple(
             tuple(row) for row in connection.execute(
@@ -263,10 +279,17 @@ def migrate_disposable_v2_database(
 
         for trigger_name in _TRIGGERS:
             connection.execute(template_ddl["trigger"][trigger_name])
+        if failpoint == "after_v3_triggers":
+            raise RuntimeError("Injected failure after v3 trigger creation.")
 
         # The schema marker is the final schema mutation before verification/commit.
         connection.execute("PRAGMA user_version=3")
+        if failpoint == "after_schema_marker":
+            raise RuntimeError("Injected failure after schema-version marker update.")
+
         SQLiteProductionActionSchemaV3.verify_connection(connection)
+        if failpoint == "after_schema_verification":
+            raise RuntimeError("Injected failure after full schema verification.")
         if failpoint == "before_commit":
             raise RuntimeError("Injected failure immediately before commit.")
 

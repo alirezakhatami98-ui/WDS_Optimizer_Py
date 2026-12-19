@@ -460,7 +460,7 @@ Before a migration implementation is authorized, the production migration contra
 - Assert exact preservation of the four retained Service tables and exact archive row values; assert one-to-one quarantine coverage with no extra/missing rows.
 - Assert the v3 action/resource/endpoint/prerequisite tables are empty immediately after migration.
 - Assert all legacy archive mutations fail after commit, while reads remain typed as legacy records.
-- Inject failures after rename, each DDL group, index/trigger creation, quarantine insertion, semantic verification, and immediately before COMMIT; every pre-commit failure must reopen as valid unchanged v2.
+- Inject failures after archive rename, archive-index replacement, v3 table creation, v3 index creation, quarantine insertion, v3 trigger creation, schema-version marker update, full schema verification, and immediately before COMMIT; every pre-commit failure must reopen as valid unchanged v2, including restoration of the original archive index name.
 - Exercise commit ambiguity by reopening read-only and classifying only a fully verified v3 database as committed or a fully verified v2 database as not committed. Mixed/unknown states remain blocked.
 - Reopen a committed v3 database through the production schema verifier, production Store, verifier, lifecycle controller, and startup review before any mutation is exposed.
 
@@ -496,9 +496,9 @@ The harness:
 6. Verifies the full production schema-v3 contract, foreign keys, integrity, exact archive rows, and empty v3 action/resource tables before commit.
 7. Classifies an injected post-commit acknowledgement-loss probe by closing and reopening read-only; only a complete v3 verifier result is accepted as committed.
 
-Pre-commit failpoints cover archive rename, v3 table creation, quarantine insertion, and immediately before commit. The tests require each failure to reopen as an unchanged valid v2 database. The harness is still a disposable test utility: it is not a production migration API, does not alter the default initializer, does not retire v2 writers/readers, and does not authorize cutover or native operations.
+Pre-commit failpoints cover archive rename, archive-index replacement, v3 table creation, v3 index creation, quarantine insertion, v3 trigger creation, schema-version marker update, full schema verification, and immediately before commit. The tests require each failure to reopen as an unchanged valid v2 database, including the original archive index name and absence of v3-only objects. The harness is still a disposable test utility: it is not a production migration API, does not alter the default initializer, does not retire v2 writers/readers, and does not authorize cutover or native operations.
 
-**Next validation gate:** user-run focused migration-harness tests, followed by preservation/rollback regression. Actual SQLite COMMIT error injection, mixed/indeterminate commit classification, corruption cases, and independent review remain open; the post-commit acknowledgement-loss test is not a substitute for every storage-engine failure mode.
+**Next validation gate:** user-run focused migration-harness tests, followed by preservation/rollback regression. SQLite reader-lock SQLITE_BUSY and read-only v2/v3/indeterminate classification are now covered; actual storage-device/VFS/fsync/power-loss COMMIT fault injection and independent review remain open. The post-commit acknowledgement-loss tests are not a substitute for every storage-engine failure mode.
 
 
 ### P3 — controlled COMMIT-boundary fault injection

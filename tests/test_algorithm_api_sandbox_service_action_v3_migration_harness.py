@@ -218,7 +218,17 @@ def test_disposable_migration_handles_empty_legacy_archive(tmp_path):
 
 @pytest.mark.parametrize(
     "failpoint",
-    ["after_archive_rename", "after_v3_tables", "after_quarantine", "before_commit"],
+    [
+        "after_archive_rename",
+        "after_archive_index_replacement",
+        "after_v3_tables",
+        "after_v3_indexes",
+        "after_quarantine",
+        "after_v3_triggers",
+        "after_schema_marker",
+        "after_schema_verification",
+        "before_commit",
+    ],
 )
 def test_precommit_failure_reopens_as_unchanged_valid_v2(tmp_path, failpoint):
     path = tmp_path / f"rollback-{failpoint}.sqlite3"
@@ -243,6 +253,23 @@ def test_precommit_failure_reopens_as_unchanged_valid_v2(tmp_path, failpoint):
         }
         assert "legacy_resource_operations_v2" not in names
         assert "legacy_operation_quarantine" not in names
+        assert "idx_resource_ops_run" in {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        assert "idx_legacy_resource_ops_run" not in {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        assert connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+            "AND name IN ('action_attempts', 'resource_incarnations', "
+            "'resource_sequence_counters', 'action_attempt_endpoints', "
+            "'action_attempt_transitions', 'action_attempt_prerequisites', "
+            "'legacy_operation_quarantine')"
+        ).fetchone()[0] == 0
     finally:
         connection.close()
 
