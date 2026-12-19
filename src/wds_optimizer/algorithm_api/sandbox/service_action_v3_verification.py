@@ -24,6 +24,11 @@ from .service_action_v3_legacy_quarantine_chain import (
     LegacyQuarantineChainError,
     validate_reconciliation_event_chain,
 )
+from .service_action_v3_legacy_quarantine_policy import (
+    LegacyQuarantinePolicyError,
+    build_legacy_quarantine_obligations,
+    validate_policy_v1_registry,
+)
 
 
 class ActionV3VerificationError(RuntimeError):
@@ -154,6 +159,7 @@ class SQLiteActionV3Verifier:
             self._verify_resources(connection, issues)
             self._verify_prerequisites(connection, issues)
             self._verify_legacy_archive(connection, issues)
+            self._verify_legacy_quarantine_obligation_coverage(connection, issues)
             self._verify_legacy_quarantine_event_chains(connection, issues)
 
             if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
@@ -498,6 +504,151 @@ class SQLiteActionV3Verifier:
             except (TypeError, ValueError, AttributeError, KeyError):
                 continue
 
+
+
+    def _verify_legacy_quarantine_obligation_coverage(
+        self, connection: sqlite3.Connection, issues: list[VerificationIssue]
+    ) -> None:
+        """Require the exact deterministic policy-v1 obligation set per archive row."""
+        try:
+            validate_policy_v1_registry()
+        except LegacyQuarantinePolicyError as exc:
+            self._issue(
+                issues, "LEGACY_QUARANTINE_POLICY_REGISTRY_INVALID",
+                "legacy_quarantine_obligations", "policy-v1",
+                f"The frozen obligation policy registry is invalid: {exc}",
+            )
+            return
+
+        archives = connection.execute(
+            """SELECT operation_id, run_id, kind, resource_key, resource_type, phase
+               FROM legacy_resource_operations_v2 ORDER BY operation_id, run_id"""
+        ).fetchall()
+        quarantines = connection.execute(
+            """SELECT operation_id, run_id, reason_code
+               FROM legacy_operation_quarantine ORDER BY operation_id, run_id"""
+        ).fetchall()
+        obligations = connection.execute(
+            """SELECT obligation_id, operation_id, run_id, obligation_kind,
+                      resource_type, resource_key, policy_version, blocks_lifecycle,
+                      resolution_scope, allowed_evidence_classes_json
+               FROM legacy_quarantine_obligations
+               ORDER BY operation_id, run_id, obligation_kind, obligation_id"""
+        ).fetchall()
+
+        quarantine_by_binding = {
+            (row["operation_id"], row["run_id"]): row for row in quarantines
+        }
+        actual_by_binding: dict[tuple[str, str], list[sqlite3.Row]] = {}
+        for row in obligations:
+            actual_by_binding.setdefault((row["operation_id"], row["run_id"]), []).append(row)
+
+        archive_bindings = {(row["operation_id"], row["run_id"]) for row in archives}
+        for row in archives:
+            binding = (row["operation_id"], row["run_id"])
+            quarantine = quarantine_by_binding.get(binding)
+            if quarantine is None:
+                continue
+            try:
+                expected = build_legacy_quarantine_obligations(
+                    operation_id=row["operation_id"],
+                    run_id=row["run_id"],
+                    operation_kind=row["kind"],
+                    resource_type=row["resource_type"],
+                    resource_key=row["resource_key"],
+                    quarantine_reason_code=quarantine["reason_code"],
+                    legacy_phase=row["phase"],
+                )
+            except (LegacyQuarantinePolicyError, TypeError, ValueError) as exc:
+                self._issue(
+                    issues, "LEGACY_QUARANTINE_POLICY_SOURCE_INVALID",
+                    "legacy_resource_operations_v2", row["operation_id"],
+                    f"Archived operation cannot be mapped to the frozen obligation policy: {exc}",
+                )
+                continue
+
+            expected_by_id = {item.obligation_id: item for item in expected}
+            actual_rows = actual_by_binding.pop(binding, [])
+            actual_by_id: dict[str, sqlite3.Row] = {}
+            logical_keys: set[tuple[str, str, str]] = set()
+            for actual in actual_rows:
+                obligation_id = actual["obligation_id"]
+                if obligation_id in actual_by_id:
+                    self._issue(
+                        issues, "LEGACY_QUARANTINE_OBLIGATION_DUPLICATE_ID",
+                        "legacy_quarantine_obligations", obligation_id,
+                        "More than one persisted row has the same obligation identity.",
+                    )
+                actual_by_id[obligation_id] = actual
+                logical_key = (
+                    actual["obligation_kind"], actual["resource_type"],
+                    actual["resource_key"],
+                )
+                if logical_key in logical_keys:
+                    self._issue(
+                        issues, "LEGACY_QUARANTINE_OBLIGATION_DUPLICATE_KIND",
+                        "legacy_quarantine_obligations", obligation_id,
+                        "The operation contains duplicate logical obligation identities.",
+                    )
+                logical_keys.add(logical_key)
+
+            for obligation_id in sorted(expected_by_id.keys() - actual_by_id.keys()):
+                self._issue(
+                    issues, "LEGACY_QUARANTINE_OBLIGATION_MISSING",
+                    "legacy_quarantine_obligations", obligation_id,
+                    "A required policy-v1 obligation is missing for this archived operation.",
+                )
+            for obligation_id in sorted(actual_by_id.keys() - expected_by_id.keys()):
+                self._issue(
+                    issues, "LEGACY_QUARANTINE_OBLIGATION_UNEXPECTED",
+                    "legacy_quarantine_obligations", obligation_id,
+                    "A persisted obligation is not part of the exact policy-v1 set.",
+                )
+
+            for obligation_id in sorted(expected_by_id.keys() & actual_by_id.keys()):
+                expected_item = expected_by_id[obligation_id]
+                actual = actual_by_id[obligation_id]
+                try:
+                    evidence_classes = json.loads(actual["allowed_evidence_classes_json"])
+                    evidence_valid = (
+                        isinstance(evidence_classes, list)
+                        and all(isinstance(item, str) for item in evidence_classes)
+                    )
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    evidence_classes = None
+                    evidence_valid = False
+                expected_fields = {
+                    "operation_id": expected_item.operation_id,
+                    "run_id": expected_item.run_id,
+                    "obligation_kind": expected_item.obligation_kind,
+                    "resource_type": expected_item.resource_type,
+                    "resource_key": expected_item.resource_key,
+                    "policy_version": expected_item.policy_version,
+                    "blocks_lifecycle": int(expected_item.blocks_lifecycle),
+                    "resolution_scope": expected_item.resolution_scope,
+                }
+                mismatches = [
+                    field for field, expected_value in expected_fields.items()
+                    if actual[field] != expected_value
+                ]
+                if not evidence_valid or evidence_classes != list(expected_item.allowed_evidence_classes):
+                    mismatches.append("allowed_evidence_classes_json")
+                if mismatches:
+                    self._issue(
+                        issues, "LEGACY_QUARANTINE_OBLIGATION_POLICY_MISMATCH",
+                        "legacy_quarantine_obligations", obligation_id,
+                        "Persisted obligation fields differ from policy-v1: "
+                        + ", ".join(sorted(mismatches)) + ".",
+                    )
+
+        for binding, orphan_rows in actual_by_binding.items():
+            if binding not in archive_bindings:
+                for orphan in orphan_rows:
+                    self._issue(
+                        issues, "LEGACY_QUARANTINE_OBLIGATION_WITHOUT_ARCHIVE",
+                        "legacy_quarantine_obligations", orphan["obligation_id"],
+                        "Persisted obligation does not bind to an archived v2 operation.",
+                    )
 
     def _verify_legacy_quarantine_event_chains(
         self, connection: sqlite3.Connection, issues: list[VerificationIssue]

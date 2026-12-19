@@ -603,3 +603,12 @@ Tests cover empty and reconciled/reopened chains, binding substitution, revision
 The schema-v3 semantic verifier now loads all immutable obligation rows and all reconciliation events through the caller-supplied active SQLite transaction, groups events by obligation, and runs the pure chain validator for each obligation. Events with no obligation are reported separately. The production lifecycle reviewer already invokes this verifier on its pinned read transaction before reading Run-scoped quarantine and resource projections; therefore chain structure is checked against that same SQLite snapshot.
 
 This is structural verification only. The verifier does not authenticate actor or authorization references, open evidence objects, verify provider signatures/trust/freshness/revocation, or establish native resource state. A valid chain does not clear the immutable quarantine seed and does not change lifecycle classification. Missing policy-obligation coverage is a separate follow-on invariant; this slice validates every persisted obligation and rejects orphan events without treating a partial set as complete.
+
+
+## 18. Exact policy-v1 obligation coverage in semantic verification
+
+The schema-v3 semantic verifier now rebuilds the deterministic obligation set for every archived operation with a matching quarantine seed, using the immutable policy-v1 mapping and the exact archived operation kind, resource type, resource key, phase (validation only), and quarantine reason. It compares deterministic IDs and every persisted policy field, including the ordered allowed-evidence-class list.
+
+The verifier reports missing, unexpected, duplicate logical, orphaned, and policy-mismatched obligations. Unsupported or inconsistent archived source rows are reported as policy-source errors; the verifier never repairs or manufactures obligations. All reads and comparisons use the same caller-owned SQLite read transaction as archive, quarantine, and event-chain verification.
+
+This establishes persisted set completeness and consistency only. It does not authenticate operators, authorize reconciliation, validate provider trust or evidence semantics, prove current native state, or clear any quarantine. An informational historical obligation is still required by policy even though its blocks_lifecycle flag is false.

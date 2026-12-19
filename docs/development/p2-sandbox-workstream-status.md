@@ -411,3 +411,9 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - The schema-v3 semantic verifier now validates every persisted obligation event chain using the caller-owned read transaction; orphan events and malformed chains become explicit verification issues.
 - Lifecycle calls this verifier inside its pinned SQLite snapshot, so the structural chain assessment shares the same snapshot as Run, quarantine, action, and resource reads.
 - No chain result clears quarantine. Actor/authz authentication, evidence-provider trust and semantic verification, and exact policy-obligation-set coverage remain outstanding.
+
+
+### P3 exact quarantine obligation coverage
+- Schema-v3 semantic verification rebuilds policy-v1 obligations for each archived operation and checks the exact deterministic ID set and all persisted policy fields.
+- Missing, unexpected, duplicate logical, orphaned, and mismatched obligations become verification issues; no automatic repair or inferred evidence is performed.
+- Coverage verification shares the existing caller-owned read-only SQLite snapshot. It does not authenticate actors/providers or resolve quarantine.

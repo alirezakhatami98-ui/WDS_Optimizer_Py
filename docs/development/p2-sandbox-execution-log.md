@@ -294,3 +294,9 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added explicit issues for malformed chains and events lacking an immutable obligation.
 - Lifecycle's existing verifier-first snapshot flow now includes event-chain reads within that same snapshot; no quarantine disposition or lifecycle authority is changed.
 - Added focused verifier integration tests. Local Windows execution pending.
+
+
+### 2026-12-19 — P3 exact obligation-set verification
+- Integrated deterministic policy-v1 obligation reconstruction into the schema-v3 semantic verifier.
+- Added checks for complete exact obligation coverage, duplicate logical identities, orphan rows, and field-level policy drift.
+- Added adversarial verifier tests for missing, extra, and mutated obligations. Local Windows execution pending.

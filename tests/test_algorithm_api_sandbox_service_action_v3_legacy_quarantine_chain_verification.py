@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_legacy_quarantine_chain import (
     decision_digest,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_legacy_quarantine_policy import (
+    build_legacy_quarantine_obligations,
 )
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
@@ -11,6 +15,22 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema imp
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_verification import (
     SQLiteActionV3Verifier,
 )
+
+
+def _expected_obligations():
+    return build_legacy_quarantine_obligations(
+        operation_id="legacy-1", run_id="run-1",
+        operation_kind="CREATE_WORKSPACE", resource_type="WORKSPACE",
+        resource_key="workspace-1",
+        quarantine_reason_code="UNSEQUENCED_V2_HISTORY", legacy_phase="CONFIRMED",
+    )
+
+
+def _resource_identity_id():
+    return next(
+        item.obligation_id for item in _expected_obligations()
+        if item.obligation_kind == "RESOURCE_IDENTITY"
+    )
 
 
 def _database(tmp_path):
@@ -47,17 +67,21 @@ def _database(tmp_path):
            VALUES ('legacy-1', 'run-1', 'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED', 't')"""
     )
     connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_insert")
-    connection.execute(
-        """INSERT INTO legacy_quarantine_obligations (
-            obligation_id, operation_id, run_id, obligation_kind,
-            resource_type, resource_key, policy_version, blocks_lifecycle,
-            resolution_scope, allowed_evidence_classes_json
-        ) VALUES (
-            'obligation-1', 'legacy-1', 'run-1', 'RESOURCE_IDENTITY',
-            'WORKSPACE', 'workspace-1', 'LEGACY_QUARANTINE_OBLIGATIONS_V1',
-            1, 'RESOURCE_IDENTITY', '["WORKSPACE_IDENTITY"]'
-        )"""
-    )
+    for item in _expected_obligations():
+        connection.execute(
+            """INSERT INTO legacy_quarantine_obligations (
+                obligation_id, operation_id, run_id, obligation_kind,
+                resource_type, resource_key, policy_version, blocks_lifecycle,
+                resolution_scope, allowed_evidence_classes_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                item.obligation_id, item.operation_id, item.run_id,
+                item.obligation_kind, item.resource_type, item.resource_key,
+                item.policy_version, int(item.blocks_lifecycle),
+                item.resolution_scope,
+                json.dumps(list(item.allowed_evidence_classes), separators=(",", ":")),
+            ),
+        )
     connection.execute(
         """CREATE TRIGGER legacy_quarantine_obligations_no_insert
            BEFORE INSERT ON legacy_quarantine_obligations
@@ -71,7 +95,7 @@ def _database(tmp_path):
 def _event(*, digest_override=None):
     value = {
         "decision_id": "decision-1",
-        "obligation_id": "obligation-1",
+        "obligation_id": _resource_identity_id(),
         "operation_id": "legacy-1",
         "run_id": "run-1",
         "event_kind": "RECONCILED",
@@ -106,7 +130,7 @@ def _insert_event(connection, event):
     )
 
 
-def test_verifier_reads_empty_obligation_chain_in_its_existing_snapshot(tmp_path):
+def test_verifier_requires_exact_complete_policy_v1_obligation_set(tmp_path):
     path = _database(tmp_path)
     report = SQLiteActionV3Verifier(path).verify()
     assert report.valid
@@ -122,7 +146,6 @@ def test_verifier_accepts_structurally_valid_chain_without_clearing_quarantine(t
 
     report = SQLiteActionV3Verifier(path).verify()
     assert report.valid
-    # The verifier does not mutate the immutable quarantine seed.
     check = sqlite3.connect(path)
     try:
         assert check.execute(
@@ -149,19 +172,82 @@ def test_verifier_reports_semantically_invalid_decision_digest(tmp_path):
 def test_verifier_reports_event_without_obligation(tmp_path):
     path = _database(tmp_path)
     connection = sqlite3.connect(path)
-    # Construct deliberate on-disk corruption with FK enforcement disabled
-    # before the transaction begins; normal application connections keep it on.
     connection.execute("PRAGMA foreign_keys=OFF")
     _insert_event(connection, _event())
     connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_delete")
     connection.execute(
-        "DELETE FROM legacy_quarantine_obligations WHERE obligation_id='obligation-1'"
+        "DELETE FROM legacy_quarantine_obligations WHERE obligation_id=?",
+        (_resource_identity_id(),),
     )
     connection.commit()
     connection.close()
 
     report = SQLiteActionV3Verifier(path).verify()
-    assert not report.valid
-    assert "LEGACY_QUARANTINE_EVENT_WITHOUT_OBLIGATION" in {
+    codes = {issue.code for issue in report.issues}
+    assert "LEGACY_QUARANTINE_EVENT_WITHOUT_OBLIGATION" in codes
+    assert "LEGACY_QUARANTINE_OBLIGATION_MISSING" in codes
+
+
+def test_verifier_reports_missing_policy_obligation(tmp_path):
+    path = _database(tmp_path)
+    connection = sqlite3.connect(path)
+    connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_delete")
+    missing = next(
+        item for item in _expected_obligations()
+        if item.obligation_kind == "CLEANUP_OR_ABSENCE"
+    )
+    connection.execute(
+        "DELETE FROM legacy_quarantine_obligations WHERE obligation_id=?",
+        (missing.obligation_id,),
+    )
+    connection.commit()
+    connection.close()
+
+    report = SQLiteActionV3Verifier(path).verify()
+    assert "LEGACY_QUARANTINE_OBLIGATION_MISSING" in {
+        issue.code for issue in report.issues
+    }
+
+
+def test_verifier_reports_extra_and_duplicate_logical_obligation(tmp_path):
+    path = _database(tmp_path)
+    connection = sqlite3.connect(path)
+    connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_insert")
+    connection.execute(
+        """INSERT INTO legacy_quarantine_obligations (
+            obligation_id, operation_id, run_id, obligation_kind,
+            resource_type, resource_key, policy_version, blocks_lifecycle,
+            resolution_scope, allowed_evidence_classes_json
+        ) VALUES (
+            'extra-obligation', 'legacy-1', 'run-1', 'RESOURCE_IDENTITY',
+            'WORKSPACE', 'workspace-1', 'LEGACY_QUARANTINE_OBLIGATIONS_V1',
+            1, 'RESOURCE_IDENTITY', '["WORKSPACE_IDENTITY"]'
+        )"""
+    )
+    connection.commit()
+    connection.close()
+
+    report = SQLiteActionV3Verifier(path).verify()
+    codes = {issue.code for issue in report.issues}
+    assert "LEGACY_QUARANTINE_OBLIGATION_UNEXPECTED" in codes
+    assert "LEGACY_QUARANTINE_OBLIGATION_DUPLICATE_KIND" in codes
+
+
+def test_verifier_reports_policy_field_mismatch(tmp_path):
+    path = _database(tmp_path)
+    connection = sqlite3.connect(path)
+    connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_update")
+    identity_id = _resource_identity_id()
+    connection.execute(
+        """UPDATE legacy_quarantine_obligations
+           SET allowed_evidence_classes_json='["WORKSPACE_ABSENCE"]'
+           WHERE obligation_id=?""",
+        (identity_id,),
+    )
+    connection.commit()
+    connection.close()
+
+    report = SQLiteActionV3Verifier(path).verify()
+    assert "LEGACY_QUARANTINE_OBLIGATION_POLICY_MISMATCH" in {
         issue.code for issue in report.issues
     }
