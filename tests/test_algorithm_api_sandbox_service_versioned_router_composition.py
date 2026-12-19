@@ -391,3 +391,129 @@ def test_selected_v3_controller_blocks_materialized_unclosed_resource(tmp_path):
         connection.close()
     assert run == ("CLEANUP_PENDING", 3, 0)
     assert journal_count == 0
+
+
+def _insert_unresolved_legacy_quarantine(
+    path, *, operation_id: str, resource_key: str, correlation_id: str,
+) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("DROP TRIGGER legacy_archive_no_insert")
+        connection.execute(
+            """INSERT INTO legacy_resource_operations_v2
+               (operation_id, run_id, kind, resource_key, resource_type,
+                correlation_id, phase, attempt_count, created_at_utc,
+                updated_at_utc, result_code)
+               VALUES (?, ?, 'CREATE_WORKSPACE', ?, 'WORKSPACE', ?,
+                       'INTENT_RECORDED', 1, ?, ?, NULL)""",
+            (operation_id, RUN_ID, resource_key, correlation_id, STAMP, STAMP),
+        )
+        connection.execute(
+            """INSERT INTO legacy_operation_quarantine
+               (operation_id, run_id, reason_code, disposition, created_at_utc)
+               VALUES (?, ?, 'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED', ?)""",
+            (operation_id, RUN_ID, STAMP),
+        )
+        connection.execute(
+            """CREATE TRIGGER legacy_archive_no_insert
+               BEFORE INSERT ON legacy_resource_operations_v2
+               BEGIN SELECT RAISE(ABORT, 'legacy archive is immutable'); END"""
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_selected_v3_controller_blocks_release_with_unresolved_legacy_quarantine(
+    tmp_path,
+):
+    path = tmp_path / "selected-v3-release-quarantine.sqlite3"
+    _seed_v3_database(path)
+    _set_v3_run_cleanup_pending(path)
+    _insert_unresolved_legacy_quarantine(
+        path,
+        operation_id="selected-release-legacy-op",
+        resource_key="selected-legacy-ws",
+        correlation_id="selected-release-legacy-correlation",
+    )
+    router = open_versioned_read_only_router(path)
+    selection = router.selection
+    assert isinstance(selection, V3ServiceStoreSelection)
+
+    with pytest.raises(V3LifecycleGuardError) as error:
+        selection.lifecycle_controller.release_run(
+            RUN_ID,
+            expected_version=3,
+            reason=TransitionReason.CLEANUP_CONFIRMED,
+            now_utc="2026-12-19T01:00:00.000000Z",
+        )
+
+    assert error.value.assessment is not None
+    assert error.value.assessment.status is LifecycleAssessmentStatus.LEGACY_QUARANTINE_PRESENT
+    assert error.value.assessment.unresolved_legacy_operation_ids == (
+        "selected-release-legacy-op",
+    )
+    connection = sqlite3.connect(path)
+    try:
+        run = connection.execute(
+            "SELECT state, state_version, recovery_required FROM runs WHERE run_id=?",
+            (RUN_ID,),
+        ).fetchone()
+        journal_count = connection.execute(
+            "SELECT COUNT(*) FROM transition_journal WHERE run_id=?", (RUN_ID,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert run == ("CLEANUP_PENDING", 3, 0)
+    assert journal_count == 0
+
+
+def test_selected_v3_controller_blocks_failed_cleanup_with_unresolved_quarantine(
+    tmp_path,
+):
+    path = tmp_path / "selected-v3-failed-cleanup-quarantine.sqlite3"
+    _seed_v3_database(path)
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            "UPDATE runs SET state='FAILED', state_version=3, recovery_required=1 WHERE run_id=?",
+            (RUN_ID,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    _insert_unresolved_legacy_quarantine(
+        path,
+        operation_id="selected-failed-legacy-op",
+        resource_key="selected-failed-legacy-ws",
+        correlation_id="selected-failed-legacy-correlation",
+    )
+    router = open_versioned_read_only_router(path)
+    selection = router.selection
+    assert isinstance(selection, V3ServiceStoreSelection)
+
+    with pytest.raises(V3LifecycleGuardError) as error:
+        selection.lifecycle_controller.mark_failed_cleanup_complete(
+            RUN_ID,
+            now_utc="2026-12-19T01:00:00.000000Z",
+        )
+
+    assert error.value.assessment is not None
+    assert error.value.assessment.status is LifecycleAssessmentStatus.LEGACY_QUARANTINE_PRESENT
+    assert error.value.assessment.unresolved_legacy_operation_ids == (
+        "selected-failed-legacy-op",
+    )
+    connection = sqlite3.connect(path)
+    try:
+        run = connection.execute(
+            "SELECT state, state_version, recovery_required FROM runs WHERE run_id=?",
+            (RUN_ID,),
+        ).fetchone()
+        journal_count = connection.execute(
+            "SELECT COUNT(*) FROM transition_journal WHERE run_id=?", (RUN_ID,)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert run == ("FAILED", 3, 1)
+    assert journal_count == 0
