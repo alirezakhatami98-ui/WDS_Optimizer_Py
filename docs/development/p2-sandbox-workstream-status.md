@@ -272,3 +272,11 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - The disposable migration test now reuses the established retained-table contract snapshot before and after migration.
 - It compares exact DDL, rows, index metadata/SQL, foreign keys, table triggers, and complete `sqlite_sequence` contents for `runs`, `idempotency`, `transition_journal`, and `store_metadata`.
 - Windows execution is pending. Active database and initializer remain v2; this remains a disposable test harness.
+
+
+### P3.3.6 — Pre-commit rollback outcome classification
+
+- Hardened the disposable harness so a pre-commit migration validation error is not treated as proof of successful rollback.
+- After closing the connection, the harness reopens read-only and accepts the ordinary failure path only when the complete v2 schema verifier succeeds; any other state is indeterminate.
+- Added a test that forces the classifier to return indeterminate after a pre-commit failure and requires fail-closed escalation.
+- Windows execution is pending. This is harness-level outcome classification, not a real SQLite rollback/storage-engine fault simulation.

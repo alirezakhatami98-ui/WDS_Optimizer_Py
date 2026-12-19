@@ -152,3 +152,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Extended the migration harness test to compare the complete retained-Service contract snapshot before and after migration: DDL, rows, index metadata/SQL, foreign keys, triggers, and `sqlite_sequence`.
 - This closes a test-coverage gap between the standalone rename-contract module and the end-to-end disposable migration harness.
 - Windows verification pending; no active database migration or cutover.
+
+
+### 2026-12-19 — P3 pre-commit rollback classification hardening
+
+- A pre-commit MigrationHarnessError now closes the connection and verifies the durable database read-only before reporting an ordinary validation failure.
+- Only a fully verified v2 database is accepted as safely rolled back; any other classification becomes MigrationHarnessIndeterminate.
+- Added a focused forced-indeterminate classifier test. Windows execution pending.

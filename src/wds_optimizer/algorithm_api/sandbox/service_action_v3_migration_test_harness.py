@@ -326,12 +326,25 @@ def migrate_disposable_v2_database(
             )
 
         return MigrationHarnessResult(path, 2, 3, archived_count, archived_count)
-    except MigrationHarnessError:
+    except MigrationHarnessError as exc:
         if not committed:
             try:
                 connection.rollback()
             except sqlite3.Error:
                 pass
+            # A failed rollback acknowledgement is not proof that the
+            # transaction was rolled back. Close first, then classify the
+            # durable file through the read-only verifier. Only a complete v2
+            # source is safe to report as an ordinary migration rejection.
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+            classification = _classify_database(path)
+            if classification != "v2":
+                raise MigrationHarnessIndeterminate(
+                    "A migration validation failure could not be proven to leave a valid schema-v2 database."
+                ) from exc
         raise
     except Exception as exc:
         if not committed:

@@ -247,6 +247,24 @@ def test_precommit_failure_reopens_as_unchanged_valid_v2(tmp_path, failpoint):
         connection.close()
 
 
+def test_migration_validation_error_requires_readonly_v2_classification(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "validation-error-classification.sqlite3"
+    _make_v2_database(path)
+    monkeypatch.setattr(
+        "wds_optimizer.algorithm_api.sandbox.service_action_v3_migration_test_harness._classify_database",
+        lambda database_path: "indeterminate",
+    )
+
+    with pytest.raises(MigrationHarnessIndeterminate, match="could not be proven"):
+        migrate_disposable_v2_database(
+            path,
+            migration_timestamp_utc=MIGRATION_TIME,
+            failpoint="after_archive_rename",
+        )
+
+
 def test_commit_error_before_durable_reopens_as_unchanged_v2(tmp_path):
     path = tmp_path / "commit-error-before-durable.sqlite3"
     _make_v2_database(path)

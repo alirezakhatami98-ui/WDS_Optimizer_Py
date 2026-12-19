@@ -547,3 +547,8 @@ The disposable migration harness now captures and compares the existing rename-c
 - the complete `sqlite_sequence` contents.
 
 This is stronger than comparing table rows alone. It remains fixture-level evidence using the current SQLite runtime; it does not establish compatibility across every supported SQLite build or replace the production migration verifier.
+
+
+### 25.3 — Rollback acknowledgement classification
+
+A migration validation exception is not, by itself, evidence that rollback succeeded. The disposable harness now closes the transaction connection and performs a read-only reopen after a pre-commit MigrationHarnessError. It reports the original validation failure only when the complete v2 verifier accepts the durable database; any v3, mixed, malformed, or otherwise unknown outcome is elevated to MigrationHarnessIndeterminate. This closes an error-reporting gap in the test harness; it does not simulate a storage-engine rollback failure.
