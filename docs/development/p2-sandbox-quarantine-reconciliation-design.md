@@ -587,3 +587,12 @@ The full schema verifier now checks exact table/column inventories, indexes, con
 Implemented: schema fixture, exact schema verification, deterministic obligation materialization in the disposable migration harness, append-only/chain triggers, and rollback failpoint after obligation materialization.
 
 Not implemented: Store append/read APIs, actor authentication/authorization, cryptographic evidence verification, evidence-object storage, event-chain semantic verifier, lifecycle aggregation, or Service ingress. The migration harness creates no reconciliation events and clears no obligation. Active Service databases remain v2; no production migration, Service activation, Worker execution, or native operation is authorized.
+
+
+## 16. Pure event-chain validator — first semantic slice
+
+A platform-neutral pure validator is added in `service_action_v3_legacy_quarantine_chain.py`. It validates one complete obligation chain against the immutable obligation identity: exact obligation/operation/Run binding, registered event kinds, contiguous revisions, exact predecessor, alternating RECONCILED/REOPENED transitions, bounded actor/authorization/rationale references, canonical UTC timestamps, evidence-field rules, obligation evidence-class allowlist, and SHA-256 over canonical semantic event content.
+
+The validator deliberately reports `RECONCILED_EVENT_RECORDED`, not a resolved/accepted state. It has no actor authenticator, authorization authority, evidence-object reader, provider trust registry, freshness/revocation service, or native semantic verifier. A valid digest proves only that the supplied event fields match that digest. Lifecycle must continue to treat every quarantine seed as blocking until those independent gates are implemented and integrated.
+
+Tests cover empty and reconciled/reopened chains, binding substitution, revision/predecessor errors, non-alternation, invalid timestamps, evidence-class substitution, digest tampering, and informational non-gating obligations. The module is not yet wired into Store writes, production schema verification, migration execution, or Lifecycle.

@@ -279,3 +279,11 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 
 
 - Hardened the event-chain insert trigger against INSERT OR REPLACE identity collisions and tightened bounded non-empty actor/authorization/rationale fields.
+
+
+### 2026-12-19 — P3 pure quarantine event-chain validator
+
+- Added a pure, platform-neutral validator for a single obligation-scoped append-only event chain.
+- Enforced exact obligation/operation/Run binding, contiguous revisions, exact predecessor, RECONCILED/REOPENED alternation, bounded audit references, canonical UTC timestamp form, evidence-class allowlist, evidence-field semantics, and canonical SHA-256 decision digest.
+- Kept the output explicitly non-authoritative: a recorded RECONCILED event is not evidence acceptance or lifecycle clearance. Actor authentication, authorization, provider trust, evidence storage/verification, revocation, and native truth remain separate gates.
+- Added adversarial unit tests. Windows execution pending. No Store/Lifecycle integration, active DB change, migration, Service ingress, Worker, or native operation.

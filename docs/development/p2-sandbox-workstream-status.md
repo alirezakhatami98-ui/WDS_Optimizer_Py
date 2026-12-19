@@ -397,3 +397,11 @@ The next design slice is a separate append-only, event-derived reconciliation le
 
 
 - Hardened event insertion against SQLite INSERT OR REPLACE identity collisions; actor, authorization, and rationale references reject blank/whitespace-only values.
+
+
+### P3 quarantine event-chain validator — initial pure slice
+
+- Added a platform-neutral validator for exact obligation binding, revision/predecessor continuity, alternating event kinds, bounded audit fields, canonical UTC timestamps, evidence-class allowlists, and canonical decision digests.
+- The result is explicitly only an event-chain state candidate; it does not authenticate actors, authorize decisions, verify evidence provenance/freshness/revocation, or establish native resource truth.
+- Lifecycle and Store behavior remain fail-closed; no event can yet clear a quarantine seed.
+- Focused Windows test execution pending. No active database, Service ingress, migration activation, Worker, or native operation changed.
