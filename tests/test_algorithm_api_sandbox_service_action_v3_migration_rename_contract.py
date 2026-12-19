@@ -155,8 +155,8 @@ def _normalized_index_sql(sql: str | None, table_name: str) -> str | None:
     # The migration intentionally replaces the legacy index object with a
     # canonical v3 name; compare its SQL semantics independently of that name.
     normalized = re.sub(
-        r"(?i)(CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+)(?:\\"[^\\"]+\\"|\\[[^\\]]+\\]|\\x60[^\\x60]+\\x60|\\S+)",
-        r"\\1archive_lookup_index",
+        r'(?i)(CREATE\s+(?:UNIQUE\s+)?INDEX\s+)(?:"[^"]+"|\[[^\]]+\]|[`][^`]+[`]|\S+)',
+        r'\1archive_lookup_index',
         normalized,
         count=1,
     )
