@@ -38,7 +38,7 @@ Each quarantine row receives one or more obligation rows during migration. The m
 - `CURRENT_RESOURCE_STATE` — establishes the current existence/state proposition for the resource.
 - `CLEANUP_OR_ABSENCE` — establishes verified cleanup or absence where lifecycle policy requires it.
 
-The applicable required obligations are selected by a closed, versioned policy keyed by resource type and quarantine reason. Not every resource type necessarily uses every kind, but the migration must materialize the complete required set; an absent or unknown mapping is a migration/verifier failure, not an empty set. Each row carries an immutable `obligation_id`, exact `(operation_id, run_id)`, obligation kind, resource type/key, required resolution scope, policy version, and a `blocks_lifecycle` flag from the trusted migration policy. The table has a composite FK to the quarantine row, unique `(operation_id, run_id, obligation_kind, resource_key)`, no cascading deletion, and UPDATE/DELETE rejection. Informational obligations have `blocks_lifecycle=0`; required obligations have `blocks_lifecycle=1`. This flag is migration-authored policy, not operator input.
+The applicable required obligations are selected by a closed, versioned policy keyed by resource type and quarantine reason. Not every resource type necessarily uses every kind, but the migration must materialize the complete required set; an absent or unknown mapping is a migration/verifier failure, not an empty set. Each row carries an immutable `obligation_id`, exact `(operation_id, run_id)`, obligation kind, resource type/key, required resolution scope, policy version, and a `blocks_lifecycle` flag from the trusted migration policy. The table has a composite FK to the quarantine row and a verified exact binding to the archived operation; it has unique `(obligation_id, operation_id, run_id)` and `(operation_id, run_id, obligation_kind, resource_key)` keys, no cascading deletion, and UPDATE/DELETE rejection. `resource_key` is non-null and canonically encoded so SQLite NULL uniqueness semantics cannot admit duplicate logical obligations. Informational obligations have `blocks_lifecycle=0`; required obligations have `blocks_lifecycle=1`. This flag is migration-authored policy, not operator input.
 
 | Column | Contract |
 |---|---|
@@ -64,9 +64,11 @@ Required structural constraints:
 
 - Primary key on `decision_id`.
 - Unique `(obligation_id, revision)`; decision IDs remain globally unique.
-- Foreign key from `obligation_id` to the immutable obligation row, plus composite `(operation_id, run_id)` binding to the quarantine row.
-- Self-reference for `prior_decision_id`; semantic verifier additionally requires the same obligation ID and exactly preceding revision.
-- The verifier requires every quarantine row to have exactly the complete policy-defined obligation set; missing, extra, duplicate, or unsupported obligations fail closed.
+- Unique `(decision_id, obligation_id)` to support a composite self-reference.
+- Composite foreign key `(obligation_id, operation_id, run_id)` to the immutable obligation row's matching unique key; this prevents a valid obligation ID being paired with a different operation or Run.
+- Composite foreign key `(operation_id, run_id)` to the quarantine row.
+- Composite self-reference `(prior_decision_id, obligation_id)` to `(decision_id, obligation_id)`; this makes cross-obligation predecessor links structurally impossible, with the semantic verifier additionally requiring exactly preceding revision.
+- The verifier requires every quarantine row to have exactly the complete policy-defined obligation set; missing, extra, duplicate, or unsupported obligations fail closed. It verifies the obligation row's exact archived-operation/resource binding and the event row's three-part obligation/operation/Run binding.
 - CHECK constraints for positive revisions, registered event kinds/scopes, bounded non-empty fields, digest shape, and timestamp representation.
 - No cascading deletion from archive/quarantine to event history.
 - BEFORE UPDATE and BEFORE DELETE triggers that abort.
