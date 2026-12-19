@@ -128,7 +128,7 @@ def test_policy_or_matches_fixed_sha256_known_answer():
 
 
 
-NV_INDEX_NAME = b"\\x00\\x0b" + bytes(range(32))
+NV_INDEX_NAME = b"\x00\x0b" + bytes(range(32))
 
 
 def test_nv_increment_cphash_matches_fixed_known_answer():
