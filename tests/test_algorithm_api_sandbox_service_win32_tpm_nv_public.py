@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import sys
 import pytest
 
 from wds_optimizer.algorithm_api.sandbox.service_win32_tpm_nv_discovery import (
     TPM_ST_NO_SESSIONS, TpmCommandError, TpmWireError
+)
+from wds_optimizer.algorithm_api.sandbox.service_win32_tpm_nv_tbs import (
+    WindowsTbsNvDiscoveryApi,
+    discover_nv_handles_via_tbs,
 )
 from wds_optimizer.algorithm_api.sandbox.service_win32_tpm_nv_public import (
     MAX_NV_PUBLIC_RESPONSE_BYTES,
@@ -158,3 +164,30 @@ def test_adapter_does_not_retry_failed_submission():
     result = read_nv_public_via_tbs(api, HANDLE)
     assert result.reason == "tbs_submit_rejected"
     assert sum(isinstance(call, tuple) and call[0] == "submit" for call in api.calls) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+@pytest.mark.skipif(
+    os.environ.get("WDS_RUN_WINDOWS_TBS_NV_PUBLIC") != "1",
+    reason="explicit opt-in",
+)
+def test_native_read_only_nv_public_probe():
+    """Discover handles and inspect exactly one public area; never write NV."""
+    api = WindowsTbsNvDiscoveryApi()
+    discovery = discover_nv_handles_via_tbs(api)
+    print(f"NV discovery: {discovery!r}")
+    assert discovery.status == "TPM_NV_HANDLES_DISCOVERED"
+    assert discovery.discovery is not None
+    assert discovery.discovery.complete, "bounded discovery was incomplete"
+    assert discovery.discovery.handles
+
+    handle = discovery.discovery.handles[0]
+    result = read_nv_public_via_tbs(api, handle)
+    print(f"NV_ReadPublic handle=0x{handle:08X}: {result!r}")
+    assert result.status in {"TPM_NV_PUBLIC_READ", "UNAVAILABLE"}
+    if result.status == "TPM_NV_PUBLIC_READ":
+        assert result.public_area is not None
+        assert result.public_area.nv_index == handle
+        assert result.context_close_result == 0
+    else:
+        assert result.public_area is None
