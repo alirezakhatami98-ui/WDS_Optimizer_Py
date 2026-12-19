@@ -189,7 +189,6 @@ def _inspect_directory(api: ProtectedPathApi, handle: int) -> DirectoryHandleObs
         raise ProtectedPathError("Directory metadata structures are malformed.")
     if (
         type(standard.end_of_file) is not int
-        or type(standard.end_of_file) is not int
         or standard.end_of_file < 0
         or type(standard.number_of_links) is not int
         or standard.number_of_links < 1
