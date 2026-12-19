@@ -678,3 +678,16 @@ The detailed design is maintained in `p2-sandbox-quarantine-reconciliation-desig
 - Lifecycle must load archive row, quarantine row, complete obligation set, every obligation event chain, v3 journal, and resource state in one SQLite read snapshot. A quarantine item clears only when every required obligation is reconciled with valid evidence; informational history cannot clear resource-state or cleanup obligations. Invalid/missing obligation mappings, chains, verifier, unsupported evidence, expired evidence, actor/permission failure, ambiguous commit, or any unresolved sibling quarantine fails closed.
 - The event ledger must be incorporated into the final v3 schema fixture, full schema verifier, migration DDL, disposable migration harness, and preservation/fault tests before any production cutover. The existing active database remains v2; do not silently extend an already-created v3 database or auto-upgrade it.
 - This is a design contract only. No schema, Store method, migration, operator route, authentication provider, evidence provider, or lifecycle behavior has been implemented or activated.
+
+
+## 25.11 — Obligation policy v1: exact legacy resource mapping
+
+The normative policy matrix and obligation/evidence-class registries are maintained in Section 12 of `p2-sandbox-quarantine-reconciliation-design.md`.
+
+- Policy selection is `(LEGACY_QUARANTINE_OBLIGATIONS_V1, UNSEQUENCED_V2_HISTORY, exact archived resource_type)`. The legacy operation kind is used only as a strict kind/resource consistency check.
+- The v2 archive permits eight resource-type strings; the current legacy kind mapping covers seven. `APPCONTAINER_SID` has no current kind mapping and must fail migration preflight rather than being coerced to `APPCONTAINER_PROFILE`.
+- The current v3 action ResourceType registry contains five values. `STORAGE_POLICY` and `SERVICE_IDENTITY` remain separate legacy evidence domains and must not be added as v3 action endpoints by this reconciliation work.
+- Each quarantine receives one informational `HISTORICAL_INTERPRETATION` obligation and a resource-specific required set. Transient resources require identity, current-state, and cleanup/absence obligations; `STORAGE_POLICY` requires independently demonstrated `POLICY_EFFECTIVENESS`; `SERVICE_IDENTITY` requires `AUTHORIZATION_EFFECTIVENESS`.
+- V2 phase, attempt count, timestamps, result code, and correlation ID never reduce required obligations. `RELEASED_CONFIRMED` is not proof of current absence.
+- Existing legacy evidence review remains `ACCEPTED_UNVERIFIED`; no current provider can satisfy a required event-ledger obligation. Storage quota enforcement remains a hard blocker.
+- Documentation only. Unknown mappings fail closed; active database remains v2; no source code, schema, migration, native operation, Service activation, or Worker execution changed.

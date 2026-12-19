@@ -238,3 +238,13 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Revised the design to use a deterministic immutable obligation registry and one append-only revision chain per obligation.
 - Required lifecycle to evaluate all gating obligations in one SQLite snapshot; a historical-only clarification cannot clear current-state or cleanup blockers.
 - Updated migration-readiness and workstream records. Documentation only; active DB remains v2 and no implementation or migration occurred.
+
+
+### 2026-12-19 — P3 obligation policy v1 resource mapping
+
+- Inspected the exact v2 archive resource-type CHECK contract, legacy operation-kind mapping, v3 ResourceType/action registry, legacy evidence review, and lifecycle consumer.
+- Defined a versioned policy keyed by exact quarantine reason and archived resource type; kind/resource mismatch is a migration-preflight failure, while legacy phase/result/attempt/timestamp/correlation values cannot reduce required obligations.
+- Defined resource-specific obligations and evidence-class identifiers for Worker, Job Object, IPC, AppContainer Profile, Workspace, Storage Policy, and Service Identity.
+- Identified `APPCONTAINER_SID` as schema-permitted but absent from the current legacy kind mapping; it must not be coerced to Profile and blocks migration preflight until a separately reviewed mapping exists.
+- Confirmed the existing legacy evidence adapter reports `ACCEPTED_UNVERIFIED`, and the v3 action registry contains only five resource types. No existing evidence provider can satisfy reconciliation.
+- Updated the detailed design, migration-readiness review, and workstream log. Documentation only; active DB remains v2 and no implementation or migration occurred.

@@ -251,3 +251,87 @@ Normative resolution:
 - Migration must preserve the existing one-quarantine-row-per-archived-operation rule while additionally creating the policy-defined obligation set. This v3-only metadata must not invent a v3 action attempt, resource sequence, prerequisite, or native cleanup proof.
 
 This section supersedes any operation-scoped chain wording in earlier sections. It remains design-only and requires independent review before disposable implementation.
+
+
+## 12. Obligation policy registry v1 — resource/reason mapping
+
+### 12.1 Policy selection and source-of-truth fields
+
+The first policy version is keyed by the exact tuple:
+
+`(policy_version, quarantine.reason_code, archive.resource_type)`
+
+For the current migration contract, `policy_version = LEGACY_QUARANTINE_OBLIGATIONS_V1` and the only registered quarantine reason is `UNSEQUENCED_V2_HISTORY`. The resource type is copied exactly from the immutable archived row. The archive's `resource_key` is an opaque legacy binding value, not proof of a current OS identity.
+
+The archived `kind` is checked against the closed legacy kind-to-resource mapping below, but does not select or reduce the obligation set. The migration must reject an unknown kind or kind/resource mismatch. The following fields MUST NOT change the required obligation set or turn a required obligation into informational: `phase`, `attempt_count`, `created_at_utc`, `updated_at_utc`, `result_code`, and `correlation_id`. In particular, `RELEASED_CONFIRMED`, `CONFIRMED`, or any result code is not proof of current resource absence.
+
+| Legacy operation kind | Required archived resource type |
+|---|---|
+| `CREATE_WORKSPACE`, `RELEASE_WORKSPACE` | `WORKSPACE` |
+| `CREATE_PROFILE`, `DELETE_PROFILE` | `APPCONTAINER_PROFILE` |
+| `CREATE_IPC`, `CLOSE_IPC` | `IPC_ENDPOINT` |
+| `CREATE_WORKER`, `TERMINATE_WORKER`, `RESUME_WORKER` | `WORKER_PROCESS` |
+| `ASSIGN_JOB` | `JOB_OBJECT` |
+| `APPLY_STORAGE_POLICY` | `STORAGE_POLICY` |
+| `RELEASE_IDENTITY` | `SERVICE_IDENTITY` |
+
+This mapping is the current legacy Store mapping, not a v3 action alias table. It must be frozen with the migration policy version and tested against every registered legacy kind. No v3 action kind is inferred from a legacy kind.
+
+### 12.2 Obligation kinds
+
+The closed obligation-kind registry for policy v1 is:
+
+| Obligation kind | Meaning | Lifecycle effect |
+|---|---|---|
+| `HISTORICAL_INTERPRETATION` | Optional clarification of what the archived record means and what it does not establish. | Informational; `blocks_lifecycle=0`. It can never satisfy a native-resource obligation. |
+| `RESOURCE_IDENTITY` | Establishes the exact current OS/resource instance corresponding to the legacy archive binding. | Required for every supported resource type. |
+| `CURRENT_RESOURCE_STATE` | Establishes the present state proposition relevant to that resource, including security/configuration state where applicable. | Required for resource types with a current native state. |
+| `CLEANUP_OR_ABSENCE` | Establishes verified closure/absence of a transient resource where lifecycle policy requires cleanup. | Required for transient resource types. |
+| `POLICY_EFFECTIVENESS` | Establishes that the intended storage policy is actually enforced by the effective volume/quota mechanism. | Required for `STORAGE_POLICY`; no Job Object accounting substitute. |
+| `AUTHORIZATION_EFFECTIVENESS` | Establishes the effective security principal, token/ACL policy, and relevant access decision for a Service identity. | Required for `SERVICE_IDENTITY`; identity text alone is insufficient. |
+
+The migration materializes one informational `HISTORICAL_INTERPRETATION` row and the exact required rows listed in the resource matrix for each archived operation. A non-gating row is never counted as satisfying a required row. A quarantine item remains blocked if any required row is missing, unresolved, reopened, invalid, stale, or unverifiable.
+
+### 12.3 Normative resource policy matrix
+
+| Exact legacy resource type | Required obligations in policy v1 | Minimum evidence proposition for each required obligation | Policy disposition |
+|---|---|---|---|
+| `WORKER_PROCESS` | `RESOURCE_IDENTITY`, `CURRENT_RESOURCE_STATE`, `CLEANUP_OR_ABSENCE` | Identity: exact process object/creation epoch and Run/operation binding. Current state: trustworthy live-handle or post-restart OS observation, including containment/membership facts where relevant. Cleanup: independently verified process exit; PID reuse must be excluded. | Supported by design only; no trusted evidence provider is implemented. |
+| `JOB_OBJECT` | `RESOURCE_IDENTITY`, `CURRENT_RESOURCE_STATE`, `CLEANUP_OR_ABSENCE` | Identity: exact Job object identity. Current state: direct membership enumeration and effective limit/security/handle-lifecycle readback. Cleanup: verified termination/absence of all associated processes and defensible Job-handle lifecycle evidence. | Supported by design only; no trusted evidence provider is implemented. |
+| `IPC_ENDPOINT` | `RESOURCE_IDENTITY`, `CURRENT_RESOURCE_STATE`, `CLEANUP_OR_ABSENCE` | Identity: exact endpoint instance, not pipe name alone. Current state: effective DACL, local/remote restrictions, exact peer PID where applicable, and connection state. Cleanup: endpoint no longer accepts connections and relevant server/client handles are verified closed. | Supported by design only; the P4.2 prototype matrix is not an authenticated evidence provider. |
+| `APPCONTAINER_PROFILE` | `RESOURCE_IDENTITY`, `CURRENT_RESOURCE_STATE`, `CLEANUP_OR_ABSENCE` | Identity: exact profile identity and SID binding. Current state: direct OS readback of existence, owner, and relevant security policy. Cleanup: direct post-operation absence verification. | Supported by design only; no trusted evidence provider is implemented. |
+| `WORKSPACE` | `RESOURCE_IDENTITY`, `CURRENT_RESOURCE_STATE`, `CLEANUP_OR_ABSENCE` | Identity: canonical workspace identity including volume/file identity. Current state: filesystem, ACL, reparse-point, and outstanding-handle facts relevant to the operation. Cleanup: verified absence/closure with outstanding-handle and reparse-point considerations. | Supported by design only; no trusted evidence provider is implemented. |
+| `STORAGE_POLICY` | `RESOURCE_IDENTITY`, `POLICY_EFFECTIVENESS` | Identity: exact volume, scratch target, and policy configuration identity. Effectiveness: independent readback and enforcement test of the actual disk quota/scratch boundary. | **Hard blocker.** No reconciliation may clear this obligation until actual storage enforcement is independently demonstrated. Job Object memory limits/accounting are not substitutes. |
+| `SERVICE_IDENTITY` | `RESOURCE_IDENTITY`, `AUTHORIZATION_EFFECTIVENESS` | Identity: exact principal/SID and issuer/domain binding. Effectiveness: effective token/ACL policy and a scoped access decision verified by an approved independent provider. | Unsupported by current v3 ResourceType/action registry; remains blocked until a separate legacy evidence class/provider and authorization review are approved. |
+
+The v2 schema also permits `APPCONTAINER_SID`, but the current legacy `kind → resource_type` mapping has no operation kind that maps to this exact value; the current v3 `ResourceType` registry also has no `APPCONTAINER_SID` member. It MUST NOT be silently coerced to `APPCONTAINER_PROFILE`. Under policy v1, any archived row with `resource_type='APPCONTAINER_SID'` fails migration preflight as an unsupported kind/resource mapping, leaving the source database at v2. A future policy version may add an explicit legacy SID mapping and its own evidence classes after review.
+
+The current v3 `ResourceType` enum contains only `WORKSPACE`, `APPCONTAINER_PROFILE`, `IPC_ENDPOINT`, `JOB_OBJECT`, and `WORKER_PROCESS`. Do not expand that action registry merely to make legacy reconciliation possible. `STORAGE_POLICY` and `SERVICE_IDENTITY` remain distinct legacy evidence domains and cannot be translated into v3 action endpoints or resource incarnations.
+
+### 12.4 Evidence-class registry and current availability
+
+Evidence class identifiers are closed and scoped to one obligation kind/resource type pair. Policy v1 reserves the following identifiers:
+
+- `LEGACY_HISTORY_CORROBORATION` for informational `HISTORICAL_INTERPRETATION` only.
+- `WORKER_PROCESS_IDENTITY`, `WORKER_PROCESS_STATE`, `WORKER_PROCESS_EXIT`.
+- `JOB_OBJECT_IDENTITY`, `JOB_OBJECT_MEMBERSHIP_STATE`, `JOB_OBJECT_CLEANUP`.
+- `IPC_ENDPOINT_IDENTITY`, `IPC_ENDPOINT_SECURITY_STATE`, `IPC_ENDPOINT_ABSENCE`.
+- `APPCONTAINER_PROFILE_IDENTITY`, `APPCONTAINER_PROFILE_SECURITY_STATE`, `APPCONTAINER_PROFILE_ABSENCE`.
+- `WORKSPACE_IDENTITY`, `WORKSPACE_FILESYSTEM_STATE`, `WORKSPACE_ABSENCE`.
+- `STORAGE_POLICY_TARGET_IDENTITY`, `STORAGE_POLICY_EFFECTIVE_ENFORCEMENT`.
+- `SERVICE_IDENTITY_PRINCIPAL`, `SERVICE_IDENTITY_EFFECTIVE_AUTHORIZATION`.
+
+These identifiers define future verification contracts; none is currently an authenticated, production-ready provider. The existing archived-v2 evidence adapter returns `ACCEPTED_UNVERIFIED` and explicitly does not authenticate its provider. Its result cannot satisfy any required reconciliation obligation. The P4.2 native endpoint probe proves a bounded fixed-child transport behavior only; it is not evidence of production endpoint authorization, token impersonation, or cleanup. Until a separately reviewed provider can establish provenance, exact identity, freshness, and the stated proposition, the corresponding obligation remains unresolved.
+
+### 12.5 Obligation materialization and consistency rules
+
+- The migration policy is selected only from the registered policy version, exact quarantine reason, and exact archived resource type. Unknown combinations fail before commit.
+- The archived kind/resource-type mapping is a consistency gate. It cannot remove obligations, add a v3 action, or prove that a resource was created/released.
+- The obligation set is generated from a canonical tuple containing policy version, operation ID, Run ID, obligation kind, exact resource type, and exact legacy resource key. A fixed namespace/versioned deterministic identifier scheme is required so retries reproduce the same set; no rowid or current wall-clock time participates in identity.
+- `resource_key` is copied byte-for-byte as the legacy binding token. It is not normalized, interpreted as a path/PID/SID, or accepted as native identity evidence. It must be non-null and canonically encoded before uniqueness checks.
+- Every obligation stores its required resolution scope and evidence-class allowlist. The event writer cannot choose an arbitrary scope/class outside that immutable row.
+- The migration verifier compares the actual obligation set to the exact expected set, including informational rows, gating flags, policy version, resource type/key, and deterministic IDs. Missing, extra, duplicate, or changed rows fail closed.
+- The required set is independent of v2 phase, attempt count, result code, timestamps, and correlation ID. No terminal-looking legacy value can shrink it.
+- A policy change creates a new explicit policy version and a separately reviewed migration/revision path. It never rewrites existing obligations in place.
+
+This matrix is a design baseline, not a claim that the listed evidence providers exist. It requires independent review before disposable implementation.

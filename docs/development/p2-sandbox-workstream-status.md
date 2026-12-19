@@ -352,3 +352,13 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Lifecycle clears a quarantine item only when all policy-required obligations are independently reconciled with valid resource-appropriate evidence; informational obligations cannot override required blockers.
 - Added obligation coverage, partial-resolution, cross-obligation chain, and policy-mapping adversarial tests to the design contract.
 - Documentation only; no source code, schema, database, Service route, or runtime behavior changed.
+
+
+### P3 — Obligation policy v1 resource mapping review (2026-12-19)
+
+- Inspected the actual v2 archive schema, legacy kind/resource mapping, v3 ResourceType registry, legacy evidence review adapter, and lifecycle matrix.
+- Defined the v1 policy key as exact policy version + quarantine reason + archived resource type; legacy kind is a consistency gate only.
+- Mapped the seven currently registered legacy kind/resource pairs to resource-specific required obligations; identified schema-permitted `APPCONTAINER_SID` as unmapped and therefore a migration-preflight blocker rather than an alias for AppContainer Profile.
+- Kept `STORAGE_POLICY` and `SERVICE_IDENTITY` outside the five-member v3 action ResourceType registry. Storage enforcement and Service identity authorization remain distinct evidence domains.
+- Existing legacy evidence remains `ACCEPTED_UNVERIFIED`; no current provider can satisfy a required reconciliation obligation.
+- Documentation only; no implementation, schema, active DB, migration, native operation, or Service behavior changed.
