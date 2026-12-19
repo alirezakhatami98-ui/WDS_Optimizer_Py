@@ -204,7 +204,7 @@ def test_service_sid_must_match_expected_running_identity():
 def test_malformed_reader_response_rejected(observation):
     reader = FakeReader(observation)
     result = read_protected_registry_candidate(
-        reader, expected_service_sid="S-1-5-80-1", now_utc=NOW
+        reader, expected_service_sid="S-1-5-80-1-2-3-4-5", now_utc=NOW
     )
     assert result.status is ProtectedStoreStatus.REJECTED
     assert result.registry is None
