@@ -287,3 +287,10 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - Added a disposable test that holds a real SQLite reader SHARED lock while the migration writer attempts COMMIT in rollback-journal mode.
 - The writer uses busy_timeout=0; SQLite must return SQLITE_BUSY. After releasing the reader and closing the writer, read-only reopen must verify unchanged schema v2 and the original rows/DDL.
 - This is real SQLite transaction-conflict behavior, not a synthetic COMMIT exception. It does not simulate disk I/O, fsync, power-loss, or VFS failures. Windows test execution pending.
+
+
+### P3.3.8 — Strict SQLITE_BUSY outcome assertion
+
+- Tightened the real reader-lock probe to accept only `sqlite3.OperationalError` with `sqlite_errorcode == sqlite3.SQLITE_BUSY`.
+- Any other error or an unexpectedly successful COMMIT is classified as indeterminate rather than being mistaken for a verified rollback.
+- The expected SQLITE_BUSY path still requires a read-only reopen that verifies complete schema v2.

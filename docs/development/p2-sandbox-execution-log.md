@@ -166,3 +166,9 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added a controlled reader-lock case that causes SQLite itself to reject the migration COMMIT with SQLITE_BUSY in rollback-journal mode.
 - The test requires read-only reopen to verify the complete original v2 schema and exact pre-migration table snapshots.
 - This adds real SQLite transaction-conflict evidence; storage-device/VFS/fsync/power-loss fault injection remains untested. Windows execution pending.
+
+
+### 2026-12-19 — Strict SQLITE_BUSY outcome assertion
+
+- The reader-lock COMMIT probe now validates SQLite's actual error code, not merely the existence of an exception.
+- Unexpected success and unrelated SQLite errors are fail-closed as indeterminate; only SQLITE_BUSY proceeds to the unchanged-v2 reopen assertion.

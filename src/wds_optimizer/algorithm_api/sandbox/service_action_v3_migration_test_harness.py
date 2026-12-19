@@ -285,18 +285,31 @@ def migrate_disposable_v2_database(
                 reader = sqlite3.connect(
                     str(path), timeout=0.0, isolation_level=None
                 )
+                busy_error = None
                 try:
                     reader.execute("BEGIN")
                     reader.execute(
                         "SELECT name FROM sqlite_master ORDER BY name"
                     ).fetchall()
                     connection.execute("PRAGMA busy_timeout=0")
-                    connection.commit()
+                    try:
+                        connection.commit()
+                    except sqlite3.OperationalError as exc:
+                        if getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY:
+                            raise MigrationHarnessIndeterminate(
+                                "The locked COMMIT did not fail with SQLITE_BUSY."
+                            ) from exc
+                        busy_error = exc
                 finally:
                     try:
                         reader.rollback()
                     finally:
                         reader.close()
+                if busy_error is None:
+                    raise MigrationHarnessIndeterminate(
+                        "SQLite COMMIT unexpectedly succeeded while a reader lock was held."
+                    )
+                raise busy_error
             else:
                 connection.commit()
             committed = True
@@ -320,9 +333,12 @@ def migrate_disposable_v2_database(
                 )
         except Exception as exc:
             connection.close()
-            if failpoint == "commit_busy_reader_lock" and committed:
+            if failpoint == "commit_busy_reader_lock" and not (
+                isinstance(exc, sqlite3.OperationalError)
+                and getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY
+            ):
                 raise MigrationHarnessIndeterminate(
-                    "SQLite COMMIT unexpectedly succeeded while a reader lock was held."
+                    "The COMMIT lock probe did not observe the expected SQLite SQLITE_BUSY result."
                 ) from exc
             classification = _classify_database(path)
             if classification == "v3":
