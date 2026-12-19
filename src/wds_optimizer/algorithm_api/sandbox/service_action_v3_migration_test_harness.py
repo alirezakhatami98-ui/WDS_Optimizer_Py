@@ -321,6 +321,8 @@ def migrate_disposable_v2_database(
         ).fetchone()[0]
         if mismatches:
             raise MigrationHarnessError("Legacy quarantine does not bind one-to-one to the archive.")
+        if failpoint == "after_quarantine":
+            raise RuntimeError("Injected failure after quarantine seed creation.")
         obligation_rows = connection.execute(
             """SELECT operation_id, run_id, kind, resource_type, resource_key, phase
                FROM legacy_resource_operations_v2 ORDER BY operation_id"""

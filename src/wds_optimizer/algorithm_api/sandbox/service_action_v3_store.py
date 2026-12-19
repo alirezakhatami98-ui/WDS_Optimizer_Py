@@ -513,16 +513,6 @@ class SQLiteActionV3Store:
                 raise ActionV3StoreError("Run has an unknown persisted state.") from exc
             if run_state in {RunState.RELEASED, RunState.FAILED}:
                 raise ActionV3StoreError("terminal Runs cannot accept new action intents.")
-            quarantined = connection.execute(
-                """SELECT 1 FROM legacy_operation_quarantine
-                   WHERE run_id = ? AND disposition = 'UNRESOLVED' LIMIT 1""",
-                (request.run_id,),
-            ).fetchone()
-            if quarantined is not None:
-                raise ActionV3StoreError(
-                    "Run is blocked by unresolved legacy-operation quarantine."
-                )
-
             prerequisite_orders: list[int] = []
             for prerequisite_id in request.prerequisite_operation_ids:
                 prerequisite = connection.execute(
@@ -545,6 +535,19 @@ class SQLiteActionV3Store:
                 prerequisite_orders.append(prerequisite["journal_order"])
 
             self._validate_registry_prerequisites(connection, request)
+
+            # The immutable quarantine row is a migration seed, not a mutable
+            # disposition. Until obligation-chain verification is integrated,
+            # every seed remains a hard blocker for new v3 intents.
+            quarantined = connection.execute(
+                """SELECT 1 FROM legacy_operation_quarantine
+                   WHERE run_id = ? LIMIT 1""",
+                (request.run_id,),
+            ).fetchone()
+            if quarantined is not None:
+                raise ActionV3StoreError(
+                    "Run is blocked by unresolved legacy-operation quarantine."
+                )
 
             next_order = connection.execute(
                 "SELECT COALESCE(MAX(journal_order), 0) + 1 FROM action_attempts"

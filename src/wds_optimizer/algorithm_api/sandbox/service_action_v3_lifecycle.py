@@ -101,9 +101,12 @@ def classify_v3_lifecycle(
         item.operation_id for item in attempts
         if item.phase not in {ActionPhase.CONFIRMED, ActionPhase.NO_EFFECT_CONFIRMED}
     )
+    # Quarantine rows are immutable migration seeds. Effective reconciliation
+    # state is not inferred from the seed's disposition; until the obligation
+    # event-chain/evidence verifier is wired into this snapshot, every seed
+    # remains unresolved and blocks lifecycle completion.
     unresolved_legacy = tuple(
         item.operation_id for item in legacy_quarantine
-        if item.disposition.value == "UNRESOLVED"
     )
 
     unclosed: list[UnclosedResource] = []

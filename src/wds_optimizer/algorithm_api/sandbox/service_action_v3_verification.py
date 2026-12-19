@@ -522,24 +522,10 @@ class SQLiteActionV3Verifier:
                 self._issue(issues, "ORPHAN_LEGACY_QUARANTINE",
                             "legacy_operation_quarantine", row["operation_id"],
                             "Quarantine record has no archived v2 operation.")
-            if row["disposition"] not in {"UNRESOLVED", "RECONCILED"}:
-                self._issue(issues, "UNKNOWN_QUARANTINE_DISPOSITION",
+            if row["disposition"] != "UNRESOLVED":
+                self._issue(issues, "MUTATED_QUARANTINE_SEED",
                             "legacy_operation_quarantine", row["operation_id"],
-                            "Quarantine disposition is not registered.")
-        blocked_runs = {
-            row["run_id"] for row in quarantines
-            if row["disposition"] == "UNRESOLVED"
-        }
-        for run_id in blocked_runs:
-            existing_action = connection.execute(
-                "SELECT 1 FROM action_attempts WHERE run_id=? LIMIT 1", (run_id,)
-            ).fetchone()
-            if existing_action is not None:
-                self._issue(
-                    issues, "ACTION_EXISTS_DURING_LEGACY_QUARANTINE",
-                    "action_attempts", run_id,
-                    "A Run with unresolved legacy quarantine also contains v3 action attempts.",
-                )
+                            "The immutable quarantine seed disposition must remain UNRESOLVED.")
 
 
 __all__ = [

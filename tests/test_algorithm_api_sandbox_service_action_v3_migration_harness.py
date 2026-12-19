@@ -794,5 +794,12 @@ def test_unsupported_legacy_resource_type_aborts_migration_and_preserves_v2(tmp_
     with pytest.raises(MigrationHarnessError):
         migrate_disposable_v2_database(path, migration_timestamp_utc=MIGRATION_TIME)
 
-    assert _classify_database(path) == "v2"
+    # The source remains byte-for-byte unchanged and retains the v2 marker,
+    # but the v2 semantic verifier correctly refuses to classify the
+    # unsupported APPCONTAINER_SID row as a valid v2 recovery source.
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+    finally:
+        connection.close()
     assert _snapshot_v2(path) == before

@@ -28,6 +28,7 @@ def test_creates_full_service_schema_v3_without_dropping_service_tables(tmp_path
         assert tables == {
             "runs", "idempotency", "transition_journal", "store_metadata",
             "legacy_resource_operations_v2", "legacy_operation_quarantine",
+            "legacy_quarantine_obligations", "legacy_quarantine_reconciliation_events",
             "action_attempts", "resource_incarnations", "resource_sequence_counters",
             "action_attempt_endpoints", "action_attempt_transitions",
             "action_attempt_prerequisites",
