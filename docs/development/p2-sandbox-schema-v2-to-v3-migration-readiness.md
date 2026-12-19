@@ -611,3 +611,56 @@ Before any production lifecycle integration or cutover, design and test a separa
 6. Ensures the lifecycle reviewer consumes the audited decision from the same read snapshot and continues to block missing, malformed, or unverifiable reconciliation records.
 
 Until that contract is implemented and independently reviewed, `RECONCILED` remains a prototype disposition used only in isolated fixtures. This finding does not change the active v2 database, authorize manual quarantine edits, or close the P3/P4 release gates.
+
+
+### 25.9 — Reconciliation decision and evidence contract
+
+This section defines the next design target only. It adds no schema, Store method, migration behavior, operator command, or authorization capability.
+
+#### A. Source of truth and audit model
+
+- The migrated quarantine row and archived v2 operation remain immutable historical facts. The archive is never rewritten to make a reconciliation decision appear as though it were part of the original execution.
+- A future reconciliation decision must be represented by a separate append-only event ledger, bound by the exact composite `(operation_id, run_id)`. The event must include a stable decision ID, decision kind, authenticated actor reference, UTC decision time, bounded rationale, evidence class, evidence reference/digest, and the expected quarantine revision.
+- The preferred model is event-derived disposition: absence of a valid accepted reconciliation event means `UNRESOLVED`; a fully validated accepted event may project `RECONCILED`. Do not trust a mutable disposition column as the sole authority.
+- Event insertion and any materialized projection update must occur in one `BEGIN IMMEDIATE` transaction. Compare-and-set must require the expected current revision and reject stale, duplicate-conflicting, cross-Run, or already superseded decisions. Exact retries with the same decision ID and identical semantic digest may return the original result.
+- Events must be append-only at both Store API and database-trigger layers. A later `REOPENED`/revocation decision, if supported, is a new separately authorized event; it never deletes or edits the earlier decision. Lifecycle must treat a revoked, malformed, missing, ambiguous, or unverifiable decision as unresolved.
+- Database audit data alone does not authenticate the actor. A future Service ingress must bind the actor to an authenticated principal and enforce an explicit permission boundary. Direct SQL access or test fixture mutation is not an operator workflow.
+
+#### B. Evidence classes and limits
+
+A reconciliation decision must state which question it answers: (1) historical journal interpretation, (2) present native resource existence/identity, or (3) verified cleanup/absence. These are not interchangeable. An operator rationale or a v2 terminal phase can explain history but cannot prove present native state.
+
+| Legacy resource type | Minimum independent review target | Insufficient by itself |
+|---|---|---|
+| `WORKER_PROCESS` | Exact process identity and creation epoch, plus a live retained-handle observation or a trustworthy post-restart OS observation appropriate to the decision; any cleanup claim needs verified process exit. | PID alone, process name, v2 phase, or stale log line. |
+| `JOB_OBJECT` | Exact Job identity and verified membership/termination state for all associated processes; handle ownership and KILL_ON_JOB_CLOSE claims require direct evidence. | Job name, PID list alone, or assumption that parent exit closed the Job. |
+| `IPC_ENDPOINT` | Exact endpoint identity, effective security descriptor, peer identity where applicable, and observed connection/disconnection state. | Pipe name, nonce/correlation ID, or successful local pipe creation alone. |
+| `APPCONTAINER_PROFILE` / `APPCONTAINER_SID` | Exact profile/SID identity and direct OS readback of existence, ownership, and relevant security policy; deletion requires post-operation absence verification. | Display name, SID string copied from a log, or profile-create phase. |
+| `WORKSPACE` | Exact canonical workspace identity and verified filesystem state, including outstanding handles/reparse-point considerations relevant to the operation. | Path string, directory listing alone, or a successful delete request. |
+| `STORAGE_POLICY` | Independently verified volume/quota/scratch policy and effective enforcement state. The existing T8 disk-quota gate remains open until actual enforcement is demonstrated. | Job Object memory limits, accounting counters, configuration intent, or a policy label. |
+| `SERVICE_IDENTITY` | Exact security principal identity and effective token/ACL policy readback, with the relevant access decision verified. | Account name, SID text alone, or assumed inherited permissions. |
+
+These are review targets, not claims that current code can collect this evidence. Resource-specific native observation adapters, authenticated evidence provenance, freshness/expiry rules, and failure semantics remain to be designed. If an operation cannot obtain sufficient evidence, its quarantine remains unresolved.
+
+#### C. Lifecycle consumption
+
+- The lifecycle reviewer must load archive binding, reconciliation events, current revision, and v3 journal state from one SQLite snapshot.
+- It must independently verify event structure, actor authorization evidence, decision binding, evidence class/reference integrity, decision ordering, and any revocation/supersession chain.
+- Only a valid, non-revoked, resource-appropriate reconciliation decision can remove that exact quarantine record from the unresolved set. A Run is still blocked if any other operation remains unresolved.
+- `RECONCILED` means only that the specified legacy uncertainty has been resolved to the explicitly recorded scope. It must not be interpreted as proof that all resources for the Run are closed or that release is safe. The existing v3 action/resource closure policy remains independently mandatory.
+- Missing evidence, unsupported resource types, stale observations, identity mismatch, authorization failure, transaction ambiguity, or verifier disagreement fail closed.
+
+#### D. Required adversarial tests before implementation approval
+
+1. Wrong operation/run binding, cross-Run evidence, unknown resource type, empty actor/reason, malformed digest/reference, and stale expected revision are rejected without mutation.
+2. Duplicate exact retry is idempotent; same decision ID with different content conflicts.
+3. Two concurrent reconcilers cannot both win the same unresolved revision.
+4. Event insert, projection update, and commit failures are classified through read-only reopen; ambiguous outcomes block further lifecycle mutation until verified.
+5. UPDATE/DELETE of historical events is rejected; revocation is append-only and restores the quarantine blocker.
+6. A fabricated event, untrusted actor field, stale evidence, or unsupported evidence class cannot clear quarantine.
+7. Multiple quarantined operations on one Run are independent; reconciling one does not unblock the others.
+8. Lifecycle reads quarantine and decisions from one snapshot under concurrent writer activity.
+9. Every resource type has positive and negative evidence fixtures; absence of a supported evidence provider leaves the result unresolved.
+10. Reconciliation never manufactures v3 action attempts, resource sequences, prerequisite completion, or native cleanup proof.
+
+**Approval boundary:** design review and disposable tests only. No production schema migration, active database edits, native resource cleanup, Service activation, or Worker execution is authorized by this section.

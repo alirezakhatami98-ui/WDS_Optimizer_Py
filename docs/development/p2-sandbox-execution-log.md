@@ -216,3 +216,6 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 
 - `4090828` — user-reported Windows regression: migration harness + rename + v3 lifecycle **95 passed in 12.00s**. Added read-only end-to-end assertion that a migrated terminal Run remains blocked by its unresolved quarantine row.
 - Follow-up source review identified a quarantine reconciliation audit gap: `RECONCILED` suppresses the lifecycle blocker but has no persisted actor/time/rationale/evidence audit or supported Store command. See Section 25.8 of the migration-readiness review. This is a design gate, not a production change.
+
+
+- `441517a` — user-reported Windows regression after reconciliation audit-gap documentation: six-module suite **95 passed in 7.88s**. Source review then defined the next design target: append-only event-derived reconciliation, actor provenance, resource-specific evidence, revision CAS, revocation, and fail-closed lifecycle consumption. See migration-readiness Section 25.9.

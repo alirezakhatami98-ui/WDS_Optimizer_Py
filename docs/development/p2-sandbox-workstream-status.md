@@ -329,3 +329,8 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 ### P3.3.9 — Quarantine reconciliation audit gap
 
 Code review at `4090828` found that lifecycle treats `RECONCILED` as non-blocking, while the current quarantine schema records no decision actor, reconciliation time, rationale, evidence reference, or append-only decision history, and the Store exposes no supported reconciliation operation. Existing `RECONCILED` fixtures test filtering only. A production reconciliation contract and audit trail are now an explicit gate before lifecycle integration/cutover; no manual disposition edits are authorized.
+
+
+### P3.3.10 — Reconciliation contract design target
+
+The next design slice is a separate append-only, event-derived reconciliation ledger bound to `(operation_id, run_id)`, with authenticated actor provenance, decision reason/time, typed evidence reference/digest, revision-based CAS, revocation by a new event, and same-snapshot lifecycle consumption. A per-resource evidence matrix and adversarial test matrix are recorded in Section 25.9 of the migration-readiness review. No implementation or production authority is implied.
