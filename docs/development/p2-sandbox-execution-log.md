@@ -179,3 +179,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added explicit disposable failpoints after archive-index replacement, v3 table creation, v3 index creation, quarantine insertion, v3 trigger creation, schema-version marker update, full schema verification, and immediately before COMMIT; the earlier archive-rename boundary remains.
 - The rollback test now checks the original v2 archive index name is restored and no v3-only tables remain after every pre-COMMIT failure.
 - User verification pending. These are deterministic transaction-boundary injections; they do not simulate storage-device, VFS, fsync, or power-loss faults.
+
+
+### 2026-12-19 — P3 BEGIN IMMEDIATE writer-contention probe
+
+- Added a disposable-only competing-writer probe: a second SQLite connection holds the write reservation while the migration attempts BEGIN IMMEDIATE with zero busy timeout.
+- The harness requires the engine-generated error code to be SQLITE_BUSY, releases the competing writer, and verifies through read-only reopen that the source remains valid v2 with its original rows and schema.
+- User verification pending. This tests writer-lock contention before migration mutation; it is not storage-device/VFS/fsync/power-loss fault injection.

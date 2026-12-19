@@ -100,7 +100,7 @@ A reproducible trusted-code end-to-end subprocess prototype with one authoritati
   - Preserve every v2 row, ID, field, index/constraint, Run, idempotency record, transition journal entry, and Service instance identity.
   - Migrate legacy operations only into immutable archive and explicit quarantine; do not invent v3 action attempts or resource sequences.
   - Expand rollback injection across archive-index replacement, v3 table/index/trigger DDL, quarantine, schema marker, full schema verification, and pre-COMMIT; verify the reopened database is exactly v2 and the original index is restored.
-  - Existing evidence now includes an engine-generated SQLITE_BUSY COMMIT caused by a concurrent reader, with read-only reopen proving unchanged v2. Still add explicit writer-lock/BEGIN IMMEDIATE contention, foreign-key/duplicate-ID/unknown-value fixtures, and independent review.
+  - Engine-generated `SQLITE_BUSY` is now covered at both `BEGIN IMMEDIATE` (competing writer reservation) and COMMIT (concurrent reader lock); read-only reopen must prove unchanged v2. Foreign-key/duplicate-ID/unknown-value fixtures and independent review remain open.
   - Do not describe synthetic acknowledgement loss or the SQLITE_BUSY lock conflict as disk/VFS/fsync/power-loss fault injection.
   - Verify the result with the full-Service schema contract and semantic verifier.
 

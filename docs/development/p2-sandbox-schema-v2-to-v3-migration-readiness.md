@@ -461,6 +461,7 @@ Before a migration implementation is authorized, the production migration contra
 - Assert the v3 action/resource/endpoint/prerequisite tables are empty immediately after migration.
 - Assert all legacy archive mutations fail after commit, while reads remain typed as legacy records.
 - Inject failures after archive rename, archive-index replacement, v3 table creation, v3 index creation, quarantine insertion, v3 trigger creation, schema-version marker update, full schema verification, and immediately before COMMIT; every pre-commit failure must reopen as valid unchanged v2, including restoration of the original archive index name.
+- Exercise `BEGIN IMMEDIATE` writer contention and COMMIT reader-lock contention with engine-generated `SQLITE_BUSY`; after releasing the competing connection, read-only reopen must prove the source remains unchanged v2.
 - Exercise commit ambiguity by reopening read-only and classifying only a fully verified v3 database as committed or a fully verified v2 database as not committed. Mixed/unknown states remain blocked.
 - Reopen a committed v3 database through the production schema verifier, production Store, verifier, lifecycle controller, and startup review before any mutation is exposed.
 

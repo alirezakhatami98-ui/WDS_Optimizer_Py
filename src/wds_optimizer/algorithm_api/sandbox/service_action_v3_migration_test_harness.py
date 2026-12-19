@@ -170,9 +170,9 @@ def migrate_disposable_v2_database(
     """Migrate only a disposable v2 fixture; never use with an active Service DB.
 
     Supported failpoints include pre-commit rollback, post-commit acknowledgement
-    loss, injected exceptions around COMMIT, and a real SQLite SQLITE_BUSY COMMIT
-    caused by a concurrent reader in rollback-journal mode. The busy-lock case
-    exercises SQLite transaction conflict handling, not disk I/O or fsync failure.
+    loss, injected exceptions around COMMIT, a real SQLITE_BUSY COMMIT caused by
+    a concurrent reader, and BEGIN IMMEDIATE writer-lock contention. These lock
+    probes exercise SQLite transaction conflict handling, not disk I/O or fsync failure.
     """
     path = _validate_disposable_path(database_path)
     timestamp = _validate_timestamp(migration_timestamp_utc)
@@ -189,7 +189,9 @@ def migrate_disposable_v2_database(
         "before_commit",
         "after_commit",
         "commit_error_before_durable", "commit_error_after_durable",
-        "commit_error_indeterminate", "commit_busy_reader_lock",
+        "commit_error_indeterminate",
+        "begin_immediate_busy_writer_lock",
+        "commit_busy_reader_lock",
     }
     if failpoint not in supported_failpoints:
         raise ValueError("Unknown migration harness failpoint.")
@@ -200,6 +202,34 @@ def migrate_disposable_v2_database(
     committed = False
     try:
         connection.execute("PRAGMA journal_mode=DELETE")
+        if failpoint == "begin_immediate_busy_writer_lock":
+            # Hold a competing RESERVED lock before the migration obtains its
+            # write reservation. The migration must fail at BEGIN IMMEDIATE,
+            # before reading or mutating any schema objects.
+            blocker = sqlite3.connect(str(path), timeout=0.0, isolation_level=None)
+            busy_error = None
+            try:
+                blocker.execute("BEGIN IMMEDIATE")
+                connection.execute("PRAGMA busy_timeout=0")
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError as exc:
+                    if getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY:
+                        raise MigrationHarnessIndeterminate(
+                            "The competing writer did not produce SQLITE_BUSY at BEGIN IMMEDIATE."
+                        ) from exc
+                    busy_error = exc
+            finally:
+                try:
+                    blocker.rollback()
+                finally:
+                    blocker.close()
+            if busy_error is None:
+                raise MigrationHarnessIndeterminate(
+                    "BEGIN IMMEDIATE unexpectedly succeeded while another writer held the reservation."
+                )
+            raise busy_error
+
         connection.execute("BEGIN IMMEDIATE")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version != STORE_SCHEMA_VERSION:
