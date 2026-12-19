@@ -191,3 +191,46 @@ Important interpretation limits:
 - The earlier discovery handle values must be recorded using the exact hexadecimal values derived from the native decimal results above; do not treat an index handle as a stable cross-device identity.
 
 Disposition: discovery and public-area inspection are successful. No existing NV index is approved for WDS use. The next design work must assess the non-`ORDERLY` counter's exact TPM semantics and authorization model, and define a dedicated index provisioning/identity strategy in a disposable VM before any state-changing TPM operation is considered.
+
+## 13. Counter durability, authorization, and first-use semantics
+
+The observed counter public areas permit a more precise standards-based distinction.
+
+### 13.1 ORDERLY versus non-ORDERLY
+
+For `0x01410001`, `TPMA_NV_ORDERLY` is SET (`0x04000000`). For `0x01410002`, it is CLEAR. TCG defines the distinction as follows:
+
+- With `ORDERLY` CLEAR, an NV update is required to be persistent after the update command completes successfully; the NV update is synchronous with the command.
+- With `ORDERLY` SET, the counter may maintain a volatile/RAM portion and periodically persist its NV portion. Persistence occurs on orderly shutdown and when the implementation-defined `MAX_ORDERLY_COUNT` threshold is reached.
+- On a non-orderly startup, the TPM must ensure that an orderly counter is not reported below a previously reported value. The specification describes advancing/reconstructing the effective value using the non-volatile value and `MAX_ORDERLY_COUNT`; implementations may use a hybrid volatile/non-volatile representation.
+
+Therefore, an `ORDERLY` counter must **not** be described as simply losing increments or rolling back after power loss. Its monotonicity is designed to avoid a lower reported value, but a non-orderly restart can cause a forward discontinuity. That is a poor fit for the current exact-equality registry rule: a forward jump beyond the only signed registry generation leaves the store unavailable until an authorized package is produced at the exact current counter value.
+
+The observed non-`ORDERLY` counter (`0x01410002`) has the stronger *specified update-persistence semantics* for this use case: once `TPM2_NV_Increment` completes successfully, the updated NV value is required to be persistent. This makes it the more relevant candidate for a future disposable-VM experiment. It remains an existing, unowned/unprovisioned index and is not approved for adoption.
+
+### 13.2 Authorization flags
+
+Both observed counter public areas have attributes `0x22040014` and advertise:
+
+- `TPMA_NV_AUTHWRITE` (bit 2): write-class authorization, including counter increment, uses the NV index `authValue`.
+- `TPMA_NV_AUTHREAD` (bit 18): reading the counter value uses the NV index `authValue`.
+- `TPMA_NV_NO_DA` (bit 25): failed authorization attempts for this index do not contribute to dictionary-attack lockout accounting.
+- `TPMA_NV_WRITTEN` (bit 29): the index is already marked written.
+
+The public areas have an empty `authPolicy`. The observed authorization flags do not expose the `authValue`; `TPM2_NV_ReadPublic` cannot establish that WDS knows it, that a trusted authority can provision it, or that a restricted Service token can use it. The public metadata also does not identify the creator or owner of either index. No attempt to authenticate to either index is authorized by this feasibility stage.
+
+### 13.3 First-use initialization of a newly defined counter
+
+A future dedicated counter must not be assumed to start at zero. TCG specifies special initialization semantics for a newly created NV counter: on its first increment, the TPM initializes its 8-octet value using a value greater than any count value held by any NV counter on that TPM since manufacture, then performs the increment. The resulting initial generation is therefore TPM-specific and may not be `1`.
+
+A disposable-VM provisioning experiment must explicitly establish and record the counter's first reported value and define the registry generation baseline from that value. The package format and recovery protocol must support a nonzero starting generation. The first increment is a state-changing operation and is prohibited on the user's normal development TPM under this project plan.
+
+### 13.4 Revised feasibility disposition
+
+1. Do not use either pre-existing counter on the development machine.
+2. Retain `0x01410002` only as evidence that this TPM exposes at least one public counter profile with `ORDERLY` CLEAR; do not treat its handle or authorization as reusable.
+3. Prefer a dedicated, newly defined counter with `TPMA_NV_ORDERLY` CLEAR for a disposable-VM prototype, subject to exact authorization, hierarchy, platform/owner lifecycle, and TBS access review.
+4. Before implementing `TPM2_NV_Increment`, specify the nonzero first-use baseline protocol and the recovery behavior for uncertain command acknowledgement.
+5. Continue to keep the Service runtime read-only. Definition and increment remain confined to a separately reviewed provisioning component and disposable test environment.
+
+These findings refine the candidate profile; they do not authorize TPM state changes, NV definition, counter reads, counter increments, key creation, or machine provisioning.
