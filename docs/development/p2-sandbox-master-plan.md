@@ -47,7 +47,9 @@ The current work is a prototype and security-foundation effort. It is not an aut
 - Startup Recovery and transactional rename feasibility tests were user-run on 2026-12-19: 8 passed in 1.46s. The v2 Store rejection/lifecycle/schema regression was user-run: 67 passed in 4.45s; the Store dispatcher suite: 12 passed in 1.14s; the read-only router/startup/readiness/dispatch/lifecycle regression: 74 passed in 4.77s; and the three initial versioned-router composition tests: 3 passed in 0.66s.
 - Commit `70bc296` adds focused tests for v2/v3 API separation, v3 Controller-to-Store/Verifier identity, and a real RELEASED transition through the versioned v3 selection. These new tests are awaiting the user's local run.
 - The v3 lifecycle controller remains an isolated full-Service fixture component; active v2 writers, default initialization, and active Service lifecycle remain unchanged.
-- The separate test-only migration entry point, complete row-preservation migration, rollback/fault matrix, and controlled cutover remain open.
+- User verification at `ff432bf`: the expanded transactional rename contract passed **5 tests**; the four-module rename/production-schema/production-store/v3-store regression passed **50 tests**. Coverage now includes multi-Run fixtures, SQLite sequence and trigger behavior, rollback, index signatures, and retained Service-table preservation. This remains rename-feasibility evidence only.
+- The v2→v3 field/semantic preservation matrix is now documented in Section 24 of the migration-readiness review. A concrete unresolved design issue remains: v2 index `idx_resource_ops_run` survives table rename by name, while the fresh v3 fixture currently expects `idx_legacy_resource_ops_run`; resolve this before migration implementation.
+- The separate test-only migration entry point, exact production preservation, rollback/fault matrix, commit-ambiguity handling, and controlled cutover remain open.
 - No production Service entry point or migration-on-open behavior is enabled.
 
 ### P4.2 - Native Endpoint work package
@@ -79,7 +81,7 @@ Until all applicable gates are closed, production Worker activation and arbitrar
 | 3 | P3 | Complete lifecycle tests across the versioned v2/v3 composition boundary; then review migration preconditions and design the separate test-only migration entry point. | v2/v3 API separation, same-database v3 lifecycle composition, lifecycle invariants, and schema dispatch are tested; migration remains isolated. |
 | 5 | P1/P4/P5 | Resolve remaining integration and native security gates in dependency order. | Evidence recorded per control; no gate inferred from mocks. |
 
-The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child prototype scope. The immediate P3 coding focus is **writer/lifecycle boundary verification and versioned Service composition**; only after those gates should test-only v2-to-v3 migration and preservation/fault implementation begin. P4.2 and all P4 security gates remain open where authentication, authorization, Service integration, AppContainer enforcement, and storage quotas are concerned.
+The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child prototype scope. The immediate P3 focus is **turning the documented v2→v3 preservation matrix into an executable migration contract**, beginning with the archive-index naming decision and disposable migration fixture. Do not migrate the user's active database or change the default initializer. P4.2 and all P4 security gates remain open where authentication, authorization, Service integration, AppContainer enforcement, and storage quotas are concerned.
 
 ## 6. Document map
 

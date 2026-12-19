@@ -210,3 +210,17 @@ A test result must always be recorded with commit, exact command, OS/build, runt
 - The v3 aggregate startup reviewer separates v3 attempts, archived v2 operations, and legacy quarantine in one read snapshot; evidence providers run after snapshot closure. Its results do not authorize native actions.
 - The typed v3 selection exposes its lifecycle controller, but the read-only Router rejects state-changing operations and does not invoke that controller. Active Service lifecycle integration remains a P3.2/P3.4 gate.
 - User verification at `a6bc2d7`: **67 passed in 4.99s** across the focused versioned-composition and lifecycle regression set.
+
+
+## P3.3 — Migration preservation matrix checkpoint (2026-12-19)
+
+**User-verified source baseline:** `ff432bf` on Windows / CPython 3.12.10 / pytest 9.2.0.
+
+- Expanded rename-contract module: **5 passed in 0.80s**.
+- Regression across rename contract, production schema, production store, and v3 store: **50 passed in 3.84s**.
+- The tests cover multi-Run legacy records, retained Service-table data/DDL/index/FK metadata, archive index signatures, rollback/reopen, SQLite sequence state, and trigger behavior within the fixture.
+- The design-only preservation matrix is Section 24 of `p2-sandbox-schema-v2-to-v3-migration-readiness.md`. It distinguishes exact-preservation tables, the renamed immutable archive, one-to-one quarantine rows, and v3-only action/resource tables that must begin empty.
+- Explicit non-mappings prohibit turning legacy operations/phases into v3 action attempts, sequences, prerequisites, or native-state proof.
+- **Open design issue:** the v2 index name `idx_resource_ops_run` remains unchanged after SQLite table rename, whereas the fresh v3 fixture declares `idx_legacy_resource_ops_run`. Production verifier and migration policy must be reconciled before implementation.
+
+**Next:** resolve archive index naming and complete the executable migration preservation/rollback/commit-ambiguity matrix on disposable databases. Active schema/default initialization remains v2; no migration is implemented or authorized.

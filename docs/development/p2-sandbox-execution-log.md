@@ -91,3 +91,14 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - The source audit confirms that v2 recovery orchestration remains v2-specific; v3 startup review separately handles v3 attempts, archived-v2 operations, and legacy quarantine; and the versioned Router is still read-only. The selected v3 lifecycle controller is directly tested but is not yet called by an active Service state-changing route.
 - The internal tracked-source inventory has no known production call sites of the two v2 resource-operation writers outside their definitions. External/downstream and dynamic/reflection-based callers remain unknown. Generic reader wrappers are documented as deprecated aliases but emit no warning; `LegacyResourceOperationRecord` is not in `service_state_store.__all__`.
 - Next P3 gate: explicit external API compatibility/deprecation decision and production-Service lifecycle integration contract. Migration remains separate, test-only, and not wired into initialization.
+
+
+## 8. P3 transactional rename and preservation evidence — 2026-12-19
+
+- At `ff432bf`, the user ran the expanded rename contract: **5 passed in 0.80s**.
+- The user then ran the rename, full-Service production schema, production store, and v3 store regression: **50 passed in 3.84s**.
+- The expanded fixture includes multiple Runs, multiple legacy operations and phases, retained idempotency/journal rows, exact non-archive Service-table snapshots, archive index signatures, rollback/reopen, SQLite `sqlite_sequence`, and trigger behavior.
+- These results establish the tested SQLite rename/preservation behavior only. They do not execute the v2→v3 migration, verify quarantine insertion, exercise migration fault injection/commit ambiguity, or authorize cutover.
+- Section 24 of the migration-readiness document now defines the source-to-target preservation matrix and semantic non-mappings. It explicitly requires the v3 action/resource/endpoint/prerequisite tables to start empty; archived v2 operations remain legacy records and receive separate unresolved quarantine rows.
+- A concrete schema-contract mismatch remains for the archive index name: v2 `idx_resource_ops_run` is retained under that name by SQLite rename, while the fresh v3 fixture currently declares `idx_legacy_resource_ops_run`. Resolve and test this before writing migration code.
+- Next: close that object-contract decision, then implement only a separate disposable-database migration test harness and its preservation/fault matrix. Do not change the active initializer or migrate user data.

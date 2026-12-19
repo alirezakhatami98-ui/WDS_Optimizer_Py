@@ -410,3 +410,58 @@ At source baseline `a6bc2d7717e7a193295d9a098e26afb10b500a2b`, the current bound
 User-reported Windows verification at `a6bc2d7`: the focused versioned-composition/lifecycle/schema/dispatch/router/status set completed with **67 passed in 4.99s**. New selected-controller rejection cases cover stale Run version, unresolved action attempt, and materialized unclosed resource, with assertions that rejected transitions do not mutate Run state or the transition journal.
 
 **Next gate:** settle the supported external submodule API and deprecation/versioning policy, then complete the production-Service lifecycle integration contract and migration preservation/fault matrix. Keep schema v2 active; do not implement or wire migration in this checkpoint.
+
+
+## 24. Explicit v2-to-v3 preservation and semantic mapping matrix — design checkpoint
+
+**Reviewed against source baseline `ff432bfcab94530fa304e1fd30fa4649b9576b3e` on 2026-12-19.** The user has now run the transactional rename contract after the multi-Run fixture and SQLite sequence/trigger coverage were added: the rename module passed **5 tests**, and the rename/production-schema/production-store/v3-store regression passed **50 tests**. This is bounded evidence for SQLite rename behavior and fixture preservation; it is not an executed v2-to-v3 migration.
+
+### 24.1 Preservation classes
+
+| V2 source | V3 destination / treatment | Required invariant | Migration rule |
+|---|---|---|---|
+| `runs` | Same `runs` table | Preserve every column, row, primary key, state, failure code, version, timestamps, expiry, owner/profile/digest, and recovery flag exactly. | No row rewrite, state normalization, synthesized journal event, or recovery-flag reinterpretation. |
+| `idempotency` | Same `idempotency` table | Preserve key, request digest, owner binding, Run binding, uniqueness, FK, and timestamp exactly. | No key regeneration, digest recomputation, or rebinding. |
+| `transition_journal` | Same `transition_journal` table | Preserve every event and its ordering/IDs, state/version edges, reason, failure code, timestamp, FK, and AUTOINCREMENT high-water mark. | No journal reconstruction or sequence reset. New v3 lifecycle transitions append through the v3 lifecycle controller only after cutover. |
+| `store_metadata` | Same `store_metadata` table | Preserve singleton row, Service instance ID, creation timestamp, uniqueness and CHECK constraint. | Never generate a replacement Service identity during v2→v3 migration. |
+| `resource_operations` | Rename to `legacy_resource_operations_v2` | Preserve all columns and SQLite values, operation IDs, Run bindings, resource types, correlation IDs, phases, attempts, timestamps, result codes, FK and existing index semantics. | Rename in the migration transaction; do not copy, reinterpret, reorder, or update rows. |
+| Each archived operation | One `legacy_operation_quarantine` row | Exactly one row per (operation_id, run_id), reason `UNSEQUENCED_V2_HISTORY`, initial disposition `UNRESOLVED`, timestamp captured by the migration. | Quarantine is a separate disposition ledger; it is not an action attempt and does not change the archived operation. |
+| No v2 equivalent | `action_attempts`, `action_attempt_transitions`, `action_attempt_prerequisites` | No fabricated v3 history. | Start empty. Only post-cutover v3 API calls may create these records. |
+| No v2 equivalent | `resource_incarnations`, `resource_sequence_counters`, `action_attempt_endpoints` | No resource identity or sequence may be inferred from legacy operation IDs, timestamps, correlation IDs, kinds, or phases. | Start empty. Establish these only through verified v3 action/resource workflows after cutover. |
+
+### 24.2 Semantic non-mappings
+
+The legacy `kind`, `phase`, `attempt_count`, `resource_key`, `correlation_id`, and `result_code` fields are historical v2 facts, not a sufficient causal record for v3. In particular:
+
+- A v2 operation is never copied into `action_attempts`, even when its phase looks completed.
+- A v2 `RELEASED_CONFIRMED` phase does not create a v3 `CONFIRMED` transition or prove current native resource state.
+- A pending/ambiguous v2 phase is not assigned a v3 resource sequence or prerequisite edge.
+- A legacy quarantine disposition of `RECONCILED` is an explicit later operator decision; it does not rewrite archive rows or manufacture v3 action evidence.
+- A v2 Run's state and `recovery_required` flag are preserved exactly. Quarantine is independently consulted by v3 recovery/lifecycle policy, including for terminal Runs.
+
+The existing v1→v2 migration is a distinct historical conversion: it maps recognized v1 operation kinds to v2 resource types and may assign `UNREGISTERED` for unknown kinds. The v2→v3 step must preserve the already-materialized v2 values; it must not repeat or extend that conversion.
+
+### 24.3 SQLite object and sequence treatment
+
+The completed rename tests now cover multiple Runs and operations, the non-archive Service tables, the archived operation table's index signature/ordered columns/normalized SQL, foreign-key checks, commit/reopen behavior, rollback, SQLite `sqlite_sequence`, and trigger behavior in the fixture.
+
+Before a migration implementation is authorized, the production migration contract must resolve these remaining object-level details explicitly:
+
+1. The v2 table has index `idx_resource_ops_run`; the fresh v3 fixture currently declares `idx_legacy_resource_ops_run`. SQLite table rename updates the index's table reference but does not rename the index object. Decide whether production v3 preserves the old index name or transactionally replaces it with an equivalent new name, and align the production verifier and exact migration tests. Do not silently assume SQLite renames index names.
+2. Preserve the existing `transition_journal` AUTOINCREMENT sequence state; new v3 AUTOINCREMENT tables start their own independent sequences. Never copy a v2 journal high-water mark into a v3 action journal.
+3. Preserve all existing triggers, if any, on source tables; add archive immutability and v3 append-only triggers as new objects. Verify exact trigger inventory and SQL before/after, including failure rollback.
+4. Verify table SQL, column order, CHECK/UNIQUE/PK constraints, FK graph, index names and definitions, trigger SQL, `sqlite_sequence`, all rows, and `PRAGMA foreign_key_check` before commit and after close/reopen.
+5. The rename feasibility fixture's custom trigger coverage proves SQLite behavior for that fixture only. It does not establish that production v2 databases contain those triggers or that the migration's trigger installation is atomic.
+
+### 24.4 Required migration tests derived from the matrix
+
+- Run the same matrix against v2 databases produced by both fresh-v2 initialization and v1→v2 migration.
+- Include empty and populated databases, multiple Runs, multiple operations per Run, terminal and nonterminal Run states, all legacy operation phases, and non-default AUTOINCREMENT high-water marks.
+- Assert exact preservation of the four retained Service tables and exact archive row values; assert one-to-one quarantine coverage with no extra/missing rows.
+- Assert the v3 action/resource/endpoint/prerequisite tables are empty immediately after migration.
+- Assert all legacy archive mutations fail after commit, while reads remain typed as legacy records.
+- Inject failures after rename, each DDL group, index/trigger creation, quarantine insertion, semantic verification, and immediately before COMMIT; every pre-commit failure must reopen as valid unchanged v2.
+- Exercise commit ambiguity by reopening read-only and classifying only a fully verified v3 database as committed or a fully verified v2 database as not committed. Mixed/unknown states remain blocked.
+- Reopen a committed v3 database through the production schema verifier, production Store, verifier, lifecycle controller, and startup review before any mutation is exposed.
+
+**Gate:** this matrix is design-only. The active database and default initializer remain v2. No migration entry point, source/runtime change, writer retirement, Service activation, or cutover is authorized by the rename tests. The next implementation step is to close the index-name/object-contract decision and translate this matrix into test cases against a separate disposable migration fixture, not the user's active database.
