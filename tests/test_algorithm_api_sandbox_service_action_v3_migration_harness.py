@@ -10,6 +10,16 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_migration_test_harnes
     _classify_database,
     migrate_disposable_v2_database,
 )
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_lifecycle import (
+    LifecycleAssessmentStatus,
+    SQLiteProductionV3LifecycleReviewer,
+)
+from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_store import (
+    SQLiteProductionActionV3Store,
+    SQLiteProductionActionV3Verifier,
+)
+from wds_optimizer.algorithm_api.sandbox.service_ipc import RunState
+
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
     SQLiteProductionActionSchemaV3,
 )
@@ -692,6 +702,18 @@ def test_migration_preserves_terminal_failed_run_and_legacy_quarantine(tmp_path)
 
     assert _classify_database(path) == "v3"
     SQLiteProductionActionSchemaV3(path)
+
+    # Exercise the actual v3 lifecycle read model against the quarantine rows
+    # emitted by the migration harness, not a separately hand-built v3 fixture.
+    store = SQLiteProductionActionV3Store(path)
+    verifier = SQLiteProductionActionV3Verifier(path)
+    reviewer = SQLiteProductionV3LifecycleReviewer(store, verifier)
+    assessment = reviewer.assess_run("run-terminal-failed")
+    assert assessment.run_state is RunState.FAILED
+    assert assessment.status is LifecycleAssessmentStatus.LEGACY_QUARANTINE_PRESENT
+    assert assessment.unresolved_legacy_operation_ids == ("op-terminal-failed",)
+    assert assessment.journal_complete is False
+    assert assessment.requires_operator_review is True
 
 def test_harness_refuses_database_outside_system_temp_directory():
     path = Path.cwd() / "outside-migration-harness.sqlite3"

@@ -205,3 +205,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added a terminal FAILED Run with a registered failure code, journal chain, idempotency binding, and ambiguous legacy resource operation to the disposable migration harness tests.
 - The test requires exact preservation of retained Run/idempotency/journal data, exact archive preservation, and an independent unresolved quarantine row despite terminal Run state.
 - Existing fixtures cover nonterminal REQUESTED and PROVISIONING Runs. Windows verification pending; no production migration or cutover.
+
+
+### 2026-12-19 — Migration output / lifecycle reviewer integration test
+
+- Connected the disposable terminal-Run migration test to the production v3 lifecycle read model.
+- The migrated FAILED Run must remain FAILED and report `LEGACY_QUARANTINE_PRESENT`; unresolved legacy operation IDs are surfaced and journal completion is denied.
+- This is a read-only disposable-fixture integration test. Windows verification pending; no production Service integration or cutover.

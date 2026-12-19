@@ -588,3 +588,8 @@ This is disposable SQLite constraint/sequence evidence. It does not validate pro
 The disposable matrix now includes a terminal `FAILED` Run with a registered failure code, a two-entry state/version journal, an idempotency binding, and an `AMBIGUOUS` legacy resource operation. After migration, the test compares the exact retained Run/idempotency/journal values and archived operation row, then verifies that the operation receives its own `UNRESOLVED / UNSEQUENCED_V2_HISTORY` quarantine record. The existing fixtures retain nonterminal `REQUESTED` and `PROVISIONING` Runs, so the matrix exercises both terminal and nonterminal Run states.
 
 This confirms that terminal execution state and recovery ownership are preserved rather than normalized, and that terminal status does not suppress legacy quarantine. It remains disposable-fixture evidence; it does not authorize a lifecycle cutover or infer native resource state.
+
+
+### 25.8 — Migration output consumed by the v3 lifecycle reviewer
+
+The terminal-Run migration test now passes the migrated database directly to `SQLiteProductionV3LifecycleReviewer` using the production v3 Store and Verifier adapters. The reviewer must observe the preserved `FAILED` Run and independently classify its migration-created unresolved quarantine row as `LEGACY_QUARANTINE_PRESENT`, with operator review required and `journal_complete=False`. This joins migration output to the existing lifecycle read model without introducing a write path or treating archived operations as v3 actions.

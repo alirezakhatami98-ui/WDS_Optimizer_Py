@@ -316,3 +316,11 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - The migration test compares the retained Run, idempotency, and journal records exactly; verifies the archived operation is unchanged; and requires its independent unresolved quarantine row.
 - Existing fixture Runs cover nonterminal `REQUESTED` and `PROVISIONING` states. This closes the terminal/nonterminal state coverage gap without changing the production Store or initializer.
 - Windows execution pending; disposable test only, no migration cutover.
+
+
+### P3 migration-to-lifecycle boundary test
+
+- Extended the terminal FAILED Run migration case to assess the actual migrated database with `SQLiteProductionV3LifecycleReviewer`, `SQLiteProductionActionV3Store`, and `SQLiteProductionActionV3Verifier`.
+- Requires the migration-created unresolved quarantine row to block lifecycle completion and require operator review while preserving the FAILED Run state.
+- This is a read-only integration test over a disposable migrated fixture; no lifecycle mutation, production Service wiring, or cutover.
+- Windows verification pending.
