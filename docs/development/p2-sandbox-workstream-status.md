@@ -296,3 +296,9 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - Tightened the real reader-lock probe to accept only `sqlite3.OperationalError` with `sqlite_errorcode == sqlite3.SQLITE_BUSY`.
 - Any other error or an unexpectedly successful COMMIT is classified as indeterminate rather than being mistaken for a verified rollback.
 - The expected SQLITE_BUSY path still requires a read-only reopen that verifies complete schema v2.
+
+### P3 disposable migration harness — adversarial source validation
+
+- Added disposable fixtures for an unknown legacy operation phase, a SQL-valid but semantically mismatched operation kind/resource type, and a broken foreign-key reference.
+- Each case must fail closed as indeterminate before v3 DDL, with the original v2 table identity, schema marker, rows, and DDL unchanged.
+- These cases validate the existing v2 source verifier; they do not repair malformed data or authorize production migration.

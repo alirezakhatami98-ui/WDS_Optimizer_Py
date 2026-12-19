@@ -441,6 +441,67 @@ def test_ambiguous_commit_with_incomplete_schema_raises_indeterminate(tmp_path):
     assert _classify_database(path) == "indeterminate"
 
 
+
+@pytest.mark.parametrize(
+    "corruption",
+    ["unknown-phase", "resource-type-mismatch", "foreign-key-violation"],
+)
+def test_migration_rejects_semantically_invalid_v2_source_without_mutation(
+    tmp_path, corruption
+):
+    path = tmp_path / f"invalid-v2-source-{corruption}.sqlite3"
+    _make_v2_database(path)
+    connection = sqlite3.connect(path)
+    try:
+        if corruption == "unknown-phase":
+            connection.execute(
+                "UPDATE resource_operations SET phase='UNKNOWN_PHASE' "
+                "WHERE operation_id='op-rename'"
+            )
+        elif corruption == "resource-type-mismatch":
+            # Both values satisfy the SQL CHECK constraint; the v2 semantic
+            # verifier must still reject the kind/resource-type mismatch.
+            connection.execute(
+                "UPDATE resource_operations SET resource_type='IPC_ENDPOINT' "
+                "WHERE operation_id='op-rename'"
+            )
+        else:
+            # Deliberately create a corrupt fixture with foreign-key enforcement
+            # disabled on this fixture-building connection only.
+            connection.execute("PRAGMA foreign_keys=OFF")
+            connection.execute(
+                "UPDATE resource_operations SET run_id='missing-run' "
+                "WHERE operation_id='op-rename'"
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+    before = _snapshot_v2(path)
+    with pytest.raises(MigrationHarnessIndeterminate):
+        migrate_disposable_v2_database(
+            path, migration_timestamp_utc=MIGRATION_TIME
+        )
+
+    # The harness must reject the source before applying any v3 DDL. Because
+    # the fixture is already invalid, the correct outcome is indeterminate,
+    # not a false claim that it is a valid, recoverable v2 database.
+    assert _snapshot_v2(path) == before
+    assert _classify_database(path) == "indeterminate"
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        names = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert "resource_operations" in names
+        assert "legacy_resource_operations_v2" not in names
+        assert "legacy_operation_quarantine" not in names
+    finally:
+        connection.close()
+
 def test_harness_refuses_database_outside_system_temp_directory():
     path = Path.cwd() / "outside-migration-harness.sqlite3"
     with pytest.raises(ValueError, match="temporary directory"):

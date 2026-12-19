@@ -186,3 +186,9 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added a disposable-only competing-writer probe: a second SQLite connection holds the write reservation while the migration attempts BEGIN IMMEDIATE with zero busy timeout.
 - The harness requires the engine-generated error code to be SQLITE_BUSY, releases the competing writer, and verifies through read-only reopen that the source remains valid v2 with its original rows and schema.
 - User verification pending. This tests writer-lock contention before migration mutation; it is not storage-device/VFS/fsync/power-loss fault injection.
+
+### 2026-12-19 — P3 invalid-source rejection matrix
+
+- Added three corrupted disposable v2 fixtures: unknown resource-operation phase, semantically mismatched kind/resource type despite SQL-valid enum values, and a broken resource-operation foreign key.
+- Each test requires fail-closed indeterminate classification before any v3 DDL, with exact source rows/DDL and v2 table identity unchanged.
+- User Windows execution pending. This tests source validation, not repair, production migration, or cutover.

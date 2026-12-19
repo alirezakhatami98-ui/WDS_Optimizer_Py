@@ -560,3 +560,14 @@ A migration validation exception is not, by itself, evidence that rollback succe
 The disposable harness now includes a controlled rollback-journal concurrency case. A second connection begins a read transaction and reads the schema catalog, retaining a SHARED lock while the migration connection attempts COMMIT. With the writer busy timeout set to zero, SQLite itself must reject the COMMIT with SQLITE_BUSY because the reader prevents acquisition of the required EXCLUSIVE lock. The harness requires the raised `sqlite3.OperationalError.sqlite_errorcode` to equal `SQLITE_BUSY`; any other exception or an unexpectedly successful COMMIT is indeterminate. It then closes the reader, closes the writer connection (rolling back the still-active transaction), and classifies the durable file through read-only reopen. Only a fully verified v2 database is accepted as not committed.
 
 This is genuine SQLite transaction-conflict behavior at the COMMIT boundary, unlike the prior synthetic exception failpoints. It does not simulate storage-device errors, fsync failure, power loss, VFS I/O faults, or an ambiguous durable-write outcome. Those remain separate fault-injection/review questions.
+
+### 25.5 — Reject semantically invalid v2 source fixtures before migration DDL
+
+The disposable harness test matrix now includes deliberately corrupted v2 sources with:
+- an unknown legacy resource-operation phase;
+- a SQL-valid but semantically mismatched `kind` / `resource_type` pair;
+- a broken resource-operation foreign-key reference created only in the fixture builder with foreign-key enforcement disabled.
+
+For each case, the harness must reject the source before applying v3 DDL. Since the input is already invalid, the expected result is `MigrationHarnessIndeterminate`, not a claim that the file is a valid recoverable v2 database. The test verifies that the v2 schema marker and original table identity remain, no archive/quarantine tables appear, and the exact pre-call rows/DDL remain unchanged.
+
+This is adversarial source-validation coverage against the existing v2 semantic verifier. It does not repair malformed databases, authorize migration, or expand the production migration scope.
