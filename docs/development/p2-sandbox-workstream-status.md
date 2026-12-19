@@ -485,3 +485,11 @@ The next design slice is a separate append-only, event-derived reconciliation le
 
 
 - Initial registry validator test run: 2 failures / 92 passes / 1 skipped. Corrected validation-error precedence for unsorted records and corrected the time fixture so the key-expiry assertion isolates the intended condition. Retest pending.
+
+### P4 — Injected protected-registry read contract
+
+- Added `service_action_v3_legacy_quarantine_protected_store.py` with an injected reader protocol and immutable attestation/result types.
+- The contract checks exact Service SID binding, restricted identity, SYSTEM owner, closed DACL policy identifier, ACL/parent-chain readback claims, write-denial claims, no reparse points, one hard link, stable file identity, read-only access, separately sourced revision anchor, exact registry digest/revision/policy, and the existing registry semantic validator.
+- Reader absence/failure is UNAVAILABLE; malformed or negative attestations are REJECTED. Even a complete attestation returns only CANDIDATE_ONLY and `trusted=False`.
+- There is no native filesystem/Win32 reader, authenticated attestation producer, SCM Service, protected revision anchor, ACL provisioning, evidence-backend wiring, or Lifecycle integration. Unit fakes do not establish native security.
+- User Windows test evidence pending.

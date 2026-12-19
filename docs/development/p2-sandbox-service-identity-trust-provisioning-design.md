@@ -200,3 +200,17 @@ The first Windows test run exposed two test-ordering issues, not a production ac
 - The collection-interval test supplied an end time after the caller's `now_utc`, which is independently invalid. The fixture now advances `now_utc` beyond that end time so it specifically tests that evidence collection cannot extend beyond the key's `not_after_utc`.
 
 No trust semantics changed. Candidate results remain permanently untrusted.
+
+
+## 13. Injected protected-registry read contract
+
+Added a platform-neutral read contract in `service_action_v3_legacy_quarantine_protected_store.py`. It defines one immutable read result and a closed attestation shape for the future native adapter. The contract binds the registry bytes to:
+
+- the fixed logical registry path identifier, SYSTEM ownership, and one reviewed read-only DACL policy identifier;
+- the exact expected running Service SID, independently verified Service identity, restricted-SID state, Service read permission, and explicit write denial for the Service and standard users;
+- protected DACL/readback and parent-chain checks, no unexpected ACEs, no reparse points, one hard link, read-only open, and stable volume/file identity across the read;
+- a separately authenticated revision-anchor source, exact monotonic revision and policy version, and SHA-256 of the bytes actually returned.
+
+Any missing, malformed, mismatched, or negative claim rejects the snapshot. Reader absence or read failure is UNAVAILABLE. A complete observation is still only `CANDIDATE_ONLY`; `trusted` is permanently false. The attestation is an assertion from the future native adapter, not self-authenticating evidence. There is no filesystem/Win32 reader, protected anchor, Service identity, ACL provisioning, or trust decision in this implementation. A fake reader exists only in unit tests.
+
+The next gate is to design and independently review a disposable-VM native probe for the actual Service token, SCM configuration, owner/DACL readback, parent components, reparse/hard-link resistance, read-only access, and revision-anchor provenance. Do not install a Service or change machine ACLs on the user's workstation.

@@ -379,3 +379,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Reordered independent structural checks so canonical record ordering is reported before duplicate public-key material when both are present.
 - Corrected the expiry test's `now_utc` so its collection end is not also future-dated; it now isolates the key-validity boundary.
 - No acceptance policy or trust state changed. Retest pending.
+
+### P4 — Injected protected provider-registry read contract
+
+- Added a pure reader protocol and strict immutable attestation contract. It binds one registry byte snapshot to Service identity/restricted SID claims, SYSTEM ownership, a fixed DACL policy identifier, ACL and parent-chain readback claims, write-denial claims, reparse/hard-link/file-identity checks, read-only open, and an independent revision-anchor claim.
+- The reader revalidates the registry's exact revision/policy and content digest before returning a candidate.
+- Missing reader/read failure maps to UNAVAILABLE; malformed or failed gates map to REJECTED. No result can be trusted: the only positive status is CANDIDATE_ONLY.
+- This is not a native attestation verifier. There is no Windows reader, SCM Service, protected anchor, ACL setup, or production trust path. Native identity/ACL and anchor tests remain mandatory.
