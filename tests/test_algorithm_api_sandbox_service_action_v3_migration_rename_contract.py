@@ -119,7 +119,7 @@ def _make_v2_database(path, *, migrated_from_v1: bool = False):
                VALUES ('op-rename-2', 'run-rename', 'CREATE_PROFILE',
                        'profile-rename', 'APPCONTAINER_PROFILE', 'corr-rename-2',
                        'AMBIGUOUS', 3, '2026-12-16T00:30:00.000000Z',
-                       '2026-12-16T00:45:00.000000Z', 'PROFILE_STATE_UNKNOWN')"""
+                       '2026-12-16T00:45:00.000000Z', 'SECURITY_GATE_UNVERIFIED')"""
         )
         connection.execute(
             """INSERT INTO resource_operations
