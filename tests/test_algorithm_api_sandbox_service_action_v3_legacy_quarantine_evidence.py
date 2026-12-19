@@ -172,7 +172,7 @@ def test_invalid_nonce_sequence_and_noncanonical_time_rejected():
         bundle(challenge_nonce="not-a-nonce")
     with pytest.raises(ValueError, match="positive integer"):
         bundle(provider_sequence=True)
-    with pytest.raises(ValueError, match="canonical UTC"):
+    with pytest.raises(ValueError, match="explicit UTC ISO-8601"):
         bundle(collection_ended_at_utc="2026-12-19T11:59:40+00:00")
 
 
