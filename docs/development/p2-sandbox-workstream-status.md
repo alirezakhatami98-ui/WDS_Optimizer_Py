@@ -482,3 +482,6 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Candidate matching binds exact provider, key, build, service instance, evidence class, resource type, capability, and complete collection interval. Revoked keys are rejected; retired keys are only historical candidates when explicitly permitted and the collection interval is wholly within their validity window.
 - Every result remains `CANDIDATE_ONLY`; `ProviderKeyCandidate.trusted` is always false. No protected-store attestation, native ACL, provider authentication, signature verification, evidence backend, Lifecycle, or reconciliation integration exists.
 - User tests required: new registry test module plus crypto-profile/CNG/evidence regressions, followed by the full v3 sandbox test set.
+
+
+- Initial registry validator test run: 2 failures / 92 passes / 1 skipped. Corrected validation-error precedence for unsorted records and corrected the time fixture so the key-expiry assertion isolates the intended condition. Retest pending.

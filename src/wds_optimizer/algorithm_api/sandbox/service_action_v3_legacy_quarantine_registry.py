@@ -270,11 +270,11 @@ def validate_provider_registry(
     identity_keys = [(r.provider_id, r.key_id, r.trust_policy_version) for r in records]
     if len(identity_keys) != len(set(identity_keys)):
         raise RegistryValidationError("Duplicate provider/key/policy identity.")
+    if identity_keys != sorted(identity_keys):
+        raise RegistryValidationError("Registry records must be sorted by provider/key/policy.")
     thumbprints = [r.public_key_sha256 for r in records]
     if len(thumbprints) != len(set(thumbprints)):
         raise RegistryValidationError("Public key material must not be reused across records.")
-    if identity_keys != sorted(identity_keys):
-        raise RegistryValidationError("Registry records must be sorted by provider/key/policy.")
     return ProviderRegistrySnapshot(
         REGISTRY_SCHEMA_VERSION, REGISTRY_FORMAT, revision, policy,
         generated_text, hashlib.sha256(raw).hexdigest(), records,

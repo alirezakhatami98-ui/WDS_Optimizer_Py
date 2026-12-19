@@ -372,3 +372,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Candidate selection checks exact provider/build/service/evidence/resource/capability binding and full collection interval. Revoked keys never match; retired keys can only be historical candidates when explicitly permitted.
 - All matches are explicitly untrusted candidates. No disk I/O, protected-store reader, native identity/ACL operation, CNG invocation, provider authentication, or Lifecycle wiring was added.
 - The tests use only the P-256 generator public point as a public fixture; no private key or production trust anchor is stored.
+
+
+### P4 — Registry validator test-fixture correction
+
+- Reordered independent structural checks so canonical record ordering is reported before duplicate public-key material when both are present.
+- Corrected the expiry test's `now_utc` so its collection end is not also future-dated; it now isolates the key-validity boundary.
+- No acceptance policy or trust state changed. Retest pending.

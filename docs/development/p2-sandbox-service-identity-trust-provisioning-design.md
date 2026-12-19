@@ -190,3 +190,13 @@ The first implementation slice is deliberately platform-neutral and performs no 
 The output is named `ProviderKeyCandidate` and its `trusted` property is permanently false. The parser does not read or authenticate the protected registry path, validate its owner/DACL, verify the revision anchor's provenance, authenticate a provider, verify a signature, authorize an actor, validate proposition semantics, or establish native resource truth. A candidate is not an evidence-verification result and cannot satisfy an obligation.
 
 No default keys or test trust anchors are embedded in production code. Tests use the public P-256 generator point solely as a public test vector. The next separate gate is an injected protected-store read contract whose production implementation remains unavailable until native Service identity, ACL readback, file identity, and monotonic revision-anchor tests pass.
+
+
+## 12. Registry validator test correction
+
+The first Windows test run exposed two test-ordering issues, not a production acceptance bypass:
+
+- Canonical record ordering was checked after duplicate public-key reuse, so an intentionally out-of-order fixture with the same test key reported the key-reuse violation first. The validator now reports noncanonical record ordering before key-material reuse; both conditions remain rejected.
+- The collection-interval test supplied an end time after the caller's `now_utc`, which is independently invalid. The fixture now advances `now_utc` beyond that end time so it specifically tests that evidence collection cannot extend beyond the key's `not_after_utc`.
+
+No trust semantics changed. Candidate results remain permanently untrusted.

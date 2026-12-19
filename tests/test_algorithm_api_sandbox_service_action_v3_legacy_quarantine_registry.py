@@ -202,7 +202,11 @@ def test_active_key_must_be_current_and_cover_entire_collection_interval():
     snapshot = validate()
     assert candidate(snapshot, now_utc="2027-01-02T00:00:00Z").status is CandidateStatus.OUTSIDE_VALIDITY
     assert candidate(snapshot, collection_started_at_utc="2026-11-30T23:59:59Z").status is CandidateStatus.OUTSIDE_VALIDITY
-    assert candidate(snapshot, collection_ended_at_utc="2027-01-01T00:00:01Z").status is CandidateStatus.OUTSIDE_VALIDITY
+    assert candidate(
+        snapshot,
+        collection_ended_at_utc="2027-01-01T00:00:01Z",
+        now_utc="2027-01-02T00:00:00Z",
+    ).status is CandidateStatus.OUTSIDE_VALIDITY
 
 
 def test_retired_key_is_candidate_only_for_explicitly_allowed_historical_interval():
