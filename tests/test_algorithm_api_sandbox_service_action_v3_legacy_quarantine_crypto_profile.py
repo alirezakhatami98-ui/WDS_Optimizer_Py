@@ -24,7 +24,7 @@ P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 P256_HALF_N = P256_N // 2
 P256_G_X = bytes.fromhex("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296")
 P256_G_Y = bytes.fromhex("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")
-P256_G = b"\\x04" + P256_G_X + P256_G_Y
+P256_G = b"\x04" + P256_G_X + P256_G_Y
 
 
 def _sig(r: int, s: int) -> bytes:
@@ -39,7 +39,7 @@ def test_profile_identifier_and_domain_separated_signing_message_known_answer():
         + bytes.fromhex("0000000000000007")
         + envelope
     )
-    assert SIGNATURE_DOMAIN_SEPARATOR.endswith(b"\\x00")
+    assert SIGNATURE_DOMAIN_SEPARATOR.endswith(b"\x00")
     assert build_signing_message(envelope) == expected
     assert signing_digest(envelope).hex() == "50eefc206a6145d910831e4b30dc154c2b3dd919cd2fe4deec2cd0c3fd9bac16"
 
@@ -62,7 +62,7 @@ def test_p1363_low_s_signature_boundaries():
         with pytest.raises(SignatureProfileError):
             validate_p1363_signature(invalid)
     with pytest.raises(SignatureProfileError):
-        validate_p1363_signature(b"\\x01" * (P256_SIGNATURE_BYTES - 1))
+        validate_p1363_signature(b"\x01" * (P256_SIGNATURE_BYTES - 1))
 
 
 def test_base64url_signature_is_canonical_unpadded_and_low_s():
@@ -86,9 +86,9 @@ def test_sec1_generator_point_converts_to_expected_cng_blob():
 
 
 @pytest.mark.parametrize("bad_key", [
-    b"", b"\\x02" + P256_G_X, b"\\x04" + b"\\x00" * 64,
-    b"\\x04" + (b"\\xff" * 32) + P256_G_Y,
-    b"\\x04" + P256_G_X + bytes([P256_G_Y[0] ^ 1]) + P256_G_Y[1:],
+    b"", b"\x02" + P256_G_X, b"\x04" + b"\x00" * 64,
+    b"\x04" + (b"\xff" * 32) + P256_G_Y,
+    b"\x04" + P256_G_X + bytes([P256_G_Y[0] ^ 1]) + P256_G_Y[1:],
 ])
 def test_sec1_public_key_rejects_bad_length_prefix_or_curve_point(bad_key):
     with pytest.raises(SignatureProfileError):
