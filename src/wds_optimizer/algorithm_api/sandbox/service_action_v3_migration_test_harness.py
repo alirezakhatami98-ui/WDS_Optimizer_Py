@@ -170,8 +170,9 @@ def migrate_disposable_v2_database(
     """Migrate only a disposable v2 fixture; never use with an active Service DB.
 
     Supported failpoints include pre-commit rollback, post-commit acknowledgement
-    loss, and injected exceptions immediately before/after the durable COMMIT call.
-    These boundary injections do not simulate a storage-engine failure.
+    loss, injected exceptions around COMMIT, and a real SQLite SQLITE_BUSY COMMIT
+    caused by a concurrent reader in rollback-journal mode. The busy-lock case
+    exercises SQLite transaction conflict handling, not disk I/O or fsync failure.
     """
     path = _validate_disposable_path(database_path)
     timestamp = _validate_timestamp(migration_timestamp_utc)
@@ -179,7 +180,7 @@ def migrate_disposable_v2_database(
         None, "after_archive_rename", "after_v3_tables",
         "after_quarantine", "before_commit", "after_commit",
         "commit_error_before_durable", "commit_error_after_durable",
-        "commit_error_indeterminate",
+        "commit_error_indeterminate", "commit_busy_reader_lock",
     }
     if failpoint not in supported_failpoints:
         raise ValueError("Unknown migration harness failpoint.")
@@ -276,7 +277,28 @@ def migrate_disposable_v2_database(
                 raise sqlite3.OperationalError(
                     "Injected COMMIT failure before durable commit."
                 )
-            connection.commit()
+            if failpoint == "commit_busy_reader_lock":
+                # Hold a real SHARED read lock in rollback-journal mode. SQLite
+                # must reject the writer COMMIT with SQLITE_BUSY while the
+                # reader remains open; this is an engine-generated transaction
+                # conflict, not an injected exception.
+                reader = sqlite3.connect(
+                    str(path), timeout=0.0, isolation_level=None
+                )
+                try:
+                    reader.execute("BEGIN")
+                    reader.execute(
+                        "SELECT name FROM sqlite_master ORDER BY name"
+                    ).fetchall()
+                    connection.execute("PRAGMA busy_timeout=0")
+                    connection.commit()
+                finally:
+                    try:
+                        reader.rollback()
+                    finally:
+                        reader.close()
+            else:
+                connection.commit()
             committed = True
             if failpoint == "commit_error_after_durable":
                 # SQLite COMMIT completed; only its acknowledgement is simulated
@@ -298,6 +320,10 @@ def migrate_disposable_v2_database(
                 )
         except Exception as exc:
             connection.close()
+            if failpoint == "commit_busy_reader_lock" and committed:
+                raise MigrationHarnessIndeterminate(
+                    "SQLite COMMIT unexpectedly succeeded while a reader lock was held."
+                ) from exc
             classification = _classify_database(path)
             if classification == "v3":
                 return MigrationHarnessResult(

@@ -282,6 +282,22 @@ def test_commit_error_before_durable_reopens_as_unchanged_v2(tmp_path):
     assert store.list_legacy_resource_operations("run-rename")[0].operation_id == "op-rename"
 
 
+def test_real_sqlite_busy_commit_reopens_as_unchanged_v2(tmp_path):
+    path = tmp_path / "commit-busy-reader-lock.sqlite3"
+    _make_v2_database(path)
+    before = _snapshot_v2(path)
+
+    with pytest.raises(MigrationHarnessNotCommitted, match="verified schema v2"):
+        migrate_disposable_v2_database(
+            path,
+            migration_timestamp_utc=MIGRATION_TIME,
+            failpoint="commit_busy_reader_lock",
+        )
+
+    assert _snapshot_v2(path) == before
+    assert _classify_database(path) == "v2"
+
+
 def test_commit_error_after_durable_is_classified_as_v3(tmp_path):
     path = tmp_path / "commit-error-after-durable.sqlite3"
     _make_v2_database(path)

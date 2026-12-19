@@ -552,3 +552,10 @@ This is stronger than comparing table rows alone. It remains fixture-level evide
 ### 25.3 — Rollback acknowledgement classification
 
 A migration validation exception is not, by itself, evidence that rollback succeeded. The disposable harness now closes the transaction connection and performs a read-only reopen after a pre-commit MigrationHarnessError. It reports the original validation failure only when the complete v2 verifier accepts the durable database; any v3, mixed, malformed, or otherwise unknown outcome is elevated to MigrationHarnessIndeterminate. This closes an error-reporting gap in the test harness; it does not simulate a storage-engine rollback failure.
+
+
+### 25.4 — SQLite engine-generated COMMIT busy outcome
+
+The disposable harness now includes a controlled rollback-journal concurrency case. A second connection begins a read transaction and reads the schema catalog, retaining a SHARED lock while the migration connection attempts COMMIT. With the writer busy timeout set to zero, SQLite itself must reject the COMMIT with SQLITE_BUSY because the reader prevents acquisition of the required EXCLUSIVE lock. The harness then closes the reader, closes the writer connection (rolling back the still-active transaction), and classifies the durable file through read-only reopen. Only a fully verified v2 database is accepted as not committed.
+
+This is genuine SQLite transaction-conflict behavior at the COMMIT boundary, unlike the prior synthetic exception failpoints. It does not simulate storage-device errors, fsync failure, power loss, VFS I/O faults, or an ambiguous durable-write outcome. Those remain separate fault-injection/review questions.

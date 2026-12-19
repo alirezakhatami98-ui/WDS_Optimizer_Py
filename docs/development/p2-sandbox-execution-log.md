@@ -159,3 +159,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - A pre-commit MigrationHarnessError now closes the connection and verifies the durable database read-only before reporting an ordinary validation failure.
 - Only a fully verified v2 database is accepted as safely rolled back; any other classification becomes MigrationHarnessIndeterminate.
 - Added a focused forced-indeterminate classifier test. Windows execution pending.
+
+
+### 2026-12-19 — P3 SQLite engine-generated COMMIT busy probe
+
+- Added a controlled reader-lock case that causes SQLite itself to reject the migration COMMIT with SQLITE_BUSY in rollback-journal mode.
+- The test requires read-only reopen to verify the complete original v2 schema and exact pre-migration table snapshots.
+- This adds real SQLite transaction-conflict evidence; storage-device/VFS/fsync/power-loss fault injection remains untested. Windows execution pending.

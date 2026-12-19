@@ -280,3 +280,10 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - After closing the connection, the harness reopens read-only and accepts the ordinary failure path only when the complete v2 schema verifier succeeds; any other state is indeterminate.
 - Added a test that forces the classifier to return indeterminate after a pre-commit failure and requires fail-closed escalation.
 - Windows execution is pending. This is harness-level outcome classification, not a real SQLite rollback/storage-engine fault simulation.
+
+
+### P3.3.7 — SQLite engine-generated COMMIT busy probe
+
+- Added a disposable test that holds a real SQLite reader SHARED lock while the migration writer attempts COMMIT in rollback-journal mode.
+- The writer uses busy_timeout=0; SQLite must return SQLITE_BUSY. After releasing the reader and closing the writer, read-only reopen must verify unchanged schema v2 and the original rows/DDL.
+- This is real SQLite transaction-conflict behavior, not a synthetic COMMIT exception. It does not simulate disk I/O, fsync, power-loss, or VFS failures. Windows test execution pending.
