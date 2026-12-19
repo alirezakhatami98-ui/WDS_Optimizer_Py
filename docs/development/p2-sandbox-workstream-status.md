@@ -223,7 +223,7 @@ A test result must always be recorded with commit, exact command, OS/build, runt
 - Explicit non-mappings prohibit turning legacy operations/phases into v3 action attempts, sequences, prerequisites, or native-state proof.
 - **Archive-index decision closed:** within the migration transaction, drop the renamed v2 index object and create `idx_legacy_resource_ops_run` on the same ordered `(run_id, phase)` columns. Verify flags/columns/SQL semantics and prove rollback restores `idx_resource_ops_run`. Focused DDL-sequence tests now cover this decision; migration remains unimplemented.
 
-**Next:** resolve archive index naming and complete the executable migration preservation/rollback/commit-ambiguity matrix on disposable databases. Active schema/default initialization remains v2; no migration is implemented or authorized.
+**Next:** build the disposable migration harness and execute the preservation/rollback/commit-ambiguity matrix. Active schema/default initialization remains v2; no migration is implemented or authorized.
 
 
 ### P3.3.1 — Archive lookup index contract decision

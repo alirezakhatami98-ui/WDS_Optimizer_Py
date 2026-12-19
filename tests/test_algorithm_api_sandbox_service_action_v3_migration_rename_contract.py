@@ -343,6 +343,13 @@ def test_transactional_rename_rolls_back_to_a_valid_v2_table(tmp_path):
     reopened = sqlite3.connect(path)
     try:
         assert reopened.execute("PRAGMA user_version").fetchone()[0] == 2
+        index_names = {
+            row[0] for row in reopened.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        assert "idx_resource_ops_run" in index_names
+        assert "idx_legacy_resource_ops_run" not in index_names
         assert reopened.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='resource_operations'"
         ).fetchone() is not None

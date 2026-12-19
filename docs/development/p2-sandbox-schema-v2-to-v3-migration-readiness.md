@@ -464,7 +464,7 @@ Before a migration implementation is authorized, the production migration contra
 - Exercise commit ambiguity by reopening read-only and classifying only a fully verified v3 database as committed or a fully verified v2 database as not committed. Mixed/unknown states remain blocked.
 - Reopen a committed v3 database through the production schema verifier, production Store, verifier, lifecycle controller, and startup review before any mutation is exposed.
 
-**Gate:** this matrix is design-only. The active database and default initializer remain v2. No migration entry point, source/runtime change, writer retirement, Service activation, or cutover is authorized by the rename tests. The next implementation step is to close the index-name/object-contract decision and translate this matrix into test cases against a separate disposable migration fixture, not the user's active database.
+**Gate:** this matrix is design-only. The active database and default initializer remain v2. No migration entry point, source/runtime change, writer retirement, Service activation, or cutover is authorized by the rename tests. The archive index naming decision is closed; the next implementation step is to build a separate disposable migration harness and translate this matrix into executable preservation and fault-injection tests, not to migrate the user's active database.
 
 
 ### 24.5 Archive lookup index naming decision
