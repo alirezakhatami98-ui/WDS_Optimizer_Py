@@ -72,7 +72,7 @@ def test_command_is_exact_bounded_nv_read_public():
     assert int.from_bytes(command[10:14], "big") == HANDLE
 
 
-@pytest.mark.parametrize("handle", [0, 0x01880001, -1, True, 0x1_01408001])
+@pytest.mark.parametrize("handle", [0, 0x02880001, -1, True, 0x1_01408001])
 def test_builder_rejects_non_nv_or_invalid_handle(handle):
     with pytest.raises(TpmWireError):
         build_nv_read_public_command(handle)
@@ -148,7 +148,7 @@ def test_adapter_closes_after_submit_exception():
 
 def test_adapter_rejects_invalid_handle_without_tbs_calls():
     api = FakeTbs()
-    result = read_nv_public_via_tbs(api, 0x01880001)
+    result = read_nv_public_via_tbs(api, 0x02880001)
     assert result.reason == "invalid_nv_handle"
     assert api.calls == []
 
