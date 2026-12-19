@@ -102,3 +102,11 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Section 24 of the migration-readiness document now defines the source-to-target preservation matrix and semantic non-mappings. It explicitly requires the v3 action/resource/endpoint/prerequisite tables to start empty; archived v2 operations remain legacy records and receive separate unresolved quarantine rows.
 - A concrete schema-contract mismatch remains for the archive index name: v2 `idx_resource_ops_run` is retained under that name by SQLite rename, while the fresh v3 fixture currently declares `idx_legacy_resource_ops_run`. Resolve and test this before writing migration code.
 - Next: close that object-contract decision, then implement only a separate disposable-database migration test harness and its preservation/fault matrix. Do not change the active initializer or migrate user data.
+
+
+## 9. Archive lookup index naming decision — 2026-12-19
+
+- Resolved the v2/v3 index-name mismatch: migration will transactionally drop the renamed v2 index object `idx_resource_ops_run` and create v3 canonical `idx_legacy_resource_ops_run` on the same `(run_id, phase)` columns.
+- The replacement must retain non-unique, non-partial ordinary-index semantics and equivalent SQL behavior. The migration rollback must restore the original v2 table and index name.
+- Added a test-only DDL contract case for index replacement and extended the rollback test to include the index replacement operations.
+- This remains a test contract, not production migration code; active schema and default initializer remain v2.

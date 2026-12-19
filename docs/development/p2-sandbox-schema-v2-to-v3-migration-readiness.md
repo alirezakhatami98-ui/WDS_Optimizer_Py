@@ -447,7 +447,7 @@ The completed rename tests now cover multiple Runs and operations, the non-archi
 
 Before a migration implementation is authorized, the production migration contract must resolve these remaining object-level details explicitly:
 
-1. The v2 table has index `idx_resource_ops_run`; the fresh v3 fixture currently declares `idx_legacy_resource_ops_run`. SQLite table rename updates the index's table reference but does not rename the index object. Decide whether production v3 preserves the old index name or transactionally replaces it with an equivalent new name, and align the production verifier and exact migration tests. Do not silently assume SQLite renames index names.
+1. **Decision: rebuild the archive lookup index under the v3 canonical name.** The v2 index `idx_resource_ops_run` is non-unique on `(run_id, phase)`. SQLite table rename updates its table reference but does not rename the index object. Inside the same `BEGIN IMMEDIATE` migration transaction, rename the table, drop `idx_resource_ops_run`, and create `idx_legacy_resource_ops_run ON legacy_resource_operations_v2(run_id, phase)`. Verify non-unique/ordinary/non-partial flags, ordered columns, and equivalent SQL semantics before commit. This intentionally changes only the internal index object name while preserving its lookup semantics; the production v3 verifier remains authoritative for the canonical v3 inventory. Rollback must restore the original v2 table and index name. A focused test now exercises this exact DDL sequence and its rollback.
 2. Preserve the existing `transition_journal` AUTOINCREMENT sequence state; new v3 AUTOINCREMENT tables start their own independent sequences. Never copy a v2 journal high-water mark into a v3 action journal.
 3. Preserve all existing triggers, if any, on source tables; add archive immutability and v3 append-only triggers as new objects. Verify exact trigger inventory and SQL before/after, including failure rollback.
 4. Verify table SQL, column order, CHECK/UNIQUE/PK constraints, FK graph, index names and definitions, trigger SQL, `sqlite_sequence`, all rows, and `PRAGMA foreign_key_check` before commit and after close/reopen.
@@ -465,3 +465,16 @@ Before a migration implementation is authorized, the production migration contra
 - Reopen a committed v3 database through the production schema verifier, production Store, verifier, lifecycle controller, and startup review before any mutation is exposed.
 
 **Gate:** this matrix is design-only. The active database and default initializer remain v2. No migration entry point, source/runtime change, writer retirement, Service activation, or cutover is authorized by the rename tests. The next implementation step is to close the index-name/object-contract decision and translate this matrix into test cases against a separate disposable migration fixture, not the user's active database.
+
+
+### 24.5 Archive lookup index naming decision
+
+The v3 schema's canonical index name is `idx_legacy_resource_ops_run`. The migration transaction must therefore perform the following sequence atomically:
+
+1. `ALTER TABLE resource_operations RENAME TO legacy_resource_operations_v2`.
+2. `DROP INDEX idx_resource_ops_run`.
+3. `CREATE INDEX idx_legacy_resource_ops_run ON legacy_resource_operations_v2(run_id, phase)`.
+4. Verify the replacement is non-unique, non-partial, ordinary-origin, and has the same ordered key columns and equivalent SQL semantics as the v2 index.
+5. Continue with quarantine and v3 schema installation; commit only after the complete preservation and production-verifier checks pass.
+
+This is an intentional index-object rename by transactional replacement, not a claim that SQLite renames index objects. The source v2 database remains fully recoverable on any pre-commit failure: rollback must restore both the original table name and `idx_resource_ops_run`. The focused rename-contract tests exercise the index replacement and rollback DDL sequence only; they do not constitute a migration implementation.

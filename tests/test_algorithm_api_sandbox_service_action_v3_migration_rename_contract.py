@@ -253,6 +253,71 @@ def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, mi
         reopened.close()
 
 
+def test_transactional_rename_rebuilds_archive_lookup_index_to_v3_name(tmp_path):
+    path = tmp_path / "rename-index-contract.sqlite3"
+    _make_v2_database(path)
+
+    connection = sqlite3.connect(path)
+    try:
+        before = connection.execute(
+            "PRAGMA index_list(resource_operations)"
+        ).fetchall()
+        source_index = next(row for row in before if row[1] == "idx_resource_ops_run")
+        source_columns = tuple(
+            row[2] for row in connection.execute(
+                "PRAGMA index_info(idx_resource_ops_run)"
+            )
+        )
+        source_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+            ("idx_resource_ops_run",),
+        ).fetchone()[0]
+        assert source_columns == ("run_id", "phase")
+        assert source_index[2] == 0
+        assert source_index[4] == 0
+
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            "ALTER TABLE resource_operations RENAME TO legacy_resource_operations_v2"
+        )
+        connection.execute("DROP INDEX idx_resource_ops_run")
+        connection.execute(
+            "CREATE INDEX idx_legacy_resource_ops_run "
+            "ON legacy_resource_operations_v2(run_id, phase)"
+        )
+
+        renamed_indexes = {
+            row[1]: row
+            for row in connection.execute(
+                "PRAGMA index_list(legacy_resource_operations_v2)"
+            )
+        }
+        assert "idx_resource_ops_run" not in renamed_indexes
+        target_index = renamed_indexes["idx_legacy_resource_ops_run"]
+        target_columns = tuple(
+            row[2] for row in connection.execute(
+                "PRAGMA index_info(idx_legacy_resource_ops_run)"
+            )
+        )
+        target_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+            ("idx_legacy_resource_ops_run",),
+        ).fetchone()[0]
+
+        assert target_index[2] == source_index[2]
+        assert target_index[3] == source_index[3]
+        assert target_index[4] == source_index[4]
+        assert target_columns == source_columns
+        assert _normalized_index_sql(
+            target_sql, "legacy_resource_operations_v2"
+        ) == _normalized_index_sql(source_sql, "resource_operations")
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        connection.commit()
+    finally:
+        connection.close()
+
+
 def test_transactional_rename_rolls_back_to_a_valid_v2_table(tmp_path):
     path = tmp_path / "rename-rollback.sqlite3"
     _make_v2_database(path)
@@ -262,6 +327,11 @@ def test_transactional_rename_rolls_back_to_a_valid_v2_table(tmp_path):
         connection.execute("BEGIN IMMEDIATE")
         connection.execute(
             "ALTER TABLE resource_operations RENAME TO legacy_resource_operations_v2"
+        )
+        connection.execute("DROP INDEX idx_resource_ops_run")
+        connection.execute(
+            "CREATE INDEX idx_legacy_resource_ops_run "
+            "ON legacy_resource_operations_v2(run_id, phase)"
         )
         connection.rollback()
     finally:

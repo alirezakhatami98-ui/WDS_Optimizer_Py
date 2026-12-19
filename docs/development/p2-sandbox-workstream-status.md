@@ -221,6 +221,11 @@ A test result must always be recorded with commit, exact command, OS/build, runt
 - The tests cover multi-Run legacy records, retained Service-table data/DDL/index/FK metadata, archive index signatures, rollback/reopen, SQLite sequence state, and trigger behavior within the fixture.
 - The design-only preservation matrix is Section 24 of `p2-sandbox-schema-v2-to-v3-migration-readiness.md`. It distinguishes exact-preservation tables, the renamed immutable archive, one-to-one quarantine rows, and v3-only action/resource tables that must begin empty.
 - Explicit non-mappings prohibit turning legacy operations/phases into v3 action attempts, sequences, prerequisites, or native-state proof.
-- **Open design issue:** the v2 index name `idx_resource_ops_run` remains unchanged after SQLite table rename, whereas the fresh v3 fixture declares `idx_legacy_resource_ops_run`. Production verifier and migration policy must be reconciled before implementation.
+- **Archive-index decision closed:** within the migration transaction, drop the renamed v2 index object and create `idx_legacy_resource_ops_run` on the same ordered `(run_id, phase)` columns. Verify flags/columns/SQL semantics and prove rollback restores `idx_resource_ops_run`. Focused DDL-sequence tests now cover this decision; migration remains unimplemented.
 
 **Next:** resolve archive index naming and complete the executable migration preservation/rollback/commit-ambiguity matrix on disposable databases. Active schema/default initialization remains v2; no migration is implemented or authorized.
+
+
+### P3.3.1 — Archive lookup index contract decision
+
+The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration must replace the v2 `idx_resource_ops_run` within the same transaction after table rename, preserving non-unique/non-partial ordinary index semantics and ordered columns `(run_id, phase)`. The focused contract test exercises replacement and rollback; it is not migration execution.
