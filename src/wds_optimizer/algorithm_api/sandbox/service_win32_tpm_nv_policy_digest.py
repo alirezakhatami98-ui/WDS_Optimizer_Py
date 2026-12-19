@@ -20,6 +20,9 @@ TPM_CC_POLICY_OR = 0x00000171
 
 TPM_SHA256_NAME_SIZE = 2 + 32
 TPM_SHA256_DIGEST_SIZE = 32
+TPM_SHA256_NONCE_MIN_SIZE = 16
+TPM_SHA256_NONCE_MAX_SIZE = 32
+TPM_POLICY_SIGNED_MAX_EXPIRATION_SECONDS = 3600
 TPM_POLICY_OR_MIN_DIGESTS = 2
 TPM_POLICY_OR_MAX_DIGESTS = 8
 
@@ -111,6 +114,70 @@ def policy_or_digest(digests: tuple[bytes, ...] | list[bytes]) -> bytes:
     )
 
 
+
+def _validate_nv_index_name(name: object, field: str) -> bytes:
+    return _validate_key_name(name, field)
+
+
+def compute_nv_increment_cphash(nv_index_name: bytes) -> bytes:
+    """Compute cpHashA for NV_Increment authorized by the NV index itself."""
+    name = _validate_nv_index_name(nv_index_name, "nv_index_name")
+    return _sha256(
+        TPM_CC_NV_INCREMENT.to_bytes(4, "big") + name + name
+    )
+
+
+def compute_nv_read_cphash(
+    nv_index_name: bytes, *, size: int, offset: int
+) -> bytes:
+    """Compute cpHashA for NV_Read using the index as authHandle and nvIndex."""
+    name = _validate_nv_index_name(nv_index_name, "nv_index_name")
+    if type(size) is not int or not 1 <= size <= 0xFFFF:
+        raise TpmPolicyDigestError("size must be an unsigned non-zero 16-bit integer.")
+    if type(offset) is not int or not 0 <= offset <= 0xFFFF:
+        raise TpmPolicyDigestError("offset must be an unsigned 16-bit integer.")
+    if offset + size > 0xFFFF:
+        raise TpmPolicyDigestError("NV_Read offset plus size exceeds the 16-bit range.")
+    parameters = size.to_bytes(2, "big") + offset.to_bytes(2, "big")
+    return _sha256(
+        TPM_CC_NV_READ.to_bytes(4, "big") + name + name + parameters
+    )
+
+
+def compute_policy_signed_authorization_digest(
+    *,
+    nonce_tpm: bytes,
+    expiration_seconds: int,
+    cp_hash_a: bytes,
+    policy_ref: bytes,
+) -> bytes:
+    """Compute the signed aHash for the bounded WDS PolicySigned profile.
+
+    TPM2B size prefixes are deliberately omitted from nonceTPM, cpHashA,
+    and policyRef. This computes the digest to be signed; it does not sign it.
+    """
+    if not isinstance(nonce_tpm, bytes) or not (
+        TPM_SHA256_NONCE_MIN_SIZE <= len(nonce_tpm) <= TPM_SHA256_NONCE_MAX_SIZE
+    ):
+        raise TpmPolicyDigestError("nonce_tpm must contain 16..32 immutable bytes.")
+    if type(expiration_seconds) is not int or not (
+        1 <= expiration_seconds <= TPM_POLICY_SIGNED_MAX_EXPIRATION_SECONDS
+    ):
+        raise TpmPolicyDigestError(
+            "expiration_seconds must be in the bounded range 1..3600."
+        )
+    if not isinstance(cp_hash_a, bytes) or len(cp_hash_a) != TPM_SHA256_DIGEST_SIZE:
+        raise TpmPolicyDigestError("cp_hash_a must be a 32-byte SHA-256 digest.")
+    if not isinstance(policy_ref, bytes) or not 1 <= len(policy_ref) <= 32:
+        raise TpmPolicyDigestError("policy_ref must contain 1..32 immutable bytes.")
+    return _sha256(
+        nonce_tpm
+        + expiration_seconds.to_bytes(4, "big", signed=True)
+        + cp_hash_a
+        + policy_ref
+    )
+
+
 def build_nv_counter_authorization_policy(
     service_read_key_name: bytes,
     provisioner_increment_key_name: bytes,
@@ -154,5 +221,8 @@ __all__ = [
     "TPM_CC_POLICY_SIGNED",
     "TpmPolicyDigestError",
     "build_nv_counter_authorization_policy",
+    "compute_nv_increment_cphash",
+    "compute_nv_read_cphash",
+    "compute_policy_signed_authorization_digest",
     "policy_or_digest",
 ]
