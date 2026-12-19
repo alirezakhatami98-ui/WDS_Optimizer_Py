@@ -270,3 +270,73 @@ A pure verifier now accepts an OS-derived SecurityDescriptorSnapshot and a calle
 This intentionally does not embed a universal owner or trustee list. The final policy must be role-specific for every ancestor directory, the private registry directory, and the registry file. It must account for the actual deployment root and supported Windows filesystem behavior. A test vector is not a production ACL recommendation.
 
 The policy comparison is necessary but not sufficient: it does not calculate effective access under the real restricted Service token, establish the provenance of the root handle, inspect all ancestors, prove the caller's open flags, or protect against privileged administrators/SYSTEM. Native qualification remains read-only in a disposable VM. No ACL provisioning, Service installation, or native relative open is authorized by this verifier.
+
+
+## 18. Role-separated ACL policy and complete ancestor-chain acceptance contract
+
+The exact DACL comparison primitive is now available, but no production trustee list or access mask is approved. Do not turn sample test ACEs into deployment policy. The policy must be selected against the fixed installation layout and the actual restricted Service token, then independently reviewed before a native opener is implemented.
+
+### 18.1 Path roles and chain coverage
+
+The native reader must validate a complete, fixed local-volume chain from a trusted volume-root handle to the registry file. The chain is not limited to the final registry directory:
+
+1. volume root / bootstrap anchor;
+2. each fixed ancestor directory between the volume root and the product-owned data root;
+3. product-owned Service data directory;
+4. private trust-registry directory;
+5. the registry file itself.
+
+The exact number and names of components are product-installation constants, not caller input. Reject UNC/network paths, device paths, alternate data streams, relative paths supplied by Host/Worker, and runtime-configurable registry locations. The root handle must itself be opened and verified by the fixed Service bootstrap; an arbitrary borrowed handle or a path string is not root provenance.
+
+Every directory handle remains open until all descendants, DACLs, file identity, and bounded registry bytes have been checked. For each component record the full volume serial and 128-bit file ID, metadata, owner, DACL control bits, and exact ACE sequence. Require same-volume identity, one directory link, non-reparse state, no delete-pending state, and the already-defined relative-open profile. The file must have one hard link and be read from the same handle whose metadata and DACL were checked.
+
+### 18.2 Separate policy profiles; no universal ACL
+
+Define distinct immutable policy identifiers for at least:
+
+- `VOLUME_ROOT_ANCESTOR`: platform-owned bootstrap ancestor; validation must be compatible with the supported Windows installation baseline and must prove that untrusted principals cannot replace or redirect the next component.
+- `PLATFORM_DATA_ANCESTOR`: platform-owned shared ancestor such as the system ProgramData directory; do not assume its DACL is identical to the private product directory.
+- `PRODUCT_DATA_ANCESTOR`: product-owned directory that contains the Service data root; untrusted principals must not create, delete, rename, or replace protected descendants.
+- `SERVICE_DATA_DIRECTORY`: product-owned private directory; the Service receives only the traversal/attribute rights required by the relative-open contract.
+- `TRUST_REGISTRY_DIRECTORY`: private parent of the registry; the Service can traverse/read as required but cannot create, replace, rename, or change its security descriptor.
+- `TRUST_REGISTRY_FILE`: immutable-at-runtime registry object; the Service receives only bounded read access and cannot write, append, delete, replace, change owner, or change its DACL.
+
+Each profile must pin: expected owner SID; protected/non-defaulted DACL requirements; exact ACE type, order, flags, trustee SID, and mask; inheritance policy; and the corresponding policy version. No wildcard trustee, generic caller-provided SID, inherited ACE, unknown ACE type, or mask superset is accepted. The current exact verifier can enforce a supplied exact list, but policy construction and version governance are a separate reviewed artifact.
+
+Do not assume SYSTEM ownership and a SYSTEM-only DACL are automatically sufficient: the future Service must be able to traverse/read under its actual restricted token, while untrusted principals must not be able to mutate any ancestor. Conversely, do not grant the Service write/delete/WRITE_DAC/WRITE_OWNER/FILE_ADD_FILE/FILE_ADD_SUBDIRECTORY/DELETE_CHILD or reparse-related mutation rights merely to simplify traversal. The exact minimum masks must be derived from the chosen Windows APIs and validated on the target OS/filesystem matrix.
+
+### 18.3 Parent replacement and effective-access proof
+
+A protected child DACL does not protect the child name from a parent that grants an untrusted principal DELETE_CHILD or equivalent rename/replacement capability. For every directory in the chain, the review must prove that no untrusted principal can:
+
+- create a competing child or replace/rename/delete the protected child;
+- set or clear reparse attributes or otherwise mutate directory attributes;
+- write the DACL, change owner, or obtain equivalent rights through group/restricted-SID membership;
+- hold an already-open conflicting write/delete handle that invalidates the assumed sharing boundary.
+
+The raw DACL comparison is only a structural gate. It is not an effective-access calculation. The native acceptance design must separately evaluate the actual Service token, including user SID, enabled/deny-only groups, restricted SIDs, privileges, and the exact desired access, using a reviewed AccessCheck path or an equivalently strong target-Windows test. It must also test access under the real restricted Service token. A Service SID string supplied by configuration is not a substitute for token inspection.
+
+The future implementation must not silently treat absence of an ACE as proof of denial when token privileges, owner rights, parent DELETE_CHILD, restricted-token semantics, or pre-existing handles can change the result. Any unsupported ACE, ambiguous token state, inaccessible ancestor, unsupported filesystem/filter behavior, or inability to prove parent replacement denial makes the protected registry unavailable.
+
+### 18.4 Provisioning and validation separation
+
+Provisioning and runtime verification are separate operations:
+
+- An elevated installer/provisioner may create the fixed directories and apply reviewed ACLs. That operation is not implemented or authorized by this contract.
+- The Service runtime is read-only: it opens the fixed path, reads back the effective owner/DACL and file identity, verifies the complete ancestor chain, checks its actual token/effective access, and reads the registry bytes.
+- Runtime must never repair, normalize, or rewrite a bad ACL. Mismatch means fail closed and require a separately authorized repair/reinstall path.
+- The revision anchor has its own complete ancestor-chain and file/registry ACL profile. It is not protected merely because the registry file is protected.
+- Administrator/SYSTEM compromise remains outside the ordinary unprivileged-user boundary and must be stated as a residual trust assumption, not described as prevented by the DACL.
+
+### 18.5 Exit gates before native relative open
+
+Before adding a native `NtCreateFile` adapter, complete and review:
+
+1. fixed installation path and every logical ancestor role;
+2. role-specific owner/ACE/mask policy with versioned identifiers and no sample-mask reuse;
+3. AccessCheck/effective-access design for the actual restricted Service token;
+4. root-handle bootstrap provenance and complete chain-retention contract;
+5. independent proof that untrusted users cannot replace descendants through parent rights;
+6. disposable-VM tests for positive/negative DACLs, parent DELETE_CHILD, reparse/rename races, pre-existing handles, and supported Windows/filesystem/filter combinations.
+
+Until all six gates are reviewed, the native relative opener remains deferred. No ACL changes, Service installation, ProgramData mutation, trust provisioning, or production trust are authorized.

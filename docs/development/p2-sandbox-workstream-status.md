@@ -544,3 +544,13 @@ Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platfo
 - Only basic ACCESS_ALLOWED_ACE entries with zero inheritance/audit flags are accepted. Any deny, audit, object, callback, mandatory-label, unknown, inherited, extra, reordered, or mask-mismatched ACE fails closed.
 - Trustee SIDs and masks are supplied explicitly by the caller; the verifier has no default trust policy. The sample test masks are test vectors only and are not a production ACL profile.
 - This establishes a strict comparison primitive, not the final ancestor/registry-directory/registry-file policy. Role-specific owner and masks, Service-token effective access, parent-chain provenance, and installer provisioning remain unresolved. No native ACL changes or NtCreateFile probe.
+
+
+### P4 — Complete protected-path ACL policy design gate
+
+- The filesystem DACL parser/verifier is a structural comparison primitive only; it has no embedded production trustee list or access masks.
+- Added a role-separated policy contract covering volume/bootstrap ancestors, shared platform-data ancestors, product data ancestors, Service data directory, trust-registry directory, and registry file.
+- Required complete fixed local-volume chain validation, retained handles, full file identities, non-reparse/single-link metadata, separate policy identifiers, and exact ACE profiles per role.
+- Explicitly separated raw DACL comparison from effective-access proof under the actual restricted Service token. Parent DELETE_CHILD/replacement rights and pre-existing conflicting handles are independent threats.
+- Provisioning is reserved for a separately reviewed elevated installer; Service runtime is read-only and must never repair ACL drift.
+- No production trustee/mask policy, AccessCheck implementation, native relative opener, Service installation, ACL mutation, or trust decision was added. The next gate is independent review of the fixed installation path and exact per-role policy before native NtCreateFile work.

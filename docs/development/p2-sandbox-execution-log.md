@@ -439,3 +439,12 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Added a pure file-system object verifier for non-defaulted owner, protected/non-defaulted DACL, supported revisions, exact ACE count/order/SID/mask, basic allow ACEs only, and zero ACE flags.
 - Added negative coverage for defaulted owner/DACL, unprotected/absent DACL, unsupported ACL revision, wrong owner, reordered/extra-privilege ACE, inheritance flags, and non-basic ACE types.
 - Expected identities and masks are caller-supplied; test values are not approved production ACLs. This is not an effective-access check under the future restricted Service token and does not attest the parent chain.
+
+
+### 2026-12-20 — P4 role-separated protected-path ACL policy contract
+
+- Defined complete path-chain coverage from a trusted volume-root bootstrap through every ancestor, Service data directory, trust-registry directory, and registry file.
+- Separated ACL profiles by path role; deliberately did not invent production trustee lists or copy sample test masks into a deployment policy.
+- Distinguished exact raw DACL comparison from effective-access proof under the actual restricted Service token, including restricted SIDs, privileges, parent DELETE_CHILD/replacement rights, and pre-existing conflicting handles.
+- Separated elevated provisioning from read-only Service runtime verification; ACL drift must fail closed and must never be auto-repaired by the Service.
+- Added six exit gates before native NtCreateFile implementation. Documentation only: no code, native probe, Service, ACL mutation, ProgramData change, trust provisioning, or production trust.
