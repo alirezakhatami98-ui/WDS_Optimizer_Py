@@ -389,6 +389,9 @@ marking this slice verified.
 - A future v3 Service boundary must expose typed v3 action APIs and the v3 lifecycle controller, with explicit schema dispatch. The v2 initializer must reject schema v3 before exposing a writable object.
 - RELEASED and FAILED-cleanup terminalization must use the v3 semantic journal, exact resource closure, and unresolved legacy-quarantine checks in one write transaction. Archived v2 phases never satisfy v3 closure.
 - The v3 lifecycle guard is implemented on the isolated full-Service fixture but is not wired into the active Service. Journal completeness is not native-state proof.
-- Next: target-Windows regression for lifecycle guard and schema-version rejection, then explicit versioned Service composition; migration remains gated.
+- Versioned read-only Router composition is now implemented through `open_versioned_read_only_router()`; it selects the existing v2 or full-Service v3 stack and exposes only GetRunStatus/GetServiceStatus.
+- User-reported tests at `e61a053`: 74 passed in 4.77s across Router/startup/readiness/dispatch/lifecycle suites; the three initial composition tests passed separately (3 passed in 0.66s).
+- Commit `70bc296` adds further tests for v2/v3 API separation, exact v3 Controller/Store/Verifier binding, and a guarded RELEASED transition through the selected v3 Controller. These tests are pending user execution.
+- Next: complete target-Windows execution and adversarial lifecycle coverage through the selected v3 Controller; then review remaining consumer/API compatibility before migration design. Migration remains gated.
 
 No migration, initializer change, writer removal, deprecation warning, Service activation, or native operation is included.

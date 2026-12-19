@@ -71,3 +71,12 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - This confirms the focused aggregate startup-review and SQLite table-rename feasibility tests only; it is not a complete migration or full preservation/fault-matrix result.
 - Established the design-only V2 Writer Retirement and Lifecycle Boundary contract in `p2-sandbox-v2-writer-retirement-contract.md`. No source/API behavior, active initializer, or database was changed.
 - Next P3 gate: run the v3 lifecycle-guard suite and explicit v2-store rejection tests against schema v3, then design the versioned Service composition boundary. Migration remains gated.
+
+
+## 6. P3 versioned read-only Router and lifecycle-composition tests
+
+- At `e61a053`, the user reported **74 passed in 4.77s** across the focused Router, Run status, startup assessment/readiness, Store dispatch, v3 startup review, and v3 lifecycle-guard regression. The three initial versioned-router composition tests were then run separately: **3 passed in 0.66s**.
+- `e61a053` adds `open_versioned_read_only_router()`: it composes the existing schema-specific Store selection with the existing read-only status reader and Router. It does not expose state-changing operations, perform v2→v3 migration, or activate a Service.
+- `70bc296` adds three boundary tests: the v2 selection has no v3 lifecycle/action-writer API; the v3 lifecycle controller is bound to the exact selected Store and Verifier/database; and the selected v3 controller can perform the guarded CLEANUP_PENDING→RELEASED transition with the Run update and transition-journal row committed together.
+- The new `70bc296` tests are committed but **awaiting user execution**. No pass claim is made for them yet.
+- Scope boundary: this is in-process read-only Router composition plus direct testing of the isolated v3 lifecycle controller. It is not a production Service, native endpoint, authenticated lifecycle authority, or migration/cutover. Active schema/default initialization remains v2.

@@ -1,7 +1,7 @@
 # WDS Optimizer Sandbox - Workstream Status
 
 **Last reconciled:** 2026-12-19
-**Source baseline:** 78c7f512eb820a0d58f4a90777534d3a8b0a6a96
+**Source baseline:** 70bc296e2ba66649259a9775da62861f78932e1
 **Branch:** work/p2-windows-sandbox
 
 > This file is the operational detail behind the P0-P6 roadmap. It records current work, remaining tasks, dependencies, and evidence boundaries. The master plan remains the single source for the top-level phase map.
@@ -84,12 +84,15 @@ A reproducible trusted-code end-to-end subprocess prototype with one authoritati
   - Verify RELEASED/FAILED cleanup invariants for every resource and unresolved legacy case.
   - Add Service-boundary concurrency, idempotency, crash-after-commit, uncertain-commit, and retry tests.
   - Decide external compatibility/deprecation policy for submodule-exported v2 store methods.
-  - Run target-Windows lifecycle-guard and v2-schema-version rejection regression before adding the versioned Service composition boundary.
-  - GetServiceStatus router integration has a recorded target-Windows run (12 focused router tests; 96 combined router/startup/readiness/recovery/store-dispatch/production-schema tests). Preserve the exact implementation-commit linkage when reconciling future changes.
+  - Added read-only versioned Router composition in `service_request_router.py`; the factory selects the existing v2 or full-Service v3 stack and exposes only GetRunStatus/GetServiceStatus.
+  - User-reported tests: v2 Store + v3 lifecycle guard + v3 production schema: **67 passed in 4.45s**; Store dispatcher: **12 passed in 1.14s**; router/startup/readiness/dispatch/lifecycle regression: **74 passed in 4.77s**; initial versioned Router composition: **3 passed in 0.66s**.
+  - Commit `70bc296` adds three further tests for v2 API isolation, exact v3 Controller/Store/Verifier composition, and a real RELEASED transition through the selected v3 Controller. These latest tests are pending local execution.
+  - Remaining: run the new composition/lifecycle tests on target Windows; extend adversarial coverage for lifecycle failures through the selected Controller; decide external compatibility/deprecation policy for submodule-exported v2 Store methods.
+  - GetServiceStatus remains read-only. No state-changing request is exposed by the Router, and this composition is not an active Service/transport integration.
 
 ### P3.3 - Migration implementation
 **Status:** NOT COMPLETE.
-- Migration remains gated on P3.2 lifecycle/API boundary tests and explicit versioned Service composition.
+- Migration remains gated on the pending versioned-composition lifecycle tests, the remaining P3.2 API/consumer review, and explicit migration preservation/fault contracts.
 - A transactional SQLite rename feasibility test exists, including commit/reopen and rollback/reopen paths.
 - Remaining:
   - Implement a separate test-only v2-to-v3 migration entry point; do not wire it into default initialization.
