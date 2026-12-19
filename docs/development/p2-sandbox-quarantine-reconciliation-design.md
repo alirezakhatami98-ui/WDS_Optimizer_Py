@@ -1,7 +1,7 @@
 # P2/P3 — Legacy Quarantine Reconciliation Event-Ledger Design
 
-**Status:** Design contract for independent review; not implemented  
-**Baseline:** `67a0ae8550f8f17947478c1ef281c1685b74ceb8` on `work/p2-windows-sandbox`  
+**Status:** Design contract for independent review; not implemented
+**Baseline:** `67a0ae8550f8f17947478c1ef281c1685b74ceb8` on `work/p2-windows-sandbox`
 **Scope:** Platform-neutral schema and API design for disposable schema-v3 development only
 
 > This document authorizes no database mutation, production migration, Service route, operator action, native resource cleanup, Service activation, or Worker execution.
