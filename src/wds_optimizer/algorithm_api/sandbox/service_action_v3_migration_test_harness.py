@@ -34,6 +34,7 @@ _ACTION_TABLES: Final = (
     "action_attempt_prerequisites",
 )
 _INDEXES: Final = (
+    "idx_runs_recovery",
     "uq_legacy_operation_run",
     "idx_legacy_resource_ops_run",
     "idx_action_attempts_run_order",
@@ -206,8 +207,16 @@ def migrate_disposable_v2_database(
             raise RuntimeError("Injected failure after archive rename.")
 
         connection.execute("DROP INDEX idx_resource_ops_run")
-        connection.execute(template_ddl["index"]["idx_legacy_resource_ops_run"])
-        connection.execute(template_ddl["index"]["uq_legacy_operation_run"])
+        # A v2 source normally already has idx_runs_recovery. Ensure it exists
+        # for the full v3 contract without replacing an existing source index.
+        existing_indexes = {
+            row["name"] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        for index_name in _INDEXES:
+            if index_name not in existing_indexes:
+                connection.execute(template_ddl["index"][index_name])
 
         for table_name in _ACTION_TABLES:
             connection.execute(template_ddl["table"][table_name])
