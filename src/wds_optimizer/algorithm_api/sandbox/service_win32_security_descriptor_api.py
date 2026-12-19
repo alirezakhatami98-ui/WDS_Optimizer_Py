@@ -1,9 +1,9 @@
-"""Read and verify the effective security descriptor of a Named Pipe.
+"""Read and verify effective security descriptors from already-open handles.
 
-This module is an injected Win32 adapter plus a pure policy verifier. It does
-not create pipes, change security descriptors, inspect client tokens, or
-authorize a connection. The returned descriptor is always freed with
-LocalFree, including when parsing or verification fails.
+This module is an injected Win32 adapter plus pure policy verifiers. It does
+not create objects, change security descriptors, inspect client tokens, or
+authorize access. Returned descriptors are always freed with LocalFree,
+including when parsing or verification fails.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from typing import Any, Iterable
 from .errors import SandboxSetupError
 
 
+SE_FILE_OBJECT = 1
 SE_KERNEL_OBJECT = 6
 OWNER_SECURITY_INFORMATION = 0x00000001
 DACL_SECURITY_INFORMATION = 0x00000004
@@ -264,14 +265,25 @@ class Win32SecurityDescriptorApi:
             # populated the out pointer before reporting failure.
             self._local_free(int(string_pointer.value or 0), "Free converted SID string")
 
-    def read_named_pipe_security_descriptor(self, pipe_handle: int) -> SecurityDescriptorSnapshot:
-        if type(pipe_handle) is not int or pipe_handle <= 0:
-            raise ValueError("pipe_handle must be a positive integer handle.")
+    def read_security_descriptor(
+        self, handle: int, *, object_type: int
+    ) -> SecurityDescriptorSnapshot:
+        """Read owner and DACL from an already-open kernel/file object handle.
+
+        object_type must be SE_KERNEL_OBJECT (for the existing Named Pipe
+        path) or SE_FILE_OBJECT (for an already-open filesystem file/directory).
+        This method only reports the OS-returned descriptor; callers must apply
+        a separately reviewed, object-specific policy.
+        """
+        if type(handle) is not int or handle <= 0:
+            raise ValueError("handle must be a positive integer.")
+        if type(object_type) is not int or object_type not in {SE_KERNEL_OBJECT, SE_FILE_OBJECT}:
+            raise ValueError("object_type must be SE_KERNEL_OBJECT or SE_FILE_OBJECT.")
 
         descriptor = ctypes.c_void_p()
         status = int(self._advapi32.GetSecurityInfo(
-            ctypes.c_void_p(pipe_handle),
-            SE_KERNEL_OBJECT,
+            ctypes.c_void_p(handle),
+            object_type,
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             None,
             None,
@@ -448,6 +460,15 @@ class Win32SecurityDescriptorApi:
             self._local_free(
                 int(descriptor.value), "Free GetSecurityInfo security descriptor"
             )
+
+
+    def read_named_pipe_security_descriptor(self, pipe_handle: int) -> SecurityDescriptorSnapshot:
+        """Read a Named Pipe handle descriptor using SE_KERNEL_OBJECT."""
+        return self.read_security_descriptor(pipe_handle, object_type=SE_KERNEL_OBJECT)
+
+    def read_file_object_security_descriptor(self, file_handle: int) -> SecurityDescriptorSnapshot:
+        """Read a file or directory handle descriptor using SE_FILE_OBJECT."""
+        return self.read_security_descriptor(file_handle, object_type=SE_FILE_OBJECT)
 
 
 def verify_named_pipe_security_descriptor(

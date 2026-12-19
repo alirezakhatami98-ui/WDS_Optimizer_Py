@@ -528,3 +528,11 @@ Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platfo
 - Frozen the candidate read-only profile: FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, OBJ_CASE_INSENSITIVE, FILE_SHARE_READ, and only the required read/traverse/attribute/synchronize access masks.
 - Recorded the remaining parent-directory race boundary: a retained RootDirectory does not have a published universal object-or-refusal guarantee against concurrent parent reparse conversion. Protected parent ACLs are mandatory; share mode alone is insufficient.
 - Pure policy constants and Mock tests only. No NtCreateFile native call, root bootstrap, ACL/token verification, Service, or native probe.
+
+
+### P4 — Generic handle security-descriptor read primitive
+
+- Extended the existing injected GetSecurityInfo reader to support both SE_KERNEL_OBJECT (preserving the Named Pipe path) and SE_FILE_OBJECT for already-open filesystem file/directory handles.
+- Added explicit object-type validation and retained the same bounded descriptor/ACL parsing and LocalFree cleanup behavior.
+- This is a read primitive only: it does not define or accept the protected-directory ACL policy, inspect effective access under the restricted Service token, open paths, or attest parent-chain protection. No Native probe or machine ACL operation was performed.
+- Next: define role-specific ancestor/registry-directory/file ACL policies and verify them against handle snapshots before adding the native relative opener.

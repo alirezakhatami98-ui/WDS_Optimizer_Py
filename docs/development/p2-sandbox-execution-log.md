@@ -424,3 +424,11 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Added exact read-only access/share/create constants and tests; directory handles must have exactly one link.
 - Documented that the public contract does not guarantee an atomic object/effect boundary against concurrent parent reparse conversion. Protected parent ACLs are a mandatory precondition; FILE_SHARE_READ alone is not proof.
 - No native NtCreateFile implementation or probe was added. Native qualification remains limited to disposable VM and target matrix.
+
+
+### 2026-12-20 — P4 generic handle security-descriptor reader
+
+- Generalized the injected security-descriptor reader to query either kernel objects or filesystem objects using the correct GetSecurityInfo object type.
+- Preserved the Named Pipe wrapper and added a file/directory-handle wrapper using SE_FILE_OBJECT; unknown and Boolean object types fail before native calls.
+- Added Mock tests for file-object type selection and descriptor cleanup on parser failure.
+- This does not yet define the protected path ACL policy, prove restricted-token effective access, inspect the parent chain, or implement NtCreateFile. No native probe or ACL mutation was performed.

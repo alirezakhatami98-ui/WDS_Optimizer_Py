@@ -25,6 +25,7 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_security_descriptor_api i
     DACL_SECURITY_INFORMATION,
     CREATOR_PIPE_ACCESS_MASK,
     FILE_GENERIC_READ,
+    SE_FILE_OBJECT,
     SE_KERNEL_OBJECT,
     OWNER_SECURITY_INFORMATION,
     PIPE_CLIENT_DATA_ACCESS,
@@ -708,3 +709,46 @@ def test_native_named_pipe_effective_dacl_matches_current_process_token_identity
         if pipe_handle is not None:
             pipe_api.close_handle(pipe_handle)
         descriptor.close()
+
+
+def test_file_object_descriptor_uses_se_file_object_and_frees_descriptor():
+    reader, advapi, kernel = make_reader()
+    descriptor_address = 0x7771
+
+    def get_security_info(*args):
+        ctypes.cast(args[-1], ctypes.POINTER(ctypes.c_void_p)).contents.value = descriptor_address
+        return 0
+
+    advapi.GetSecurityInfo.callback = get_security_info
+    advapi.GetSecurityDescriptorOwner.callback = lambda *_args: 0
+    kernel.results["LocalFree"] = 0
+
+    with pytest.raises(Win32SecurityDescriptorError, match="GetSecurityDescriptorOwner"):
+        reader.read_file_object_security_descriptor(0x2345)
+
+    call = next(item for item in advapi.calls if item[0] == "GetSecurityInfo")
+    assert call[1][0].value == 0x2345
+    assert call[1][1] == SE_FILE_OBJECT
+    assert call[1][2] == OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+    assert kernel.calls[-1][0] == "LocalFree"
+    assert kernel.calls[-1][1][0].value == descriptor_address
+
+
+def test_security_descriptor_rejects_unknown_object_type_before_native_call():
+    reader, advapi, kernel = make_reader()
+
+    with pytest.raises(ValueError, match="object_type"):
+        reader.read_security_descriptor(0x2345, object_type=999)
+
+    assert advapi.calls == []
+    assert kernel.calls == []
+
+
+def test_security_descriptor_rejects_boolean_object_type_before_native_call():
+    reader, advapi, kernel = make_reader()
+
+    with pytest.raises(ValueError, match="object_type"):
+        reader.read_security_descriptor(0x2345, object_type=True)
+
+    assert advapi.calls == []
+    assert kernel.calls == []
