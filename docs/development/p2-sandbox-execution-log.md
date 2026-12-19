@@ -257,3 +257,12 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Confirmed unresolved quarantine takes precedence over the legacy pending-phase filter; the old evidence adapter skips released rows and only returns `ACCEPTED_UNVERIFIED`.
 - Identified current v3 lifecycle's mutable-disposition predicate as an integration blocker; future lifecycle must derive all required obligation states and verified evidence in its existing pinned read snapshot.
 - Documentation only; no implementation, active DB change, migration, Service activation, or Worker execution.
+
+
+### 2026-12-19 — P3 evidence verification contract v1
+
+- Defined the distinction between evidence integrity, provider provenance, provider authorization, and truth of the native proposition.
+- Specified canonical signed evidence envelope, exact obligation binding, protected provider capabilities/trust anchors, one-use challenge, sequence/epoch, freshness, revocation, and immutable content-addressed storage.
+- Defined resource-specific semantic verification requirements and closed fail-closed verifier outcomes.
+- Confirmed current legacy/v3 evidence models remain untrusted shape/binding validators; no authenticated provider exists.
+- Added adversarial test and implementation-gate matrix. No source/schema/database/provider/Service/migration changes.

@@ -372,3 +372,14 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Reviewed consumer boundaries: unresolved quarantine currently precedes the legacy pending-phase filter; legacy evidence skips released rows and remains `ACCEPTED_UNVERIFIED`; v3 lifecycle currently reads mutable disposition as authoritative.
 - Recorded the target integration requirement: event-derived per-obligation state and evidence verification must be added to the same pinned lifecycle snapshot. Current disposition-only lifecycle logic is not implementation-compatible with the design.
 - Documentation/source review only; no source code, schema, database, migration, native operation, Service activation, or Worker execution changed.
+
+
+### P3 — Evidence verification contract v1 (2026-12-19)
+
+- Specified separate evidence gates for integrity, provenance, provider authorization, freshness/replay/revocation, and resource-specific proposition semantics.
+- Defined a canonical signed evidence envelope bound to the exact obligation, archive resource, Service/Run, provider capability, one-use challenge, sequence/epoch, collection interval, and payload digest.
+- Required protected provider/trust registries and runtime identity/integrity checks; code signing, PID/path, signatures, or SHA-256 alone do not prove native truth.
+- Defined closed verifier results; only current `ACCEPTED` can satisfy a required obligation. All unavailable, stale, untrusted, incomplete, rejected, or conflicting states remain blocking.
+- Audited current RecoveryEvidence/V3RecoveryEvidence: shape/binding/freshness only, no provider authentication; v3 authority remains `UNVERIFIED`.
+- Recorded resource-specific semantic criteria and adversarial test matrix. Storage enforcement and Service Identity remain blocked.
+- Documentation only; no provider, trust root, Service ingress, source code, schema, active DB, migration, native operation, or Worker execution changed.

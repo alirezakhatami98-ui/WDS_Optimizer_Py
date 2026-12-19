@@ -405,3 +405,148 @@ The policy v1 mapping is complete for the twelve currently registered legacy ope
 The design is **not implementation-ready for lifecycle integration** until the obligation/event schema, evidence-verifier interface, and event-derived lifecycle aggregation are implemented and independently reviewed together. In particular, changing only the lifecycle disposition predicate or adding a reconciliation write method would be insufficient.
 
 No source code, schema, active database, migration behavior, native resource, Service route, or Worker behavior is changed by this review.
+
+
+## 14. Evidence verification contract v1 — provenance, authority, and proposition
+
+### 14.1 Purpose and non-equivalence rules
+
+A reconciliation event is an authorized decision record; it is not itself proof of the native proposition. An evidence bundle is a set of claims and source observations; its digest proves only byte identity. A valid signature proves that a key signed a particular envelope; it does not prove that the key was authorized for the resource, that the collector ran in an uncompromised context, or that its claim is true.
+
+The verifier therefore returns a typed decision for one exact obligation. It MUST NOT infer success from any one of these alone:
+
+- a database row, mutable disposition, event kind, operator rationale, or manually supplied status;
+- a SHA-256 digest, content-addressed object name, timestamp, or correlation ID;
+- a provider-supplied `COMPLETE` flag or `NativeObservation`;
+- a valid signature whose signer is not authorized for the exact evidence class, resource type, Service instance, and scope;
+- a successful OS API call without checking the API result, returned identity, error state, and observation completeness;
+- a historical v2 phase, including `RELEASED_CONFIRMED`, or a v3 journal phase by itself.
+
+Three independent questions MUST be answered: **provenance** (who/what produced these bytes?), **authority** (was that producer trusted and permitted for this proposition at observation time?), and **semantics** (does the verified observation actually establish the exact obligation?).
+
+### 14.2 Evidence envelope
+
+The immutable evidence bundle is stored outside mutable SQLite rows in an append-only/content-addressed evidence store. The event stores the bundle reference and SHA-256 digest. The bundle contains a canonical, versioned envelope with at least:
+
+- envelope schema version and canonical serialization identifier;
+- evidence class ID and verifier-policy version;
+- exact obligation ID, operation ID, Run ID, Service instance ID, policy version, resource type, opaque legacy resource key, and obligation scope;
+- provider ID, provider build/version, provider capability ID, signer key ID, and trust-anchor/policy version;
+- challenge ID and cryptographically random one-use nonce issued by the trusted Service ingress for this exact obligation and scope;
+- provider sequence/epoch, collection start/end UTC, monotonic duration where available, and declared validity/expiry bound;
+- typed proposition and allowlisted observations, with explicit per-field completeness and error status;
+- native identity tuple and generation/creation epoch sufficient to distinguish reuse where the OS exposes one;
+- source API identifiers and normalized result codes; no raw access tokens, secret material, arbitrary executable payloads, or unbounded OS structures;
+- digest of the canonical payload and provider signature over the complete canonical envelope, including the challenge and payload digest.
+
+The exact encoding, signature algorithm, key sizes, certificate format, and canonicalization rules MUST be frozen in a versioned cryptographic profile before implementation. Unknown versions, algorithms, fields that alter semantics, duplicate keys, non-canonical encodings, oversized bundles, and ambiguous serialization MUST be rejected. Do not silently downgrade algorithms or schema versions.
+
+The evidence store MUST provide immutable object semantics, digest verification on every read, bounded object size, and a retention/availability policy. SQLite stores only the immutable reference, digest, and verified metadata needed for indexing; a missing or mismatching object makes the obligation unresolved. A digest is integrity addressing, not a trust decision.
+
+### 14.3 Provider identity and authorization
+
+Provider identity is not a string inside the bundle. A trusted verifier resolves `provider_id` and `key_id` against a closed, locally protected provider registry and trust-anchor set. The registry entry is scoped to:
+
+- permitted evidence class IDs and resource types;
+- permitted Service instance(s), Run/obligation scope, and operation types;
+- provider binary identity/version and required execution boundary;
+- signer key validity interval and revocation status;
+- verifier policy version and explicit capability restrictions.
+
+A provider must authenticate to the Service ingress over a mutually authenticated, local-only channel or an equivalently reviewed OS-backed identity mechanism. The Service ingress issues the one-use challenge only after authenticating the provider and authorizing the requested evidence class/scope. The signed response must bind that challenge, exact obligation tuple, provider identity, and collection interval. Replayed, expired, wrong-scope, cross-Run, cross-Service, or previously consumed challenges fail closed.
+
+A code-signing certificate alone does not establish that the currently executing process is the signed binary, that its memory is uncompromised, or that its OS observations are truthful. A process ID, image path, pipe name, SID string, or self-reported executable hash alone is not provider authentication. The implementation must separately specify how the provider's runtime identity and integrity are established on the target Windows version. Until that platform-specific trust boundary is implemented and independently reviewed, the provider remains untrusted.
+
+The operator/Service principal authorizing a `RECONCILED` event and the evidence provider are distinct trust roles. An operator cannot self-assert native facts by uploading a signed narrative; a provider cannot authorize its own reconciliation decision. The event's authenticated actor/authorization reference and the evidence envelope's provider identity/signature must both validate.
+
+### 14.4 Freshness, replay, revocation, and time
+
+Freshness is proposition-specific, not one global five-minute default. Each evidence class defines a maximum observation age, maximum collection duration, clock-skew allowance, expiry rule, and whether a second independent observation is required. The verifier uses a trusted Service clock and the challenge issue/expiry window; provider wall-clock timestamps alone are insufficient.
+
+The one-use challenge and provider sequence/epoch prevent simple replay. The verifier records challenge consumption atomically with the accepted decision/event path. Exact retries of the same event ID and digest remain idempotent; reusing a challenge with a different bundle, obligation, or event is a conflict. Sequence rollback, duplicate sequence with different content, or unexplained provider epoch reset fails closed pending review.
+
+Revocation is checked against current trusted policy, not only the bundle's historical certificate status. A revoked provider/key, withdrawn capability, compromised build, expired trust anchor, or retroactively invalidated evidence class causes affected obligations to become unresolved unless a separately reviewed policy explicitly defines a bounded historical-validity rule. Revocation and expiry never delete prior evidence/events; they change the verifier's current acceptance result and require a new decision/reopen event where appropriate.
+
+### 14.5 Resource-specific semantic verification
+
+The provider registry and verifier policy must define, per evidence class, exact required fields, OS source/API, error handling, identity-generation rules, freshness, and negative/positive interpretation. The general minimums are:
+
+| Evidence class family | Required semantic checks | Insufficient by itself |
+|---|---|---|
+| Worker identity/state/exit | Exact process object or creation-time identity; PID plus creation epoch where available; owning Run/Job relationship; handle-derived exit state; process-tree/dependent-resource checks when required; distinguish access denied from absence. | PID absent from a single process listing, PID alone, exit code copied from an untrusted process, or stale snapshot. |
+| Job identity/membership/cleanup | Exact Job object identity; direct membership enumeration; effective limits and security readback; handle lifecycle; verify all associated processes and dependent resources are quiescent before declaring cleanup. | Job name, one process's membership claim, Job memory accounting as disk quota, or closing one handle without proving other relevant handles/processes. |
+| IPC identity/security/absence | Exact server endpoint instance and owning process; effective owner/DACL readback; local-only/remote-client policy; exact connected peer identity; overlapped I/O terminal state; server/client handle closure and inability to accept new connections. | Pipe name, correlation nonce, client PID without retained-process binding, successful echo, or prototype probe result as production authorization. |
+| AppContainer profile identity/security/absence | Exact profile identity and SID binding; direct OS existence/owner/security-policy readback; distinguish profile SID from profile object; post-delete absence with race/reuse considerations. | SID string, profile display name, API success code without readback, or treating `APPCONTAINER_SID` as a profile. |
+| Workspace identity/state/absence | Volume identity plus file ID/canonical root; reparse-point traversal policy; ACL/owner readback; outstanding handles and child objects; post-cleanup absence across the exact volume/object identity. | Path string, directory-not-found from one lookup, or path normalization without file/volume identity. |
+| Storage target/effectiveness | Exact volume/scratch target and effective quota configuration; enforcement test demonstrating the configured hard bound under representative writes; verify failure mode and cleanup of test artifacts. | Job Object memory limits, configured-but-not-effective policy, free-space estimate, or registry/configuration value alone. |
+| Service principal/authorization | Exact SID/principal and issuer/domain binding; effective token groups/privileges; ACL evaluation for the scoped object/action; access result from an approved independent verifier. | Account name, SID text, declared group membership, or operator assertion. |
+
+A negative observation must distinguish proven absence from inability to observe. Access denied, API failure, timeout, incomplete enumeration, stale handle, provider crash, and inconsistent snapshots are not `ABSENT_CONFIRMED`; they are unresolved/conflicting. If the underlying OS offers no stable identity or sufficiently strong absence test, the verifier must state that the proposition cannot be established and keep the obligation blocked.
+
+For high-impact propositions, one source may be insufficient even when authenticated. The evidence-class policy must state when independent corroboration is required and how independence is measured (separate collection mechanism, trust boundary, or OS authority). Two reports from the same provider process or the same underlying cached API result do not count as independent evidence.
+
+### 14.6 Verification result model
+
+The verifier returns a structured result, not a boolean. The closed result states are:
+
+- `ACCEPTED`: signature, provider authorization, challenge, exact binding, freshness, revocation, completeness, and resource-specific semantic checks all pass.
+- `REJECTED`: a definite invalidity exists (bad signature, wrong binding, unsupported class, revoked signer, malformed or contradictory payload).
+- `INCOMPLETE`: required observation fields or independent corroboration are missing.
+- `STALE`: observation/challenge is outside the class-specific validity window.
+- `UNTRUSTED_PROVIDER`: provenance, runtime identity, or provider authorization is not established.
+- `CONFLICT`: evidence sources or observations disagree, identity generation is ambiguous, or sequence/replay checks conflict.
+- `UNAVAILABLE`: evidence object/provider/trust metadata cannot be retrieved or verified.
+
+Only `ACCEPTED` can satisfy a required obligation, and only while its evidence remains current under the applicable revocation/expiry policy. All other states are lifecycle-blocking. The result includes stable issue codes, verifier version, trust-policy version, provider/key IDs, evidence digest, checked-at time, and exact obligation revision. It must not include raw secrets or unbounded provider output.
+
+The lifecycle reviewer recomputes or validates the current verifier result for the exact bundle while holding the same pinned SQLite snapshot used for archive, quarantine, obligations, event chains, and v3 journal. If external evidence storage cannot participate in the SQLite snapshot, the object must be immutable/content-addressed and re-read by exact digest; a missing object or digest mismatch blocks. Trust/revocation policy version and verification time are included in the assessment so callers cannot mistake a historical result for current validity.
+
+### 14.7 Reconciliation decision and evidence acceptance are separate gates
+
+For each required obligation, a `RECONCILED` event is valid only when:
+
+1. the actor and authorization decision are authenticated and authorized for this exact operation/Run/obligation;
+2. the event is valid in that obligation's append-only revision chain and passes revision CAS/idempotency checks;
+3. the event references the exact evidence bundle digest and immutable object reference;
+4. the evidence verifier returns `ACCEPTED` for the exact obligation scope and current trust policy;
+5. the proposition-specific evidence is not expired, revoked, contradicted, or superseded.
+
+An operator decision cannot override an `UNTRUSTED_PROVIDER`, `INCOMPLETE`, `STALE`, `CONFLICT`, or `UNAVAILABLE` result. A new `REOPENED` event can restore a blocker; it cannot erase history or make invalid evidence valid. A policy/provider revocation discovered after reconciliation causes lifecycle assessment to fail closed even if the historical event remains intact.
+
+### 14.8 Required adversarial tests before implementation approval
+
+The disposable verifier test plan must cover at least:
+
+- canonical encoding, duplicate fields/keys, unsupported schema/algorithm, signature corruption, payload digest mismatch, object substitution, truncation, oversize, and missing evidence object;
+- unknown provider/key, wrong trust anchor, expired/revoked key, withdrawn class capability, wrong Service/Run/obligation scope, and provider build/runtime-integrity mismatch;
+- absent, reused, expired, cross-scope, and concurrently consumed challenges; duplicate/rolled-back provider sequence and provider epoch reset;
+- future timestamps, clock skew, stale evidence, excessive collection duration, expired validity, and class-specific freshness differences;
+- exact obligation/archive/resource-key binding, wrong resource type, wrong generation, PID reuse, Job membership mismatch, wrong pipe peer, DACL mismatch, reparse-point substitution, and profile/SID confusion;
+- access denied, partial enumeration, timeout, API failure, provider crash, contradictory sources, and false absence claims;
+- same-provider duplicate reports versus genuinely independent corroboration;
+- evidence revocation/expiry after a historical reconciliation event, followed by lifecycle re-assessment and required reopen behavior;
+- actor authorization valid while provider evidence invalid, and provider evidence valid while actor unauthorized;
+- trust-policy version change, verifier upgrade, and deterministic re-verification of historical bundles;
+- no acceptance based solely on a digest, signature, timestamp, event, operator assertion, v2 phase, or current `ACCEPTED_UNVERIFIED` adapter.
+
+### 14.9 Current implementation status and blockers
+
+The existing `RecoveryEvidence` and `V3RecoveryEvidence` models validate typed shape, exact journal/endpoint binding, timestamps, and freshness. Their own module documentation explicitly says they do not authenticate providers or prove native state; v3 authority is always `UNVERIFIED`. The legacy evidence adapter likewise reports `ACCEPTED_UNVERIFIED`. These are useful untrusted input validators, not implementations of this contract.
+
+No provider registry, protected trust-anchor management, authenticated challenge/response ingress, signed evidence envelope, immutable evidence store, revocation service, or resource-specific trusted verifier currently satisfies this contract. The reserved evidence-class IDs in Policy v1 are identifiers only.
+
+Consequently, no required native-resource obligation can currently be cleared through this design. `STORAGE_POLICY` remains a hard blocker until actual disk quota/scratch enforcement is implemented and independently demonstrated. `SERVICE_IDENTITY` remains blocked pending its dedicated legacy evidence provider and authorization review. The other resource types are design-supported but have no authenticated production evidence provider.
+
+### 14.10 Implementation sequencing gate
+
+After independent review, implementation must proceed in isolated, separately testable slices:
+
+1. Freeze canonical envelope, cryptographic profile, provider capability registry, trust-policy versioning, and verifier result schema.
+2. Define target-Windows provider runtime identity/integrity and authenticated local challenge/response ingress; do not assume code signing alone is sufficient.
+3. Build a deterministic fake-provider verifier for disposable tests, including adversarial signature, replay, revocation, freshness, and semantic cases. Fake keys/providers must never be accepted by production policy.
+4. Implement immutable content-addressed evidence storage and exact-digest retrieval.
+5. Implement per-class semantic verifiers only after each native observation source and its limitations are documented and independently reviewed.
+6. Integrate current verifier results with the event-derived obligation state in the existing single lifecycle snapshot.
+7. Extend migration harness and fault injection; conduct independent security review before considering Service ingress or schema cutover.
+
+This contract is design-only. It authorizes no native provider, production trust root, Service ingress, Worker execution, active database change, or migration.

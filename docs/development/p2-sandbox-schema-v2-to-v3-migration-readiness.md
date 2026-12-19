@@ -701,3 +701,15 @@ The normative policy matrix and obligation/evidence-class registries are maintai
 - Existing archived-v2 recovery preserves unresolved-quarantine precedence even though its separate pending list excludes released rows. The legacy evidence adapter skips released rows and is `ACCEPTED_UNVERIFIED`; neither behavior is the new obligation policy.
 - Current v3 lifecycle still treats the mutable quarantine disposition as authoritative. It must be replaced by complete obligation-chain derivation in the same pinned SQLite snapshot before this design can be integrated.
 - This is a source-review and test-design checkpoint only. No implementation or migration is authorized.
+
+
+## 25.13 — Evidence verification contract v1
+
+- Reconciliation event authorization, evidence integrity, provider provenance/authority, and proposition semantics are separate gates; a digest or signature alone is not proof of native state.
+- Normative envelope binds exact obligation/archive/Run/Service scope, evidence class, provider/build/key, one-use Service challenge, sequence/epoch, collection interval, typed proposition, payload digest, and provider signature.
+- Provider trust requires a protected closed capability registry, authenticated local ingress, runtime identity/integrity verification, scoped authorization, freshness, replay prevention, and revocation. Code signing or self-reported process identity alone is insufficient.
+- Resource-specific semantic criteria and negative-observation rules are defined for Worker, Job, IPC, AppContainer, Workspace, Storage Policy, and Service Identity.
+- Only a fully verified `ACCEPTED` result can satisfy a required obligation. Missing, stale, untrusted, incomplete, unavailable, revoked, or conflicting evidence remains blocking.
+- Existing legacy/v3 evidence models validate shape/binding/freshness only; v3 authority is always `UNVERIFIED`. No current provider satisfies this contract.
+- Storage enforcement remains a hard blocker; Service Identity remains blocked pending a dedicated provider and authorization review.
+- Design-only; no provider, trust root, Service ingress, source implementation, active DB change, or migration is authorized.
