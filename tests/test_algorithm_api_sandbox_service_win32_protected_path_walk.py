@@ -143,6 +143,13 @@ def test_rejects_root_that_is_not_a_directory():
         open_fixed_relative_registry_file(api, 10, ("registry.json",))
 
 
+def test_rejects_malformed_root_directory_metadata():
+    api = FakePathApi()
+    api.get_file_standard_info = lambda handle: FileStandardInfo(True, 1, False, True)
+    with pytest.raises(ProtectedPathError, match="metadata fields"):
+        open_fixed_relative_registry_file(api, 10, ("registry.json",))
+
+
 def test_rejects_reparse_point_in_parent_and_closes_it():
     api = FakePathApi()
     original = api.open_directory_relative

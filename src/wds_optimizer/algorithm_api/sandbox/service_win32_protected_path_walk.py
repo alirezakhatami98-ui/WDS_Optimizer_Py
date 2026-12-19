@@ -163,6 +163,8 @@ def _inspect_directory(api: ProtectedPathApi, handle: int) -> DirectoryHandleObs
         raise ProtectedPathError("Directory metadata structures are malformed.")
     if (
         type(standard.end_of_file) is not int
+        or type(standard.end_of_file) is not int
+        or standard.end_of_file < 0
         or type(standard.number_of_links) is not int
         or standard.number_of_links < 1
         or type(standard.delete_pending) is not bool
@@ -200,7 +202,7 @@ def _close_after_failure(api: ProtectedPathApi, handles: list[int], primary: Bas
     if first_cleanup_error is not None:
         raise ProtectedPathCleanupError(
             "Path opening failed and cleanup reported an error.",
-            (),
+            tuple(retained),
         ) from primary
 
 
