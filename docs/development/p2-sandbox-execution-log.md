@@ -248,3 +248,12 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Identified `APPCONTAINER_SID` as schema-permitted but absent from the current legacy kind mapping; it must not be coerced to Profile and blocks migration preflight until a separately reviewed mapping exists.
 - Confirmed the existing legacy evidence adapter reports `ACCEPTED_UNVERIFIED`, and the v3 action registry contains only five resource types. No existing evidence provider can satisfy reconciliation.
 - Updated the detailed design, migration-readiness review, and workstream log. Documentation only; active DB remains v2 and no implementation or migration occurred.
+
+
+### 2026-12-19 — P3 policy v1 coverage and consumer-boundary audit
+
+- Audited the twelve-member legacy operation-kind enum, seven-type mapping function, six phase values, and v2 schema-permitted resource-type values.
+- Added the 72-case operation-kind × phase coverage requirement and fail-closed negative mapping/source-preservation cases.
+- Confirmed unresolved quarantine takes precedence over the legacy pending-phase filter; the old evidence adapter skips released rows and only returns `ACCEPTED_UNVERIFIED`.
+- Identified current v3 lifecycle's mutable-disposition predicate as an integration blocker; future lifecycle must derive all required obligation states and verified evidence in its existing pinned read snapshot.
+- Documentation only; no implementation, active DB change, migration, Service activation, or Worker execution.

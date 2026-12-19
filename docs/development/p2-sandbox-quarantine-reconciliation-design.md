@@ -335,3 +335,73 @@ These identifiers define future verification contracts; none is currently an aut
 - A policy change creates a new explicit policy version and a separately reviewed migration/revision path. It never rewrites existing obligations in place.
 
 This matrix is a design baseline, not a claim that the listed evidence providers exist. It requires independent review before disposable implementation.
+
+
+## 13. Independent coverage and integration-boundary review
+
+### 13.1 Closed legacy operation-kind coverage
+
+The source `ResourceOperationKind` registry currently contains exactly twelve members. Policy v1 must cover every member exactly once in the kind/resource consistency map:
+
+| Legacy operation kind | Exact resource type |
+|---|---|
+| `CREATE_WORKSPACE` | `WORKSPACE` |
+| `RELEASE_WORKSPACE` | `WORKSPACE` |
+| `CREATE_PROFILE` | `APPCONTAINER_PROFILE` |
+| `DELETE_PROFILE` | `APPCONTAINER_PROFILE` |
+| `CREATE_IPC` | `IPC_ENDPOINT` |
+| `CLOSE_IPC` | `IPC_ENDPOINT` |
+| `CREATE_WORKER` | `WORKER_PROCESS` |
+| `TERMINATE_WORKER` | `WORKER_PROCESS` |
+| `RESUME_WORKER` | `WORKER_PROCESS` |
+| `ASSIGN_JOB` | `JOB_OBJECT` |
+| `APPLY_STORAGE_POLICY` | `STORAGE_POLICY` |
+| `RELEASE_IDENTITY` | `SERVICE_IDENTITY` |
+
+This is twelve kinds across seven mapped resource types. The separate eighth schema-permitted value `APPCONTAINER_SID` is not a mapped result of any current operation kind and remains a preflight rejection under policy v1. The source enum, mapping function, and tests are the authority for this inventory; the table must be re-audited whenever the enum changes.
+
+### 13.2 Phase-independence coverage
+
+The six registered legacy phases are:
+
+- `INTENT_RECORDED`
+- `APPLIED_UNCONFIRMED`
+- `CONFIRMED`
+- `RELEASE_INTENT_RECORDED`
+- `RELEASED_CONFIRMED`
+- `AMBIGUOUS`
+
+Policy v1 creates the same required obligation set for a given exact resource type regardless of which of these phases is stored. The phase may be retained as historical context, but it does not change the required set, evidence allowlist, or gating flag.
+
+The disposable policy test design therefore includes the full Cartesian coverage of twelve registered operation kinds by six phases (72 kind/phase cases), using isolated Run/resource fixtures or equivalent independent source rows. For each case, the expected obligation set is derived from the exact resource type mapping and compared byte-for-byte/field-for-field. It also explicitly asserts that `RELEASED_CONFIRMED` creates the same gating obligations as `INTENT_RECORDED`; a terminal-looking phase never proves absence. This supplements, rather than replaces, the existing legacy enum/mapping tests.
+
+### 13.3 Negative source-schema and mapping coverage
+
+Before any obligation rows are materialized, migration preflight must reject:
+
+- every unknown operation-kind string;
+- every kind/resource-type mismatch, including each of the seven supported resource types paired with an incompatible registered kind;
+- `APPCONTAINER_SID` under policy v1, without coercion to Profile;
+- unknown quarantine reason or policy version;
+- null/empty/invalid canonical legacy resource binding;
+- duplicate logical obligation identity or incomplete/extra expected obligation set.
+
+For every rejection, the disposable harness must prove the original source database reopens as a fully valid schema-v2 database with original table identity, DDL, rows, indexes, and schema marker unchanged. An unsupported input must not be partially archived or partially assigned obligations.
+
+### 13.4 Existing v2/v3 consumer boundaries found in source review
+
+The current implementation is not yet the event-derived policy contract:
+
+1. `classify_archived_legacy_recovery` gives unresolved quarantine precedence over the pending-operation phase filter. Its separate pending list excludes `RELEASED_CONFIRMED`, but an `UNRESOLVED` quarantine still yields `LEGACY_QUARANTINE_PRESENT`. Preserve this as historical v2 recovery behavior; do not reuse its phase-filtered pending list as the new obligation set.
+2. `review_archived_legacy_evidence` also skips `RELEASED_CONFIRMED` rows and returns `ACCEPTED_UNVERIFIED` for otherwise valid provider data. It is not a source of reconciliation decisions and cannot be reused as a required-obligation verifier.
+3. The current `classify_v3_lifecycle` derives unresolved legacy state directly from `LegacyQuarantineRecord.disposition == UNRESOLVED`. That is compatible only with the current pre-ledger fixture. It is not compatible with the target contract in which disposition is an immutable migration seed and effective state is derived from all obligation chains and verified evidence.
+4. The current v3 lifecycle reviewer already pins a read-only SQLite snapshot and reads archive-related quarantine rows with the v3 journal in that snapshot. The future integration must extend that same snapshot to the complete obligation set, all per-obligation event chains, and evidence-verifier results; it must not perform a second read transaction or trust a mutable projection.
+5. The current v3 `ResourceType`/action endpoint registry contains only five native resource types. The legacy `STORAGE_POLICY` and `SERVICE_IDENTITY` evidence domains remain outside it. The new legacy reconciliation layer must not manufacture v3 action endpoints or resource incarnations for them.
+
+### 13.5 Review conclusion and implementation gate
+
+The policy v1 mapping is complete for the twelve currently registered legacy operation kinds and seven mapped resource types, with one explicit schema-permitted but unsupported source value (`APPCONTAINER_SID`). Phase independence and negative mapping behavior are now normative test requirements.
+
+The design is **not implementation-ready for lifecycle integration** until the obligation/event schema, evidence-verifier interface, and event-derived lifecycle aggregation are implemented and independently reviewed together. In particular, changing only the lifecycle disposition predicate or adding a reconciliation write method would be insufficient.
+
+No source code, schema, active database, migration behavior, native resource, Service route, or Worker behavior is changed by this review.

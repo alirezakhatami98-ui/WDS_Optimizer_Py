@@ -362,3 +362,13 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Kept `STORAGE_POLICY` and `SERVICE_IDENTITY` outside the five-member v3 action ResourceType registry. Storage enforcement and Service identity authorization remain distinct evidence domains.
 - Existing legacy evidence remains `ACCEPTED_UNVERIFIED`; no current provider can satisfy a required reconciliation obligation.
 - Documentation only; no implementation, schema, active DB, migration, native operation, or Service behavior changed.
+
+
+### P3 — Policy v1 independent coverage and consumer-boundary review (2026-12-19)
+
+- Verified all twelve current legacy operation kinds and their seven mapped resource types against the source enum and mapping function.
+- Required 72-case kind × six-phase disposable coverage; obligation sets remain invariant across phase, including `RELEASED_CONFIRMED`.
+- Confirmed `APPCONTAINER_SID`, unknown kinds, kind/resource mismatch, and invalid policy/resource bindings must fail migration preflight with the source database unchanged at v2.
+- Reviewed consumer boundaries: unresolved quarantine currently precedes the legacy pending-phase filter; legacy evidence skips released rows and remains `ACCEPTED_UNVERIFIED`; v3 lifecycle currently reads mutable disposition as authoritative.
+- Recorded the target integration requirement: event-derived per-obligation state and evidence verification must be added to the same pinned lifecycle snapshot. Current disposition-only lifecycle logic is not implementation-compatible with the design.
+- Documentation/source review only; no source code, schema, database, migration, native operation, Service activation, or Worker execution changed.

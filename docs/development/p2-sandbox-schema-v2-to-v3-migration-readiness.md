@@ -691,3 +691,13 @@ The normative policy matrix and obligation/evidence-class registries are maintai
 - V2 phase, attempt count, timestamps, result code, and correlation ID never reduce required obligations. `RELEASED_CONFIRMED` is not proof of current absence.
 - Existing legacy evidence review remains `ACCEPTED_UNVERIFIED`; no current provider can satisfy a required event-ledger obligation. Storage quota enforcement remains a hard blocker.
 - Documentation only. Unknown mappings fail closed; active database remains v2; no source code, schema, migration, native operation, Service activation, or Worker execution changed.
+
+
+## 25.12 — Policy v1 independent coverage and current-consumer boundary
+
+- Current source has twelve registered `ResourceOperationKind` values mapping to seven resource types. The normative table and exact 72-case kind × six-phase test requirement are in Section 13 of the reconciliation design.
+- All six legacy phases produce the same required obligation set for a given resource type. In particular, `RELEASED_CONFIRMED` does not suppress quarantine obligations or prove absence.
+- `APPCONTAINER_SID`, unknown kinds, kind/resource mismatches, unsupported policy/reason, and invalid resource bindings fail preflight; the disposable test must prove the source remains valid v2 with no partial changes.
+- Existing archived-v2 recovery preserves unresolved-quarantine precedence even though its separate pending list excludes released rows. The legacy evidence adapter skips released rows and is `ACCEPTED_UNVERIFIED`; neither behavior is the new obligation policy.
+- Current v3 lifecycle still treats the mutable quarantine disposition as authoritative. It must be replaced by complete obligation-chain derivation in the same pinned SQLite snapshot before this design can be integrated.
+- This is a source-review and test-design checkpoint only. No implementation or migration is authorized.
