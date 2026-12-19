@@ -585,6 +585,114 @@ def test_migration_rejects_semantically_invalid_v2_source_without_mutation(
     finally:
         connection.close()
 
+
+def test_migration_preserves_terminal_failed_run_and_legacy_quarantine(tmp_path):
+    path = tmp_path / "terminal-failed-run.sqlite3"
+    _make_v2_database(path)
+    connection = sqlite3.connect(path)
+    try:
+        timestamp = "2026-12-19T02:00:00.000000Z"
+        failure_code = "SECURITY_GATE_UNVERIFIED"
+        connection.execute(
+            """INSERT INTO runs
+               (run_id, owner_ref, requested_profile, plugin_snapshot_sha256,
+                state, failure_code, state_version, created_at_utc, updated_at_utc,
+                expires_at_utc, recovery_required)
+               VALUES ('run-terminal-failed', 'owner-terminal', 'standard-v1', ?,
+                       'FAILED', ?, 1, ?, ?, NULL, 1)""",
+            ("9" * 64, failure_code, timestamp, timestamp),
+        )
+        connection.execute(
+            """INSERT INTO idempotency
+               (idempotency_key, request_digest, owner_ref, run_id, created_at_utc)
+               VALUES ('idem-terminal-failed', ?, 'owner-terminal',
+                       'run-terminal-failed', ?)""",
+            ("8" * 64, timestamp),
+        )
+        connection.execute(
+            """INSERT INTO transition_journal
+               (run_id, from_state, to_state, from_version, to_version,
+                reason, timestamp_utc, failure_code)
+               VALUES ('run-terminal-failed', NULL, 'REQUESTED', NULL, 0,
+                       'CREATE_RESERVED', ?, NULL)""",
+            (timestamp,),
+        )
+        connection.execute(
+            """INSERT INTO transition_journal
+               (run_id, from_state, to_state, from_version, to_version,
+                reason, timestamp_utc, failure_code)
+               VALUES ('run-terminal-failed', 'REQUESTED', 'FAILED', 0, 1,
+                       'FAILURE_RECORDED', ?, ?)""",
+            (timestamp, failure_code),
+        )
+        connection.execute(
+            """INSERT INTO resource_operations
+               (operation_id, run_id, kind, resource_key, resource_type,
+                correlation_id, phase, attempt_count, created_at_utc,
+                updated_at_utc, result_code)
+               VALUES ('op-terminal-failed', 'run-terminal-failed',
+                       'CREATE_WORKSPACE', 'workspace-terminal-failed',
+                       'WORKSPACE', 'corr-terminal-failed', 'AMBIGUOUS',
+                       2, ?, ?, ?)""",
+            (timestamp, timestamp, failure_code),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    before = _snapshot_v2(path)
+    result = migrate_disposable_v2_database(
+        path, migration_timestamp_utc=MIGRATION_TIME
+    )
+
+    assert result.archived_operation_count == 4
+    assert result.quarantine_record_count == 4
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute(
+            "SELECT * FROM runs WHERE run_id='run-terminal-failed'"
+        ).fetchone() == next(
+            row for row in before["runs"][0] if row[0] == "run-terminal-failed"
+        )
+        assert connection.execute(
+            "SELECT * FROM idempotency WHERE idempotency_key='idem-terminal-failed'"
+        ).fetchone() == next(
+            row for row in before["idempotency"][0]
+            if row[0] == "idem-terminal-failed"
+        )
+        assert connection.execute(
+            "SELECT * FROM transition_journal WHERE run_id='run-terminal-failed' "
+            "ORDER BY journal_id"
+        ).fetchall() == [
+            row for row in before["transition_journal"][0]
+            if row[1] == "run-terminal-failed"
+        ]
+        assert connection.execute(
+            "SELECT * FROM legacy_resource_operations_v2 "
+            "WHERE operation_id='op-terminal-failed'"
+        ).fetchone() == next(
+            row for row in before["resource_operations"][0]
+            if row[0] == "op-terminal-failed"
+        )
+        assert connection.execute(
+            """SELECT operation_id, run_id, reason_code, disposition
+               FROM legacy_operation_quarantine
+               WHERE operation_id='op-terminal-failed'"""
+        ).fetchone() == (
+            "op-terminal-failed", "run-terminal-failed",
+            "UNSEQUENCED_V2_HISTORY", "UNRESOLVED",
+        )
+        terminal_run = connection.execute(
+            "SELECT state, failure_code, state_version, recovery_required "
+            "FROM runs WHERE run_id='run-terminal-failed'"
+        ).fetchone()
+        assert terminal_run == ("FAILED", "SECURITY_GATE_UNVERIFIED", 1, 1)
+    finally:
+        connection.close()
+
+    assert _classify_database(path) == "v3"
+    SQLiteProductionActionSchemaV3(path)
+
 def test_harness_refuses_database_outside_system_temp_directory():
     path = Path.cwd() / "outside-migration-harness.sqlite3"
     with pytest.raises(ValueError, match="temporary directory"):

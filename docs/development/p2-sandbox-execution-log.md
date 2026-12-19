@@ -198,3 +198,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added fresh-v2 and v1→v2 disposable migration cases that verify retained idempotency uniqueness, foreign-key enforcement, Service metadata CHECK, idempotency-key primary-key enforcement, and transition-journal AUTOINCREMENT behavior after migration.
 - The test attempts invalid writes and requires SQLite integrity errors, then performs a valid journal append above a pre-migration sequence high-water mark.
 - User Windows execution pending. This complements structural DDL snapshots; it is not production durability or cutover evidence.
+
+
+### 2026-12-19 — P3 terminal Run preservation case
+
+- Added a terminal FAILED Run with a registered failure code, journal chain, idempotency binding, and ambiguous legacy resource operation to the disposable migration harness tests.
+- The test requires exact preservation of retained Run/idempotency/journal data, exact archive preservation, and an independent unresolved quarantine row despite terminal Run state.
+- Existing fixtures cover nonterminal REQUESTED and PROVISIONING Runs. Windows verification pending; no production migration or cutover.

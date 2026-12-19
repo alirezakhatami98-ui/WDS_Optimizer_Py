@@ -308,3 +308,11 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - Added fresh-v2 and v1→v2 cases that attempt invalid retained-table writes after migration: duplicate idempotency Run binding, orphan idempotency/transition-journal foreign keys, invalid Service metadata singleton and duplicate idempotency key.
 - Added a behavioral AUTOINCREMENT assertion proving a transition-journal high-water mark of 91 advances to 92 after migration.
 - The tests complement exact DDL/snapshot comparison; user Windows execution pending. No production migration or cutover.
+
+
+### P3 disposable migration harness — terminal Run preservation
+
+- Added a terminal `FAILED` Run fixture with registered failure code, exact state/version journal, idempotency binding, and an ambiguous legacy operation.
+- The migration test compares the retained Run, idempotency, and journal records exactly; verifies the archived operation is unchanged; and requires its independent unresolved quarantine row.
+- Existing fixture Runs cover nonterminal `REQUESTED` and `PROVISIONING` states. This closes the terminal/nonterminal state coverage gap without changing the production Store or initializer.
+- Windows execution pending; disposable test only, no migration cutover.
