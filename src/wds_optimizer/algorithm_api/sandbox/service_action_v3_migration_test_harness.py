@@ -179,6 +179,7 @@ def migrate_disposable_v2_database(
         None, "after_archive_rename", "after_v3_tables",
         "after_quarantine", "before_commit", "after_commit",
         "commit_error_before_durable", "commit_error_after_durable",
+        "commit_error_indeterminate",
     }
     if failpoint not in supported_failpoints:
         raise ValueError("Unknown migration harness failpoint.")
@@ -282,6 +283,18 @@ def migrate_disposable_v2_database(
                 # as lost. Reopen classification must identify the complete v3 DB.
                 raise sqlite3.OperationalError(
                     "Injected COMMIT acknowledgement loss after durable commit."
+                )
+            if failpoint == "commit_error_indeterminate":
+                # Deliberately damage only this disposable fixture after COMMIT
+                # to prove that ambiguous outcomes cannot accept a partial v3 DB.
+                damage_connection = sqlite3.connect(str(path))
+                try:
+                    damage_connection.execute("DROP TABLE action_attempts")
+                    damage_connection.commit()
+                finally:
+                    damage_connection.close()
+                raise sqlite3.OperationalError(
+                    "Injected ambiguous COMMIT with incomplete schema evidence."
                 )
         except Exception as exc:
             connection.close()

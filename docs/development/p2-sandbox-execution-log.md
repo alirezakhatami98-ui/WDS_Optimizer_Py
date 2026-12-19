@@ -130,3 +130,10 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added deterministic COMMIT-boundary exception probes: before durable COMMIT (must reopen as unchanged v2) and after durable COMMIT (must reopen and verify complete v3).
 - Boundary injections are not storage-engine COMMIT failures. Mixed/corrupt-state classification, actual storage-layer fault testing, and independent review remain open.
 - Active Service database/default initializer remain v2; no production migration or cutover.
+
+
+### 2026-12-19 — P3 mixed/corrupt classification test matrix added
+
+- Added read-only classifier cases for valid v2/v3, unsupported marker, missing required tables, v2/v3 marker mismatch, unexpected schema object, and malformed SQLite input.
+- Added an ambiguous-COMMIT probe proving that incomplete post-COMMIT schema evidence raises the indeterminate outcome.
+- New Windows test execution pending. These are schema-verifier/classifier tests, not storage-engine COMMIT fault simulation.

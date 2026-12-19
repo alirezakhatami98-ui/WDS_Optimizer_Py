@@ -509,3 +509,16 @@ Pre-commit failpoints cover archive rename, v3 table creation, quarantine insert
 - These tests exercise both sides of the COMMIT acknowledgement boundary, but **do not simulate a SQLite storage-engine or filesystem failure during COMMIT**.
 - The existing `after_commit` case remains a separate post-commit acknowledgement-loss probe.
 - Active database, initializer, v2 writers/readers, and Service composition remain unchanged. Mixed/corrupt-state classification and real storage-engine failure testing remain open.
+
+
+### P3 — mixed/corrupt schema classification tests
+
+- Added classifier tests for complete v2 and complete v3 acceptance, plus indeterminate outcomes for:
+  - unsupported schema marker;
+  - v2 marker with a required v2 table missing;
+  - v3 marker with a required v3 table missing;
+  - v3 physical schema with a v2 marker;
+  - unexpected extra schema object;
+  - malformed SQLite file.
+- Added an end-to-end ambiguous-COMMIT probe that deliberately damages only its disposable post-COMMIT fixture, then requires read-only reopen classification to raise `MigrationHarnessIndeterminate`.
+- This proves the harness does not report an incomplete v3 schema as committed. It does not simulate actual storage-engine COMMIT failure or authorize migration of an active database.

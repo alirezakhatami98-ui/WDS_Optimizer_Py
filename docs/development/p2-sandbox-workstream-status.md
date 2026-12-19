@@ -248,3 +248,12 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - Expected classification: pre-durable exception → unchanged v2 / `MigrationHarnessNotCommitted`; post-durable acknowledgement exception → complete v3 / read-only verifier.
 - This is deterministic boundary testing, not a simulated SQLite storage-engine failure. Mixed/corrupt state and actual storage-layer COMMIT faults remain open.
 - User verification at `84c8750`: focused migration harness + rename contract **14 passed in 2.26s**; five-module schema/store regression **59 passed in 4.15s**.
+
+
+### P3.3.3 — mixed/corrupt schema classification
+
+- Classifier test matrix accepts only fully verified v2 or v3 schemas.
+- Unsupported version markers, missing required tables, marker/schema disagreement, unexpected schema objects, and malformed SQLite files must classify as `indeterminate`.
+- An ambiguous-COMMIT probe with a deliberately damaged disposable v3 fixture must raise `MigrationHarnessIndeterminate`.
+- User verification at `bdfcb32`: focused tests **16 passed in 1.51s**; five-module regression **61 passed in 5.18s**. New classification tests are pending Windows execution.
+- Active schema/initializer remain v2; this remains a test-only harness.

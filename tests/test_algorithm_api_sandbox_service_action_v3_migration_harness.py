@@ -5,7 +5,9 @@ import pytest
 
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_migration_test_harness import (
     MigrationHarnessError,
+    MigrationHarnessIndeterminate,
     MigrationHarnessNotCommitted,
+    _classify_database,
     migrate_disposable_v2_database,
 )
 from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema import (
@@ -169,6 +171,76 @@ def test_postcommit_acknowledgement_loss_is_classified_by_readonly_reopen(tmp_pa
     assert result.commit_error_observed
     assert result.quarantine_record_count == 3
     SQLiteProductionActionSchemaV3(path)
+
+
+def test_classifier_accepts_only_complete_v2_or_v3_contracts(tmp_path):
+    v2_path = tmp_path / "classify-valid-v2.sqlite3"
+    _make_v2_database(v2_path)
+    assert _classify_database(v2_path) == "v2"
+
+    v3_path = tmp_path / "classify-valid-v3.sqlite3"
+    _make_v2_database(v3_path)
+    migrate_disposable_v2_database(
+        v3_path, migration_timestamp_utc=MIGRATION_TIME
+    )
+    assert _classify_database(v3_path) == "v3"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "unsupported-version",
+        "v2-missing-table",
+        "v3-missing-table",
+        "v3-with-v2-marker",
+        "v3-unexpected-table",
+        "malformed-database",
+    ],
+)
+def test_classifier_returns_indeterminate_for_mixed_or_corrupt_database(tmp_path, case):
+    path = tmp_path / f"classify-{case}.sqlite3"
+    if case == "malformed-database":
+        path.write_bytes(b"not-a-sqlite-database")
+        assert _classify_database(path) == "indeterminate"
+        return
+
+    _make_v2_database(path)
+    if case.startswith("v3-"):
+        migrate_disposable_v2_database(
+            path, migration_timestamp_utc=MIGRATION_TIME
+        )
+
+    connection = sqlite3.connect(path)
+    try:
+        if case == "unsupported-version":
+            connection.execute("PRAGMA user_version=99")
+        elif case == "v2-missing-table":
+            connection.execute("DROP TABLE resource_operations")
+        elif case == "v3-missing-table":
+            connection.execute("DROP TABLE action_attempts")
+        elif case == "v3-with-v2-marker":
+            connection.execute("PRAGMA user_version=2")
+        elif case == "v3-unexpected-table":
+            connection.execute("CREATE TABLE unexpected_migration_artifact (value TEXT)")
+        connection.commit()
+    finally:
+        connection.close()
+
+    assert _classify_database(path) == "indeterminate"
+
+
+def test_ambiguous_commit_with_incomplete_schema_raises_indeterminate(tmp_path):
+    path = tmp_path / "commit-ambiguity-indeterminate.sqlite3"
+    _make_v2_database(path)
+
+    with pytest.raises(MigrationHarnessIndeterminate):
+        migrate_disposable_v2_database(
+            path,
+            migration_timestamp_utc=MIGRATION_TIME,
+            failpoint="commit_error_indeterminate",
+        )
+
+    assert _classify_database(path) == "indeterminate"
 
 
 def test_harness_refuses_database_outside_system_temp_directory():
