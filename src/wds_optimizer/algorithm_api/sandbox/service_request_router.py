@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .service_ipc import (
@@ -17,12 +18,13 @@ from .service_ipc import (
     validate_request,
     validate_response,
 )
-from .service_run_status import RunStatusNotFound
+from .service_run_status import RunStatusNotFound, read_run_status
 from .service_startup_assessment import assess_service_startup
 from .service_store_dispatch import (
     ServiceStoreSelection,
     V2ServiceStoreSelection,
     V3ServiceStoreSelection,
+    open_service_store,
 )
 
 
@@ -138,4 +140,29 @@ class ReadOnlyServiceRequestRouter:
         return validate_response(response, request=request)
 
 
-__all__ = ["ReadOnlyServiceRequestRouter", "RunStatusReader"]
+def open_versioned_read_only_router(
+    database_path: str | Path,
+    *,
+    busy_timeout_ms: int = 5000,
+    service_instance_id: str | None = None,
+) -> ReadOnlyServiceRequestRouter:
+    """Compose the version-specific Store, status reader, and read-only router.
+
+    Store opening retains the dispatch contract: a missing/empty database may
+    initialize as v2 and a v1 database may use the established v1->v2
+    migration. A v3 database opens only the full-Service v3 stack. No v2->v3
+    migration is attempted. The router itself exposes only status operations.
+    """
+    selection = open_service_store(
+        database_path,
+        busy_timeout_ms=busy_timeout_ms,
+        service_instance_id=service_instance_id,
+    )
+    return ReadOnlyServiceRequestRouter(selection, read_run_status)
+
+
+__all__ = [
+    "ReadOnlyServiceRequestRouter",
+    "RunStatusReader",
+    "open_versioned_read_only_router",
+]
