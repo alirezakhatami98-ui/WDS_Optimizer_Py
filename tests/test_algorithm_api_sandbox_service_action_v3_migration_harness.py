@@ -257,7 +257,7 @@ def test_migration_validation_error_requires_readonly_v2_classification(
         lambda database_path: "indeterminate",
     )
 
-    with pytest.raises(MigrationHarnessIndeterminate, match="could not be proven"):
+    with pytest.raises(MigrationHarnessIndeterminate, match="did not reopen as a valid schema-v2 database"):
         migrate_disposable_v2_database(
             path,
             migration_timestamp_utc=MIGRATION_TIME,
