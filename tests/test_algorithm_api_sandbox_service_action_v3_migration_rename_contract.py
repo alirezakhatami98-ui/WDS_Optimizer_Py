@@ -88,6 +88,14 @@ def _normalized_table_sql(connection, table_name: str) -> str:
     normalized = row[0].replace(table_name, "resource_operations").replace(chr(34), "")
     return " ".join(normalized.split())
 
+def _normalized_index_sql(sql: str | None, table_name: str) -> str | None:
+    if sql is None:
+        return None
+    # SQLite rewrites this identifier when the owning table is renamed.
+    normalized = sql.replace(f'"{table_name}"', "resource_operations")
+    normalized = normalized.replace(table_name, "resource_operations")
+    return " ".join(normalized.split())
+
 
 @pytest.mark.parametrize("migrated_from_v1", [False, True], ids=["fresh-v2", "v1-to-v2"])
 def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, migrated_from_v1):
@@ -110,10 +118,13 @@ def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, mi
                     (item[0], item[1], item[2])
                     for item in connection.execute(f"PRAGMA index_info({row[1]})")
                 ),
-                connection.execute(
-                    "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
-                    (row[1],),
-                ).fetchone()[0],
+                _normalized_index_sql(
+                    connection.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                        (row[1],),
+                    ).fetchone()[0],
+                    "resource_operations",
+                ),
             )
             for row in connection.execute("PRAGMA index_list(resource_operations)")
         )
@@ -141,10 +152,13 @@ def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, mi
                     (item[0], item[1], item[2])
                     for item in connection.execute(f"PRAGMA index_info({row[1]})")
                 ),
-                connection.execute(
-                    "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
-                    (row[1],),
-                ).fetchone()[0],
+                _normalized_index_sql(
+                    connection.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                        (row[1],),
+                    ).fetchone()[0],
+                    "legacy_resource_operations_v2",
+                ),
             )
             for row in connection.execute(
                 "PRAGMA index_list(legacy_resource_operations_v2)"
