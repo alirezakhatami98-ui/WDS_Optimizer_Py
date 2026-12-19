@@ -313,9 +313,32 @@ def _capture_non_archive_service_contract(connection):
         foreign_keys = tuple(
             tuple(row) for row in connection.execute(f"PRAGMA foreign_key_list({table})")
         )
-        snapshot[table] = (
-            table_sql, tuple(rows), tuple(sorted(indexes)), foreign_keys,
+        triggers = tuple(
+            tuple(row)
+            for row in connection.execute(
+                "SELECT type, name, tbl_name, sql FROM sqlite_master "
+                "WHERE type='trigger' AND tbl_name=? ORDER BY name",
+                (table,),
+            )
         )
+        snapshot[table] = (
+            table_sql, tuple(rows), tuple(sorted(indexes)), foreign_keys, triggers,
+        )
+
+    # AUTOINCREMENT state is stored outside the table rows in sqlite_sequence.
+    sequence_exists = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+    ).fetchone()
+    snapshot["sqlite_sequence"] = (
+        tuple(
+            tuple(row)
+            for row in connection.execute(
+                "SELECT name, seq FROM sqlite_sequence ORDER BY name"
+            )
+        )
+        if sequence_exists is not None
+        else None
+    )
     return snapshot
 
 
