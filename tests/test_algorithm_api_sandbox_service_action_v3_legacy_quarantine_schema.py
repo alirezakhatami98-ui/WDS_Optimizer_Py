@@ -38,7 +38,6 @@ def _seed_workspace_obligation(connection):
            VALUES ('legacy-1', 'run-1', 'UNSEQUENCED_V2_HISTORY', 'UNRESOLVED', 't')"""
     )
     connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_insert")
-    connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_insert")
     connection.execute(
         """INSERT INTO legacy_quarantine_obligations (
             obligation_id, operation_id, run_id, obligation_kind,
@@ -49,11 +48,6 @@ def _seed_workspace_obligation(connection):
             'WORKSPACE', 'workspace-1', 'LEGACY_QUARANTINE_OBLIGATIONS_V1',
             1, 'RESOURCE_IDENTITY', '["WORKSPACE_IDENTITY"]'
         )"""
-    )
-    connection.execute(
-        """CREATE TRIGGER legacy_quarantine_obligations_no_insert
-           BEFORE INSERT ON legacy_quarantine_obligations
-           BEGIN SELECT RAISE(ABORT, 'legacy quarantine obligations are immutable'); END"""
     )
     connection.execute(
         """CREATE TRIGGER legacy_quarantine_obligations_no_insert
