@@ -177,7 +177,7 @@ class BackendAssessment:
     issue_codes: tuple[str, ...] = ()
 
     def __post_init__(self):
-        if self.signature_valid not in (True, False, None):
+        if self.signature_valid is not None and type(self.signature_valid) is not bool:
             raise EvidenceContractError("signature_valid must be true, false, or unavailable.")
         for field, enum_type in (
             ("provider_trust", ProviderTrust), ("capability", Capability),

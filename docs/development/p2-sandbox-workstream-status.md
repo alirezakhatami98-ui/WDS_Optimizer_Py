@@ -435,3 +435,6 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Added closed result states ACCEPTED, REJECTED, INCOMPLETE, STALE, UNTRUSTED_PROVIDER, CONFLICT, and UNAVAILABLE. Without an injected backend the result is always UNAVAILABLE.
 - The deterministic fake backend is test-only. No production cryptographic profile, trust registry, challenge service, evidence store, provider, event-write API, actor authorization, Lifecycle integration, migration, or active DB behavior exists. No quarantine can be cleared by this slice.
 - Windows tests pending. Storage Policy and Service Identity remain blocked.
+
+
+- Evidence verifier contract follow-up: backend signature validity is now strictly typed as Boolean-or-unavailable; integer/string substitutes are rejected. This remains a pure contract, not production trust.

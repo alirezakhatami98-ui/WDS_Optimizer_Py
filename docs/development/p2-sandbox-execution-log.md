@@ -318,3 +318,9 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added deterministic fake-backend tests only. The fake is not production trust and is not connected to Lifecycle, event writes, actor authorization, Service ingress, evidence storage, migration, or active DB.
 - No native provider, production crypto profile, trust root, challenge/revocation service, or resource-semantic verifier was implemented.
 - Local Windows test execution pending.
+
+
+### P3 evidence verifier backend-result type hardening
+
+- Rejected non-Boolean values for the backend `signature_valid` field, including integers `0` and `1` that compare equal to Python Booleans.
+- Added adversarial tests for integer and string substitutes. No backend trust, provider authentication, Lifecycle integration, or production authority was added.

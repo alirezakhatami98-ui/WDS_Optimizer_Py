@@ -179,3 +179,11 @@ def test_invalid_nonce_sequence_and_noncanonical_time_rejected():
 def test_evidence_class_policy_requires_positive_age_and_duration():
     with pytest.raises(ValueError):
         EvidenceClassPolicy("WORKSPACE_IDENTITY","policy-v1",timedelta(0),timedelta(seconds=1),timedelta(seconds=1))
+
+@pytest.mark.parametrize("value", [0, 1, "true", "false"])
+def test_backend_signature_valid_rejects_non_boolean_values(value):
+    with pytest.raises(ValueError, match="signature_valid"):
+        BackendAssessment(
+            value, ProviderTrust.TRUSTED, Capability.AUTHORIZED,
+            Challenge.VALID, Revocation.CURRENT, Proposition.ACCEPTED,
+        )

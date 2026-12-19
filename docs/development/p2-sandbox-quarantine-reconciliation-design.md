@@ -632,3 +632,9 @@ The immutable envelope binds the exact Service, Run, operation, obligation, poli
 Freshness is supplied by a versioned evidence-class policy; the verifier rejects excessive observation age, collection duration, future timestamps, and expired evidence. The backend must explicitly report signature validity, provider trust, capability authorization, challenge validity/replay, current revocation state, and proposition semantics. These gates map to the closed result states ACCEPTED, REJECTED, INCOMPLETE, STALE, UNTRUSTED_PROVIDER, CONFLICT, and UNAVAILABLE. Missing backend or unavailable dependencies cannot produce ACCEPTED.
 
 **Trust boundary:** no production cryptographic profile, trust registry, challenge issuer/consumer, revocation service, evidence object store, or native semantic provider is implemented. The deterministic fake backend exists only in tests and must never be wired into production. An injected backend is a privileged Service-owned boundary and requires independent platform/security review. The module is not connected to event writes, actor authorization, lifecycle, recovery, migration, or active databases. This slice cannot clear any quarantine. Storage Policy and Service Identity remain blocked.
+
+
+### P3 evidence-envelope verifier — strict backend result typing
+
+- Tightened the backend assessment contract so `signature_valid` accepts only an actual Boolean or `None`; Python integers such as `0` and `1` are not accepted through Boolean equality semantics.
+- Added negative tests for integer and string substitutes. This is input-contract hardening only; it does not authenticate a backend or make a test backend trusted.
