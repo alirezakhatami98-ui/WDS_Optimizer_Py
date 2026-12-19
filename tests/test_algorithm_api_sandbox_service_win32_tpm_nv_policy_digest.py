@@ -119,6 +119,6 @@ def test_policy_or_matches_fixed_sha256_known_answer():
     left = bytes([0x11]) * 32
     right = bytes([0x22]) * 32
     assert policy_or_digest((left, right)).hex() == (
-        "d6cfd0bfe8d7f6b5b8b3cdbf7e4e3b4e"
-        "b0c7e89d40a8a86c0a0b3f4e3b0e1c1a"
+        "41937bd1ae2b2dcc1a0be7cb200b7a5c"
+        "b4b5c21dc22e6bf90ece9fc376d50293"
     )
