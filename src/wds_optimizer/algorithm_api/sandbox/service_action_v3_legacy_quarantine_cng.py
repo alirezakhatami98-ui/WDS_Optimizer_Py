@@ -163,7 +163,7 @@ class CngEcdsaP256Verifier:
         algorithm_handle = self._api.open_algorithm_provider()
         key_handle = None
         result = None
-        primary_error = None
+        primary_error: BaseException | None = None
         try:
             key_handle = self._api.import_public_key(algorithm_handle, public_blob)
             status = int(self._api.verify_signature(key_handle, digest, signature)) & 0xFFFFFFFF
@@ -173,7 +173,7 @@ class CngEcdsaP256Verifier:
                 result = False
             else:
                 raise CngStatusError("BCryptVerifySignature", status)
-        except Exception as exc:
+        except BaseException as exc:
             primary_error = exc
 
         cleanup_failures: list[Exception] = []
