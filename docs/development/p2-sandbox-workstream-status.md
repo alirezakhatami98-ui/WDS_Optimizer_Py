@@ -498,3 +498,12 @@ The next design slice is a separate append-only, event-derived reconciliation le
 ### Protected-store contract — Service SID syntax hardening
 
 The injected reader contract now requires a canonical Windows service SID shape (`S-1-5-80-` plus exactly five unsigned 32-bit subauthorities, without leading-zero aliases). Both the expected running identity and the native attestation are checked before identity comparison. This prevents a generic token string or malformed SID from being treated as the Service identity. Tests cover malformed shape, leading zeros, wrong SID authority, and subauthority overflow.
+
+
+### Protected Registry read-contract hardening
+
+- Corrected the malformed-reader-response test so a valid canonical Service SID reaches the reader-response validation path.
+- File identity now preserves the complete Windows `FILE_ID_INFO` identity: 64-bit volume serial plus 128-bit file ID.
+- The independently protected revision anchor now binds the exact registry SHA-256 as well as revision and trust-policy version; the Python candidate contract rejects a mismatch between anchor digest and bytes returned.
+- These are contract-level checks only. All attestations remain untrusted claims, every successful result remains CANDIDATE_ONLY, and no native reader or protected anchor exists.
+- Native implementation must use same-handle bounded reads, OS owner/DACL readback, actual restricted-token inspection, protected parent traversal, and independently verified anchor provenance. Native tests belong in a disposable VM, not the user's workstation.

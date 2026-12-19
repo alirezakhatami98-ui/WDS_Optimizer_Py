@@ -391,3 +391,12 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 ### Protected-store contract — Service SID syntax hardening
 
 The injected reader contract now requires a canonical Windows service SID shape (`S-1-5-80-` plus exactly five unsigned 32-bit subauthorities, without leading-zero aliases). Both the expected running identity and the native attestation are checked before identity comparison. This prevents a generic token string or malformed SID from being treated as the Service identity. Tests cover malformed shape, leading zeros, wrong SID authority, and subauthority overflow.
+
+
+### P4 — Protected Registry contract hardening
+
+- Corrected the malformed-reader-response fixture to use a valid canonical Service SID so malformed response shape is actually tested.
+- Changed file identity from a truncated pair of integers to the full `FILE_ID_INFO` identity: 64-bit volume serial and 128-bit file ID.
+- Added an independent revision-anchor registry digest and require it to equal SHA-256 of the exact bytes returned by the reader. Revision and policy equality alone are not sufficient content binding.
+- Documented native-reader constraints: same-handle bounded read, owner/DACL retrieval from handles, restricted token inspection, parent-component/reparse validation, hard-link and file identity checks, and anchor provenance.
+- No native reader, SCM Service, ACL change, machine registry, protected anchor, or privileged operation was implemented or executed.
