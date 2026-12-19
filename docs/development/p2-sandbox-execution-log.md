@@ -330,3 +330,11 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 
 - Corrected the Backend protocol/invocation to pass `EvidenceBundle.signature`; previously the backend could not verify the detached signature because it was not supplied.
 - Added a regression test for exact signature delivery. No cryptographic verification or production trust was added.
+
+
+### 2026-12-19 — P3 evidence signature cryptographic profile frozen
+
+- Selected ECDSA P-256 with SHA-256 through Windows CNG as the only v1 signature profile; specified domain-separated canonical signing bytes, 64-byte fixed-width P1363 signature, canonical unpadded Base64url encoding, and low-S requirement.
+- Defined exact public-key encoding and thumbprint, closed provider/key registry scope, out-of-band trust provisioning, protected-storage prerequisite, monotonic key rotation, and terminal revocation semantics.
+- Reviewed Microsoft CNG documentation for ECDSA P-256, ECC public-key blob layout, key import, and signature verification.
+- No crypto dependency, key material, CNG implementation, trust registry, Service identity, provider ingress, or Lifecycle integration was added. Known-answer vectors and native Windows interoperability are mandatory next gates; no quarantine can be cleared.

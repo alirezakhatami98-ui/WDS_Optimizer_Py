@@ -645,3 +645,45 @@ Freshness is supplied by a versioned evidence-class policy; the verifier rejects
 - Source review found the backend received canonical signed bytes but not the detached `EvidenceBundle.signature`, making cryptographic signature verification impossible through the declared interface.
 - The backend protocol and invocation now pass the exact bundle signature separately; a regression test asserts exact delivery.
 - This closes an interface omission only. It does not choose a cryptographic algorithm, implement signature verification, establish provider trust, or enable lifecycle reconciliation.
+
+
+## 20. Cryptographic profile decision — evidence signatures v1
+
+### 20.1 Selected profile
+
+Freeze one non-negotiated profile for the first Windows implementation:
+
+- Profile ID and exact envelope `signature_algorithm`: `WDS-ECDSA-P256-SHA256-CNG-P1363-LOW-S-V1`.
+- Signature primitive: ECDSA over NIST P-256 with SHA-256, using Windows CNG's `BCRYPT_ECDSA_P256_ALGORITHM` and `BCryptVerifySignature`.
+- The verifier hashes the profile-defined signing message with SHA-256 and passes the resulting 32-byte digest to CNG. No DER, RSA, EdDSA, HMAC, algorithm negotiation, or fallback is accepted by this profile.
+- Signing message: ASCII domain separator `WDS-LEGACY-QUARANTINE-EVIDENCE-V1\0`, followed by the canonical envelope byte length as an unsigned 64-bit big-endian integer, followed by the exact canonical envelope bytes. Payload bytes are bound through the envelope's SHA-256 payload digest.
+- Binary signature representation: exactly 64 bytes, fixed-width big-endian `r || s` (32 bytes each), corresponding to the P-256 ECDSA pair. The wire text is canonical unpadded Base64url; decoding must produce exactly 64 bytes and re-encoding must reproduce the input exactly.
+- Canonical signature constraint: `1 <= r < n` and `1 <= s <= floor(n/2)`, where `n` is the P-256 subgroup order. Reject non-canonical/high-S signatures before CNG verification. Signers must normalize to low-S.
+- Public key representation in the trust registry: SEC1 uncompressed point, exactly 65 bytes (`0x04 || X[32] || Y[32]`); reject any other encoding, invalid point, or curve. Registry key thumbprint is SHA-256 over these exact 65 bytes. The CNG adapter converts the validated point to the documented `BCRYPT_ECCPUBLIC_BLOB` structure for import.
+
+This is a fixed profile, not a claim that CNG itself provides the entire trust decision. Microsoft documents the P-256 ECDSA CNG algorithm identifier, ECC public-key blob coordinates, and BCrypt signature verification API. The target Windows matrix and exact raw-signature interoperability must still be verified by known-answer tests and a native Windows probe before the adapter is accepted. See Microsoft CNG references: algorithm identifiers, ECC key blob layout, BCryptImportKeyPair, and BCryptVerifySignature.
+
+### 20.2 Provider key registry contract
+
+The host verifier resolves `(provider_id, key_id, trust_policy_version)` only through a closed, locally protected registry. The envelope never supplies or creates trust. Each immutable key record binds:
+
+- provider ID, key ID, public-key thumbprint, and exact public key;
+- allowed evidence classes, resource types, Service instance scope, and capability IDs;
+- activation time, retirement time, and explicit state;
+- registry revision and trust-policy version.
+
+Key IDs are never reused. Trust is provisioned out-of-band by a reviewed deployment/administrative process; no trust-on-first-use, self-registration, remote key download, or bundle-carried trust anchor is allowed. Registry storage must be outside user-writable project/config paths, protected by the eventual Service identity's ACL, and have its effective ACL read back and checked. Until a protected Service identity and provisioning path exist, the registry remains a design contract and no key is trusted.
+
+Rotation is explicit and monotonic: a retired key may be considered only for evidence whose signed collection interval is wholly within that key's authorized validity window and whose policy explicitly permits historical verification. Revocation is terminal for acceptance; revoked keys never satisfy obligations, including historical ones, unless a separately reviewed incident policy explicitly says otherwise. Registry rollback, duplicate key IDs, unknown policy versions, overlapping ambiguous records, stale registry snapshots, or missing revocation state fail closed.
+
+Provider signature validity, provider identity/integrity, capability authorization, challenge/replay, revocation, and proposition semantics remain separate required gates. A valid signature alone does not establish any of the latter. The operator/Service actor authorization remains an independent trust path.
+
+### 20.3 Implementation constraints and acceptance gates
+
+1. Add pure profile constants, strict Base64url/P-256 scalar/low-S validation, domain-separated signing-message construction, and published deterministic test vectors. No private key or production trust anchor belongs in the repository.
+2. Implement an injected CNG adapter using BCrypt only after the pure vectors pass. Import public keys only; the verifier must never load provider private keys. Check every NTSTATUS and every native handle close; preserve primary and cleanup failures.
+3. Test CNG import/verify with a known-answer vector, altered message, altered signature, wrong key, malformed point, high-S, truncated/oversized encoding, and unsupported algorithm. A native Windows test must prove exact signature-format interoperability; Mock tests alone are insufficient.
+4. Add a protected registry reader and provisioning/rotation/revocation design only after Service identity, installation ACL, and authenticated provider ingress are defined and tested. Never accept a registry path or trust anchor supplied by an evidence bundle.
+5. Keep the fake backend test-only. Do not connect this profile, CNG adapter, or registry to Lifecycle, reconciliation writes, active databases, migration, Worker, or native resource cleanup until independent security review approves the entire trust chain.
+
+No cryptography dependency is added: the selected verification primitive is Windows CNG. Non-Windows tests must use deterministic vectors and injected API doubles, not an alternate production crypto implementation. The actual signer/provider key lifecycle is outside this verifier and remains unimplemented. This decision does not assert FIPS validation, TPM-backed key storage, protected Service identity, or Stage 3 readiness.

@@ -441,3 +441,11 @@ The next design slice is a separate append-only, event-derived reconciliation le
 
 
 - Evidence backend interface now receives the exact detached bundle signature alongside canonical signed bytes; signature verification remains unimplemented pending a reviewed cryptographic profile and trusted provider implementation.
+
+
+### P3 evidence cryptographic profile decision
+
+- Selected a single Windows-native verification profile: ECDSA P-256 / SHA-256 through CNG, with a domain-separated canonical envelope message, fixed-width 64-byte P1363 `r || s`, canonical unpadded Base64url transport, and low-S enforcement.
+- Specified exact public-key encoding, thumbprint, closed provider/key registry fields, out-of-band trust provisioning, scoped capabilities, monotonic rotation/revocation, and fail-closed registry behavior.
+- No crypto dependency or private key was added. CNG adapter, protected registry, Service identity/ACL, provider ingress, and native interoperability tests remain unimplemented. Profile implementation must pass known-answer vectors and a native Windows CNG probe before acceptance.
+- The profile is not wired to Lifecycle or event writes; fake backend remains test-only and no quarantine can be cleared.
