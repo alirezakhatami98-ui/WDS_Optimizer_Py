@@ -24,6 +24,24 @@ from .service_win32_protected_file_api import (
 
 MAX_PATH_COMPONENTS = 16
 MAX_COMPONENT_CHARS = 64
+
+# NtCreateFile user-mode relative-open profile. Deliberately omit both
+# FILE_DIRECTORY_FILE and FILE_NON_DIRECTORY_FILE: the published winternl
+# compatibility list does not establish their combination with
+# FILE_OPEN_REPARSE_POINT. Open the final component without normal reparse
+# processing, then classify the returned handle from metadata.
+NT_FILE_OPEN = 0x00000001
+NT_FILE_SHARE_READ = 0x00000001
+NT_FILE_OPEN_REPARSE_POINT = 0x00200000
+NT_FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020
+NT_OBJ_CASE_INSENSITIVE = 0x00000040
+NT_FILE_READ_DATA = 0x00000001
+NT_FILE_TRAVERSE = 0x00000020
+NT_FILE_READ_ATTRIBUTES = 0x00000080
+NT_SYNCHRONIZE = 0x00100000
+NT_RELATIVE_CREATE_OPTIONS = NT_FILE_OPEN_REPARSE_POINT | NT_FILE_SYNCHRONOUS_IO_NONALERT
+NT_DIRECTORY_DESIRED_ACCESS = NT_FILE_TRAVERSE | NT_FILE_READ_ATTRIBUTES | NT_SYNCHRONIZE
+NT_REGISTRY_FILE_DESIRED_ACCESS = NT_FILE_READ_DATA | NT_FILE_READ_ATTRIBUTES | NT_SYNCHRONIZE
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z", re.ASCII)
 _RESERVED_DOS_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL"}
@@ -47,14 +65,22 @@ class ProtectedPathCleanupError(ProtectedPathError):
 class ProtectedPathApi(Protocol):
     """Required semantics for a future native handle-relative opener.
 
-    open_directory_relative must use one component relative to parent_handle,
-    FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_DIRECTORY_FILE, read/traverse/
-    attribute access only, and FILE_SHARE_READ only. It must not follow a
-    reparse point and must return the handle to the component itself.
+    Both relative-open methods must use exactly one component relative to
+    parent_handle, FILE_OPEN, OBJ_CASE_INSENSITIVE, FILE_OPEN_REPARSE_POINT,
+    FILE_SYNCHRONOUS_IO_NONALERT, and FILE_SHARE_READ only. They must omit
+    FILE_DIRECTORY_FILE and FILE_NON_DIRECTORY_FILE, then classify the opened
+    handle from metadata. Directory opens request only FILE_TRAVERSE,
+    FILE_READ_ATTRIBUTES, and SYNCHRONIZE. File opens request only
+    FILE_READ_DATA, FILE_READ_ATTRIBUTES, and SYNCHRONIZE. No create, write,
+    delete, or security-descriptor mutation rights are requested.
 
-    open_file_relative has the same relative-name and no-follow requirements,
-    with FILE_NON_DIRECTORY_FILE and read-data/read-attributes access only.
-    Both methods must deny write/delete sharing and must never create objects.
+    FILE_OPEN_REPARSE_POINT opens the final reparse component itself rather
+    than performing normal reparse processing; the coordinator rejects it
+    after inspecting the handle. The native API must not treat this as a
+    universal guarantee across arbitrary file systems or filter drivers.
+    Parent-directory mutation is a separate threat: protected parent ACLs
+    must prevent untrusted write-attributes/delete/reparse changes. Share
+    mode alone does not prove that no pre-existing writer exists.
     close_handle raises on failure and does not silently report success.
     """
 
@@ -175,6 +201,8 @@ def _inspect_directory(api: ProtectedPathApi, handle: int) -> DirectoryHandleObs
         raise ProtectedPathError("Directory metadata fields are invalid.")
     if not standard.directory or not (attributes.file_attributes & FILE_ATTRIBUTE_DIRECTORY):
         raise ProtectedPathError("A path component is not a directory.")
+    if standard.number_of_links != 1:
+        raise ProtectedPathError("A path directory must have exactly one link.")
     if attributes.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT:
         raise ProtectedPathError("A path component is a reparse point.")
     if standard.delete_pending:
@@ -281,5 +309,15 @@ __all__ = [
     "ProtectedPathCleanupError",
     "ProtectedPathError",
     "ProtectedPathHandleSet",
+    "NT_DIRECTORY_DESIRED_ACCESS",
+    "NT_FILE_OPEN",
+    "NT_FILE_OPEN_REPARSE_POINT",
+    "NT_FILE_READ_ATTRIBUTES",
+    "NT_FILE_SHARE_READ",
+    "NT_FILE_SYNCHRONOUS_IO_NONALERT",
+    "NT_OBJ_CASE_INSENSITIVE",
+    "NT_REGISTRY_FILE_DESIRED_ACCESS",
+    "NT_RELATIVE_CREATE_OPTIONS",
+    "NT_SYNCHRONIZE",
     "open_fixed_relative_registry_file",
 ]

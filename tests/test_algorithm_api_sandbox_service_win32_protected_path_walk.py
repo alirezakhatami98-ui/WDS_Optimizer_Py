@@ -13,7 +13,33 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_protected_path_walk impor
     ProtectedPathCleanupError,
     ProtectedPathError,
     open_fixed_relative_registry_file,
+    NT_DIRECTORY_DESIRED_ACCESS,
+    NT_FILE_OPEN,
+    NT_FILE_OPEN_REPARSE_POINT,
+    NT_FILE_READ_ATTRIBUTES,
+    NT_FILE_SHARE_READ,
+    NT_FILE_SYNCHRONOUS_IO_NONALERT,
+    NT_OBJ_CASE_INSENSITIVE,
+    NT_REGISTRY_FILE_DESIRED_ACCESS,
+    NT_RELATIVE_CREATE_OPTIONS,
+    NT_SYNCHRONIZE,
 )
+
+
+def test_relative_ntcreatefile_policy_uses_documented_read_only_open_shape():
+    assert NT_FILE_OPEN == 0x00000001
+    assert NT_FILE_SHARE_READ == 0x00000001
+    assert NT_OBJ_CASE_INSENSITIVE == 0x00000040
+    assert NT_RELATIVE_CREATE_OPTIONS == 0x00200020
+    assert NT_FILE_OPEN_REPARSE_POINT == 0x00200000
+    assert NT_FILE_SYNCHRONOUS_IO_NONALERT == 0x00000020
+    assert NT_SYNCHRONIZE == 0x00100000
+    assert NT_DIRECTORY_DESIRED_ACCESS == 0x001000A0
+    assert NT_REGISTRY_FILE_DESIRED_ACCESS == 0x00100081
+    assert NT_DIRECTORY_DESIRED_ACCESS & 0x00000001 == 0
+    assert NT_REGISTRY_FILE_DESIRED_ACCESS & 0x00000002 == 0
+    assert NT_RELATIVE_CREATE_OPTIONS & 0x00000001 == 0
+    assert NT_RELATIVE_CREATE_OPTIONS & 0x00000040 == 0
 
 
 class FakePathApi:
@@ -147,6 +173,21 @@ def test_rejects_malformed_root_directory_metadata():
     api = FakePathApi()
     api.get_file_standard_info = lambda handle: FileStandardInfo(True, 1, False, True)
     with pytest.raises(ProtectedPathError, match="metadata fields"):
+        open_fixed_relative_registry_file(api, 10, ("registry.json",))
+
+
+def test_rejects_directory_with_multiple_links():
+    api = FakePathApi()
+    original = api.get_file_standard_info
+
+    def multiple_links(handle):
+        info = original(handle)
+        if handle == 10:
+            return FileStandardInfo(info.end_of_file, 2, info.delete_pending, info.directory)
+        return info
+
+    api.get_file_standard_info = multiple_links
+    with pytest.raises(ProtectedPathError, match="exactly one link"):
         open_fixed_relative_registry_file(api, 10, ("registry.json",))
 
 

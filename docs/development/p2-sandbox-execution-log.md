@@ -416,3 +416,11 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Added canonical component validation, same-volume and unique-directory identity checks, reparse/directory/delete-pending rejection, bounded final-file snapshot integration, and explicit child-handle ownership.
 - Added reverse-order cleanup and fail-stop quarantine for uncertain close failures, plus Mock tests for malformed paths, reparse parents, volume changes, ancestor aliases, open failures, and cleanup failures.
 - This is a traversal coordinator contract only. No native relative-open adapter, root-path bootstrap, owner/DACL/token verifier, revision-anchor source, trust decision, Service installation, or machine ACL change was added.
+
+### 2026-12-20 — P4 NtCreateFile relative-open profile correction
+
+- Reviewed Microsoft's user-mode/WDK NtCreateFile documentation and related Microsoft Q&A clarification.
+- Removed the undocumented FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT and FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT assumptions from the proposed contract. The candidate profile omits both type-enforcement flags and classifies the opened handle from metadata.
+- Added exact read-only access/share/create constants and tests; directory handles must have exactly one link.
+- Documented that the public contract does not guarantee an atomic object/effect boundary against concurrent parent reparse conversion. Protected parent ACLs are a mandatory precondition; FILE_SHARE_READ alone is not proof.
+- No native NtCreateFile implementation or probe was added. Native qualification remains limited to disposable VM and target matrix.

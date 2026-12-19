@@ -521,3 +521,10 @@ Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platfo
 - Validates every directory handle's type, directory/reparse/delete-pending metadata, 128-bit file identity, and same-volume binding; final file uses the bounded snapshot reader.
 - Child handles remain pinned as a set; cleanup is reverse-order and uncertain close failures quarantine handles without retry.
 - Mock tests only. No native NtCreateFile implementation, root-path bootstrap, owner/DACL/token checks, revision anchor, trust, Service installation, or machine ACL change.
+
+### P4 — NtCreateFile relative-open contract correction
+
+- Corrected the proposed native flags after reviewing Microsoft's published NtCreateFile compatibility documentation: do not combine FILE_DIRECTORY_FILE with FILE_OPEN_REPARSE_POINT; omit both type-enforcement flags and classify the returned handle from metadata.
+- Frozen the candidate read-only profile: FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, OBJ_CASE_INSENSITIVE, FILE_SHARE_READ, and only the required read/traverse/attribute/synchronize access masks.
+- Recorded the remaining parent-directory race boundary: a retained RootDirectory does not have a published universal object-or-refusal guarantee against concurrent parent reparse conversion. Protected parent ACLs are mandatory; share mode alone is insufficient.
+- Pure policy constants and Mock tests only. No NtCreateFile native call, root bootstrap, ACL/token verification, Service, or native probe.
