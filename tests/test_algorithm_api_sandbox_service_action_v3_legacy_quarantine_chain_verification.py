@@ -149,13 +149,14 @@ def test_verifier_reports_semantically_invalid_decision_digest(tmp_path):
 def test_verifier_reports_event_without_obligation(tmp_path):
     path = _database(tmp_path)
     connection = sqlite3.connect(path)
-    connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_insert")
+    # Construct deliberate on-disk corruption with FK enforcement disabled
+    # before the transaction begins; normal application connections keep it on.
+    connection.execute("PRAGMA foreign_keys=OFF")
+    _insert_event(connection, _event())
+    connection.execute("DROP TRIGGER legacy_quarantine_obligations_no_delete")
     connection.execute(
         "DELETE FROM legacy_quarantine_obligations WHERE obligation_id='obligation-1'"
     )
-    # The event table's foreign key is enabled only on this connection.
-    connection.execute("PRAGMA foreign_keys=OFF")
-    _insert_event(connection, _event())
     connection.commit()
     connection.close()
 
