@@ -386,3 +386,8 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - The reader revalidates the registry's exact revision/policy and content digest before returning a candidate.
 - Missing reader/read failure maps to UNAVAILABLE; malformed or failed gates map to REJECTED. No result can be trusted: the only positive status is CANDIDATE_ONLY.
 - This is not a native attestation verifier. There is no Windows reader, SCM Service, protected anchor, ACL setup, or production trust path. Native identity/ACL and anchor tests remain mandatory.
+
+
+### Protected-store contract — Service SID syntax hardening
+
+The injected reader contract now requires a canonical Windows service SID shape (`S-1-5-80-` plus exactly five unsigned 32-bit subauthorities, without leading-zero aliases). Both the expected running identity and the native attestation are checked before identity comparison. This prevents a generic token string or malformed SID from being treated as the Service identity. Tests cover malformed shape, leading zeros, wrong SID authority, and subauthority overflow.

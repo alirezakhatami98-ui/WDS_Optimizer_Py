@@ -214,3 +214,8 @@ Added a platform-neutral read contract in `service_action_v3_legacy_quarantine_p
 Any missing, malformed, mismatched, or negative claim rejects the snapshot. Reader absence or read failure is UNAVAILABLE. A complete observation is still only `CANDIDATE_ONLY`; `trusted` is permanently false. The attestation is an assertion from the future native adapter, not self-authenticating evidence. There is no filesystem/Win32 reader, protected anchor, Service identity, ACL provisioning, or trust decision in this implementation. A fake reader exists only in unit tests.
 
 The next gate is to design and independently review a disposable-VM native probe for the actual Service token, SCM configuration, owner/DACL readback, parent components, reparse/hard-link resistance, read-only access, and revision-anchor provenance. Do not install a Service or change machine ACLs on the user's workstation.
+
+
+### Protected-store contract — Service SID syntax hardening
+
+The injected reader contract now requires a canonical Windows service SID shape (`S-1-5-80-` plus exactly five unsigned 32-bit subauthorities, without leading-zero aliases). Both the expected running identity and the native attestation are checked before identity comparison. This prevents a generic token string or malformed SID from being treated as the Service identity. Tests cover malformed shape, leading zeros, wrong SID authority, and subauthority overflow.

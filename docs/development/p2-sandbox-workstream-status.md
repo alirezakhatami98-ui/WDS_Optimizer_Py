@@ -493,3 +493,8 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Reader absence/failure is UNAVAILABLE; malformed or negative attestations are REJECTED. Even a complete attestation returns only CANDIDATE_ONLY and `trusted=False`.
 - There is no native filesystem/Win32 reader, authenticated attestation producer, SCM Service, protected revision anchor, ACL provisioning, evidence-backend wiring, or Lifecycle integration. Unit fakes do not establish native security.
 - User Windows test evidence pending.
+
+
+### Protected-store contract — Service SID syntax hardening
+
+The injected reader contract now requires a canonical Windows service SID shape (`S-1-5-80-` plus exactly five unsigned 32-bit subauthorities, without leading-zero aliases). Both the expected running identity and the native attestation are checked before identity comparison. This prevents a generic token string or malformed SID from being treated as the Service identity. Tests cover malformed shape, leading zeros, wrong SID authority, and subauthority overflow.

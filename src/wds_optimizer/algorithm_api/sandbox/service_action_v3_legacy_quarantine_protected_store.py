@@ -25,6 +25,7 @@ SYSTEM_SID = "S-1-5-18"
 MAX_FILE_ID = (1 << 64) - 1
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_SERVICE_SID = re.compile(r"^S-1-5-80-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})$")
 
 
 class ProtectedStoreContractError(ValueError):
@@ -114,6 +115,13 @@ _REQUIRED_TRUE_FIELDS = (
 )
 
 
+def _valid_service_sid(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    match = _SERVICE_SID.fullmatch(value)
+    return match is not None and all(int(part) <= 0xFFFFFFFF for part in match.groups())
+
+
 def _valid_file_identity(value: object) -> bool:
     return (
         isinstance(value, tuple)
@@ -146,7 +154,7 @@ def read_protected_registry_candidate(
         return ProtectedRegistryCandidate(
             ProtectedStoreStatus.UNAVAILABLE, None, "PROTECTED_STORE_READER_UNAVAILABLE"
         )
-    if not isinstance(expected_service_sid, str) or not _TOKEN.fullmatch(expected_service_sid):
+    if not _valid_service_sid(expected_service_sid):
         return _rejected("EXPECTED_SERVICE_SID_INVALID")
     try:
         observation = reader.read_snapshot()
@@ -167,6 +175,8 @@ def read_protected_registry_candidate(
         return _rejected("PROTECTED_REGISTRY_OWNER_MISMATCH")
     if attestation.dacl_policy_id != DACL_POLICY_ID:
         return _rejected("PROTECTED_REGISTRY_DACL_POLICY_MISMATCH")
+    if not _valid_service_sid(attestation.service_sid):
+        return _rejected("PROTECTED_SERVICE_IDENTITY_INVALID")
     if attestation.service_sid != expected_service_sid:
         return _rejected("PROTECTED_SERVICE_IDENTITY_MISMATCH")
     for field in _REQUIRED_TRUE_FIELDS:

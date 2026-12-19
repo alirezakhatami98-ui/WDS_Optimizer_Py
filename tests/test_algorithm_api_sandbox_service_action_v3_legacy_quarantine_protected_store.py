@@ -194,7 +194,7 @@ def test_invalid_protected_store_claims_reject(changes, code):
 def test_service_sid_must_match_expected_running_identity():
     reader = valid_reader()
     result = read_protected_registry_candidate(
-        reader, expected_service_sid="S-1-5-80-999", now_utc=NOW
+        reader, expected_service_sid="S-1-5-80-1-2-3-4-5", now_utc=NOW
     )
     assert result.status is ProtectedStoreStatus.REJECTED
     assert result.issue_code == "PROTECTED_SERVICE_IDENTITY_MISMATCH"
@@ -224,3 +224,30 @@ def test_no_registry_snapshot_can_become_trusted_through_this_contract():
     )
     assert result.status is ProtectedStoreStatus.CANDIDATE_ONLY
     assert result.trusted is False
+
+
+def test_service_sid_requires_canonical_service_sid_shape():
+    reader = valid_reader()
+    raw = reader.observation.raw_registry
+    bad = replace(reader.observation.attestation, service_sid="S-1-5-80-1")
+    reader.observation = ProtectedRegistryRead(raw, bad)
+    result = read_protected_registry_candidate(
+        reader,
+        expected_service_sid="S-1-5-80-1234567890-123456789-123456789-123456789-123456789",
+        now_utc=NOW,
+    )
+    assert result.status is ProtectedStoreStatus.REJECTED
+    assert result.issue_code == "PROTECTED_SERVICE_IDENTITY_INVALID"
+
+
+@pytest.mark.parametrize("sid", [
+    "S-1-5-80-1-2-3-4-4294967296",
+    "S-1-5-80-01-2-3-4-5",
+    "S-1-5-5-1-2-3-4-5",
+])
+def test_expected_service_sid_rejects_noncanonical_or_out_of_range_values(sid):
+    reader = valid_reader()
+    result = read_protected_registry_candidate(reader, expected_service_sid=sid, now_utc=NOW)
+    assert result.status is ProtectedStoreStatus.REJECTED
+    assert result.issue_code == "EXPECTED_SERVICE_SID_INVALID"
+    assert reader.calls == 0
