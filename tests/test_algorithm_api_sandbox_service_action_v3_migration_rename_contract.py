@@ -58,6 +58,13 @@ def _make_v2_database(path, *, migrated_from_v1: bool = False):
             ("c" * 64,),
         )
         connection.execute(
+            """INSERT INTO idempotency
+               (idempotency_key, request_digest, owner_ref, run_id, created_at_utc)
+               VALUES ('idem-rename', ?, 'owner', 'run-rename',
+                       '2026-12-16T00:00:00.000000Z')""",
+            ("d" * 64,),
+        )
+        connection.execute(
             """INSERT INTO transition_journal
                (run_id, from_state, to_state, from_version, to_version,
                 reason, timestamp_utc, failure_code)
@@ -220,6 +227,74 @@ def test_transactional_rename_rolls_back_to_a_valid_v2_table(tmp_path):
         assert reopened.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='legacy_resource_operations_v2'"
         ).fetchone() is None
+        assert reopened.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        reopened.close()
+
+
+def _capture_non_archive_service_contract(connection):
+    tables = ("runs", "idempotency", "transition_journal", "store_metadata")
+    snapshot = {}
+    for table in tables:
+        table_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+            (table,),
+        ).fetchone()[0]
+        rows = connection.execute(
+            f"SELECT * FROM {table} ORDER BY rowid"
+        ).fetchall()
+        indexes = []
+        for index in connection.execute(f"PRAGMA index_list({table})"):
+            index_name = index[1]
+            index_sql = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                (index_name,),
+            ).fetchone()[0]
+            index_columns = tuple(
+                tuple(item)
+                for item in connection.execute(f"PRAGMA index_info({index_name})")
+            )
+            indexes.append((
+                index_name, bool(index[2]), index[3], bool(index[4]),
+                index_columns, index_sql,
+            ))
+        foreign_keys = tuple(
+            tuple(row) for row in connection.execute(f"PRAGMA foreign_key_list({table})")
+        )
+        snapshot[table] = (
+            table_sql, tuple(rows), tuple(sorted(indexes)), foreign_keys,
+        )
+    return snapshot
+
+
+def test_transactional_rename_preserves_other_service_tables_and_data(tmp_path):
+    path = tmp_path / "rename-service-preservation.sqlite3"
+    _make_v2_database(path)
+
+    connection = sqlite3.connect(path)
+    try:
+        before = _capture_non_archive_service_contract(connection)
+        assert before["runs"][1]
+        assert before["idempotency"][1]
+        assert before["transition_journal"][1]
+        assert before["store_metadata"][1]
+
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            "ALTER TABLE resource_operations RENAME TO legacy_resource_operations_v2"
+        )
+
+        assert _capture_non_archive_service_contract(connection) == before
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        connection.commit()
+    finally:
+        connection.close()
+
+    reopened = sqlite3.connect(path)
+    try:
+        assert reopened.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert _capture_non_archive_service_contract(reopened) == before
         assert reopened.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         reopened.close()
