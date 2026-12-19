@@ -463,3 +463,13 @@ The next design slice is a separate append-only, event-derived reconciliation le
 - Added a public-key-only Windows CNG adapter and injected low-level API contract. The adapter opens the ECDSA P-256 provider, imports the SEC1 public key as a CNG ECC public blob, verifies the profile's SHA-256 digest/P1363 signature, and independently attempts both native handle cleanup operations.
 - Added deterministic fake-API tests plus an opt-in Windows known-answer probe using a fixed test-only public key/signature pair.
 - The adapter does not establish trust in the key/provider, does not authenticate or authorize evidence, and is not called by the evidence backend or Lifecycle. Native Windows interoperability and protected trust-registry work remain outstanding.
+
+
+### P4 — Service identity and provider trust provisioning design
+
+- After the Windows CNG signature adapter passed its native known-answer/negative probe, reviewed the evidence backend, cryptographic profile, existing token reader, native endpoint prototype, and accepted Service contract.
+- Identified the missing prerequisite: the public-key registry cannot be trusted until the consuming Service identity, executable/install ACL, registry owner/DACL, update authority, and provider ingress are defined.
+- Added `p2-sandbox-service-identity-trust-provisioning-design.md` as a proposed design: LocalService plus a dedicated restricted service SID; own-process SCM Service; protected Program Files image; read-only ProgramData trust registry; explicit elevated provisioning; fixed built-in provider modules; no arbitrary provider loading.
+- This is not native evidence. The current token reader does not inspect restricted SIDs/privileges, no SCM Service exists, no protected registry or CNG private key exists, and Host client authentication remains open.
+- Next: independently review the identity/provisioning design, then implement only a pure registry parser/validator with no default trusted keys and an injected protected-store interface that remains unavailable in production until native ACL/identity gates pass.
+- User-reported Windows evidence at `77ac615`: CNG native known-answer and altered-message rejection probe **1 passed in 0.28s**; focused CNG/profile tests **17 passed, 1 skipped**; full 24-file v3 sandbox suite **374 passed, 1 skipped in 21.00s**. These results validate only the stated cryptographic adapter/profile and current Python suite, not Service trust or production security.

@@ -1,0 +1,176 @@
+# P4 — Windows Service Identity and Trust Provisioning Design
+
+**Status:** Proposed security design; no Service implementation or installation authorized  
+**Branch:** `work/p2-windows-sandbox`  
+**Depends on:** `p2-sandbox-service-contract.md`, `p2-sandbox-quarantine-reconciliation-design.md`
+
+> This document authorizes no elevated installation, SCM changes, machine-wide ACL changes, private-key provisioning, registry creation, active database changes, native resource cleanup, Service activation, or Worker execution.
+
+## 1. Purpose and threat boundary
+
+The evidence verifier cannot trust a public key merely because it appears in an evidence bundle or a file under the project directory. A trust registry is meaningful only if its installation, owner, write permissions, update path, and consuming process identity are independently established.
+
+This design defines a candidate Service identity and a protected provisioning boundary for the future provider registry. Protected assets include the Service executable/configuration, provider trust registry, evidence-signing key material, challenge/replay state, and Service-owned durable state.
+
+The primary local threat is an unprivileged interactive user, Host process, plugin, or Worker attempting to replace trusted configuration, impersonate a provider, or obtain Service authority. Local Administrator and SYSTEM compromise are outside this boundary: a local administrator can reconfigure services and protected machine state. The design must not claim protection against a hostile local administrator.
+
+## 2. Candidate SCM identity
+
+The selected candidate for native feasibility testing is:
+
+- SCM service name: `WDSOptimizerSandboxService`.
+- Logon account: `NT AUTHORITY\LocalService`.
+- Service SID: `NT SERVICE\WDSOptimizerSandboxService`.
+- Service SID configuration: `SERVICE_SID_TYPE_RESTRICTED`.
+- Service process type: one dedicated own-process service; do not share the process with unrelated services.
+
+This is a least-privilege candidate, not an accepted native configuration. LocalService avoids LocalSystem as the default. The dedicated restricted service SID gives the Service a distinct ACL identity and adds the SID to the token's restricting SID set. Windows documents that restricted service SID behavior also adds the service logon SID and write-restricted SID to the restricted SID list; access checks must therefore be tested with the actual token and DACL rather than inferred from the SID string alone.
+
+No additional privilege is to be enabled by default. Each privilege required by a specific operation must be named, justified, minimized, and verified in the running token. Do not add debugging, TCB, or broad impersonation privileges as a convenience. If a required operation cannot work with the candidate token, stop and review the architecture rather than silently switching to LocalSystem.
+
+The Service must verify its own identity at startup using independent sources:
+1. Query SCM service configuration and confirm the exact service account, service name, image path, and restricted service SID type.
+2. Inspect the running process token's user SID, enabled groups, restricted SIDs, and privileges.
+3. Require the expected service SID to be present with the expected attributes and in the restricted SID set.
+4. Verify the executable path resolves to the installed product directory and that the image/configuration are not user-writable.
+5. Reject missing, ambiguous, unsupported, or inconsistent identity evidence before opening the trust registry or accepting privileged requests.
+
+The existing token identity adapter reads the current process owner and logon SID only. It does not yet inspect the complete group/restricted-SID/privilege set, query SCM configuration, or authenticate a connecting client. A separate reviewed native adapter and opt-in tests are required.
+
+## 3. Installation and executable integrity
+
+Installation is a separate, explicit, elevated operation. The desktop application must not self-elevate, silently create or reconfigure the Service, or change machine-wide security settings during ordinary startup.
+
+Candidate installation contract:
+
+- Install the Service binary and fixed dependencies under a product-owned directory below `%ProgramFiles%\WDS Optimizer\`.
+- Protect the directory and all parent components against modification by standard users. Standard users may receive read/execute only where required; the Service SID receives read/execute, not write.
+- Protect SCM configuration so only SYSTEM and Administrators can change service configuration, binary path, account, SID type, or startup mode.
+- Use an absolute, correctly quoted image path. Reject user-writable working directories, DLL search paths, configuration paths, and executable dependencies.
+- Verify Authenticode/package provenance and installed file identity as part of the installer/startup acceptance design. A filename, path, version string, or self-reported hash is not sufficient by itself.
+- Do not load provider modules, Python packages, plugins, or configuration-selected code from user-writable directories inside the Service.
+- Keep the Service process separate from the interactive GUI and from Worker processes.
+
+Installer elevation and service registration require explicit user/admin approval at a later implementation stage. No such operation is performed by this design commit.
+
+## 4. Protected provider trust registry
+
+### 4.1 Storage boundary
+
+Candidate machine-wide location:
+
+`%ProgramData%\WDSOptimizer\Service\Trust\provider-registry.v1.json`
+
+The exact path is provisional and must be fixed in the installer contract. It must not be configurable by the Host, Worker, plugin, environment variable, current working directory, or evidence bundle.
+
+Required effective security properties:
+
+- The directory tree and registry file are owned by SYSTEM.
+- The DACL is protected from inheritance and contains only the explicitly reviewed principals.
+- SYSTEM and Administrators may administer the registry as trusted machine administrators.
+- The dedicated Service SID receives read-only access.
+- Standard Users, Authenticated Users, Interactive Users, and the Host/Worker identities receive no write, delete, ownership, or DACL-modification rights.
+- The Service itself cannot create, replace, rewrite, or delete its trust registry.
+- The Service reads back and validates the effective owner and DACL for every relevant directory component and the file. An ACL configuration call without readback is not evidence.
+- Reparse points, unexpected hard-link/file identity, path substitution, inherited ACEs, extra ACEs, owner drift, and writable parent directories fail closed.
+
+Because the Service SID is restricted, ACL acceptance must be tested with a real token carrying the expected restricted SID set. A DACL that appears to grant the service SID read access may still fail the restricted-token access check if the relevant restricting SID conditions are not met. Do not weaken the token or grant broad write access to make the registry readable.
+
+### 4.2 Registry content and trust semantics
+
+Each immutable registry record binds:
+
+- exact `provider_id`, `key_id`, and trust-policy version;
+- SEC1 public key bytes and SHA-256 thumbprint;
+- signature profile ID, fixed to `WDS-ECDSA-P256-SHA256-CNG-P1363-LOW-S-V1` for evidence v1;
+- allowed evidence classes, resource types, Service instance scope, and capability IDs;
+- provider implementation/build identity and supported proposition/verifier policy;
+- activation time, retirement time, state, and registry revision.
+
+The evidence envelope may select a record by `provider_id`, `key_id`, and trust-policy version; it may never add a record, supply a trust anchor, change a capability, or select a different registry path. Unknown, duplicate, overlapping, retired, revoked, stale, or unsupported records fail closed. Key IDs are never reused. Revocation is terminal for acceptance.
+
+Trust is provisioned out-of-band by an elevated, reviewed installer/administrative package. No trust-on-first-use, self-registration, remote key download, bundle-carried public key, or automatic acceptance of a newly observed provider is allowed.
+
+Registry reads use one immutable snapshot. The Service validates the complete registry structure, policy version, revision, duplicate identities, key encoding/thumbprints, scope, validity windows, and revocation state before resolving a key. Any change during read or a mismatch between the active registry revision and its protected revision anchor fails closed.
+
+### 4.3 Updates, rotation, and rollback
+
+The Service is a read-only consumer of trust configuration. Only the trusted elevated provisioning path may install a new registry revision.
+
+The update protocol must be crash-safe:
+1. Validate the candidate package and registry completely before changing the active registry.
+2. Write the candidate into a new file in the protected directory; apply and read back its final owner/DACL.
+3. Flush candidate contents and metadata using a documented durable-write sequence.
+4. Atomically replace the active registry on the same volume.
+5. Advance a protected machine-level registry revision anchor.
+6. Re-open and verify the active registry, owner/DACL, content digest, and revision before reporting success.
+
+A crash that leaves the active file and protected revision anchor inconsistent causes the Service to reject the registry and remain unavailable until an elevated recovery/update operation repairs it. The Service must never fall back to an older registry automatically. Revision rollback, key-ID reuse, ambiguous key overlap, or revocation rollback is rejected.
+
+The machine-level anchor protects against accidental rollback and interrupted updates within the stated unprivileged-user threat model. It is not a defense against local Administrator or SYSTEM, which remain trusted authorities in this design.
+
+## 5. Provider execution and ingress boundary
+
+For the first Service implementation, evidence providers must be fixed, product-owned code compiled into or installed beside the protected Service binary. The Service invokes them through a closed internal provider registry. It must not import Python plugins, load arbitrary modules, or execute a provider path supplied by Host/Worker/evidence data.
+
+A provider ID is a logical identity assigned by the protected Service build and registry; it is not authenticated merely because a caller sends that string. The provider implementation/build identity, allowed evidence classes, and capability map must be fixed by the trusted Service deployment. The evidence signature attests to the Service-controlled evidence envelope and exact provider invocation; it does not independently prove the truth of the proposition. Resource-specific semantic verification remains a separate required gate.
+
+No general-purpose external provider IPC is included in this first design. If a later provider must run out-of-process, it requires a separate fixed-child design with a distinct restricted identity, protected executable, authenticated channel, exact client-token inspection, challenge/replay binding, and independent native tests. The P4.2 PID-bound pipe prototype is not authenticated IPC and cannot satisfy this requirement.
+
+The Host-to-Service client authentication path is also separate. A Named Pipe DACL, PID match, process path, parent PID, or username alone does not authenticate the genuine Host against another process running as the same user. The Service must inspect and authorize the connected client's token under a reviewed impersonation/revert protocol before any privileged operation. The current native endpoint prototype does not implement this.
+
+## 6. Evidence-signing key custody
+
+The verifier's public-key registry and the signer's private-key custody are separate assets.
+
+The future Service may use a machine-scoped CNG key container whose private-key ACL grants use only to the dedicated Service SID and SYSTEM. The key must not be embedded in source, packaged as a plaintext private-key file, exposed to Host/Worker, or exported by the evidence API. Key creation, provider/KSP selection, export policy, ACL readback, rotation, backup/recovery, and uninstall behavior require a separate native feasibility/security review.
+
+No TPM, hardware-backed storage, non-exportability, or FIPS validation is claimed by this candidate. The existing CNG adapter verifies public-key signatures only; it does not sign evidence or provision private keys.
+
+## 7. Startup, access, and failure policy
+
+Before serving any request, the Service must verify:
+- SCM configuration and running token identity;
+- installed image/configuration integrity and protected path ACLs;
+- trust registry owner, DACL, file identity, complete schema, revision anchor, and key records;
+- CNG algorithm/profile availability;
+- durable challenge/replay state and revocation inputs;
+- provider build/capability registry consistency.
+
+Any failed or unavailable check prevents the Service from accepting privileged requests or returning an evidence result that can satisfy an obligation. No in-memory default registry, project-local fallback, environment override, stale cache fallback, or "temporary" permissive ACL is allowed.
+
+The Service must re-check security-sensitive registry state on a defined update/reload boundary. A reload is atomic: readers use either one fully verified revision or no usable registry. Partial or mixed snapshots are never accepted.
+
+## 8. Required native acceptance matrix
+
+No production trust decision may be enabled until all of these are tested on every supported Windows build:
+
+1. Install in a disposable VM with explicit elevation; inspect exact SCM account, service SID type, service DACL, image path, and startup configuration.
+2. Inspect the real process token's user, enabled groups, restricted SIDs, and privileges; prove the dedicated service SID is present and restricted.
+3. Prove a standard user, Host, and Worker cannot modify/replace/delete the Service binary, SCM configuration, registry directory/file, revision anchor, or signing-key ACL.
+4. Prove the Service can read the registry but cannot write, replace, or delete it.
+5. Verify effective owner/DACL for every parent directory and file; reject extra ACEs, inherited ACEs, reparse points, hard-link/path substitution, and ACL drift.
+6. Exercise registry update crash points before/after candidate flush, atomic replacement, and revision-anchor update; every ambiguous state must fail closed.
+7. Test duplicate keys, unknown provider/capability, invalid point/thumbprint, overlapping validity, retirement, revocation, stale policy version, rollback, and key-ID reuse.
+8. Test Service restart, user logoff, system restart, failed update recovery, and unavailable CNG/provider dependencies.
+9. Separately test Host-to-Service client-token authentication and guaranteed revert; provider registry protection does not solve client authentication.
+10. Independently review installer, Service binary, registry, key custody, provider code, and threat assumptions before any production integration.
+
+## 9. Explicit non-goals and gates
+
+This design does not implement or authorize SCM Service creation/start/stop/reconfiguration or elevated installation; machine-wide ACL, registry, certificate-store, or CNG key-container changes; provider key generation, private-key import/export, signing, or trust provisioning; a production registry reader or evidence backend; Host client authentication, token impersonation, or authorization; evidence challenge/replay service, semantic resource providers, or lifecycle integration; active database migration, reconciliation event writes, native cleanup, Worker activation, or arbitrary user-code execution.
+
+The hard disk quota remains unresolved. `STORAGE_POLICY` cannot be reconciled until actual per-run and aggregate storage enforcement is independently demonstrated. `SERVICE_IDENTITY` remains blocked until its dedicated evidence provider and authorization review pass. No Stage 3 or production readiness claim is made.
+
+## 10. Decision status and next implementation order
+
+The candidate identity and trust-storage model is now specified for independent review. It does not override the earlier Service contract's requirement that the exact account, SID type, privileges, and install behavior be justified by native feasibility evidence.
+
+The next safe sequence is:
+1. Independent review of this identity/trust boundary against the existing Service IPC and persistence contracts.
+2. Pure-Python registry schema/parser/semantic validator with no filesystem access and no default trusted keys.
+3. Injected protected-registry reader contract whose production implementation remains unavailable until the Service identity and ACL tests exist.
+4. Native identity/ACL probe design and disposable-VM test plan; no installation on the user's machine.
+5. Only after native gates and independent review, implement protected provisioning and connect the registry to the evidence backend.
+
+Until those gates pass, `verify_evidence_bundle` without a trusted backend remains `UNAVAILABLE`, and no reconciliation event may clear quarantine.

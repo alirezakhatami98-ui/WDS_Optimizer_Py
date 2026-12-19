@@ -353,3 +353,12 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added a fixed RFC 6979 known-answer vector using test-only private scalar 1, with only the public key and signature represented in the production-independent test module.
 - Added fake-API tests for success, invalid signature, unexpected NTSTATUS, import failure, cleanup failures, and pre-native validation. Added an opt-in native Windows interoperability test.
 - No production private key, provider trust registry, authenticated Service ingress, evidence proposition verifier, Lifecycle integration, or quarantine clearance was added. Native probe execution is pending.
+
+
+### 2026-12-19 — P4 Service identity and provider trust provisioning design
+
+- User-run CNG native known-answer/negative signature probe: **1 passed in 0.28s**. Focused CNG/profile tests: **17 passed, 1 skipped**. Full 24-file v3 sandbox suite: **374 passed, 1 skipped in 21.00s**.
+- Reviewed the trust boundary required before the evidence backend can accept any provider key. The current repository has no SCM Service, no restricted-service-token inspection, no protected trust registry, no private-key provisioning, and no authenticated Host ingress.
+- Added a proposed identity/provisioning design selecting LocalService plus a dedicated restricted service SID for feasibility testing, a protected Program Files Service image, a read-only ProgramData trust registry, explicit elevated provisioning, and fixed product-owned provider code.
+- No code, SCM configuration, machine ACL, registry, key material, active DB, migration, native resource, Service activation, or Worker behavior changed.
+- Next: independent review, then a pure registry parser/validator and injected protected-store contract that cannot return trusted keys without an explicit protected-store attestation. Native identity/ACL tests remain mandatory before production trust.

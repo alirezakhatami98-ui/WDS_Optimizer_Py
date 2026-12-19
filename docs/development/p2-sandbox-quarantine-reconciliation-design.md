@@ -705,3 +705,12 @@ No cryptography dependency is added: the selected verification primitive is Wind
 - Handle cleanup attempts key destruction and algorithm-provider closure independently. Any cleanup error is surfaced as uncertain native-handle state; it is never converted into a successful verification.
 - Added injected API tests and an opt-in native Windows known-answer probe (WDS_RUN_WINDOWS_CNG_SIGNATURE_PROBE=1) using a test-only RFC 6979 vector. No private key is included in production source.
 - This adapter is not a provider trust registry, does not authenticate caller/provider identity, does not establish evidence capability or proposition truth, and is not connected to Lifecycle or quarantine reconciliation. Native Windows execution remains pending.
+
+
+## 21. Service identity prerequisite for evidence-provider trust
+
+The cryptographic profile and public-key registry are not sufficient to establish trust. The future evidence backend needs a protected process identity, protected executable, protected trust-registry path, controlled update authority, and a separately authenticated Host ingress.
+
+The proposed candidate and acceptance matrix are recorded in `p2-sandbox-service-identity-trust-provisioning-design.md`. In summary, the candidate is a dedicated own-process SCM Service running as LocalService with a restricted service SID; the Service consumes a read-only machine-wide provider registry below ProgramData, while only an explicit elevated provisioning path may update it. Provider code is fixed product-owned Service code for the first implementation; no arbitrary provider/plugin loading or unauthenticated external provider IPC is allowed.
+
+This does not resolve Host-to-Service authentication, which still requires connected-client token inspection/impersonation, authorization, and guaranteed revert. The current P4.2 endpoint prototype provides none of those properties. It also does not establish private-key custody, semantic evidence truth, or disk quota enforcement. No Service installation or production trust is authorized.

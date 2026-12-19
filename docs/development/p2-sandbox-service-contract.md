@@ -154,7 +154,7 @@ If process exit, descendant termination, mount state, resource ownership, or cle
 - No hidden elevation, privilege escalation, machine-wide policy weakening, or silent security configuration changes are allowed.
 - If the required operations cannot be safely delegated to a narrowly scoped Service identity, the architecture must be redesigned or rejected.
 
-The exact service account type, service SID configuration, required privileges, logon rights, account provisioning/deprovisioning strategy, and upgrade/uninstall behavior are **unresolved** and must be justified by native evidence before implementation is accepted.
+The candidate account/SID model and trust-provisioning boundary are now specified in `p2-sandbox-service-identity-trust-provisioning-design.md`: LocalService plus a dedicated restricted service SID, own-process Service, protected Program Files image, and read-only ProgramData trust registry. This resolves the design candidate only. The exact account, service SID type, required privileges, logon rights, ACL behavior, provisioning/deprovisioning, and upgrade/uninstall behavior remain **unverified** and require native evidence before implementation is accepted.
 
 ## 8. Aggregate storage and quota requirements
 
@@ -274,3 +274,10 @@ A SQLite-backed pure-Python store may be implemented only as an explicit-
 path library with deterministic tests. It must not select or secure the
 production Service database location, perform native resource discovery or
 cleanup, or claim that persisted records prove Windows resource state.
+
+
+## 15. Service identity and provider trust provisioning
+
+The proposed candidate for the previously unresolved identity/install boundary is documented in `p2-sandbox-service-identity-trust-provisioning-design.md`. It selects LocalService plus a dedicated restricted service SID for native feasibility testing, a protected Program Files Service image, and a read-only ProgramData provider registry provisioned only by an explicit elevated installer/administrative path.
+
+This is a design candidate only. No SCM Service, installation, machine-wide ACL, provider key, trust registry, or CNG private key has been created. The user-facing Host authentication path remains a separate unresolved gate; the P4.2 PID-bound pipe prototype is not authentication.

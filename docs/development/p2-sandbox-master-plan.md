@@ -97,6 +97,7 @@ The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child
 | p2-sandbox-v2-writer-retirement-contract.md | P3.2 v2 writer retirement, typed API separation, and v3 lifecycle boundary contract. |
 | p2-threat-protection-checklist.md | Detailed threat register and control status vocabulary. |
 | p2-sandbox-service-contract.md | Service security, storage, lifecycle, and release requirements. |
+| p2-sandbox-service-identity-trust-provisioning-design.md | Proposed SCM Service identity, protected provider trust registry, provisioning, and native acceptance gates. |
 | Other protocol, IPC, native-job, and recovery contracts | Detailed component-specific requirements; they do not replace this roadmap. |
 
 ## 7. Status and change-control rules
@@ -108,3 +109,6 @@ The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child
 - A test pass proves only the behavior it exercised on the stated environment.
 - Do not mark a phase complete while its exit condition or mandatory gates remain open.
 - Keep work on work/p2-windows-sandbox; no new branch or merge to main.
+
+
+The P3 evidence-verification path now has a tested Windows CNG signature primitive, but its trust registry remains gated on P4 Service identity and protected provisioning. The candidate identity/provisioning design is recorded separately; it does not change the active roadmap phase or authorize Service installation.
