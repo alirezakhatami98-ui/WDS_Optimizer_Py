@@ -181,13 +181,16 @@ def test_native_read_only_nv_public_probe():
     assert discovery.discovery.complete, "bounded discovery was incomplete"
     assert discovery.discovery.handles
 
-    handle = discovery.discovery.handles[0]
-    result = read_nv_public_via_tbs(api, handle)
-    print(f"NV_ReadPublic handle=0x{handle:08X}: {result!r}")
-    assert result.status in {"TPM_NV_PUBLIC_READ", "UNAVAILABLE"}
-    if result.status == "TPM_NV_PUBLIC_READ":
-        assert result.public_area is not None
-        assert result.public_area.nv_index == handle
-        assert result.context_close_result == 0
-    else:
-        assert result.public_area is None
+    successful_reads = 0
+    for handle in discovery.discovery.handles:
+        result = read_nv_public_via_tbs(api, handle)
+        print(f"NV_ReadPublic handle=0x{handle:08X}: {result!r}")
+        assert result.status in {"TPM_NV_PUBLIC_READ", "UNAVAILABLE"}
+        if result.status == "TPM_NV_PUBLIC_READ":
+            assert result.public_area is not None
+            assert result.public_area.nv_index == handle
+            assert result.context_close_result == 0
+            successful_reads += 1
+        else:
+            assert result.public_area is None
+    assert successful_reads >= 1, "no discovered NV public area could be inspected"
