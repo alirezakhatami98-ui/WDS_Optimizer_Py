@@ -14,7 +14,7 @@
 | P1 - Trusted Worker runtime/transport | Implemented in slices; integration gaps | Close remaining Windows verification and end-to-end coordinator conditions. |
 | P2 - Durable Service state/recovery | V2 foundation; V3 isolated model | Complete P3 migration and production integration only behind explicit gates. |
 | P3 - V2-to-V3 migration/cutover | **ACTIVE - INCOMPLETE** | Test-only migration entry point, preservation, rollback, uncertain commit, cutover review. |
-| P4.1 - Service identity/trust provisioning | **ACTIVE FEASIBILITY WORK; NOT TRUSTED/PROVISIONED** | TPM rollback-anchor trial-session digest cross-check design; protected ACL and Service identity gates remain open. |
+| P4.1 - Service identity/trust provisioning | **ACTIVE FEASIBILITY WORK; NOT TRUSTED/PROVISIONED** | Validate fixed public-only P-256 trial fixtures and command sequence on a disposable software TPM/emulator; protected ACL and Service identity gates remain open. |
 | P4.2 - Native Endpoint | **FIXED-CHILD PROTOTYPE MATRIX COMPLETE; AUTHENTICATION OPEN** | Preserve prototype boundary; next distinct task is connected-client authentication/session binding. |
 | P4.3-P4.5 - Remaining native controls | **BLOCKED / NOT VERIFIED** | AppContainer/Job, hard storage limits, authenticated evidence/recovery, production ACLs. |
 | P5 - End-to-end integration | Not complete | Wait for prerequisite P1/P2/P4 evidence and gates. |
@@ -167,8 +167,8 @@ The labels Stage 2A, 2B, 2C, 2D-1, 2D-2, and 2D-3 are retained only to identify 
 - Pure provider-registry validation and injected protected-store contracts are candidate-only. No candidate is trusted; no native protected-store attestation producer or SCM Service exists.
 - TPM 2.0 NV counter remains a feasibility candidate for anti-rollback. The user's native read-only discovery/public-area probes observed five pre-existing indices; none is approved for adoption or mutation.
 - Separate Service-read and Provisioner-increment PolicyCommandCode + PolicySigned branches combined by PolicyOR are a reference-policy candidate. Pure digest/cpHashA/aHash helpers and deterministic tests are implemented; the user reported **41 passed** at commit `be02144`.
-- Latest documentation specifies a trial-session digest cross-check only on a disposable VM. No native policy-session implementation exists; no TPM command/session has been run for this stage, and no NV contents or persistent TPM state have been changed.
-- Immediate next step: finish exact TPM command marshalling, public-only test-key Name construction, structurally valid trial-mode PolicySigned signature encoding, same-context TBS lifecycle, response parsing, and cleanup review before implementing any opt-in diagnostic.
+- Latest documentation specifies a trial-session digest cross-check only on a disposable VM. Two deterministic public-only P-256 test templates, their exact 88-byte TPMT_PUBLIC encodings, and expected SHA-256 Names are now frozen in Section 15.2.2. No native policy-session implementation exists; no TPM command/session has been run for this stage, and no NV contents or persistent TPM state have been changed.
+- Immediate next step: independently validate both public areas/Names and the complete StartAuthSession → LoadExternal → PolicyCommandCode → PolicySigned → PolicyGetDigest → PolicyOR sequence against a disposable software TPM/emulator. Only after that passes should the TBS context lifecycle, response parser, and cleanup implementation receive a separate review. No Windows TBS trial implementation is authorized yet.
 - This work does not establish Service identity, key custody, CNG key ACLs, provider trust, NV authorization, or production rollback resistance.
 
 ## P4 - Remaining native security work

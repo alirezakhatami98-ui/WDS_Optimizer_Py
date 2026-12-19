@@ -365,14 +365,73 @@ The following is the proposed bounded wire profile, not yet implemented or appro
 | `TPM2_StartAuthSession` | `0x00000176` | `tpmKey=TPM_RH_NULL`, `bind=TPM_RH_NULL`, 32-byte caller nonce, empty encryptedSalt, `TPM_SE_TRIAL=0x03`, `TPM_ALG_NULL` symmetric definition, `TPM_ALG_SHA256=0x000B`. Parse both returned session handle and TPM nonce; reject malformed or unexpected nonce length. |
 | `TPM2_LoadExternal` | `0x00000167` | Empty `TPM2B_SENSITIVE`, one fixed public-only ECDSA P-256/SHA-256 signing public area, hierarchy `TPM_RH_NULL`. Parse transient object handle and returned Name; compare the complete Name byte-for-byte with the software-calculated Name. |
 | `TPM2_PolicyCommandCode` | `0x0000016C` | One policy-session handle and exactly `TPM_CC_NV_Read` or `TPM_CC_NV_Increment`, according to the branch under test. |
-| `TPM2_PolicySigned` | `0x00000160` | Handles are the loaded public-key object and trial-session handle. Supply the actual returned `nonceTPM`, empty `cpHashA` (not under test here), the exact branch `policyRef`, expiration zero, and a **structurally valid but deliberately non-verifying** ECDSA/SHA-256 `TPMT_SIGNATURE` with curve-width R and S values. The signature field is mandatory in the command encoding even though trial mode does not cryptographically validate it. |
+| `TPM2_PolicySigned` | `0x00000160` | Handles are the loaded public-key object and trial-session handle. Supply the actual returned `nonceTPM`, empty `cpHashA` (not under test here), the exact branch `policyRef`, expiration zero, and a **structurally valid but deliberately non-verifying** ECDSA/SHA-256 `TPMT_SIGNATURE` with R and S each encoded as a 32-byte unsigned value of one (`0020 || 31*00 || 01`). The signature field is mandatory in the command encoding even though trial mode does not cryptographically validate it. |
 | `TPM2_PolicyGetDigest` | `0x00000189` | One policy-session handle. Parse one bounded `TPM2B_DIGEST`; require exactly 32 digest bytes. |
 | `TPM2_PolicyOR` | `0x00000171` | One policy-session handle and a `TPML_DIGEST` containing exactly the two 32-byte branch digests in the frozen order. |
 | `TPM2_FlushContext` | `0x00000165` | One transient handle at a time; flush the policy session and loaded external public object before closing the TBS context. |
 
-The test public key must be a fixed, valid P-256 point whose public-area encoding, object attributes, name algorithm, signing scheme, and unique X/Y coordinates are frozen in the test fixture. The TPM-returned Name is authoritative for the comparison; a locally computed Name mismatch aborts before any policy command. No private key is generated, imported, stored, or used.
+### 15.2.2 Fixed public-only P-256 test-key templates and Names
 
-The trial-mode `PolicySigned` signature is **not** an empty or NULL signature structure: `TPMT_SIGNATURE` is a required command parameter. Use a deterministic dummy ECDSA structure with the correct scheme/hash identifiers and fixed-width R/S encodings; its cryptographic invalidity is intentional and safe only because the session is explicitly `TPM_SE_TRIAL`. A real `TPM_SE_POLICY` session must never use this dummy signature. The exact signature unmarshalling and public-key template compatibility must first be validated against the normative TPM structures and a disposable software TPM/emulator before any Windows TBS implementation.
+The trial fixture uses two distinct, deterministic, public-only P-256 points. They are generated solely to provide stable TPM Names for the two trial branches; this is not a production key-generation profile and no private scalar, private key, CNG key, or signing operation is created.
+
+For reproducibility, each fixture point is derived from a fixed ASCII domain label and a 32-bit big-endian counter:
+
+1. Compute `x = OS2IP(SHA256(label || UINT32_BE(counter))) mod p`, where `p = FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF`.
+2. Compute `rhs = x^3 - 3x + b mod p`, where `b = 5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B`.
+3. Select the first counter for which `rhs` is a quadratic residue; choose the even square root for `y`.
+4. Encode `x` and `y` as exactly 32-byte unsigned big-endian values.
+
+This is a deterministic test-fixture point construction, not a standardized hash-to-curve algorithm. It does not calculate or retain a private scalar. The public points are never trust anchors and must never be reused in a real policy session or production key registry.
+
+The fixed public-area template for both keys is:
+
+| Field | Value | Wire encoding |
+|---|---|---|
+| `TPMT_PUBLIC.type` | `TPM_ALG_ECC` | `0023` |
+| `nameAlg` | `TPM_ALG_SHA256` | `000B` |
+| `objectAttributes` | `TPMA_OBJECT.sign` only; all other bits clear | `00040000` |
+| `authPolicy` | empty | `0000` |
+| ECC symmetric | `TPM_ALG_NULL` | `0010` |
+| ECC scheme | `TPM_ALG_ECDSA`, hash `TPM_ALG_SHA256` | `0018 000B` |
+| curve | `TPM_ECC_NIST_P256` | `0003` |
+| KDF | `TPM_ALG_NULL` | `0010` |
+| unique X/Y | two `TPM2B_ECC_PARAMETER` values, 32 bytes each | `0020 || X || 0020 || Y` |
+
+The exact 88-byte `TPMT_PUBLIC` values (the `TPM2B_PUBLIC` size prefix is not included in these blocks) are:
+
+**Service-read test public area**
+
+- Domain label: `WDS TPM trial Service-read public-only key v1`
+- First accepted counter: `0`
+- X: `F58FF419CF26ACDCC210BDA4522ACF1D6B5994E81BC0A94EC9EBE8A0DDFAD9AE`
+- Y: `D47A2C488CC43A324BA5FC531012F7A7739A8BC226B99D23216EE3DD162A74DE`
+- `TPMT_PUBLIC` bytes:
+
+```text
+0023000b00040000000000100018000b000300100020f58ff419cf26acdcc210bda4522acf1d6b5994e81bc0a94ec9ebe8a0ddfad9ae0020d47a2c488cc43a324ba5fc531012f7a7739a8bc226b99d23216ee3dd162a74de
+```
+
+- Expected Name value (the two-byte name algorithm followed by SHA-256 of the exact 88-byte `TPMT_PUBLIC`): `000b2ea8d9398261d1792b63563a61f359f6ae8436863b891941fecb6ac094689223`
+
+**Provisioner-increment test public area**
+
+- Domain label: `WDS TPM trial Provisioner-increment public-only key v1`
+- First accepted counter: `1`
+- X: `E28664823EDA98ED12AC097943ED295A9E74B63B5DEEBBDCE7DEBFB2B0F45249B`
+- Y: `F9F1522CD04CC361C157EB8370D3F148E71E2E860D2524765A4D0B68BBABA4F2`
+- `TPMT_PUBLIC` bytes:
+
+```text
+0023000b00040000000000100018000b000300100020e28664823eda98ed12ac097943ed295a9e74b63b5deebbdce7debfb2b0f45249b0020f9f1522cd04cc361c157eb8370d3f148e71e2e860d2524765a4d0b68bbaba4f2
+```
+
+- Expected Name value: `000b1c9d798733a42801f6559834adeefac793e782e3dd1643111d3342bdc0854bfa`
+
+For `TPM2_LoadExternal`, marshal `inPrivate` as the empty `TPM2B_SENSITIVE` (`0000`), `inPublic` as `0058 || TPMT_PUBLIC[88]`, and `hierarchy` as `TPM_RH_NULL` (`40000007`). The returned `TPM2B_NAME` must have size `0022` and its 34-byte Name value must exactly match the branch fixture above. The Name hash covers the `TPMT_PUBLIC` bytes only; it excludes the outer `TPM2B_PUBLIC` size prefix.
+
+The expected values above are software reference fixtures, not accepted TPM evidence. Before any Windows TBS implementation, an independent disposable software TPM/emulator run must accept both public areas, return the exact Names, and execute the complete trial sequence. Any parser or Name mismatch aborts the test.
+
+The trial-mode `PolicySigned` signature is **not** an empty or NULL signature structure: `TPMT_SIGNATURE` is a required command parameter. Use a deterministic dummy ECDSA structure with the correct scheme/hash identifiers and fixed-width R/S encodings; its cryptographic invalidity is intentional and safe only because the session is explicitly `TPM_SE_TRIAL`. A real `TPM_SE_POLICY` session must never use this dummy signature. The exact signature unmarshalling and both public-key templates/Names must first be validated against the normative TPM structures and a disposable software TPM/emulator before any Windows TBS implementation.
 
 The trial digest is independent of `nonceTPM`, `cpHashA`, and expiration; those fields are nevertheless marshalled explicitly to exercise the command structure. This experiment does not cross-check the `aHash` signature calculation or the future NV command cpHashA. The software unit tests remain the only evidence for those helper calculations until a separately designed real authorization test is approved.
 
