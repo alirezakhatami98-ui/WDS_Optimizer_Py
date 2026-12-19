@@ -302,3 +302,9 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - Added disposable fixtures for an unknown legacy operation phase, a SQL-valid but semantically mismatched operation kind/resource type, and a broken foreign-key reference.
 - Each case must fail closed as indeterminate before v3 DDL, with the original v2 table identity, schema marker, rows, and DDL unchanged.
 - These cases validate the existing v2 source verifier; they do not repair malformed data or authorize production migration.
+
+### P3 disposable migration harness — retained constraint behavior
+
+- Added fresh-v2 and v1→v2 cases that attempt invalid retained-table writes after migration: duplicate idempotency Run binding, orphan idempotency/transition-journal foreign keys, invalid Service metadata singleton, and duplicate Service identity.
+- Added a behavioral AUTOINCREMENT assertion proving a transition-journal high-water mark of 91 advances to 92 after migration.
+- The tests complement exact DDL/snapshot comparison; user Windows execution pending. No production migration or cutover.

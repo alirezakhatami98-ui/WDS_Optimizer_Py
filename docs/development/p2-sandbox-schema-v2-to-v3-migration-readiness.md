@@ -571,3 +571,13 @@ The disposable harness test matrix now includes deliberately corrupted v2 source
 For each case, the harness must reject the source before applying v3 DDL. Since the input is already invalid, the expected result is `MigrationHarnessIndeterminate`, not a claim that the file is a valid recoverable v2 database. The test verifies that the v2 schema marker and original table identity remain, no archive/quarantine tables appear, and the exact pre-call rows/DDL remain unchanged.
 
 This is adversarial source-validation coverage against the existing v2 semantic verifier. It does not repair malformed databases, authorize migration, or expand the production migration scope.
+
+### 25.6 — Retained Service constraint enforcement after migration
+
+The disposable migration matrix now verifies not only that retained Service table DDL and metadata compare equal, but that their important constraints remain operational after migration and reopen. The new test runs against both fresh-v2 and v1→v2 source fixtures and checks:
+- the unique Run binding on `idempotency.run_id`;
+- foreign-key rejection for orphan idempotency and transition-journal rows with foreign-key enforcement enabled;
+- the `store_metadata.singleton_id = 1` CHECK and unique Service-instance identity;
+- continued `transition_journal` AUTOINCREMENT behavior above a non-default pre-migration high-water mark.
+
+This is disposable SQLite constraint/sequence evidence. It does not validate production durability settings, storage-engine crash behavior, Service integration, or migration cutover.

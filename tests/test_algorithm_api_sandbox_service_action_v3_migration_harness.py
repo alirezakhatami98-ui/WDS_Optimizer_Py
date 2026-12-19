@@ -443,6 +443,89 @@ def test_ambiguous_commit_with_incomplete_schema_raises_indeterminate(tmp_path):
 
 
 @pytest.mark.parametrize(
+    "migrated_from_v1", [False, True], ids=["fresh-v2", "v1-to-v2"]
+)
+def test_migration_preserves_retained_service_constraints_and_sequence_behavior(
+    tmp_path, migrated_from_v1
+):
+    path = tmp_path / f"retained-constraints-{migrated_from_v1}.sqlite3"
+    _make_v2_database(path, migrated_from_v1=migrated_from_v1)
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            "UPDATE sqlite_sequence SET seq=91 WHERE name='transition_journal'"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    migrate_disposable_v2_database(
+        path, migration_timestamp_utc=MIGRATION_TIME
+    )
+
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA foreign_keys=ON")
+    try:
+        rejected_statements = (
+            (
+                """INSERT INTO idempotency
+                   (idempotency_key, request_digest, owner_ref, run_id, created_at_utc)
+                   VALUES ('idem-duplicate-run', ?, 'owner', 'run-rename',
+                           '2026-12-19T00:00:00.000000Z')""",
+                ("a" * 64,),
+            ),
+            (
+                """INSERT INTO idempotency
+                   (idempotency_key, request_digest, owner_ref, run_id, created_at_utc)
+                   VALUES ('idem-orphan-run', ?, 'owner', 'missing-run',
+                           '2026-12-19T00:00:00.000000Z')""",
+                ("b" * 64,),
+            ),
+            (
+                """INSERT INTO transition_journal
+                   (run_id, from_state, to_state, from_version, to_version,
+                    reason, timestamp_utc, failure_code)
+                   VALUES ('missing-run', NULL, 'REQUESTED', NULL, 0,
+                           'CREATE_RESERVED', '2026-12-19T00:00:00.000000Z', NULL)""",
+                (),
+            ),
+            (
+                """INSERT INTO store_metadata
+                   (singleton_id, service_instance_id, created_at_utc)
+                   VALUES (2, 'another-service', '2026-12-19T00:00:00.000000Z')""",
+                (),
+            ),
+            (
+                """INSERT INTO store_metadata
+                   (singleton_id, service_instance_id, created_at_utc)
+                   VALUES (1, 'service-rename-contract',
+                           '2026-12-19T00:00:00.000000Z')""",
+                (),
+            ),
+        )
+        for statement, parameters in rejected_statements:
+            with pytest.raises(sqlite3.IntegrityError):
+                connection.execute(statement, parameters)
+            connection.rollback()
+
+        cursor = connection.execute(
+            """INSERT INTO transition_journal
+               (run_id, from_state, to_state, from_version, to_version,
+                reason, timestamp_utc, failure_code)
+               VALUES ('run-rename', 'REQUESTED', 'PROVISIONING', 0, 1,
+                       'PROVISIONING_STARTED', '2026-12-19T00:00:00.000000Z', NULL)"""
+        )
+        assert cursor.lastrowid == 92
+        connection.commit()
+        assert connection.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='transition_journal'"
+        ).fetchone()[0] == 92
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize(
     "corruption",
     ["unknown-phase", "resource-type-mismatch", "foreign-key-violation"],
 )

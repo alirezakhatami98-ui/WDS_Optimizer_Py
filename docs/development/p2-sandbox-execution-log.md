@@ -192,3 +192,9 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Added three corrupted disposable v2 fixtures: unknown resource-operation phase, semantically mismatched kind/resource type despite SQL-valid enum values, and a broken resource-operation foreign key.
 - Each test requires fail-closed indeterminate classification before any v3 DDL, with exact source rows/DDL and v2 table identity unchanged.
 - User Windows execution pending. This tests source validation, not repair, production migration, or cutover.
+
+### 2026-12-19 — P3 retained Service constraint behavior matrix
+
+- Added fresh-v2 and v1→v2 disposable migration cases that verify retained idempotency uniqueness, foreign-key enforcement, Service metadata CHECK/uniqueness, and transition-journal AUTOINCREMENT behavior after migration.
+- The test attempts invalid writes and requires SQLite integrity errors, then performs a valid journal append above a pre-migration sequence high-water mark.
+- User Windows execution pending. This complements structural DDL snapshots; it is not production durability or cutover evidence.
