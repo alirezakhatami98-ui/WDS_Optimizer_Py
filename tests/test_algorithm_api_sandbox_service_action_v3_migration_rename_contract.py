@@ -65,6 +65,22 @@ def _make_v2_database(path, *, migrated_from_v1: bool = False):
             ("d" * 64,),
         )
         connection.execute(
+            """INSERT INTO runs
+               (run_id, owner_ref, requested_profile, plugin_snapshot_sha256,
+                state, failure_code, state_version, created_at_utc, updated_at_utc,
+                expires_at_utc, recovery_required)
+               VALUES ('run-rename-2', 'owner-2', 'standard-v1', ?, 'PROVISIONING',
+                       NULL, 1, '2026-12-16T01:00:00.000000Z', '2026-12-16T01:00:00.000000Z', NULL, 1)""",
+            ("e" * 64,),
+        )
+        connection.execute(
+            """INSERT INTO idempotency
+               (idempotency_key, request_digest, owner_ref, run_id, created_at_utc)
+               VALUES ('idem-rename-2', ?, 'owner-2', 'run-rename-2',
+                       '2026-12-16T01:00:00.000000Z')""",
+            ("f" * 64,),
+        )
+        connection.execute(
             """INSERT INTO transition_journal
                (run_id, from_state, to_state, from_version, to_version,
                 reason, timestamp_utc, failure_code)
@@ -80,6 +96,33 @@ def _make_v2_database(path, *, migrated_from_v1: bool = False):
                        'workspace-rename', 'WORKSPACE', 'corr-rename',
                        'RELEASED_CONFIRMED', 2, '2026-12-16T00:00:00.000000Z',
                        '2026-12-16T00:00:00.000000Z', NULL)"""
+        )
+        connection.execute(
+            """INSERT INTO transition_journal
+               (run_id, from_state, to_state, from_version, to_version,
+                reason, timestamp_utc, failure_code)
+               VALUES ('run-rename-2', 'REQUESTED', 'PROVISIONING', 0, 1,
+                       'PROVISIONING_STARTED', '2026-12-16T01:00:00.000000Z', NULL)"""
+        )
+        connection.execute(
+            """INSERT INTO resource_operations
+               (operation_id, run_id, kind, resource_key, resource_type,
+                correlation_id, phase, attempt_count, created_at_utc,
+                updated_at_utc, result_code)
+               VALUES ('op-rename-2', 'run-rename', 'CREATE_PROFILE',
+                       'profile-rename', 'APPCONTAINER_PROFILE', 'corr-rename-2',
+                       'AMBIGUOUS', 3, '2026-12-16T00:30:00.000000Z',
+                       '2026-12-16T00:45:00.000000Z', 'PROFILE_STATE_UNKNOWN')"""
+        )
+        connection.execute(
+            """INSERT INTO resource_operations
+               (operation_id, run_id, kind, resource_key, resource_type,
+                correlation_id, phase, attempt_count, created_at_utc,
+                updated_at_utc, result_code)
+               VALUES ('op-rename-3', 'run-rename-2', 'CREATE_IPC',
+                       'ipc-rename', 'IPC_ENDPOINT', 'corr-rename-3',
+                       'INTENT_RECORDED', 1, '2026-12-16T01:00:00.000000Z',
+                       '2026-12-16T01:00:00.000000Z', NULL)"""
         )
         connection.commit()
     finally:
@@ -192,9 +235,11 @@ def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, mi
     reopened = sqlite3.connect(path)
     try:
         assert reopened.execute(
-            "SELECT operation_id, run_id, resource_type, phase FROM legacy_resource_operations_v2"
+            "SELECT operation_id, run_id, resource_type, phase FROM legacy_resource_operations_v2 ORDER BY operation_id"
         ).fetchall() == [
-            ("op-rename", "run-rename", "WORKSPACE", "RELEASED_CONFIRMED")
+            ("op-rename", "run-rename", "WORKSPACE", "RELEASED_CONFIRMED"),
+            ("op-rename-2", "run-rename", "APPCONTAINER_PROFILE", "AMBIGUOUS"),
+            ("op-rename-3", "run-rename-2", "IPC_ENDPOINT", "INTENT_RECORDED"),
         ]
         assert reopened.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
