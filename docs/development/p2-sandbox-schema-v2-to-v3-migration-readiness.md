@@ -593,3 +593,21 @@ This confirms that terminal execution state and recovery ownership are preserved
 ### 25.8 — Migration output consumed by the v3 lifecycle reviewer
 
 The terminal-Run migration test now passes the migrated database directly to `SQLiteProductionV3LifecycleReviewer` using the production v3 Store and Verifier adapters. The reviewer must observe the preserved `FAILED` Run and independently classify its migration-created unresolved quarantine row as `LEGACY_QUARANTINE_PRESENT`, with operator review required and `journal_complete=False`. This joins migration output to the existing lifecycle read model without introducing a write path or treating archived operations as v3 actions.
+
+
+### 25.8 — Quarantine reconciliation audit boundary
+
+The current v3 quarantine model has two dispositions: `UNRESOLVED` and `RECONCILED`. The lifecycle classifier treats only `UNRESOLVED` rows as blockers. The schema currently stores the original quarantine creation timestamp, but does not persist a reconciliation timestamp, actor identity, decision rationale, evidence reference, or append-only reconciliation event. The current Store exposes read methods but no supported reconciliation command or authorization boundary.
+
+Therefore, changing a row's disposition to `RECONCILED` is presently a data-state change, not an auditable reconciliation procedure. It must not be performed manually against an active database or treated as proof that the legacy native resource was safely closed. The existing test fixtures that seed `RECONCILED` rows validate read-model filtering only; they do not establish an approved operator workflow.
+
+Before any production lifecycle integration or cutover, design and test a separate reconciliation contract that:
+
+1. Binds the decision to the exact archived `(operation_id, run_id)` and its quarantine record.
+2. Requires a non-empty bounded operator identity, decision timestamp, reason, and references to independently reviewed evidence; the evidence must not be inferred from legacy phase/result fields.
+3. Persists an append-only audit event and prevents silent overwrite or deletion of prior decisions.
+4. Uses a compare-and-set transition from `UNRESOLVED` to `RECONCILED`; retries are idempotent and conflicting decisions fail closed.
+5. Defines what evidence is sufficient for each legacy resource type and explicitly distinguishes journal reconciliation from authenticated proof of native OS state.
+6. Ensures the lifecycle reviewer consumes the audited decision from the same read snapshot and continues to block missing, malformed, or unverifiable reconciliation records.
+
+Until that contract is implemented and independently reviewed, `RECONCILED` remains a prototype disposition used only in isolated fixtures. This finding does not change the active v2 database, authorize manual quarantine edits, or close the P3/P4 release gates.

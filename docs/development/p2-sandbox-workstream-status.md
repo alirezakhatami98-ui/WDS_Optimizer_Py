@@ -324,3 +324,8 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 - Requires the migration-created unresolved quarantine row to block lifecycle completion and require operator review while preserving the FAILED Run state.
 - This is a read-only integration test over a disposable migrated fixture; no lifecycle mutation, production Service wiring, or cutover.
 - Windows verification pending.
+
+
+### P3.3.9 — Quarantine reconciliation audit gap
+
+Code review at `4090828` found that lifecycle treats `RECONCILED` as non-blocking, while the current quarantine schema records no decision actor, reconciliation time, rationale, evidence reference, or append-only decision history, and the Store exposes no supported reconciliation operation. Existing `RECONCILED` fixtures test filtering only. A production reconciliation contract and audit trail are now an explicit gate before lifecycle integration/cutover; no manual disposition edits are authorized.

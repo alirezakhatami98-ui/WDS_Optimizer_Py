@@ -212,3 +212,7 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 - Connected the disposable terminal-Run migration test to the production v3 lifecycle read model.
 - The migrated FAILED Run must remain FAILED and report `LEGACY_QUARANTINE_PRESENT`; unresolved legacy operation IDs are surfaced and journal completion is denied.
 - This is a read-only disposable-fixture integration test. Windows verification pending; no production Service integration or cutover.
+
+
+- `4090828` — user-reported Windows regression: migration harness + rename + v3 lifecycle **95 passed in 12.00s**. Added read-only end-to-end assertion that a migrated terminal Run remains blocked by its unresolved quarantine row.
+- Follow-up source review identified a quarantine reconciliation audit gap: `RECONCILED` suppresses the lifecycle blocker but has no persisted actor/time/rationale/evidence audit or supported Store command. See Section 25.8 of the migration-readiness review. This is a design gate, not a production change.
