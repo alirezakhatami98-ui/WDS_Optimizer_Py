@@ -391,7 +391,7 @@ marking this slice verified.
 - The v3 lifecycle guard is implemented on the isolated full-Service fixture but is not wired into the active Service. Journal completeness is not native-state proof.
 - Versioned read-only Router composition is now implemented through `open_versioned_read_only_router()`; it selects the existing v2 or full-Service v3 stack and exposes only GetRunStatus/GetServiceStatus.
 - User-reported tests at `e61a053`: 74 passed in 4.77s across Router/startup/readiness/dispatch/lifecycle suites; the three initial composition tests passed separately (3 passed in 0.66s).
-- Commit `70bc296` adds further tests for v2/v3 API separation, exact v3 Controller/Store/Verifier binding, and a guarded RELEASED transition through the selected v3 Controller. These tests are pending user execution.
+- At `a6bc2d7`, the user-reported six-module versioned-composition/lifecycle/schema/dispatch/router/status regression completed with **67 passed in 4.99s**. It includes v2/v3 API separation, exact v3 Controller/Store/Verifier binding, a guarded RELEASED transition, and selected-controller rejection of stale Run version, unresolved action attempt, and materialized unclosed resource.
 - Next: complete target-Windows execution and adversarial lifecycle coverage through the selected v3 Controller; then review remaining consumer/API compatibility before migration design. Migration remains gated.
 
 No migration, initializer change, writer removal, deprecation warning, Service activation, or native operation is included.

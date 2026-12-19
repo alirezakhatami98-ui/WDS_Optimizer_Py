@@ -77,8 +77,8 @@ Keep this log chronological and factual. Do not copy the full roadmap or repeat 
 
 - At `e61a053`, the user reported **74 passed in 4.77s** across the focused Router, Run status, startup assessment/readiness, Store dispatch, v3 startup review, and v3 lifecycle-guard regression. The three initial versioned-router composition tests were then run separately: **3 passed in 0.66s**.
 - `e61a053` adds `open_versioned_read_only_router()`: it composes the existing schema-specific Store selection with the existing read-only status reader and Router. It does not expose state-changing operations, perform v2→v3 migration, or activate a Service.
-- `70bc296` adds three boundary tests: the v2 selection has no v3 lifecycle/action-writer API; the v3 lifecycle controller is bound to the exact selected Store and Verifier/database; and the selected v3 controller can perform the guarded CLEANUP_PENDING→RELEASED transition with the Run update and transition-journal row committed together.
-- The new `70bc296` tests are committed but **awaiting user execution**. No pass claim is made for them yet.
+- `70bc296` added the initial v2/v3 API-separation, exact v3 Controller/Store/Verifier binding, and selected-controller RELEASED transition tests. At `a6bc2d7`, three additional selected-controller rejection tests cover stale Run version, unresolved action attempt, and materialized unclosed resource.
+- The user subsequently ran the combined six-module versioned-composition/lifecycle/schema/dispatch/router/status regression at `a6bc2d7`: **67 passed in 4.99s**. The selected-controller rejection tests also assert no Run/journal mutation.
 - Scope boundary: this is in-process read-only Router composition plus direct testing of the isolated v3 lifecycle controller. It is not a production Service, native endpoint, authenticated lifecycle authority, or migration/cutover. Active schema/default initialization remains v2.
 
 
