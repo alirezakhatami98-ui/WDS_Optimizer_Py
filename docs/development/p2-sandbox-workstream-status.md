@@ -536,3 +536,11 @@ Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platfo
 - Added explicit object-type validation and retained the same bounded descriptor/ACL parsing and LocalFree cleanup behavior.
 - This is a read primitive only: it does not define or accept the protected-directory ACL policy, inspect effective access under the restricted Service token, open paths, or attest parent-chain protection. No Native probe or machine ACL operation was performed.
 - Next: define role-specific ancestor/registry-directory/file ACL policies and verify them against handle snapshots before adding the native relative opener.
+
+
+### P4 — Exact filesystem-object DACL policy verifier
+
+- Added a pure verifier for already-read file/directory security-descriptor snapshots. It requires a non-defaulted owner, exact expected owner SID, present/non-defaulted/protected DACL, supported descriptor/ACL revisions, and an exact ordered ACE allow-list.
+- Only basic ACCESS_ALLOWED_ACE entries with zero inheritance/audit flags are accepted. Any deny, audit, object, callback, mandatory-label, unknown, inherited, extra, reordered, or mask-mismatched ACE fails closed.
+- Trustee SIDs and masks are supplied explicitly by the caller; the verifier has no default trust policy. The sample test masks are test vectors only and are not a production ACL profile.
+- This establishes a strict comparison primitive, not the final ancestor/registry-directory/registry-file policy. Role-specific owner and masks, Service-token effective access, parent-chain provenance, and installer provisioning remain unresolved. No native ACL changes or NtCreateFile probe.

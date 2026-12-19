@@ -432,3 +432,10 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Preserved the Named Pipe wrapper and added a file/directory-handle wrapper using SE_FILE_OBJECT; unknown and Boolean object types fail before native calls.
 - Added Mock tests for file-object type selection and descriptor cleanup on parser failure.
 - This does not yet define the protected path ACL policy, prove restricted-token effective access, inspect the parent chain, or implement NtCreateFile. No native probe or ACL mutation was performed.
+
+
+### 2026-12-20 — P4 exact filesystem-object DACL verifier
+
+- Added a pure file-system object verifier for non-defaulted owner, protected/non-defaulted DACL, supported revisions, exact ACE count/order/SID/mask, basic allow ACEs only, and zero ACE flags.
+- Added negative coverage for defaulted owner/DACL, unprotected/absent DACL, unsupported ACL revision, wrong owner, reordered/extra-privilege ACE, inheritance flags, and non-basic ACE types.
+- Expected identities and masks are caller-supplied; test values are not approved production ACLs. This is not an effective-access check under the future restricted Service token and does not attest the parent chain.

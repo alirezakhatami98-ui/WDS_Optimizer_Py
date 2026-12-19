@@ -38,6 +38,7 @@ from wds_optimizer.algorithm_api.sandbox.service_win32_security_descriptor_api i
     Win32SecurityDescriptorApi,
     Win32SecurityDescriptorError,
     verify_named_pipe_security_descriptor,
+    verify_protected_file_object_security_descriptor,
 )
 
 
@@ -752,3 +753,107 @@ def test_security_descriptor_rejects_boolean_object_type_before_native_call():
 
     assert advapi.calls == []
     assert kernel.calls == []
+
+
+
+def _filesystem_policy_aces():
+    return (
+        ExpectedAce("S-1-5-18", 0x001F01FF),
+        ExpectedAce("S-1-5-80-1-2-3-4-5", 0x001200A0),
+    )
+
+
+def _filesystem_snapshot(**overrides):
+    values = {
+        "owner": "S-1-5-18",
+        "control": SE_DACL_PRESENT | SE_DACL_PROTECTED,
+        "aces": (
+            AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, 0x001F01FF, "S-1-5-18"),
+            AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, 0x001200A0, "S-1-5-80-1-2-3-4-5"),
+        ),
+    }
+    values.update(overrides)
+    return snapshot(**values)
+
+
+def test_protected_file_object_policy_accepts_exact_noninherited_allow_list():
+    verify_protected_file_object_security_descriptor(
+        _filesystem_snapshot(),
+        expected_owner_sid="S-1-5-18",
+        expected_aces=_filesystem_policy_aces(),
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        ({"owner_defaulted": True}, "Defaulted owner"),
+        ({"control": SE_DACL_PRESENT}, "not protected"),
+        ({"dacl_defaulted": True}, "Defaulted DACL"),
+        ({"control": SE_DACL_PROTECTED}, "no DACL"),
+        ({"acl_revision": ACL_REVISION + 1}, "revision"),
+    ],
+)
+def test_protected_file_object_policy_rejects_untrusted_descriptor_metadata(overrides, message):
+    with pytest.raises(SandboxSetupError, match=message):
+        verify_protected_file_object_security_descriptor(
+            _filesystem_snapshot(**overrides),
+            expected_owner_sid="S-1-5-18",
+            expected_aces=_filesystem_policy_aces(),
+        )
+
+
+@pytest.mark.parametrize(
+    "ace, message",
+    [
+        (AceSnapshot(1, 0, 20, 0x001F01FF, "S-1-5-18"), "not a basic access-allowed"),
+        (AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0x02, 20, 0x001F01FF, "S-1-5-18"), "inheritance or audit"),
+        (AceSnapshot(ACCESS_ALLOWED_ACE_TYPE, 0, 20, 0x001F01FE, "S-1-5-18"), "access mask"),
+    ],
+)
+def test_protected_file_object_policy_rejects_noncanonical_aces(ace, message):
+    current = _filesystem_snapshot()
+    altered = SecurityDescriptorSnapshot(
+        owner_sid=current.owner_sid,
+        owner_defaulted=current.owner_defaulted,
+        control=current.control,
+        descriptor_revision=current.descriptor_revision,
+        dacl_present=current.dacl_present,
+        dacl_defaulted=current.dacl_defaulted,
+        acl_revision=current.acl_revision,
+        ace_count=2,
+        aces=(ace, current.aces[1]),
+    )
+    with pytest.raises(SandboxSetupError, match=message):
+        verify_protected_file_object_security_descriptor(
+            altered,
+            expected_owner_sid="S-1-5-18",
+            expected_aces=_filesystem_policy_aces(),
+        )
+
+
+def test_protected_file_object_policy_rejects_wrong_owner_and_ace_order():
+    current = _filesystem_snapshot()
+    with pytest.raises(SandboxSetupError, match="owner"):
+        verify_protected_file_object_security_descriptor(
+            _filesystem_snapshot(owner="S-1-5-32-544"),
+            expected_owner_sid="S-1-5-18",
+            expected_aces=_filesystem_policy_aces(),
+        )
+    reordered = SecurityDescriptorSnapshot(
+        owner_sid=current.owner_sid,
+        owner_defaulted=current.owner_defaulted,
+        control=current.control,
+        descriptor_revision=current.descriptor_revision,
+        dacl_present=current.dacl_present,
+        dacl_defaulted=current.dacl_defaulted,
+        acl_revision=current.acl_revision,
+        ace_count=2,
+        aces=tuple(reversed(current.aces)),
+    )
+    with pytest.raises(SandboxSetupError, match="trustee SID"):
+        verify_protected_file_object_security_descriptor(
+            reordered,
+            expected_owner_sid="S-1-5-18",
+            expected_aces=_filesystem_policy_aces(),
+        )

@@ -513,3 +513,73 @@ def verify_named_pipe_security_descriptor(
             raise SandboxSetupError(f"DACL ACE {index} trustee SID does not match policy.")
         if actual.access_mask != wanted.access_mask:
             raise SandboxSetupError(f"DACL ACE {index} access mask does not match policy.")
+
+
+
+def verify_protected_file_object_security_descriptor(
+    snapshot: SecurityDescriptorSnapshot,
+    *,
+    expected_owner_sid: str,
+    expected_aces: Iterable[ExpectedAce],
+) -> None:
+    """Require an exact, non-inherited allow-list DACL for a file-system object.
+
+    This verifier is intentionally policy-agnostic about trustee identities and
+    access masks: callers must supply a role-specific, fixed policy. It accepts
+    only basic ACCESS_ALLOWED_ACE entries with no inheritance/audit flags and
+    requires exact ACE order, SID, and mask equality. Deny, audit, object,
+    callback, mandatory-label, and unknown ACE types are rejected.
+    """
+    if not isinstance(snapshot, SecurityDescriptorSnapshot):
+        raise TypeError("snapshot must be a SecurityDescriptorSnapshot.")
+    if not isinstance(expected_owner_sid, str) or not expected_owner_sid:
+        raise ValueError("expected_owner_sid must be a non-empty SID string.")
+    expected = tuple(expected_aces)
+    if not expected or any(not isinstance(item, ExpectedAce) for item in expected):
+        raise ValueError("expected_aces must contain ExpectedAce entries.")
+    expected_sids = [item.trustee_sid for item in expected]
+    if len(set(expected_sids)) != len(expected_sids):
+        raise ValueError("expected_aces contains duplicate trustee SIDs.")
+    if any(
+        not isinstance(item.trustee_sid, str)
+        or not item.trustee_sid
+        or type(item.access_mask) is not int
+        or item.access_mask <= 0
+        for item in expected
+    ):
+        raise ValueError("Expected ACE trustee and access mask must be canonical.")
+
+    if snapshot.owner_sid != expected_owner_sid:
+        raise SandboxSetupError("File-system object owner does not match policy.")
+    if snapshot.owner_defaulted or (snapshot.control & SE_OWNER_DEFAULTED):
+        raise SandboxSetupError("Defaulted owner is not accepted.")
+    if snapshot.descriptor_revision != 1:
+        raise SandboxSetupError("Unsupported security descriptor revision.")
+    if not snapshot.dacl_present or not (snapshot.control & SE_DACL_PRESENT):
+        raise SandboxSetupError("File-system object has no DACL.")
+    if snapshot.dacl_defaulted or (snapshot.control & SE_DACL_DEFAULTED):
+        raise SandboxSetupError("Defaulted DACL is not accepted.")
+    if not (snapshot.control & SE_DACL_PROTECTED):
+        raise SandboxSetupError("File-system object DACL is not protected from inheritance.")
+    if snapshot.acl_revision != ACL_REVISION:
+        raise SandboxSetupError("Unsupported file-system object DACL revision.")
+    if snapshot.ace_count != len(expected) or len(snapshot.aces) != len(expected):
+        raise SandboxSetupError("File-system object DACL ACE count does not match policy.")
+
+    for index, (actual, wanted) in enumerate(zip(snapshot.aces, expected)):
+        if actual.ace_type != ACCESS_ALLOWED_ACE_TYPE:
+            raise SandboxSetupError(
+                f"File-system object DACL ACE {index} is not a basic access-allowed ACE."
+            )
+        if actual.ace_flags != 0:
+            raise SandboxSetupError(
+                f"File-system object DACL ACE {index} has inheritance or audit flags."
+            )
+        if actual.trustee_sid != wanted.trustee_sid:
+            raise SandboxSetupError(
+                f"File-system object DACL ACE {index} trustee SID does not match policy."
+            )
+        if actual.access_mask != wanted.access_mask:
+            raise SandboxSetupError(
+                f"File-system object DACL ACE {index} access mask does not match policy."
+            )

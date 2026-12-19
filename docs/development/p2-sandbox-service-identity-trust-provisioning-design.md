@@ -261,3 +261,12 @@ The published NtCreateFile contract documents relative names through OBJECT_ATTR
 A second concurrency boundary remains: RootDirectory does not, in published documentation, promise an atomic object/effect boundary against a concurrent conversion of the parent directory into a reparse point. FILE_SHARE_READ does not prove that no pre-existing writer handle exists. The deployment must protect every parent directory's ACL so untrusted principals cannot write attributes, delete/replace the directory, or set a reparse point. If parent protection cannot be independently established, the path walk is unavailable and must fail closed. Post-open identity checks are diagnostic/consistency checks, not a substitute for this ACL requirement.
 
 The native adapter must keep these exact access/share/create flags, reject any non-FILE_OPENED result, inspect each returned handle before using it as RootDirectory, and reject all reparse points. Native tests must be run only in a disposable VM and recorded per supported Windows build, filesystem, and filter configuration. No claim of universal support, race-free behavior against privileged writers, or production trust is made.
+
+
+## 17. Exact filesystem-object DACL comparison primitive
+
+A pure verifier now accepts an OS-derived SecurityDescriptorSnapshot and a caller-supplied role policy. It requires a non-defaulted owner with the exact expected SID; descriptor revision 1; a present, non-defaulted, protected DACL; ACL revision 2; and an exact ordered ACE list. Each ACE must be a basic ACCESS_ALLOWED_ACE, have zero inheritance/audit flags, and match the expected trustee SID and access mask exactly. Deny, audit, object-specific, callback, mandatory-label, inherited, extra, reordered, and unknown ACEs are rejected.
+
+This intentionally does not embed a universal owner or trustee list. The final policy must be role-specific for every ancestor directory, the private registry directory, and the registry file. It must account for the actual deployment root and supported Windows filesystem behavior. A test vector is not a production ACL recommendation.
+
+The policy comparison is necessary but not sufficient: it does not calculate effective access under the real restricted Service token, establish the provenance of the root handle, inspect all ancestors, prove the caller's open flags, or protect against privileged administrators/SYSTEM. Native qualification remains read-only in a disposable VM. No ACL provisioning, Service installation, or native relative open is authorized by this verifier.
