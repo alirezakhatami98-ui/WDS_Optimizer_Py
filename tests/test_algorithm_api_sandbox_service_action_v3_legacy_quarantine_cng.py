@@ -75,7 +75,7 @@ def test_injected_cng_adapter_passes_exact_profile_inputs_and_cleans_up():
         public_key_sec1=P256_G,
     )
     assert api.calls == ["open", "import", "verify", "destroy", "close"]
-    assert api.received["public_blob"][:8] == bytes.fromhex("4553433120000000")
+    assert api.received["public_blob"][:8] == bytes.fromhex("4543533120000000")
     assert api.received["digest"].hex() == "50eefc206a6145d910831e4b30dc154c2b3dd919cd2fe4deec2cd0c3fd9bac16"
     assert api.received["signature"] == base64.urlsafe_b64decode(SIGNATURE + "==")
 
