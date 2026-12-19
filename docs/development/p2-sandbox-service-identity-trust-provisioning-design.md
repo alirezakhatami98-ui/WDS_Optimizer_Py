@@ -396,3 +396,14 @@ The logical path identifier, component-role sequence, Known Folder resolution me
 This section does not choose production owner SIDs, ACE order, masks, or inheritance settings. In particular, it does not assume the platform's Common AppData default DACL is acceptable for this Service. Exact role policies must be derived from the supported Windows baseline, actual restricted Service token, installer ownership model, and effective-access tests. No sample ACL is promoted to production.
 
 The revision/rollback anchor path is still undecided. It must not be placed beside the registry and assumed independent merely because it has a different filename. Its storage, trust boundary, monotonicity mechanism, full ancestor chain, and read-only Service access require a separate design. Until then, registry candidates remain untrusted and the protected-store result is unavailable.
+
+
+## 13. Revision-anchor design decision — superseding clarification
+
+The earlier generic phrase “machine-level revision anchor” does not authorize treating a second file, registry value, database row, DPAPI blob, or adjacent backup as an independent anti-rollback root. Any anchor in the same local snapshot/backup domain as the provider registry is rollbackable together with it.
+
+The current feasibility candidate is specified in `p2-sandbox-trust-registry-rollback-anchor-design.md`: a TPM 2.0 NV counter, a TPM-bound device identity key, and a separately signed registry package. This remains design-only. No TPM command, NV index, key, registry, provisioning, or Service operation has been implemented.
+
+A registry is acceptable only when its signed generation exactly equals the independently read TPM counter. Mismatch in either direction is unavailable/rejected; no old-registry fallback is permitted. TPM clear/replacement/key loss requires explicit re-enrollment and invalidates the old trust lineage. The design does not claim resistance to local Administrator/SYSTEM or platform-owner compromise.
+
+The candidate depends on exact NV authorization and lifecycle policy, TBS/TPM native qualification, crash/power-loss tests, protected path/ACL gates, and independent review. Until then, the protected-store result remains unavailable/candidate-only.

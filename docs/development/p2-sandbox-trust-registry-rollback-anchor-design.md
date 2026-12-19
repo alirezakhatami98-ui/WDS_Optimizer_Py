@@ -1,0 +1,141 @@
+# P4 — Trust Registry Rollback-Resistant Revision Anchor
+
+**Status:** Proposed architecture; no TPM command, NV index, key, registry, Service, or machine state has been created or changed  
+**Branch:** `work/p2-windows-sandbox`  
+**Logical registry:** `WDS_SANDBOX_PROVIDER_REGISTRY_V1`  
+**Depends on:** `p2-sandbox-service-identity-trust-provisioning-design.md`
+
+> This document is a design decision for the next feasibility stage. It does not authorize TPM provisioning/clearing, TPM NV definition, hierarchy authorization changes, registry writes, elevated installation, Service activation, or production trust.
+
+## 1. Decision and threat boundary
+
+A revision file, registry value, database row, alternate filename, backup, or hash stored in the same local backup/snapshot domain as the provider registry is not an independent anti-rollback anchor. An attacker able to restore both objects can restore a mutually consistent old state. ACLs protect against the stated unprivileged local attacker, but do not make a same-domain backup-resistant monotonic value.
+
+The selected feasibility candidate is a **TPM 2.0 NV counter**, paired with a TPM-bound device identity key and a separately signed registry package. The TPM counter supplies a monotonic generation; the signed registry supplies the content and policy. The Service accepts a registry only when its signed generation equals the independently read TPM counter and its signature/content digest validate.
+
+This is a candidate, not an approved production implementation. It is intended to resist rollback by an unprivileged local user/Host/Worker who cannot administer the machine, authorize TPM NV administration, clear/reprovision the TPM, or replace trusted Service code. Local Administrator, SYSTEM, firmware compromise, physical TPM replacement, and malicious platform-owner actions remain outside the current trust boundary. Do not claim protection against them.
+
+The TPM counter alone does not authenticate registry contents, provider keys, the Service, or the machine. The device identity key alone does not provide monotonicity. Both are required, with the existing protected path and Service identity gates.
+
+## 2. Candidate anchor semantics
+
+- TPM family/profile: TPM 2.0 only.
+- Anchor type: one dedicated 8-octet NV counter index, with `TPM_NT_COUNTER` semantics; increment only through `TPM2_NV_Increment`.
+- Counter meaning: the single active provider-registry generation for this device and trust-policy lineage.
+- Registry binding: the canonical signed registry package includes the device identity-key identifier, registry logical ID, trust-policy version, generation, canonical content digest, and package-signing key ID.
+- Acceptance rule: signed package generation MUST equal the current TPM counter value. Lower is rollback; higher is an interrupted/uncommitted update; both are unavailable/rejected until the explicit recovery protocol completes. No automatic fallback to an older generation.
+- The anchor is read independently from the TPM on every trust-store open/reload boundary. A cached counter value is not authoritative across Service restart or registry replacement.
+- The TPM NV index handle, public area, attributes, authorization policy, hierarchy, and device identity-key public identity are pinned in a separately reviewed provisioning manifest. An index handle alone is not an identity.
+
+TCG specifies that an NV counter is 8 octets and may only be modified by the increment command. Its anti-redefinition behavior is designed so deleting and recreating a counter with the same Name cannot reset it to a lower historical value over the lifetime of that TPM. This does **not** establish survival across TPM clear, replacement, firmware service, or every vendor implementation; those cases require explicit qualification and re-enrollment.
+
+## 3. Registry package authentication
+
+The provider registry must be authenticated as a complete package independently of the provider evidence signatures it contains.
+
+- The package is signed by a product provisioning/release authority whose verification key is pinned in the protected Service trust boundary. It is not signed by a provider key contained only inside the registry being authenticated.
+- The signature covers the canonical registry bytes and the logical registry ID, device identity, generation, policy version, and content digest using a domain-separated encoding.
+- Provider public keys remain data inside the signed registry. They do not gain authority to sign or replace the registry package.
+- Package signature validity does not establish that an individual provider's proposition is true; resource-specific evidence verification remains separate.
+- Key rotation and revocation of the package-signing authority require an explicit signed transition and recovery design. No self-signed registry, trust-on-first-use, or bundle-carried root is allowed.
+
+The existing ECDSA P-256/SHA-256 CNG profile is a possible implementation building block, but its use for registry-package signatures is not yet frozen. Domain separation, canonical encoding, device binding, key custody, and rotation require a dedicated review.
+
+## 4. Crash-safe generation update protocol
+
+Let the TPM counter be (g). The only normal next registry generation is (g+1). Provisioning is an explicit elevated operation; the Service is a read-only counter and registry consumer.
+
+1. Read and validate the current TPM NV public area, device identity, and counter. Require a known provisioned lineage and a supported TPM profile.
+2. Validate the complete candidate package, provisioning signature, device binding, policy transition, exact next generation (g+1), provider records, and content digest before changing active state.
+3. Write the candidate to a new file in the protected registry directory. Apply/read back the final file security descriptor and identity. Flush the file contents using a documented native durability sequence.
+4. Atomically replace the active registry on the same qualified volume. Flush/verify the containing directory and replacement semantics using a Windows-specific implementation proven on the supported filesystem/OS matrix. If durable directory-entry semantics cannot be demonstrated, this protocol is not production-qualified.
+5. Issue exactly one TPM NV increment and inspect both the TBS transport result and TPM response code. Read the counter back and require exactly (g+1).
+6. Re-open the active registry through the protected same-handle path, verify owner/DACL/file identity, package signature, device binding, generation, canonical bytes, and digest. Only then may the provisioning operation report success.
+7. Service startup/reload independently reads the TPM counter and the exact active file snapshot. It accepts only a complete signature-valid package whose generation equals the counter.
+
+Crash and uncertain-result handling:
+
+- Before active replacement: the previous active registry at generation (g) remains consistent; an uncommitted temporary file is never trusted.
+- After replacement but before a confirmed counter increment: active file is (g+1), counter is (g); Service fails closed. Elevated recovery may validate the still-present signed (g+1) package and complete the single increment. It must not infer permission from an unsigned file.
+- After counter increment but before acknowledgement: read the counter again. If it is exactly (g+1), verify the active signed package and accept only if all bindings match. If it remains (g), recovery may retry only after proving the active candidate is exact and valid. Any other value is an incident/unavailable state.
+- If the counter is (g+1) but the active registry is (g), missing, malformed, or has another digest, reject it. Never roll the TPM counter back or restore an older registry automatically.
+- If the TPM command transport reports an error or timeout, the outcome is indeterminate until a fresh TPM read establishes the actual counter. Do not blindly issue a second increment.
+- If the TPM counter is greater than the only available signed registry generation, no local file repair can lower it. Require a newly authorized package at the exact current generation or explicit device re-enrollment under a separately approved recovery process.
+
+The update ordering deliberately prefers temporary unavailability over accepting stale trust. Filesystem atomic replacement and durable flush behavior remain native qualification gates; a successful API return alone is not proof of power-loss durability.
+
+## 5. Windows access path and implementation boundary
+
+Microsoft documents TPM Base Services (TBS) as the Windows interface for submitting TPM commands. `Tbsip_Submit_Command` submits a command buffer, but TBS is not a high-level NV-counter API. The caller must marshal TPM 2.0 commands, handle authorization sessions, validate the TPM response code separately from the TBS return value, and respect command blocking. The Windows documentation encourages higher-level Key Storage APIs for key-storage operations; that does not replace the NV-counter command path.
+
+Candidate native boundary:
+
+- Use the documented TBS context and command submission APIs; do not open the TPM device directly or bypass TBS.
+- Keep TPM wire-format marshalling/parsing in a small audited adapter with exact command allowlist: required NV read/public-area operations and the provisioner-only define/increment operations.
+- The Service runtime may read the counter but must not define, undefine, increment, clear, or reconfigure it.
+- The elevated provisioning component is separate from the Service and must not expose a generic TPM command interface.
+- Treat TBS success and TPM command success as distinct results. Parse and validate both.
+- Do not call `Tbsi_Get_OwnerAuth`, store owner/hierarchy authorization in application files, change TPM ownership, or modify TBS command-blocking policy as a workaround.
+- Exact NV authorization attributes/policy, hierarchy ownership, index allocation, command availability, TBS access under the actual restricted Service token, and coexistence with BitLocker/Windows security components are unresolved feasibility gates.
+
+No TPM command or TBS call has been implemented or executed in this project.
+
+## 6. Device identity and TPM lifecycle
+
+A separate non-exportable TPM-backed device identity key is required to bind the registry lineage and detect an unexpected TPM/key replacement. Its public identity is enrolled by the trusted provisioning authority. Key creation, CNG Platform Crypto Provider behavior, key ACLs, key policy, and proof of possession require a separate native design and disposable-VM tests.
+
+The following events invalidate the prior local trust lineage and must not silently recreate it:
+
+- TPM clear, reset, ownership/hierarchy transition, or loss of the NV index;
+- TPM or motherboard replacement;
+- device identity-key loss or mismatch;
+- unsupported TPM firmware/profile or NV index behavior;
+- counter read failure, rollback/inconsistent public area, or unexpected generation;
+- OS reinstall/restore where the protected Service and device binding cannot be re-established.
+
+Recovery requires explicit administrative re-enrollment using an authenticated provisioning authority and a new device lineage. A local backup of the old registry, key, counter value, or manifest is not sufficient. If no trusted re-enrollment authority is available, protected provider trust remains unavailable.
+
+This design does not promise resistance to a local administrator who can clear the TPM, alter platform configuration, replace Service binaries, or control the provisioning authority. TPM clear invalidates TPM-protected application keys; Microsoft explicitly warns that clearing loses keys created and used by applications.
+
+## 7. Alternatives rejected or limited
+
+| Candidate | Decision | Reason |
+|---|---|---|
+| Adjacent anchor file / second JSON / SQLite row | Reject as anti-rollback root | Same filesystem and snapshot domain; can be restored with registry. |
+| Separate Registry key on same machine | Reject as anti-rollback root | Same administrator/backup domain; ACL is not monotonic hardware state. |
+| DPAPI-protected blob or CNG non-exportable key alone | Insufficient | Can protect confidentiality/key use, but does not inherently provide a non-decreasing revision counter. |
+| TPM-sealed key without NV counter | Insufficient | Device binding/key protection is not itself monotonic state. |
+| TPM 2.0 NV counter | Selected for feasibility | Hardware-enforced increment-only state; availability, authorization, lifecycle, and Windows qualification remain open. |
+| Remote signed monotonic authority | Valid future alternative | Strong independent administrative domain, but requires network/service availability, identity, outage, privacy, and operational design. Not selected for the current offline desktop baseline. |
+| File-only degraded mode | Reject | Would silently remove the anti-rollback property while presenting the same trust result. |
+
+## 8. Resource, operational, and compatibility constraints
+
+- NV storage and index availability are finite and TPM-vendor-dependent. A dedicated counter consumes NV resources; do not assume every TPM exposes a usable index or identical provisioning behavior.
+- Registry updates should be infrequent. Do not increment for ordinary evidence verification, application launch, or per-run activity.
+- The counter is 64-bit; exhaustion is practically remote for infrequent registry updates but must still be handled as terminal provisioning failure, never wraparound.
+- NV increment latency, endurance, concurrency, firmware bugs, sleep/resume, hibernation, power loss, and TBS scheduling require tests on supported hardware.
+- TBS may block TPM commands. Do not alter system policy to force a command through.
+- A virtual TPM, firmware TPM, discrete TPM, and physical TPM may have different operational characteristics. Supported device classes must be explicitly listed after testing.
+- If the product cannot support the TPM profile on a target machine, protected registry trust is unavailable unless a separately reviewed remote monotonic authority is implemented. No automatic file/Registry fallback.
+
+## 9. Required qualification gates
+
+1. Confirm supported TPM 2.0 profile and Windows versions; enumerate NV capacity/attributes and relevant TBS command availability without provisioning or changing state.
+2. Design the exact NV public area, authorization policy, hierarchy, index naming, device identity key, and lifecycle/clear behavior; obtain independent security review.
+3. Verify read-only counter access using a disposable VM and a real restricted LocalService/restricted-Service-SID token.
+4. Verify the provisioning-only define/increment path under a separately elevated disposable-VM installer, with no generic TPM command endpoint.
+5. Test TPM transport error versus TPM response error, timeouts, uncertain increment acknowledgement, concurrent updates, sleep/resume, hibernation, restart, and power interruption.
+6. Test delete/redefine behavior on each supported TPM implementation and verify the documented same-TPM monotonic semantics. Test clear/replacement as lineage loss, not as recoverable rollback.
+7. Test registry update crash points and durable replacement semantics on every supported filesystem/Windows build.
+8. Test signed package replay, old registry restore, registry/counter mismatch in both directions, device-key mismatch, policy downgrade, key rotation, revocation, and recovery.
+9. Confirm no TPM clear, ownership change, TBS policy modification, or machine-wide security mutation is performed by normal app/Service operation.
+10. Independent review of the complete trust chain before connecting the protected reader to the evidence backend.
+
+## 10. Current disposition
+
+**Decision:** TPM 2.0 NV counter + TPM-bound device identity + separately signed registry package is the sole local anti-rollback feasibility candidate. It is not implemented, provisioned, or qualified.
+
+**Blocked:** exact NV authorization policy, provisioning authority, device key custody, TBS command profile, supported TPM/Windows matrix, native restricted-token tests, power-failure durability, clear/re-enrollment procedure, and independent review.
+
+Until every relevant gate passes, the protected-store result remains unavailable/candidate-only; no evidence obligation or quarantine state may be cleared. This work does not resolve the disk quota, P3 migration, Service ingress authentication, native parent ACL proof, or Stage 3 readiness.

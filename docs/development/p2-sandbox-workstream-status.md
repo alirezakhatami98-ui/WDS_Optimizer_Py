@@ -563,3 +563,12 @@ Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platfo
 - Environment-variable expansion and caller-provided paths are not trusted inputs. Service must resolve Common AppData through the Windows Known Folder mechanism; that result is only a bootstrap locator, not trust evidence.
 - Added strict local-volume path grammar, component-by-component retained-handle walk, same-volume and metadata/security-descriptor checks, and fail-closed handling for unsupported namespaces/filesystems.
 - Did not choose production owners, ACEs, masks, inheritance, or revision-anchor location. No code, native open, ACL mutation, Service, or trust activation.
+
+
+### P4 — TPM-backed trust-registry revision anchor design
+
+- Selected a TPM 2.0 NV counter, paired with a TPM-bound device identity key and a separately signed registry package, as the only local anti-rollback feasibility candidate.
+- Rejected adjacent files, same-machine Registry values, SQLite rows, DPAPI blobs, and a TPM key alone as independent monotonic revision roots.
+- Defined exact-generation acceptance, crash-safe update ordering, fail-closed handling for both mismatch directions, indeterminate TPM increment results, and explicit re-enrollment after TPM clear/replacement/key loss.
+- Reviewed Microsoft TBS command submission and TCG NV counter semantics. TBS is a command transport, not a high-level NV API; exact command authorization, availability, and restricted-token behavior remain unqualified.
+- Design only: no TBS/TPM command, NV index, key, registry, provisioning, ACL mutation, Service, or machine state change. Protected-store trust remains unavailable/candidate-only. Stage 3 is not ready.

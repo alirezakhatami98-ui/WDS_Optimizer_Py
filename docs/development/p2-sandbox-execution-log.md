@@ -456,3 +456,13 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Specified Windows Known Folder resolution as a locator only; no environment expansion or Host/Worker-supplied path is authoritative.
 - Defined strict local-volume path grammar and component-by-component retained-handle validation; unsupported namespace or filesystem behavior fails closed.
 - Left exact production DACLs and revision-anchor location unresolved. Documentation only; no native open, ACL mutation, Service, or trust activation.
+
+
+### 2026-12-20 — P4 TPM-backed trust-registry rollback-anchor design
+
+- Reviewed TCG TPM 2.0 NV counter semantics and Microsoft TPM Base Services command submission, command blocking, and TPM lifecycle documentation.
+- Selected a TPM 2.0 NV counter plus a TPM-bound device identity key and a separately signed registry package as the sole local anti-rollback feasibility candidate.
+- Rejected same-domain files/Registry/SQLite/DPAPI and TPM key-only designs as monotonic revision roots.
+- Specified exact-generation matching, update ordering, crash/uncertain-increment recovery, fail-closed behavior, and explicit re-enrollment after TPM clear/replacement/key loss.
+- Documented TBS as a low-level TPM command transport; exact NV public area/authorization, hierarchy, command availability, restricted Service token access, and hardware qualification remain open.
+- Documentation only. No TBS call, TPM command, NV index, key, registry, provisioning, ACL mutation, Service activation, or machine state change. P3/Stage 3 remains blocked; disk quota unresolved.
