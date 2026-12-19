@@ -577,7 +577,7 @@ This is adversarial source-validation coverage against the existing v2 semantic 
 The disposable migration matrix now verifies not only that retained Service table DDL and metadata compare equal, but that their important constraints remain operational after migration and reopen. The new test runs against both fresh-v2 and v1→v2 source fixtures and checks:
 - the unique Run binding on `idempotency.run_id`;
 - foreign-key rejection for orphan idempotency and transition-journal rows with foreign-key enforcement enabled;
-- the `store_metadata.singleton_id = 1` CHECK and unique Service-instance identity;
+- the `store_metadata.singleton_id = 1` CHECK, plus the idempotency-key primary key;
 - continued `transition_journal` AUTOINCREMENT behavior above a non-default pre-migration high-water mark.
 
 This is disposable SQLite constraint/sequence evidence. It does not validate production durability settings, storage-engine crash behavior, Service integration, or migration cutover.

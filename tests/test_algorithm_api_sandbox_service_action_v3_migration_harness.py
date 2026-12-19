@@ -496,11 +496,11 @@ def test_migration_preserves_retained_service_constraints_and_sequence_behavior(
                 (),
             ),
             (
-                """INSERT INTO store_metadata
-                   (singleton_id, service_instance_id, created_at_utc)
-                   VALUES (1, 'service-rename-contract',
+                """INSERT INTO idempotency
+                   (idempotency_key, request_digest, owner_ref, run_id, created_at_utc)
+                   VALUES ('idem-rename', ?, 'owner', 'run-rename-2',
                            '2026-12-19T00:00:00.000000Z')""",
-                (),
+                ("c" * 64,),
             ),
         )
         for statement, parameters in rejected_statements:

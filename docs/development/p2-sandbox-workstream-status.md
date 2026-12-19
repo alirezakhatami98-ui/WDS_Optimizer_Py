@@ -305,6 +305,6 @@ The canonical v3 archive index is `idx_legacy_resource_ops_run`. A migration mus
 
 ### P3 disposable migration harness — retained constraint behavior
 
-- Added fresh-v2 and v1→v2 cases that attempt invalid retained-table writes after migration: duplicate idempotency Run binding, orphan idempotency/transition-journal foreign keys, invalid Service metadata singleton, and duplicate Service identity.
+- Added fresh-v2 and v1→v2 cases that attempt invalid retained-table writes after migration: duplicate idempotency Run binding, orphan idempotency/transition-journal foreign keys, invalid Service metadata singleton and duplicate idempotency key.
 - Added a behavioral AUTOINCREMENT assertion proving a transition-journal high-water mark of 91 advances to 92 after migration.
 - The tests complement exact DDL/snapshot comparison; user Windows execution pending. No production migration or cutover.
