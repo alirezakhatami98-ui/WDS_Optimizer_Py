@@ -20,6 +20,7 @@ from wds_optimizer.algorithm_api.sandbox.service_action_v3_production_schema imp
 )
 from wds_optimizer.algorithm_api.sandbox.service_state_store import (
     SQLiteServiceStateStore,
+    TransitionReason,
 )
 
 
@@ -83,6 +84,22 @@ def _seed_v3_database(path) -> None:
     connection.close()
 
 
+def test_v2_selection_does_not_expose_v3_lifecycle_or_action_writer_api(tmp_path):
+    path = tmp_path / "service-v2-boundary.sqlite3"
+    router = open_versioned_read_only_router(
+        path, service_instance_id="versioned-router-v2-boundary",
+    )
+
+    selection = router.selection
+    assert isinstance(selection, V2ServiceStoreSelection)
+    assert not hasattr(selection, "lifecycle_controller")
+    assert isinstance(selection.store, SQLiteServiceStateStore)
+    assert hasattr(selection.store, "begin_resource_operation")
+    assert hasattr(selection.store, "advance_resource_operation")
+    assert not hasattr(selection.store, "create_intent")
+    assert not hasattr(selection.store, "transition_phase")
+
+
 def test_factory_composes_v2_store_run_reader_and_status_router(tmp_path):
     path = tmp_path / "service-v2.sqlite3"
     router = open_versioned_read_only_router(
@@ -137,6 +154,67 @@ def test_factory_composes_full_v3_stack_and_keeps_native_readiness_unverified(
     payload = validate_response(service_response, request=service_request)["payload"]
     assert payload["service_state"] == ServiceState.DEGRADED.value
     assert payload["capacity_state"] == CapacityState.UNKNOWN.value
+
+
+def test_v3_selection_binds_lifecycle_controller_to_its_selected_store(tmp_path):
+    path = tmp_path / "service-v3-lifecycle-binding.sqlite3"
+    _seed_v3_database(path)
+
+    router = open_versioned_read_only_router(path)
+    selection = router.selection
+
+    assert isinstance(selection, V3ServiceStoreSelection)
+    controller = selection.lifecycle_controller
+    assert controller._store is selection.store
+    assert controller._verifier is selection.verifier
+    assert selection.store.database_path.resolve() == path.resolve()
+    assert selection.verifier.database_path.resolve() == path.resolve()
+
+
+def test_v3_lifecycle_controller_is_callable_through_versioned_selection(tmp_path):
+    path = tmp_path / "service-v3-lifecycle-release.sqlite3"
+    _seed_v3_database(path)
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "UPDATE runs SET state='CLEANUP_PENDING', state_version=3 WHERE run_id=?",
+        (RUN_ID,),
+    )
+    connection.commit()
+    connection.close()
+
+    router = open_versioned_read_only_router(path)
+    selection = router.selection
+    assert isinstance(selection, V3ServiceStoreSelection)
+
+    result = selection.lifecycle_controller.release_run(
+        RUN_ID,
+        expected_version=3,
+        reason=TransitionReason.CLEANUP_CONFIRMED,
+        now_utc="2026-12-19T01:00:00.000000Z",
+    )
+
+    assert result.state.value == "RELEASED"
+    assert result.state_version == 4
+    assert result.recovery_required is False
+
+    connection = sqlite3.connect(path)
+    try:
+        run = connection.execute(
+            "SELECT state, state_version, recovery_required FROM runs WHERE run_id=?",
+            (RUN_ID,),
+        ).fetchone()
+        journal = connection.execute(
+            "SELECT from_state, to_state, from_version, to_version, reason "
+            "FROM transition_journal WHERE run_id=?",
+            (RUN_ID,),
+        ).fetchall()
+    finally:
+        connection.close()
+
+    assert run == ("RELEASED", 4, 0)
+    assert journal == [(
+        "CLEANUP_PENDING", "RELEASED", 3, 4, "CLEANUP_CONFIRMED",
+    )]
 
 
 def test_factory_rejects_unknown_schema_without_modifying_database(tmp_path):
