@@ -340,3 +340,59 @@ Before adding a native `NtCreateFile` adapter, complete and review:
 6. disposable-VM tests for positive/negative DACLs, parent DELETE_CHILD, reparse/rename races, pre-existing handles, and supported Windows/filesystem/filter combinations.
 
 Until all six gates are reviewed, the native relative opener remains deferred. No ACL changes, Service installation, ProgramData mutation, trust provisioning, or production trust are authorized.
+
+
+## 19. Fixed logical trust-registry path and bootstrap resolution contract
+
+The proposed logical registry location is already named in this design:
+
+`%ProgramData%\\WDSOptimizer\\Service\\Trust\\provider-registry.v1.json`
+
+The percent-delimited environment variable is documentation shorthand only. It is not an accepted runtime input and must never be expanded from Host/Worker environment, a user profile, command-line argument, registry record, or mutable application configuration.
+
+### 19.1 Logical identity and role mapping
+
+The fixed logical path identifier is `WDS_SANDBOX_PROVIDER_REGISTRY_V1`. Its path suffix is product-owned and immutable for this policy version:
+
+- Known Folder: machine-wide Common AppData (`FOLDERID_ProgramData`);
+- product directory: `WDSOptimizer`;
+- Service directory: `Service`;
+- trust directory: `Trust`;
+- leaf: `provider-registry.v1.json`.
+
+The expected logical role sequence is:
+
+| Component | Role |
+|---|---|
+| Local volume root | `VOLUME_ROOT_ANCESTOR` |
+| Common AppData directory | `PLATFORM_DATA_ANCESTOR` |
+| `WDSOptimizer` | `PRODUCT_DATA_ANCESTOR` |
+| `Service` | `SERVICE_DATA_DIRECTORY` |
+| `Trust` | `TRUST_REGISTRY_DIRECTORY` |
+| `provider-registry.v1.json` | `TRUST_REGISTRY_FILE` |
+
+The actual component count may include volume-specific mount/namespace components. Those must be enumerated from the opened object chain, not silently skipped. A mount point, volume boundary, remote filesystem, or unsupported namespace transition is rejected unless separately specified and qualified by a new policy version.
+
+### 19.2 Trusted resolution and path grammar
+
+The Service obtains Common AppData using the documented Windows Known Folder mechanism under its own process identity. It must not use `%ProgramData%`, `USERPROFILE`, current directory, Python path helpers that consult user environment, or caller-supplied absolute paths as authority.
+
+The returned path is only a bootstrap locator. It does not establish trust. The implementation must:
+
+1. validate the returned string as an absolute local DOS-volume path in the supported canonical form;
+2. reject UNC, device namespace, volume-GUID path unless explicitly supported, relative, drive-relative, alternate-stream, embedded-NUL, and ambiguous separator/dot-component forms;
+3. derive the volume identity and acquire a root handle through a separately reviewed bootstrap operation;
+4. walk each component relative to the retained parent handle using the approved native open profile;
+5. inspect the returned handle metadata and security descriptor before using it as the next RootDirectory;
+6. require all retained components to remain on the expected volume and match the fixed component sequence;
+7. compare the final opened file identity and content snapshot to the same handle whose DACL and metadata were inspected.
+
+No string canonicalization, prefix comparison, or post-open file-ID check alone closes a reparse/rename race. Parent ACL protection and retained handles remain mandatory. Any path form or filesystem behavior outside the qualified matrix is unavailable, not a fallback opportunity.
+
+### 19.3 Policy versioning and unresolved decisions
+
+The logical path identifier, component-role sequence, Known Folder resolution method, and accepted path grammar are part of the registry trust-policy version. Changing the directory names, Known Folder source, volume policy, or supported namespace requires a new reviewed policy version and migration/provisioning plan.
+
+This section does not choose production owner SIDs, ACE order, masks, or inheritance settings. In particular, it does not assume the platform's Common AppData default DACL is acceptable for this Service. Exact role policies must be derived from the supported Windows baseline, actual restricted Service token, installer ownership model, and effective-access tests. No sample ACL is promoted to production.
+
+The revision/rollback anchor path is still undecided. It must not be placed beside the registry and assumed independent merely because it has a different filename. Its storage, trust boundary, monotonicity mechanism, full ancestor chain, and read-only Service access require a separate design. Until then, registry candidates remain untrusted and the protected-store result is unavailable.

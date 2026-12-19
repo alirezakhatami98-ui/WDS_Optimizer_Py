@@ -554,3 +554,12 @@ Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platfo
 - Explicitly separated raw DACL comparison from effective-access proof under the actual restricted Service token. Parent DELETE_CHILD/replacement rights and pre-existing conflicting handles are independent threats.
 - Provisioning is reserved for a separately reviewed elevated installer; Service runtime is read-only and must never repair ACL drift.
 - No production trustee/mask policy, AccessCheck implementation, native relative opener, Service installation, ACL mutation, or trust decision was added. The next gate is independent review of the fixed installation path and exact per-role policy before native NtCreateFile work.
+
+
+### P4 — Fixed trust-registry logical path and bootstrap resolution
+
+- Recorded the existing logical registry path: Common AppData / WDSOptimizer / Service / Trust / provider-registry.v1.json.
+- Defined WDS_SANDBOX_PROVIDER_REGISTRY_V1 as the immutable logical path identifier and mapped each component to its ancestor/directory/file ACL role.
+- Environment-variable expansion and caller-provided paths are not trusted inputs. Service must resolve Common AppData through the Windows Known Folder mechanism; that result is only a bootstrap locator, not trust evidence.
+- Added strict local-volume path grammar, component-by-component retained-handle walk, same-volume and metadata/security-descriptor checks, and fail-closed handling for unsupported namespaces/filesystems.
+- Did not choose production owners, ACEs, masks, inheritance, or revision-anchor location. No code, native open, ACL mutation, Service, or trust activation.

@@ -448,3 +448,11 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Distinguished exact raw DACL comparison from effective-access proof under the actual restricted Service token, including restricted SIDs, privileges, parent DELETE_CHILD/replacement rights, and pre-existing conflicting handles.
 - Separated elevated provisioning from read-only Service runtime verification; ACL drift must fail closed and must never be auto-repaired by the Service.
 - Added six exit gates before native NtCreateFile implementation. Documentation only: no code, native probe, Service, ACL mutation, ProgramData change, trust provisioning, or production trust.
+
+
+### 2026-12-20 — P4 fixed trust-registry logical path and bootstrap resolution
+
+- Froze the proposed logical registry path identifier and component-role mapping using Common AppData, WDSOptimizer, Service, Trust, and provider-registry.v1.json.
+- Specified Windows Known Folder resolution as a locator only; no environment expansion or Host/Worker-supplied path is authoritative.
+- Defined strict local-volume path grammar and component-by-component retained-handle validation; unsupported namespace or filesystem behavior fails closed.
+- Left exact production DACLs and revision-anchor location unresolved. Documentation only; no native open, ACL mutation, Service, or trust activation.
