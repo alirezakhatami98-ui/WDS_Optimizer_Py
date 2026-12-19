@@ -112,7 +112,7 @@ def test_missing_reader_is_unavailable_and_never_trusted():
 
 def test_reader_exception_is_unavailable():
     reader = FakeReader(error=OSError("test-only read failure"))
-    result = read_protected_registry_candidate(reader, expected_service_sid="S-1-5-80-1", now_utc=NOW)
+    result = read_protected_registry_candidate(reader, expected_service_sid="S-1-5-80-1-2-3-4-5", now_utc=NOW)
     assert result.status is ProtectedStoreStatus.UNAVAILABLE
     assert reader.calls == 1
     assert not result.trusted
