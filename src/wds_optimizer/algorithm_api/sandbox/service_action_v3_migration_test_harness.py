@@ -207,8 +207,11 @@ def migrate_disposable_v2_database(
             raise RuntimeError("Injected failure after archive rename.")
 
         connection.execute("DROP INDEX idx_resource_ops_run")
-        # A v2 source normally already has idx_runs_recovery. Ensure it exists
-        # for the full v3 contract without replacing an existing source index.
+        for table_name in _ACTION_TABLES:
+            connection.execute(template_ddl["table"][table_name])
+
+        # Index DDL may reference v3 tables (for example action_attempts), so
+        # create every required table before installing any missing index.
         existing_indexes = {
             row["name"] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='index'"
@@ -217,9 +220,6 @@ def migrate_disposable_v2_database(
         for index_name in _INDEXES:
             if index_name not in existing_indexes:
                 connection.execute(template_ddl["index"][index_name])
-
-        for table_name in _ACTION_TABLES:
-            connection.execute(template_ddl["table"][table_name])
         if failpoint == "after_v3_tables":
             raise RuntimeError("Injected failure after v3 table creation.")
 
