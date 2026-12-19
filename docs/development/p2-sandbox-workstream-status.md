@@ -1,6 +1,6 @@
 # WDS Optimizer Sandbox - Workstream Status
 
-**Last reconciled:** 2026-12-19
+**Last reconciled:** 2026-12-20
 **Source baseline:** a6bc2d7717e7a193295d9a098e26afb10b500a2b
 **Branch:** work/p2-windows-sandbox
 
@@ -581,3 +581,14 @@ Added `service_win32_protected_file_api.py`, a thin ctypes adapter plus a platfo
 - Success is intentionally named `TBS_TPM20_CONTEXT_AVAILABLE`; it proves only reported TPM 2.0 metadata and successful context lifecycle for the current process identity.
 - No NV enumeration/capacity/read permission, counter existence, command submission, restricted Service identity, provisioning, or anti-rollback guarantee is established.
 - TBS API completion deadline is undocumented; do not call from app startup or latency-sensitive paths. Native user run pending.
+
+
+## P4 — TPM read-only NV-handle discovery
+
+**Status:** Wire-format implementation slice added; native TBS command submission not yet integrated or qualified.
+
+- TPM2_GetCapability(TPM_CAP_HANDLES, TPM_HT_NV_INDEX, bounded_count) is the only command in scope.
+- The pure encoder/parser rejects malformed lengths, unexpected tags/capabilities, TPM error payload ambiguity, invalid NV handle types, duplicate/unsorted handles, and over-bound results.
+- moreData=YES is explicitly incomplete; no partial list can be treated as a full inventory.
+- No NV public area, NV contents, counter value, authorization, TPM identity, or TPM state is accessed or changed.
+- Native TBS submission remains the next isolated step and must remain opt-in. No startup/Service integration.

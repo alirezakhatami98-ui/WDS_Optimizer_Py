@@ -139,3 +139,18 @@ This design does not promise resistance to a local administrator who can clear t
 **Blocked:** exact NV authorization policy, provisioning authority, device key custody, TBS command profile, supported TPM/Windows matrix, native restricted-token tests, power-failure durability, clear/re-enrollment procedure, and independent review.
 
 Until every relevant gate passes, the protected-store result remains unavailable/candidate-only; no evidence obligation or quarantine state may be cleared. This work does not resolve the disk quota, P3 migration, Service ingress authentication, native parent ACL proof, or Stage 3 readiness.
+
+
+## 11. Read-only NV-handle discovery wire-format stage
+
+The first command-level feasibility slice is limited to one TPM2_GetCapability request with TPM_CAP_HANDLES, starting at the TPM_HT_NV_INDEX range. The request uses TPM_ST_NO_SESSIONS, the documented TPM_CC_GetCapability command code, and a bounded property count. It requests only public NV handle identifiers; it does not issue NV_ReadPublic, NV_Read, NV_Increment, NV_DefineSpace, or any hierarchy command.
+
+The implementation is split deliberately:
+
+- A platform-neutral encoder builds the exact 22-byte command and validates the NV handle range and request bound.
+- A strict parser validates the response tag, declared size, TPM response code, capability selector, moreData bit, bounded count, exact payload length, handle type, uniqueness, and ordering.
+- A response with moreData=YES is explicitly incomplete. It must not be used as a complete inventory or as proof that a candidate anchor exists.
+- A TBS transport success is not TPM command success. The TPM response code is parsed separately; nonzero TPM response codes are surfaced distinctly from malformed wire data.
+- The first native adapter, when added, will use normal TBS priority and locality zero, with a bounded response buffer and an explicit opt-in diagnostic only. TBS submission remains synchronous and has no documented completion deadline; it must not run at app startup or in a latency-sensitive path.
+
+This stage only establishes deterministic wire-format handling. It does not establish TBS command access, NV index public-area attributes, authorization, counter contents, counter monotonicity, restricted Service-token access, TPM identity, or rollback resistance. No TPM command is submitted by the pure encoder/parser tests.

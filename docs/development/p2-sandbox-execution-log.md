@@ -475,3 +475,12 @@ The injected reader contract now requires a canonical Windows service SID shape 
 - Avoids interpreting the disputed `TPM_DEVICE_INFO.structVersion` field and reserved metadata; only the documented TPM version field is used.
 - Added Mock coverage for TPM 1.2/no TPM, TBS failures, malformed metadata, context lifecycle, and cleanup failure.
 - Native opt-in: `WDS_RUN_WINDOWS_TBS_READ_ONLY_PROBE=1`. User execution pending. The probe does not establish NV access/capacity, restricted Service identity, or rollback resistance.
+
+
+### 2026-12-20 — P4 pure TPM2_GetCapability NV-handle wire-format slice
+
+- Added a platform-neutral 22-byte TPM2_GetCapability request encoder for TPM_CAP_HANDLES starting at the TPM_HT_NV_INDEX range, with a bounded maximum result count.
+- Added a strict no-session response parser covering response header/size, TPM response code, capability selector, moreData, count/length consistency, NV handle type, strict ordering, and duplicate rejection.
+- Distinguishes TPM command failure from malformed TPM wire data. A response with moreData=YES is explicitly incomplete.
+- Added adversarial tests for malformed and ambiguous responses. This slice performs no native I/O and submits no TPM command; no NV data or TPM state is read or modified.
+- Native TBS submission, restricted-token access, NV public-area inspection, counter reads, and provisioning remain out of scope.
