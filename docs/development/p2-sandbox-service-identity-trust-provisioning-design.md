@@ -1,7 +1,7 @@
 # P4 — Windows Service Identity and Trust Provisioning Design
 
-**Status:** Proposed security design; no Service implementation or installation authorized  
-**Branch:** `work/p2-windows-sandbox`  
+**Status:** Proposed security design; no Service implementation or installation authorized
+**Branch:** `work/p2-windows-sandbox`
 **Depends on:** `p2-sandbox-service-contract.md`, `p2-sandbox-quarantine-reconciliation-design.md`
 
 > This document authorizes no elevated installation, SCM changes, machine-wide ACL changes, private-key provisioning, registry creation, active database changes, native resource cleanup, Service activation, or Worker execution.
