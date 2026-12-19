@@ -102,10 +102,18 @@ def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, mi
         ).fetchall()
         before_indexes = sorted(
             (
+                row[1],
                 bool(row[2]),
-                tuple(item[2] for item in connection.execute(
-                    f"PRAGMA index_info({row[1]})"
-                )),
+                row[3],
+                bool(row[4]),
+                tuple(
+                    (item[0], item[1], item[2])
+                    for item in connection.execute(f"PRAGMA index_info({row[1]})")
+                ),
+                connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                    (row[1],),
+                ).fetchone()[0],
             )
             for row in connection.execute("PRAGMA index_list(resource_operations)")
         )
@@ -125,10 +133,18 @@ def test_transactional_rename_preserves_v2_operation_table_contract(tmp_path, mi
 
         after_indexes = sorted(
             (
+                row[1],
                 bool(row[2]),
-                tuple(item[2] for item in connection.execute(
-                    f"PRAGMA index_info({row[1]})"
-                )),
+                row[3],
+                bool(row[4]),
+                tuple(
+                    (item[0], item[1], item[2])
+                    for item in connection.execute(f"PRAGMA index_info({row[1]})")
+                ),
+                connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                    (row[1],),
+                ).fetchone()[0],
             )
             for row in connection.execute(
                 "PRAGMA index_list(legacy_resource_operations_v2)"
