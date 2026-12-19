@@ -64,7 +64,7 @@ def bundle(ob=None, payload=b'{"complete":true,"file_id":"f-01"}', **changes):
         collection_started_at_utc="2026-12-19T11:59:30Z",
         collection_ended_at_utc="2026-12-19T11:59:40Z",
         expires_at_utc="2026-12-19T12:01:00Z",
-        proposition="WORKSPACE_IDENTITY_MATCH", payload_sha256=digest,
+        proposition="WORKSPACE_IDENTITY_MATCH", payload_sha256=payload_digest,
         signature_algorithm="TEST-ONLY-FAKE-SIGNATURE",
     )
     fields.update(changes)
