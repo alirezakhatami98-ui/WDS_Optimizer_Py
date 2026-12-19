@@ -2,7 +2,7 @@
 from __future__ import annotations
 import ctypes, os, threading
 from dataclasses import dataclass
-from .service_win32_tpm_nv_discovery import NvHandleDiscovery,TpmWireError,build_get_capability_nv_handles_command,parse_get_capability_nv_handles_response
+from .service_win32_tpm_nv_discovery import NvHandleDiscovery,TpmCommandError,TpmWireError,build_get_capability_nv_handles_command,parse_get_capability_nv_handles_response
 TBS_SUCCESS=0
 TBS_E_INSUFFICIENT_BUFFER=0x80284005
 MAX_TBS_RESPONSE_BYTES=1024
@@ -34,7 +34,7 @@ def discover_nv_handles_via_tbs(api):
         elif not isinstance(data,bytes) or len(data)!=rs: reason="response_buffer_length_mismatch"
         else:
             try: found=parse_get_capability_nv_handles_response(data)
-            except TpmWireError: reason="malformed_or_tpm_error_response"
+            except (TpmWireError,TpmCommandError): reason="malformed_or_tpm_error_response"
             else: reason="read_only_nv_handle_query_succeeded"
     except Exception: reason="tbs_submit_call_failed"
     try: close=_u32(api.close_context(h),"close")
