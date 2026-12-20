@@ -1,6 +1,6 @@
 # M3.2b — Validated relative-handle opener design
 
-**Status:** Design decision; implementation and native verification pending.  
+**Status:** Initial implementation committed; injected/local verification and opt-in native Windows verification pending.  
 **Branch:** `work/p2-windows-sandbox`
 
 ## 1. Security objective
@@ -25,7 +25,7 @@ Use native relative opens:
 
 ## 3. Native handle rights and lifetime
 
-- Request only `READ_CONTROL`, `WRITE_DAC`, `FILE_READ_ATTRIBUTES`, and the minimum synchronization/access rights required by the chosen native open mode.
+- Request `READ_CONTROL`, `FILE_READ_ATTRIBUTES`, `FILE_TRAVERSE` for directory handles, `SYNCHRONIZE`, and `WRITE_DAC` only on the leaf target. Do not request `WRITE_DAC` on ancestors.
 - Do not request `WRITE_OWNER`, `WRITE_DAC` on ancestors, generic write, delete, or security privilege escalation.
 - The leaf handle must remain stable and be passed unchanged to `Win32RawDaclApi.read_file_dacl` and `write_file_dacl`.
 - Ancestor and leaf handles are owned by one backend object. Close in reverse order, exactly once.
@@ -73,9 +73,20 @@ Use only a newly-created disposable NTFS temporary tree. Exercise directory and 
 
 The native probe must first prove the opener's identity and reparse checks without mutating ACLs. Only after that succeeds may a separate disposable-tree test exercise DACL apply/read-back/restore.
 
-## 8. Exit criteria
+## 8. Initial implementation
 
-This design is not implementation evidence. M3.2b remains open until:
+The first implementation is in `service_win32_relative_handle_opener.py`:
+- `Win32RelativeHandleApi` opens the drive root with `CreateFileW`, then opens each child using `NtCreateFile` with `OBJECT_ATTRIBUTES.RootDirectory` set to the retained parent handle and a single-component `UNICODE_STRING`.
+- `OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE`, `FILE_OPEN_REPARSE_POINT`, synchronous I/O, and directory/non-directory open constraints are applied. Unexpected NTSTATUS values fail closed.
+- `RelativeHandleWorkerAclOpener` validates every opened handle, including the volume root, against final path, NTFS/persistent-ACL support, volume identity, object type, reparse attributes, DACL state, and file identity. File leaves require one hard link.
+- Ancestor and leaf handles remain in an opaque bundle. Share-delete is not granted. Cleanup is reverse-order; failed cleanup is retained in explicit quarantine state and can be retried.
+- `Win32WorkerAclLeaseBackend` sends the exact retained leaf handle to `Win32RawDaclApi` for DACL read/write/read-back/restore.
+- `WorkerFileAccessAclLease.apply()` is now two-phase: all targets are opened and all original DACLs captured before the first ACL mutation. This prevents a later target-open failure from occurring after an earlier target has already been modified.
+- Injected opener/backend tests and an opt-in native disposable-NTFS apply/read-back/restore + reparse-point probe have been added. Their local results are not yet available.
+
+## 9. Exit criteria
+
+The implementation is not yet verified evidence. M3.2b remains open until:
 - the injected opener/backend tests pass;
 - the Windows native opener probe passes on disposable NTFS objects;
 - the raw-DACL adapter is connected to the exact persistent leaf handle;
