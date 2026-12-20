@@ -305,6 +305,10 @@ class WorkerFileAccessAclLease:
         self._state = WorkerAclLeaseState.APPLYING
         identities: set[tuple[int, int]] = set()
         try:
+            # Phase 1: open and validate every target, then capture every
+            # original DACL. No filesystem security descriptor is changed in
+            # this phase, so rollback data exists for the complete target set
+            # before the first mutation begins.
             for target, plan in self._targets:
                 handle, identity = self._backend.open_validated_target(target)
                 if handle is None or not isinstance(identity, WorkerAclObjectIdentity):
@@ -327,17 +331,25 @@ class WorkerFileAccessAclLease:
                     dacl_defaulted=False,
                     dacl_present=True,
                 )
-                # Record ownership before mutation: SetSecurityInfo may change
-                # the object and then report an error, or read-back may fail.
                 self._entries.append(WorkerAclLeaseEntry(
                     target, identity, handle, original, expected_applied
                 ))
+
+            # Phase 2: mutate only after the entire target set is open,
+            # identity-checked, and recoverable from captured original DACLs.
+            for entry in self._entries:
                 self._backend.write_raw_dacl(
-                    handle, applied_bytes, protected=original.dacl_protected
+                    entry.handle,
+                    entry.applied.dacl_bytes,
+                    protected=entry.original.dacl_protected,
                 )
-                applied = self._backend.read_raw_dacl(handle)
-                if not isinstance(applied, WorkerRawDaclSnapshot) or applied.fingerprint != expected_applied.fingerprint:
+                applied = self._backend.read_raw_dacl(entry.handle)
+                if (
+                    not isinstance(applied, WorkerRawDaclSnapshot)
+                    or applied.fingerprint != entry.applied.fingerprint
+                ):
                     raise WorkerAclLeaseError("DACL read-back did not match the requested ACL.")
+
             self._state = WorkerAclLeaseState.APPLIED
             self._record = WorkerAclRecoveryRecord(
                 self.appcontainer_sid, tuple(self._entries), self._state
