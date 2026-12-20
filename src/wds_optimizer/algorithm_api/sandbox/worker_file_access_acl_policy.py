@@ -47,7 +47,7 @@ _MAX_SID_TEXT_LENGTH = 184
 
 @dataclass(frozen=True, slots=True)
 class WorkerFileAclAcePlan:
-    """One exact access-allowed ACE, scoped to a root or its descendants."""
+    """One exact access-allowed ACE, scoped to a root or descendants."""
 
     trustee_sid: str
     access_mask: int
@@ -81,8 +81,8 @@ def _ace(sid: str, mask: int, flags: int, scope: str) -> WorkerFileAclAcePlan:
         raise ValueError("access mask must be a non-zero unsigned 32-bit integer.")
     if type(flags) is not int or flags & ~_ALLOWED_ACE_FLAGS:
         raise ValueError("ACE flags contain unsupported inheritance bits.")
-    if scope not in {"root", "descendants"}:
-        raise ValueError("scope must be root or descendants.")
+    if scope not in {"root", "descendant_files", "descendant_directories"}:
+        raise ValueError("unsupported ACE scope.")
     return WorkerFileAclAcePlan(sid, mask, flags, scope)
 
 
@@ -90,34 +90,39 @@ _RUNTIME_ROOT_MASK = (
     FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES
     | READ_CONTROL | SYNCHRONIZE
 )
-_RUNTIME_DESCENDANT_MASK = (
-    FILE_READ_DATA | FILE_READ_EA | FILE_EXECUTE | FILE_READ_ATTRIBUTES
+_RUNTIME_FILE_MASK = (
+    FILE_READ_DATA | FILE_EXECUTE | FILE_READ_ATTRIBUTES
+    | READ_CONTROL | SYNCHRONIZE
+)
+_RUNTIME_DIRECTORY_MASK = (
+    FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES
     | READ_CONTROL | SYNCHRONIZE
 )
 _WORKSPACE_ROOT_MASK = (
     FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_ADD_FILE
     | FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD | FILE_READ_ATTRIBUTES
-    | FILE_WRITE_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE
-)
-_WORKSPACE_DESCENDANT_MASK = (
-    FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA
-    | FILE_READ_EA | FILE_WRITE_EA | FILE_EXECUTE | FILE_DELETE_CHILD
-    | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | DELETE
     | READ_CONTROL | SYNCHRONIZE
 )
-_DESCENDANT_FLAGS = (
-    OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE | INHERIT_ONLY_ACE
+_WORKSPACE_FILE_MASK = (
+    FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA
+    | FILE_READ_ATTRIBUTES | DELETE | READ_CONTROL | SYNCHRONIZE
+)
+_WORKSPACE_DIRECTORY_MASK = (
+    FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_ADD_FILE
+    | FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD | FILE_READ_ATTRIBUTES
+    | DELETE | READ_CONTROL | SYNCHRONIZE
 )
 
 
 def build_worker_file_acl_ace_plan(
     role: str, appcontainer_sid: str
-) -> tuple[WorkerFileAclAcePlan, WorkerFileAclAcePlan]:
-    """Build the exact root and descendant ACEs for one approved directory.
+) -> tuple[WorkerFileAclAcePlan, WorkerFileAclAcePlan, WorkerFileAclAcePlan]:
+    """Build root, file-descendant, and directory-descendant ACEs.
 
     Only runtime and workspace roots are grantable. Protected paths intentionally
-    have no allow-plan. The inherited ACE is inherit-only on the root so that
-    root permissions remain distinct from permissions on descendants.
+    have no allow-plan. File and directory inheritance are separate so workspace
+    files do not receive FILE_EXECUTE and runtime files do not receive write
+    rights. Descendant ACEs are inherit-only on the root.
     """
     if role not in {"runtime", "workspace"}:
         raise ValueError("role must be runtime or workspace.")
@@ -125,12 +130,23 @@ def build_worker_file_acl_ace_plan(
 
     if role == "runtime":
         root_mask = _RUNTIME_ROOT_MASK
-        descendant_mask = _RUNTIME_DESCENDANT_MASK
+        file_mask = _RUNTIME_FILE_MASK
+        directory_mask = _RUNTIME_DIRECTORY_MASK
     else:
         root_mask = _WORKSPACE_ROOT_MASK
-        descendant_mask = _WORKSPACE_DESCENDANT_MASK
+        file_mask = _WORKSPACE_FILE_MASK
+        directory_mask = _WORKSPACE_DIRECTORY_MASK
 
     return (
         _ace(sid, root_mask, 0, "root"),
-        _ace(sid, descendant_mask, _DESCENDANT_FLAGS, "descendants"),
+        _ace(
+            sid, file_mask,
+            OBJECT_INHERIT_ACE | INHERIT_ONLY_ACE,
+            "descendant_files",
+        ),
+        _ace(
+            sid, directory_mask,
+            CONTAINER_INHERIT_ACE | INHERIT_ONLY_ACE,
+            "descendant_directories",
+        ),
     )

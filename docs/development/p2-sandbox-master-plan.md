@@ -82,7 +82,7 @@ The implementation audit confirms:
 - service_win32_security_descriptor_api.py reads and parses security descriptors and contains a strict exact-ACE verifier, but it is not a complete filesystem ACL mutation/ownership solution.
 - No fixed in-container probe currently proves runtime readability, workspace write access, or protected Host-file denial.
 
-The M3 design is recorded in docs/development/m3-protected-file-access-policy-design.md. M3.1 path policy and handle-backed inventory tests have been user-verified. M3.2 now includes a pure, immutable ACE plan for runtime read/execute and workspace access, bound to the exact AppContainer package SID. This plan is not a native ACL change and does not prove effective permissions. Native handle-bound ACL mutation, descriptor read-back/restore ownership, AppContainer token inspection, and runtime/workspace/protected-file access probes remain unimplemented. The Worker remains unavailable for user-plugin execution.
+The M3 design is recorded in docs/development/m3-protected-file-access-policy-design.md. M3.1 path policy and handle-backed inventory tests have been user-verified. M3.2 now includes a pure, immutable root/file-descendant/directory-descendant ACE plan for runtime read/execute and workspace access, bound to the exact AppContainer package SID. This plan is not a native ACL change and does not prove effective permissions. Native handle-bound ACL mutation, descriptor read-back/restore ownership, AppContainer token inspection, and runtime/workspace/protected-file access probes remain unimplemented. The Worker remains unavailable for user-plugin execution.
 
 ## 4. Release blockers
 
