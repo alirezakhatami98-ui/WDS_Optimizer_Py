@@ -246,6 +246,11 @@ def _extract_verified_numpy_wheel(
     }
 
 
+def _publish_staging_directory(staging: Path, destination: Path) -> None:
+    """Publish a complete runtime without replacing an existing target."""
+    os.rename(staging, destination)
+
+
 def build_worker_runtime(
     destination: str | os.PathLike[str],
     *,
@@ -403,7 +408,7 @@ def build_worker_runtime(
             manifest_bytes
         )
 
-        os.replace(staging, destination_path)
+        _publish_staging_directory(staging, destination_path)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
