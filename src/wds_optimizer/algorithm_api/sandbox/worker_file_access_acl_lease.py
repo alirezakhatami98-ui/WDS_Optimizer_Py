@@ -332,6 +332,8 @@ class WorkerFileAccessAclLease:
         for entry in reversed(self._entries):
             handle = entry.handle
             current = self._backend.read_raw_dacl(handle)
+            if current.fingerprint == entry.original.fingerprint:
+                continue
             if current.fingerprint != entry.applied.fingerprint:
                 raise WorkerAclLeaseError("DACL changed during setup; refusing rollback overwrite.")
             self._backend.write_raw_dacl(
