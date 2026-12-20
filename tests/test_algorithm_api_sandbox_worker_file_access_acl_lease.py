@@ -202,3 +202,34 @@ def test_quarantines_when_rollback_cannot_prove_current_descriptor():
     assert lease.state is WorkerAclLeaseState.QUARANTINED
     assert backend.closed == []
     assert lease.recovery_record is not None
+
+
+
+def test_all_targets_are_opened_and_snapshotted_before_first_acl_mutation():
+    class OrderedBackend(FakeBackend):
+        def __init__(self):
+            super().__init__()
+            self.events = []
+
+        def open_validated_target(self, item):
+            self.events.append(("open", item.path))
+            return super().open_validated_target(item)
+
+        def read_raw_dacl(self, handle):
+            self.events.append(("read", handle))
+            return super().read_raw_dacl(handle)
+
+        def write_raw_dacl(self, handle, dacl_bytes, *, protected):
+            assert [event[0] for event in self.events].count("open") == 2
+            assert [event[0] for event in self.events].count("read") == 2
+            self.events.append(("write", handle))
+            return super().write_raw_dacl(handle, dacl_bytes, protected=protected)
+
+    backend = OrderedBackend()
+    lease, _ = make_lease(backend)
+    lease.apply()
+    first_write = next(index for index, event in enumerate(backend.events) if event[0] == "write")
+    assert [event[0] for event in backend.events[:first_write]] == [
+        "open", "read", "open", "read"
+    ]
+    lease.restore_after_process_exit(process_exit_confirmed=True)
