@@ -7,6 +7,7 @@ read-back. Path opening and lease lifecycle are deliberately separate layers.
 from __future__ import annotations
 
 import ctypes
+import struct
 import sys
 from typing import Any
 
@@ -163,11 +164,12 @@ class Win32RawDaclApi:
         if not 8 <= sid_length <= 68:
             raise WorkerAclLeaseError("Security descriptor owner SID has an invalid length.")
         string_pointer = ctypes.c_void_p()
-        if not self._advapi32.ConvertSidToStringSidW(
+        converted = bool(self._advapi32.ConvertSidToStringSidW(
             owner, ctypes.byref(string_pointer)
-        ):
-            raise self._error("ConvertSidToStringSidW")
+        ))
         try:
+            if not converted:
+                raise self._error("ConvertSidToStringSidW")
             if not string_pointer.value:
                 raise WorkerAclLeaseError("SID conversion returned a null string.")
             return ctypes.wstring_at(string_pointer.value)
