@@ -359,6 +359,10 @@ class WorkerFileAccessAclLease:
             try:
                 self._rollback_applied()
                 self._close_all()
+                if getattr(self._backend, "has_quarantined_resources", False):
+                    raise WorkerAclLeaseError(
+                        "Backend retains quarantined native handles after ACL setup failure."
+                    )
             except BaseException as rollback_error:
                 self._quarantine(f"ACL setup failed and rollback was incomplete: {rollback_error}")
                 raise WorkerAclLeaseError(self._reason or "ACL setup rollback failed.") from primary
