@@ -349,9 +349,9 @@ def build_policy_signed_command_for_handle(
     session = _validate_session_handle(policy_session_handle)
     if not isinstance(nonce_tpm, bytes) or len(nonce_tpm) != TPM_NONCE_SIZE:
         raise TpmTrialWireError("nonce_tpm must be exactly 32 immutable bytes.")
-    if fixture is SERVICE_READ_TEST_KEY:
+    if fixture == SERVICE_READ_TEST_KEY:
         policy_ref = SERVICE_READ_POLICY_REF
-    elif fixture is PROVISIONER_INCREMENT_TEST_KEY:
+    elif fixture == PROVISIONER_INCREMENT_TEST_KEY:
         policy_ref = PROVISIONER_INCREMENT_POLICY_REF
     else:
         raise TpmTrialWireError("public key fixture is outside the fixed allowlist.")
