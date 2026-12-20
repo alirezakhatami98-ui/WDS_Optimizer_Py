@@ -161,3 +161,33 @@ def test_rejects_noncanonical_or_nonlocal_target_before_opening():
         with pytest.raises(Exception):
             opener.open(WorkerAclTarget(path, "runtime", True))
     assert api.opened == []
+
+
+
+def test_failed_open_cleanup_retains_handles_for_explicit_retry():
+    from wds_optimizer.algorithm_api.sandbox.service_win32_relative_handle_opener import (
+        RelativeHandleOpenError,
+    )
+
+    class CloseFailsOnce(FakeRelativeApi):
+        def __init__(self):
+            super().__init__()
+            self.fail_close = "root:C:\\"
+            self.failed = False
+
+        def close(self, handle):
+            if handle == self.fail_close and not self.failed:
+                self.failed = True
+                raise OSError("injected close failure")
+            super().close(handle)
+
+    api = CloseFailsOnce()
+    api.fail_component = "runtime"
+    opener = RelativeHandleWorkerAclOpener(api)
+    with pytest.raises(RelativeHandleOpenError) as caught:
+        opener.open(WorkerAclTarget(r"C:\\WDS\\runtime", "runtime", True))
+    assert caught.value.remaining_handles == ("root:C:\\",)
+    assert opener.quarantined_handles == ("root:C:\\",)
+    opener.retry_quarantined_cleanup()
+    assert opener.quarantined_handles == ()
+    assert api.closed == ["root:C:\\/WDS"]
