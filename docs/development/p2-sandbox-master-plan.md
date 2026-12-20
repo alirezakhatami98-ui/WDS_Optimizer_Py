@@ -73,7 +73,7 @@ No Worker bootstrap or user plugin was resumed during the M2 launch probe.
 User-reported evidence on 2026-12-20:
 - `tests/test_algorithm_api_sandbox_worker_file_access_policy.py`: **23 passed in 0.44s**.
 - `worker_file_access_policy.py` provides pure canonical-path and overlap classification; it does not inspect or mutate filesystem objects.
-- `worker_file_access_inventory.py` now composes the policy with the existing handle-backed Windows path inspector, validates object type/final path and rejects distinct policy roots resolving to the same volume/file identity. Its focused injected tests are awaiting local execution; native Windows path inspection still requires verification.
+- `worker_file_access_inventory.py` now composes the policy with the existing handle-backed Windows path inspector, validates object type/final path and rejects distinct policy roots resolving to the same volume/file identity. The focused policy/inventory/Windows ACL regression reported by the user passed: **51 passed in 0.90s**. Native Windows path inspection still requires verification.
 
 The implementation audit confirms:
 - windows_appcontainer.py creates/owns a fresh capability-free AppContainer profile/SID but does not configure filesystem ACLs.
