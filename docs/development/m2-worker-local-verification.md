@@ -39,14 +39,24 @@ WDS_WORKER_BUNDLE_READY path=...
 ## 4. Static and unit regression
 
 ~~~powershell
-python -m py_compile src/wds_optimizer/algorithm_api/sandbox/worker_bundle.py tools/prepare_worker_bundle.py tests/test_algorithm_api_worker_bundle.py tests/test_prepare_worker_bundle.py
+python -m py_compile src/wds_optimizer/algorithm_api/sandbox/worker_bundle.py tools/prepare_worker_bundle.py tests/test_algorithm_api_worker_bundle.py tests/test_prepare_worker_bundle.py tests/test_algorithm_api_worker_native_launch.py
 
-python -m pytest -q tests/test_algorithm_api_worker_bundle.py tests/test_prepare_worker_bundle.py tests/test_algorithm_api_worker_bootstrap.py tests/test_algorithm_api_worker_import_boundary.py tests/test_algorithm_api_worker_runtime_builder.py tests/test_algorithm_api_worker_runtime_manifest.py tests/test_algorithm_api_sandbox_windows_process.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_pipes.py tests/test_algorithm_api_sandbox_supervisor.py tests/test_algorithm_api_sandbox_run_coordinator.py
+python -m pytest -q tests/test_algorithm_api_worker_bundle.py tests/test_prepare_worker_bundle.py tests/test_algorithm_api_worker_bootstrap.py tests/test_algorithm_api_worker_import_boundary.py tests/test_algorithm_api_worker_runtime_builder.py tests/test_algorithm_api_worker_runtime_manifest.py tests/test_algorithm_api_sandbox_windows_process.py tests/test_algorithm_api_sandbox_windows_appcontainer.py tests/test_algorithm_api_sandbox_windows_pipes.py tests/test_algorithm_api_sandbox_supervisor.py tests/test_algorithm_api_sandbox_run_coordinator.py tests/test_algorithm_api_worker_native_launch.py
 ~~~
+
+The native probe is skipped unless explicitly enabled as shown below.
 
 ## 5. Native suspended-launch probe
 
-The native AppContainer launch probe must create the process suspended and close it without calling resume(). It must not use the synthetic test authorization helper to activate a production Worker. The probe will be run only after the bundle build and focused regression are clean; it is not yet included in the default test command.
+~~~powershell
+$env:WDS_WORKER_BUNDLE_ROOT = (Resolve-Path .\build\worker-bundle).Path
+$env:WDS_RUN_WINDOWS_WORKER_LAUNCH_PROBE = "1"
+python -m pytest -q tests/test_algorithm_api_worker_native_launch.py
+Remove-Item Env:WDS_RUN_WINDOWS_WORKER_LAUNCH_PROBE
+Remove-Item Env:WDS_WORKER_BUNDLE_ROOT
+~~~
+
+The probe creates a real AppContainer process, verifies that it is still suspended, and closes it without calling resume(). It does not use synthetic authorization or execute the bootstrap/plugin. If process creation is denied because the AppContainer cannot read the bundled interpreter or runtime, preserve the exact error; that is evidence for the M3 ACL design, not a reason to weaken the identity or bypass the gate. If cleanup cannot confirm process exit, the test deliberately does not delete the AppContainer profile.
 
 ## 6. Report
 
@@ -55,6 +65,7 @@ Send the complete output of:
 - bundle preparation;
 - py_compile;
 - focused pytest;
+- native probe;
 - Git status and commit checks.
 
 Do not mark M2 complete based only on unit tests or bundle preparation. Native launch evidence is still required.

@@ -59,28 +59,13 @@ worker_bundle.py validates the fixed bundle layout, required interpreter files, 
 
 create_suspended_packaged_worker(...) constructs the trusted SandboxConfig and delegates to the existing Windows process backend. It supplies only the fixed Worker bootstrap and --self-check. It returns a Worker whose primary thread is still suspended. It has no plugin-source argument, no resume call, no permissive gate, and no in-process fallback.
 
-The existing native process backend remains responsible for:
-- AppContainer process creation in suspended state;
-- explicit environment construction (no inherited Host environment);
-- exact inherited HANDLE allowlist when IPC is supplied by a later integration;
-- Job Object configuration and read-back before returning the Worker;
-- recovery ownership if setup or cleanup cannot prove process exit.
-
 ### 2.3 PyInstaller packaging
 
 WDS_Optimizer.spec now includes worker-python and worker-runtime from build/worker-bundle as onedir data directories. It fails clearly if the prepared bundle is missing or either directory is not a normal directory. The Worker is not the Host executable and is not launched through sys.executable.
 
 ### 2.4 Test coverage
 
-New tests cover:
-- bundle directory/file layout;
-- manifest policy and CPython/NumPy ABI mismatch;
-- refusal of additional CPython import paths;
-- fixed bootstrap argument construction;
-- traversal, link/special-file, duplicate-path and hash rejection during archive preparation;
-- bounded extraction and isolated ._pth policy.
-
-Existing Windows process tests continue to cover the native API adapter, suspended state, Job Object ordering, one-shot authorization, process-exit confirmation and handle cleanup.
+New tests cover bundle layout and policy, fixed bootstrap arguments, archive path and link rejection, hash validation, bounded extraction, and isolated ._pth policy. An opt-in Windows probe creates the real AppContainer process suspended and closes it without activation.
 
 ## 3. Build inputs
 
@@ -98,18 +83,9 @@ The bundle is a build artifact, not a Git-tracked binary dependency. The PyInsta
 
 ## 4. Security and lifecycle boundary
 
-M2 creates a real suspended Worker process. It does not authorize resume.
+M2 creates a real suspended Worker process. It does not authorize resume. M3 must first prove runtime readability, protected Host-file denial, workspace-only write access, effective ACL read-back, and restricted handles/environment for the exact AppContainer identity.
 
-The Worker cannot be resumed until M3 supplies a production verifier that proves, for the exact run:
-- the packaged Worker runtime is readable by the AppContainer identity;
-- protected WDS Host installation files are not readable by that identity;
-- only the designated workspace is writable;
-- required ACLs are applied and read back before process activation;
-- no unapproved inherited handles or ambient environment are exposed.
-
-The synthetic _issue_resume_authorization helper remains a test-only seam. It is not used by the bundle launcher or product composition.
-
-A native M2 launch probe may create the suspended process and close/terminate it without resuming. Successful creation proves only process creation and Job assignment; it does not prove M3 file isolation or that the Worker bootstrap has run.
+The synthetic _issue_resume_authorization helper remains a test-only seam. It is not used by the bundle launcher or product composition. The native launch probe does not use synthetic authorization and does not execute the bootstrap/plugin.
 
 ## 5. Explicit non-goals
 
@@ -122,10 +98,6 @@ A native M2 launch probe may create the suspended process and close/terminate it
 
 ## 6. M2 exit criteria
 
-M2 is ready for local verification when:
-- the pinned CPython embeddable archive and NumPy wheel build a complete bundle;
-- the bundle resolver accepts only the expected runtime policy;
-- a real Windows launch creates the expected AppContainer process suspended, assigns and verifies its Job Object, and closes it only after process exit is confirmed;
-- no Worker activation or user plugin dispatch occurs.
+M2 is ready for local verification when the pinned runtime bundle builds, the resolver accepts only the expected policy, and a real Windows launch creates the AppContainer process suspended, verifies Job Object assignment, and closes it only after exit is confirmed.
 
 Current disposition: source, tests, and PyInstaller bundle inclusion are committed for local verification. The native Windows launch and packaged PyInstaller build remain unverified until executed on the user's machine. M3 remains a mandatory independent gate before Worker resume.
