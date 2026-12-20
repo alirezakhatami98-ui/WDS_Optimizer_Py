@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 
@@ -31,7 +32,9 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_native_relative_handle_acl_lease_apply_readback_and_restore_on_disposable_tree():
-    with tempfile.TemporaryDirectory(prefix="wds-acl-lease-probe-") as root:
+    root = tempfile.mkdtemp(prefix="wds-acl-lease-probe-")
+    lease = None
+    try:
         runtime = os.path.join(root, "runtime")
         workspace = os.path.join(root, "workspace")
         os.mkdir(runtime)
@@ -67,7 +70,11 @@ def test_native_relative_handle_acl_lease_apply_readback_and_restore_on_disposab
         assert restored.state is WorkerAclLeaseState.RESTORED
         assert lease.state is WorkerAclLeaseState.RESTORED
         assert not opener.quarantined_handles
-
+    finally:
+        # Never auto-delete a tree while a lease may still be applied or
+        # quarantined. Preserve it for explicit recovery if restoration failed.
+        if lease is None or lease.state in {WorkerAclLeaseState.NEW, WorkerAclLeaseState.RESTORED}:
+            shutil.rmtree(root, ignore_errors=False)
 
 
 def test_native_relative_opener_rejects_reparse_component_on_disposable_tree():
