@@ -173,12 +173,14 @@ class RelativeHandleWorkerAclOpener:
         except BaseException as primary:
             remaining: list[object] = []
             failures: list[BaseException] = []
-            for handle in reversed(handles):
+            reverse_handles = list(reversed(handles))
+            for index, handle in enumerate(reverse_handles):
                 try:
                     self._api.close(handle)
                 except BaseException as exc:
                     failures.append(exc)
-                    remaining.append(handle)
+                    remaining = handles[: len(handles) - index]
+                    break
             if failures:
                 self._quarantined_handles.extend(remaining)
                 raise RelativeHandleOpenError(
