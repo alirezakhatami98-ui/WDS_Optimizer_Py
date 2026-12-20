@@ -79,9 +79,9 @@ The first implementation is in `service_win32_relative_handle_opener.py`:
 - `Win32RelativeHandleApi` opens the drive root with `CreateFileW`, then opens each child using `NtCreateFile` with `OBJECT_ATTRIBUTES.RootDirectory` set to the retained parent handle and a single-component `UNICODE_STRING`.
 - `OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE`, `FILE_OPEN_REPARSE_POINT`, synchronous I/O, and directory/non-directory open constraints are applied. Unexpected NTSTATUS values fail closed.
 - `RelativeHandleWorkerAclOpener` validates every opened handle, including the volume root, against final path, NTFS/persistent-ACL support, volume identity, object type, reparse attributes, DACL state, and file identity. File leaves require one hard link.
-- Ancestor and leaf handles remain in an opaque bundle. Share-delete is not granted. Cleanup is reverse-order; failed cleanup is retained in explicit quarantine state and can be retried.
+- Ancestor and leaf handles remain in an opaque bundle. Share-delete is not granted. Cleanup is reverse-order; failed cleanup is retained in explicit quarantine state and can be retried. The backend exposes quarantine state to the lease coordinator so an opener cleanup failure cannot be misreported as a restored lease.
 - `Win32WorkerAclLeaseBackend` sends the exact retained leaf handle to `Win32RawDaclApi` for DACL read/write/read-back/restore.
-- `WorkerFileAccessAclLease.apply()` is now two-phase: all targets are opened and all original DACLs captured before the first ACL mutation. This prevents a later target-open failure from occurring after an earlier target has already been modified.
+- `WorkerFileAccessAclLease.apply()` is now two-phase: all targets are opened and all original DACLs captured before the first ACL mutation. This prevents a later target-open failure from occurring after an earlier target has already been modified. If opener cleanup leaves native handles outstanding, the lease enters `QUARANTINED` rather than reporting successful rollback.
 - Injected opener/backend tests and an opt-in native disposable-NTFS apply/read-back/restore + reparse-point probe have been added. Their local results are not yet available.
 
 ## 9. Exit criteria
