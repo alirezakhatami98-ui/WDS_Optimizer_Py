@@ -67,3 +67,23 @@ def test_native_relative_handle_acl_lease_apply_readback_and_restore_on_disposab
         assert restored.state is WorkerAclLeaseState.RESTORED
         assert lease.state is WorkerAclLeaseState.RESTORED
         assert not opener.quarantined_handles
+
+
+
+def test_native_relative_opener_rejects_reparse_component_on_disposable_tree():
+    with tempfile.TemporaryDirectory(prefix="wds-acl-reparse-probe-") as root:
+        target = os.path.join(root, "real")
+        link = os.path.join(root, "link")
+        os.mkdir(target)
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            pytest.skip(f"Windows directory symlink creation is unavailable: {exc}")
+
+        opener = RelativeHandleWorkerAclOpener(Win32RelativeHandleApi())
+        from wds_optimizer.algorithm_api.sandbox.worker_file_access_acl_lease import (
+            WorkerAclLeaseError,
+        )
+
+        with pytest.raises(WorkerAclLeaseError, match="reparse|NtCreateFile"):
+            opener.open(WorkerAclTarget(link, "runtime", True))
