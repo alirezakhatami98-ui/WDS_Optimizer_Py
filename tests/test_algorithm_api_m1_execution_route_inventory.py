@@ -70,13 +70,13 @@ def test_m1_discovery_does_not_read_import_or_execute_plugin_source(
 
 def test_m1_legacy_loader_is_fail_closed_and_contains_no_import_path():
     plugins = _module("plugins.py")
-    imports = [
-        alias.name
-        for node in ast.walk(plugins)
-        if isinstance(node, ast.Import)
-        for alias in node.names
-    ]
-    assert "importlib" not in imports
+    imports = []
+    for node in ast.walk(plugins):
+        if isinstance(node, ast.Import):
+            imports.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imports.append(node.module or "")
+    assert not any(name == "importlib" or name.startswith("importlib.") for name in imports)
     assert not any(
         isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and node.name == "_import_module_from_path"
