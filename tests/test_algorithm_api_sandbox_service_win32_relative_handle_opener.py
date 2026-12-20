@@ -174,8 +174,9 @@ def test_backend_uses_same_leaf_handle_for_dacl_read_write_and_close():
     assert dacl.read == [bundle.leaf]
     assert dacl.write == [(bundle.leaf, b"acl", True)]
     assert identity == bundle.identity
+    opened_handles = tuple(bundle.handles)
     backend.close_handle(bundle)
-    assert api.closed[-3:] == [bundle.leaf, bundle.handles[-1] if bundle.handles else 1001, 1001]
+    assert api.closed[-3:] == list(reversed(opened_handles))
     with pytest.raises(WorkerAclLeaseError, match="closed"):
         backend.read_raw_dacl(bundle)
 
