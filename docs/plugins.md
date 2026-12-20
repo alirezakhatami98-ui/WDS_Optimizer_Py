@@ -177,9 +177,52 @@ planned for v0.6.
 
 ## Security
 
-**Plugins are Python code with full system access.**  They can read
-files, make network requests, and consume CPU/memory.  Only install
-plugins from sources you trust.  There is no sandbox in v0.5.
+**Plugins are Python code with the permissions of your Windows
+account.**  They can read files, make network requests, and consume
+CPU/memory.  Only install plugins from sources you trust.
+
+### Optional process isolation (M1, opt-in)
+
+Set `WDS_PLUGIN_SANDBOX=1` before starting the app or CLI and a
+plugin's `run()` executes in a separate process:
+
+```
+set WDS_PLUGIN_SANDBOX=1        # Windows
+export WDS_PLUGIN_SANDBOX=1     # Linux/macOS (development only)
+```
+
+What this gives you:
+
+- The plugin **cannot report results**.  It only proposes candidate
+  designs; the app evaluates every candidate itself, tracks the best
+  design, builds the convergence curve and re-evaluates the design the
+  plugin returns.  The `score` and `convergence` your plugin returns
+  are ignored (a warning is stored in `meta["extra"]["sandbox"]` if the
+  score disagrees with the app's own evaluation).
+- A crash, exception or infinite loop in a plugin cannot take the app
+  down: failures are reported as plugin errors, a wall-clock timeout
+  (default 30 min, `WDS_SANDBOX_TIMEOUT_S`) and an evaluation budget
+  (default `5 x NS x (MaxGen + 1)`, `WDS_SANDBOX_MAX_EVALS`) stop runaway
+  plugins, and *Stop* works even if the plugin ignores `cancel_callback`.
+- The plugin does not see the WNTR network (`problem["wn"]` does not
+  exist) and cannot import the app's internals.
+
+What changes for plugin authors:
+
+- `evaluate_population(Pop, problem, cache)` still works (it asks the
+  app to evaluate); the `cache` argument is ignored.
+- Only these imports from the app are available:
+  `wds_optimizer.optimization.evaluate`, `...optimization.policies`
+  and `...algorithms.config`.  `check_constraints` is not available
+  (it needs hydraulic results; `evaluate_population` already returns
+  the violation).
+- `print()` output goes to a log, not to the console.
+
+What it does **not** give you: it is a guardrail, not a security
+boundary.  The plugin still runs with your account's permissions, so
+it can read your files or use the network.  Limits on memory and child
+processes (Windows Job Object) and an import/file-access guard are
+planned for M2/M3, and the sandbox will become the default after that.
 
 To disable plugin loading in a sensitive environment:
 

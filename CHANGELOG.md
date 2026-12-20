@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+#### Plugin sandbox, M1 (opt-in)
+- New `wds_optimizer.plugin_sandbox` package: with `WDS_PLUGIN_SANDBOX=1`
+  a plugin's `run()` executes in a child process. The plugin only
+  proposes candidate designs; the host evaluates them, tracks the best
+  design, builds the convergence curve and re-evaluates the returned
+  design, so results cannot be forged.
+- Framed JSON + fixed-layout binary protocol over stdin/stdout (no
+  pickle), with size, shape, range and evaluation-budget checks.
+- Wall-clock timeout, evaluation budget and hard stop on cancel
+  (`SandboxCancelled` keeps the host-side best-so-far).
+- `docs/plugins.md` documents the behaviour and its limits.
+
 #### Sensitivity analysis GUI (v0.8.2)
 - New "4. Sensitivity Analysis" section in the sidebar with a single
   button that opens a modal dialog.
