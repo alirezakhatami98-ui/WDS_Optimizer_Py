@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20  
 **Branch:** `work/p2-windows-sandbox`  
-**Status:** M3.1 path classification is implemented and its focused unit tests are user-verified; handle-backed filesystem-object inventory has been added but still requires local/native verification. ACL mutation, token inspection, and AppContainer access probes are not implemented.  
+**Status:** M3.1 path classification is implemented and its focused unit tests are user-verified; handle-backed filesystem-object inventory has been added but still requires local/native verification. ACL mutation, token inspection, and AppContainer access probes are not implemented.
 **Scope authority:** `desktop-worker-minimum-scope-rebaseline-2026-12-20.md`  
 **Prerequisite evidence:** M1 legacy Host plugin execution disabled; M2 curated Worker bundle built and native suspended AppContainer launch verified.  
 **Security rule:** No user plugin is imported or executed during M3.
