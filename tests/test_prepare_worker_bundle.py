@@ -69,3 +69,24 @@ def test_extractor_rejects_import_path_injection(tmp_path, monkeypatch):
     destination.mkdir()
     with pytest.raises(WorkerRuntimeBuildError, match="only python313.zip"):
         prep._extract_verified_embeddable_python(archive, destination)
+
+
+def test_publish_staging_directory_uses_non_replacing_rename(tmp_path, monkeypatch):
+    staging = tmp_path / ".worker-bundle.staging-test"
+    destination = tmp_path / "worker-bundle"
+    staging.mkdir()
+    (staging / "marker.txt").write_text("complete", encoding="utf-8")
+
+    calls = []
+    real_rename = prep.os.rename
+
+    def recording_rename(source, target):
+        calls.append((Path(source), Path(target)))
+        return real_rename(source, target)
+
+    monkeypatch.setattr(prep.os, "rename", recording_rename)
+    prep._publish_staging_directory(staging, destination)
+
+    assert calls == [(staging, destination)]
+    assert not staging.exists()
+    assert (destination / "marker.txt").read_text(encoding="utf-8") == "complete"
