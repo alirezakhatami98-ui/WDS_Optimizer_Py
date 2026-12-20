@@ -13,7 +13,10 @@ from enum import Enum
 from typing import Protocol, Sequence
 
 from .errors import SandboxSetupError
-from .worker_file_access_acl_policy import WorkerFileAclAcePlan
+from .worker_file_access_acl_policy import (
+    WorkerFileAclAcePlan,
+    build_worker_file_acl_ace_plan,
+)
 
 
 SE_DACL_PROTECTED = 0x1000
@@ -43,6 +46,14 @@ class WorkerAclTarget:
     path: str
     role: str
     expected_directory: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.path, str) or not self.path or "\\x00" in self.path:
+            raise ValueError("target path must be a non-empty path without NUL.")
+        if self.role not in {"runtime", "workspace"}:
+            raise ValueError("only runtime and workspace ACL targets are supported.")
+        if type(self.expected_directory) is not bool:
+            raise TypeError("expected_directory must be bool.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +155,8 @@ def _sid_to_bytes(value: str) -> bytes:
         revision = int(parts[1])
         authority = int(parts[2])
         sub_authorities = [int(item) for item in parts[3:]]
+        if any(str(number) != raw for number, raw in zip(sub_authorities, parts[3:])):
+            raise ValueError("non-canonical SID component")
     except (TypeError, ValueError) as exc:
         raise WorkerAclLeaseError("ACE trustee SID is malformed.") from exc
     if (
@@ -235,8 +248,8 @@ class WorkerFileAccessAclLease:
         for target, plan in self._targets:
             if not isinstance(target, WorkerAclTarget):
                 raise TypeError("targets must contain WorkerAclTarget entries.")
-            if any(not isinstance(item, WorkerFileAclAcePlan) or item.trustee_sid != appcontainer_sid for item in plan):
-                raise ValueError("every ACE plan must target the exact lease AppContainer SID.")
+            if plan != build_worker_file_acl_ace_plan(target.role, appcontainer_sid):
+                raise ValueError("ACE plan must exactly match the reviewed role policy and lease SID.")
         if not self._targets:
             raise ValueError("at least one ACL target is required.")
         self._handles: list[object] = []
