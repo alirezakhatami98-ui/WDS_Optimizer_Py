@@ -137,7 +137,32 @@ def test_backend_uses_same_leaf_handle_for_dacl_read_write_and_close():
         def write_file_dacl(self, handle, value, *, protected):
             self.write.append((handle, value, protected))
 
-    api = FakeRelativeApi()
+    class IntegerHandleApi(FakeRelativeApi):
+        """Mirror the native API contract: HANDLE values are integers."""
+
+        def __init__(self):
+            super().__init__()
+            self._next_handle = 1000
+
+        def _allocate(self, path, *, directory=True):
+            self._next_handle += 1
+            handle = self._next_handle
+            self.facts_by_handle[handle] = facts(
+                path, directory=directory, file_id=handle
+            )
+            return handle
+
+        def open_volume_root(self, drive):
+            handle = self._allocate(drive)
+            self.opened.append(("root", drive, None, handle))
+            return handle
+
+        def open_relative(self, parent, component, *, directory, leaf):
+            self.opened.append(("relative", component, parent, (directory, leaf)))
+            path = self.facts_by_handle[parent].final_path.rstrip("\\\\") + "\\\\" + component
+            return self._allocate(path, directory=directory)
+
+    api = IntegerHandleApi()
     dacl = FakeDacl()
     opener = RelativeHandleWorkerAclOpener(api)
     backend = Win32WorkerAclLeaseBackend(opener, dacl)
@@ -150,6 +175,7 @@ def test_backend_uses_same_leaf_handle_for_dacl_read_write_and_close():
     assert dacl.write == [(bundle.leaf, b"acl", True)]
     assert identity == bundle.identity
     backend.close_handle(bundle)
+    assert api.closed[-3:] == [bundle.leaf, bundle.handles[-1] if bundle.handles else 1001, 1001]
     with pytest.raises(WorkerAclLeaseError, match="closed"):
         backend.read_raw_dacl(bundle)
 
