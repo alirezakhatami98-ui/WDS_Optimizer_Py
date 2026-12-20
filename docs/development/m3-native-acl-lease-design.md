@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20  
 **Branch:** `work/p2-windows-sandbox`  
-**Status:** Design decision recorded; native mutation implementation and Windows verification are pending.  
+**Status:** Design recorded; pure lease/rollback coordinator and bounded raw-DACL Win32 read/write adapter added. A validated persistent-handle path opener, injected/native regression, and Windows disposable-NTFS probe remain pending.  
 **Prerequisites:** M3.1 path policy/inventory and M3.2a pure ACE plan.
 
 ## 1. Decision
@@ -82,7 +82,19 @@ Run only against a newly-created disposable NTFS temporary tree owned by the pro
 
 The probe must create a temporary runtime directory, workspace directory, and protected canary; apply a fresh AppContainer SID's plan; read back every descriptor; exercise rollback; and verify exact original DACL restoration. Actual AppContainer access-denial/access-grant tests are a later M3.4 gate and must use fixed trusted probe code only.
 
-## 7. Exit criteria for M3.2b
+## 7. Implementation progress
+
+The first implementation slice now exists:
+
+- `worker_file_access_acl_lease.py` contains bounded raw-ACL validation, exact AppContainer SID encoding, append-only ACE construction that preserves every existing ACE byte and order, target identity checks, an injected lease coordinator, reverse-order rollback, process-exit gating, divergence detection, and quarantine records.
+- `service_win32_raw_dacl_api.py` contains an injected Win32 adapter that reads the occupied raw DACL bytes from an already-open file handle and applies only DACL/protection changes through `SetSecurityInfo`. It validates native ACL size/count metadata and frees returned descriptors and SID strings.
+- The Win32 adapter deliberately does not open paths. It cannot yet be used by product code because the validated persistent-handle opener is not implemented.
+- The lease coordinator's backend contract requires all reads and writes to use the same persistent handle. A fake backend proves state-machine behavior only; it is not evidence of native Windows ACL behavior.
+- The adapter normalizes unused ACL capacity to `AclBytesInUse`; unused free capacity is not replayed. All occupied ACE bytes, including opaque/unknown ACEs, are retained. The complete original occupied DACL and descriptor control state are retained for restoration.
+
+**Important remaining gate:** implement a Windows target opener that validates each path component and retains the required handles, confirms final path/object type/volume/file identity and NTFS semantics, and supplies the exact same target handle to this adapter for capture, mutation, read-back, and restore. Do not connect the adapter to the current path inventory by reopening a path after inspection.
+
+## 8. Exit criteria for M3.2b
 
 M3.2b is not complete until:
 - injected tests cover preservation, mutation, read-back, rollback, concurrency divergence, quarantine, and confirmed-exit ordering;
