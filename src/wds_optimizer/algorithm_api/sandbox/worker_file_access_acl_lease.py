@@ -230,13 +230,40 @@ def append_worker_acl_aces(
             raise WorkerAclLeaseError("Encoded ACE is not DWORD aligned.")
         appended.extend(struct.pack("<BBHI", ACCESS_ALLOWED_ACE_TYPE, item.ace_flags, ace_size, item.access_mask))
         appended.extend(sid)
+
+    # Windows canonical DACL ordering places explicit ACEs before inherited
+    # ACEs. Appending explicit Worker ACEs after inherited ACEs causes
+    # SetSecurityInfo to reorder the ACL, making an exact read-back differ.
+    # Preserve every existing ACE byte and its relative order, but insert the
+    # new explicit allow ACEs immediately before the inherited suffix.
+    insertion_offset = len(original_dacl)
+    offset = ACL_HEADER_SIZE
+    inherited_seen = False
+    for index in range(ace_count):
+        _kind, ace_flags, ace_size = struct.unpack_from("<BBH", original_dacl, offset)
+        is_inherited = bool(ace_flags & 0x10)  # INHERITED_ACE
+        if is_inherited:
+            if not inherited_seen:
+                insertion_offset = offset
+                inherited_seen = True
+        elif inherited_seen:
+            raise WorkerAclLeaseError(
+                "Raw DACL is non-canonical: an explicit ACE follows an inherited ACE."
+            )
+        offset += ace_size
+
     new_size = len(original_dacl) + len(appended)
     if new_size > MAX_ACL_SIZE:
         raise WorkerAclLeaseError("Resulting DACL exceeds the Windows ACL size limit.")
     header = bytearray(original_dacl[:ACL_HEADER_SIZE])
     struct.pack_into("<H", header, 2, new_size)
     struct.pack_into("<H", header, 4, ace_count + len(items))
-    return bytes(header) + original_dacl[ACL_HEADER_SIZE:] + bytes(appended)
+    return (
+        bytes(header)
+        + original_dacl[ACL_HEADER_SIZE:insertion_offset]
+        + bytes(appended)
+        + original_dacl[insertion_offset:]
+    )
 
 
 class WorkerFileAccessAclLease:
