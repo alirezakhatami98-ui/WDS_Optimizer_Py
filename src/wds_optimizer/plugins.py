@@ -26,9 +26,13 @@ land in ``config.extra[short_id]`` and are read inside run() as:
 
 Security
 --------
-Plugins are arbitrary Python code with full system access.  Only
-install plugins from sources you trust.  This module does NOT
-sandbox plugins; sandboxing is future work (v0.6+).
+Plugins are arbitrary Python code with the permissions of the current
+user.  Only install plugins from sources you trust.  With
+WDS_PLUGIN_SANDBOX=1 a plugin's run() executes in a separate process
+(see wds_optimizer.plugin_sandbox) that cannot report results: the host
+evaluates every candidate itself.  This is a guardrail, not a hard
+security boundary.  Importing the plugin file for ALGORITHM_META still
+happens in this process.
 
 A malformed or failing plugin never crashes the app: every step
 (import, META validation, signature check, register) is wrapped in
@@ -50,6 +54,7 @@ from .algorithms.registry import (
     _validate_meta,
     register,
 )
+from .plugin_sandbox import make_sandboxed_run, sandbox_enabled
 
 
 CURRENT_API_VERSION = 1
@@ -274,8 +279,15 @@ def load_plugin_from_file(path: str | Path, *, verbose: bool = False) -> LoadRes
         return LoadResult("failed", error=msg)
 
     # ---- Register ----
+    run_fn = module.run
+    if sandbox_enabled():
+        # Opt-in (WDS_PLUGIN_SANDBOX=1) in M1: the plugin executes in a
+        # child process and never reports results itself.  Note the file
+        # was still imported above to read ALGORITHM_META; moving that
+        # step into the worker is planned for M3.
+        run_fn = make_sandboxed_run(path, short_id, original_run=module.run)
     try:
-        register(short_id, run=module.run, meta=meta)
+        register(short_id, run=run_fn, meta=meta)
     except ValueError as e:
         msg = str(e)
         if verbose:

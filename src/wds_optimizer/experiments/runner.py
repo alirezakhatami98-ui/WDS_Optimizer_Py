@@ -12,6 +12,7 @@ from ..algorithms.ga import GACancelled
 from ..algorithms.pso import PSOCancelled
 from ..algorithms.de import DECancelled
 from ..algorithms.sade import SADECancelled
+from ..plugin_sandbox import SandboxCancelled
 from ..algorithms.registry import ALGORITHM_REGISTRY
 
 
@@ -211,7 +212,7 @@ def run_experiment(
                     extra=dict(meta.get("extra", {})),
                 ))
             except (GACancelled, PSOCancelled, DECancelled,
-                    SADECancelled) as e:
+                    SADECancelled, SandboxCancelled) as e:
                 # If the algorithm attached its best-so-far
                 # (score, position, convergence, feasible) keep it.
                 partial = getattr(e, "partial", None)
