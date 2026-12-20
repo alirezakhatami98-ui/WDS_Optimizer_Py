@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20  
 **Branch:** `work/p2-windows-sandbox`  
-**Status:** Design baseline and implementation audit; native ACL mutation and access probes are not yet implemented.  
+**Status:** M3.1 path classification is implemented and its focused unit tests are user-verified; handle-backed filesystem-object inventory has been added but still requires local/native verification. ACL mutation, token inspection, and AppContainer access probes are not implemented.  
 **Scope authority:** `desktop-worker-minimum-scope-rebaseline-2026-12-20.md`  
 **Prerequisite evidence:** M1 legacy Host plugin execution disabled; M2 curated Worker bundle built and native suspended AppContainer launch verified.  
 **Security rule:** No user plugin is imported or executed during M3.
@@ -129,11 +129,15 @@ Reuse the existing path-inspection protections and strengthen them where require
 
 ACL operations should be performed against validated handles, not by trusting a path string after an earlier inspection.
 
+### M3.1 implementation record (2026-12-20)
+
+User-verified pure path-policy tests: `tests/test_algorithm_api_sandbox_worker_file_access_policy.py` — **23 passed in 0.44s**. The first implementation slice is therefore limited to canonical path syntax and overlap classification. A follow-on handle-backed inventory module and injected tests now connect those policy roots to the existing native path inspector; no native ACL mutation or AppContainer access conclusion is claimed from these tests.
+
 ## 4. Required M3 implementation slices
 
 ### M3.1 — Trusted path inventory and policy model
 
-Create immutable policy records for runtime roots, workspace root, protected Host roots, and any explicitly required inputs. Validate canonical paths, object types, volume identity, reparse status, and duplicate/overlapping roots. Reject ambiguous overlap (for example, a workspace nested inside a protected Host root).
+Create immutable policy records for runtime roots, workspace root, protected Host roots, and any explicitly required inputs. Validate canonical paths and reject duplicate/overlapping roots. The pure `worker_file_access_policy.py` model now performs this syntax/relationship layer. The new `worker_file_access_inventory.py` composes that policy with `inspect_trusted_windows_path` to inspect runtime/workspace directories and protected file-or-directory roots through native handles, checking final-path identity and duplicate filesystem object IDs. The underlying inspector rejects reparse points, non-NTFS/non-persistent-ACL volumes, cross-volume parent traversal, null DACLs, and multiply-linked files. This inventory does not mutate ACLs or authorize access; its native path must still be verified on the supported Windows installation.
 
 ### M3.2 — Native ACL mutation and read-back
 
