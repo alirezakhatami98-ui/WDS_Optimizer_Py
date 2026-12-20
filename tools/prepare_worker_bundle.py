@@ -143,6 +143,10 @@ def _extract_verified_embeddable_python(archive: Path, destination: Path) -> Non
             "CPython isolated path file must contain only python313.zip and the runtime directory."
         )
 
+def _publish_staging_directory(staging: Path, destination: Path) -> None:
+    """Publish a complete staging directory without replacing an existing target."""
+    os.rename(staging, destination)
+
 def prepare_bundle(*, embeddable_archive: Path, numpy_wheel: Path, destination: Path) -> Path:
     if os.name != "nt":
         raise WorkerRuntimeBuildError("The packaged Worker bundle must be prepared on Windows.")
@@ -189,7 +193,7 @@ def prepare_bundle(*, embeddable_archive: Path, numpy_wheel: Path, destination: 
                 "Bundled CPython failed its isolated version/architecture check: "
                 + completed.stderr[-1000:]
             )
-        os.replace(staging, destination)
+        _publish_staging_directory(staging, destination)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
