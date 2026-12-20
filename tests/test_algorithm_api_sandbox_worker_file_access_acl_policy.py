@@ -110,7 +110,7 @@ def test_rejects_noncanonical_or_non_appcontainer_sid(sid):
 
 
 def test_plan_is_immutable():
-    plan = build_worker_file_access_acl_ace_plan("runtime", APP_SID)
+    plan = build_worker_file_acl_ace_plan("runtime", APP_SID)
     with pytest.raises((AttributeError, TypeError)):
         plan[0].access_mask = 0
 
