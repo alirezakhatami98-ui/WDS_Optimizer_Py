@@ -191,3 +191,73 @@ def test_failed_open_cleanup_retains_handles_for_explicit_retry():
     opener.retry_quarantined_cleanup()
     assert opener.quarantined_handles == ()
     assert api.closed == ["root:C:\\/WDS", "root:C:\\"]
+
+
+
+def test_rejects_reparse_point_in_intermediate_component():
+    api = FakeRelativeApi()
+    original_inspect = api.inspect
+
+    def inspect(handle):
+        result = original_inspect(handle)
+        if handle.endswith("/WDS"):
+            return facts(result.final_path, attributes=0x410)
+        return result
+
+    api.inspect = inspect
+    opener = RelativeHandleWorkerAclOpener(api)
+    with pytest.raises(WorkerAclLeaseError, match="Reparse-point"):
+        opener.open(WorkerAclTarget(r"C:\\WDS\\runtime", "runtime", True))
+    assert api.closed == ["root:C:\\/WDS", "root:C:\\",]
+
+
+def test_rejects_file_target_with_multiple_hard_links():
+    api = FakeRelativeApi()
+    original_inspect = api.inspect
+
+    def inspect(handle):
+        result = original_inspect(handle)
+        if handle.endswith("/artifact"):
+            return RelativeHandleFacts(
+                result.final_path, result.attributes, result.volume_serial_number,
+                result.file_id, result.filesystem, result.filesystem_flags, 2,
+                result.dacl_present, result.dacl_nonnull,
+            )
+        return result
+
+    api.inspect = inspect
+    opener = RelativeHandleWorkerAclOpener(api)
+    with pytest.raises(WorkerAclLeaseError, match="hard links"):
+        opener.open(WorkerAclTarget(r"C:\\WDS\\artifact", "runtime", False))
+    assert api.closed == [
+        "root:C:\\/WDS/artifact",
+        "root:C:\\/WDS",
+        "root:C:\\",
+    ]
+
+
+def test_backend_close_failure_keeps_remaining_bundle_for_retry():
+    class CloseFailsOnce(FakeRelativeApi):
+        def __init__(self):
+            super().__init__()
+            self.failed = False
+
+        def close(self, handle):
+            if handle.endswith("/WDS") and not self.failed:
+                self.failed = True
+                raise OSError("injected backend close failure")
+            super().close(handle)
+
+    api = CloseFailsOnce()
+    opener = RelativeHandleWorkerAclOpener(api)
+    backend = Win32WorkerAclLeaseBackend(opener, object())
+    bundle, _ = backend.open_validated_target(
+        WorkerAclTarget(r"C:\\WDS\\runtime", "runtime", True)
+    )
+    with pytest.raises(WorkerAclLeaseError, match="could not be closed|could not"):
+        backend.close_handle(bundle)
+    assert bundle.closed is False
+    assert len(bundle.handles) == 2
+    backend.close_handle(bundle)
+    assert bundle.closed is True
+    assert bundle.handles == []
