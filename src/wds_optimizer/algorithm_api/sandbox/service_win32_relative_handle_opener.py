@@ -400,6 +400,13 @@ class Win32WorkerAclLeaseBackend:
         self._opener = opener
         self._dacl = dacl_api
 
+    @property
+    def has_quarantined_resources(self) -> bool:
+        return bool(self._opener.quarantined_handles)
+
+    def retry_quarantined_cleanup(self) -> None:
+        self._opener.retry_quarantined_cleanup()
+
     def open_validated_target(self, target: WorkerAclTarget):
         bundle = self._opener.open(target)
         return bundle, bundle.identity
