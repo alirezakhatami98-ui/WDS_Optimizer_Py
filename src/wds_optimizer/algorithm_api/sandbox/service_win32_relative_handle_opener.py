@@ -276,6 +276,19 @@ class Win32RelativeHandleApi:
         self._unicode_string_type = UNICODE_STRING
         self._object_attributes_type = OBJECT_ATTRIBUTES
         self._io_status_type = IO_STATUS_BLOCK
+        self._nt_create.argtypes = (
+            ctypes.POINTER(wintypes.HANDLE),
+            wintypes.DWORD,
+            ctypes.POINTER(OBJECT_ATTRIBUTES),
+            ctypes.POINTER(IO_STATUS_BLOCK),
+            ctypes.c_void_p,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            ctypes.c_void_p,
+            wintypes.ULONG,
+        )
 
     def open_volume_root(self, drive: str) -> object:
         access = _READ_CONTROL | _FILE_READ_ATTRIBUTES | _FILE_TRAVERSE | _SYNCHRONIZE
