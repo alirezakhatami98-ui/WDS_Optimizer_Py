@@ -99,16 +99,28 @@ def make_lease(backend=None, targets=None):
     ), backend
 
 
-def test_appends_three_exact_aces_and_preserves_existing_opaque_ace_bytes():
-    opaque_ace = bytes((0x7F, 0x55, 8, 0)) + b"ABCD"
-    original = struct.pack("<BBHHH", 4, 0xA1, 16, 1, 0xB2C3) + opaque_ace
+def test_inserts_three_explicit_aces_before_inherited_opaque_ace():
+    inherited_ace = bytes((0x7F, 0x10, 8, 0)) + b"ABCD"
+    original = struct.pack("<BBHHH", 4, 0xA1, 16, 1, 0xB2C3) + inherited_ace
     result = append_worker_acl_aces(original, plan())
-    # Header size/count fields change; preserve the pre-existing ACE payload exactly.\n    assert result[8:16] == original[8:16]
     revision, _sbz1, acl_size, count, _sbz2 = struct.unpack_from("<BBHHH", result)
     assert revision == 4
     assert acl_size == len(result)
     assert count == 4
-    assert result[16] == 0  # ACCESS_ALLOWED_ACE_TYPE
+    assert result[8] == 0  # First inserted ACCESS_ALLOWED_ACE_TYPE.
+    assert result[-8:] == inherited_ace  # Existing inherited ACE remains byte-exact and last.
+
+
+def test_rejects_noncanonical_explicit_ace_after_inherited_ace():
+    inherited_ace = bytes((0x7F, 0x10, 8, 0)) + b"INHR"
+    explicit_ace = bytes((0x7F, 0x00, 8, 0)) + b"EXPL"
+    original = (
+        struct.pack("<BBHHH", 4, 0, 24, 2, 0)
+        + inherited_ace
+        + explicit_ace
+    )
+    with pytest.raises(WorkerAclLeaseError, match="non-canonical"):
+        append_worker_acl_aces(original, plan())
 
 
 def test_rejects_truncated_malformed_or_oversized_raw_acl():
