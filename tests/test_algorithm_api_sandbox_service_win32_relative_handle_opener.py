@@ -91,7 +91,7 @@ def test_opens_each_component_relative_to_retained_parent_and_closes_reverse():
         (lambda f: RelativeHandleFacts(f.final_path, f.attributes, f.volume_serial_number, f.file_id, "ReFS", f.filesystem_flags, f.link_count, True, True), "NTFS"),
         (lambda f: RelativeHandleFacts(f.final_path, f.attributes, f.volume_serial_number, f.file_id, f.filesystem, f.filesystem_flags, f.link_count, False, False), "DACL"),
         (lambda f: RelativeHandleFacts(f.final_path, f.attributes, f.volume_serial_number, f.file_id, f.filesystem, f.filesystem_flags, f.link_count, True, True, True), "defaulted DACL"),
-        (lambda f: facts(r"C:\\Elsewhere\\runtime", file_id=f.file_id), "unexpected final path"),
+        (lambda f: facts(r"C:\\Elsewhere\\runtime", file_id=f.file_id), "outside its expected parent"),
     ],
 )
 def test_rejects_untrusted_component_facts_and_closes_all_handles(mutate, message):
