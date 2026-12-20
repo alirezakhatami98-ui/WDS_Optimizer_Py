@@ -67,10 +67,17 @@ class WorkerAclObjectIdentity:
     def __post_init__(self) -> None:
         if not isinstance(self.final_path, str) or not self.final_path:
             raise ValueError("final_path must be non-empty.")
-        for name in ("volume_serial_number", "file_id", "link_count"):
+        limits = {
+            "volume_serial_number": 0xFFFFFFFF,
+            "file_id": 0xFFFFFFFFFFFFFFFF,
+            "link_count": 0xFFFFFFFF,
+        }
+        for name, maximum in limits.items():
             value = getattr(self, name)
-            if type(value) is not int or value < 0:
-                raise ValueError(f"{name} must be a non-negative integer.")
+            if type(value) is not int or not 0 <= value <= maximum:
+                raise ValueError(f"{name} is outside its native unsigned range.")
+        if self.link_count == 0:
+            raise ValueError("link_count must be positive.")
         if type(self.is_directory) is not bool:
             raise TypeError("is_directory must be bool.")
         if not self.is_directory and self.link_count != 1:
