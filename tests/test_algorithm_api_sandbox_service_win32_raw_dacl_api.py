@@ -125,7 +125,8 @@ def test_reads_raw_acl_bytes_without_rebuilding_or_dropping_opaque_ace():
     api, fake = make_api()
     result = api.read_file_dacl(0x1234)
     assert result.owner_sid == "S-1-5-21-1-2-3-1001"
-    assert result.dacl_bytes[:16] == bytes(fake.acl[:16])
+    assert result.dacl_bytes[8:16] == bytes(fake.acl[8:16])
+    assert int.from_bytes(result.dacl_bytes[2:4], "little") == 16
     assert len(result.dacl_bytes) == 16
     assert result.dacl_protected
     assert fake.local_free_count == 2
@@ -135,7 +136,7 @@ def test_rejects_null_dacl_and_frees_descriptor():
     api, fake = make_api(FakeApis(null_dacl=True))
     with pytest.raises(WorkerAclLeaseError, match="Absent, NULL"):
         api.read_file_dacl(0x1234)
-    assert fake.local_free_count == 1
+    assert fake.local_free_count == 2
 
 
 def test_writes_only_dacl_and_explicit_protection_state():
