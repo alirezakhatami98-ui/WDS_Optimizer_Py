@@ -88,10 +88,7 @@ def _canonical_target(path: str) -> tuple[str, tuple[str, ...]]:
     drive, tail = ntpath.splitdrive(path)
     if len(drive) != 2 or drive[1] != ":" or not tail.startswith("\\") or ":" in tail:
         raise SandboxSetupError("ACL target must be a local absolute drive path without streams.")
-    raw_parts = tail[1:].split("\\")
-    if not raw_parts or any(not part for part in raw_parts):
-        raise SandboxSetupError("ACL target contains an empty path component.")
-    parts = tuple(raw_parts)
+    parts = tuple(part for part in tail.split("\\") if part)
     if not parts or any(part in {".", ".."} or part.endswith((" ", ".")) for part in parts):
         raise SandboxSetupError("ACL target contains an invalid path component.")
     return ntpath.normpath(drive + "\\" + "\\".join(parts)), parts
