@@ -309,6 +309,8 @@ class Win32RelativeHandleApi:
         if not isinstance(component, str) or not component or "\\" in component or "/" in component or ":" in component:
             raise WorkerAclLeaseError("Relative component must be one ordinary path name.")
         access = _READ_CONTROL | _FILE_READ_ATTRIBUTES | _SYNCHRONIZE
+        if directory:
+            access |= _FILE_TRAVERSE
         if leaf:
             access |= _WRITE_DAC
         name_buffer = ctypes.create_unicode_buffer(component)
