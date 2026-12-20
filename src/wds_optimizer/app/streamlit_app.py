@@ -88,7 +88,8 @@ from wds_optimizer.history import (
 )
 from wds_optimizer.plugins import (
     discover_plugins, get_plugin_short_ids, last_report,
-    load_plugin_from_file, plugins_dir, reset_plugins,
+    load_plugin_from_file, plugin_execution_available, plugins_dir,
+    reset_plugins,
 )
 
 # =====================================================================
@@ -826,6 +827,15 @@ def _render_plugins_panel() -> None:
               or last_report())
     pdir = plugins_dir()
     plugin_ids = get_plugin_short_ids()
+
+    if not plugin_execution_available():
+        st.info(
+            "User-supplied plugins are temporarily unavailable. Existing "
+            "plugin source files are preserved but are not read, imported, "
+            "or executed. Built-in algorithms remain available. Plugin "
+            "execution will return only through the verified isolated Worker."
+        )
+        return
 
     # ---- First-time security warning ----
     if not st.session_state.get("_plugins_security_ack"):

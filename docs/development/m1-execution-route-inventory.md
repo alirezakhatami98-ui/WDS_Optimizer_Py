@@ -2,195 +2,137 @@
 
 **Date:** 2026-12-20  
 **Branch:** `work/p2-windows-sandbox`  
-**Baseline commit audited:** `cacfac8dbbeb687cd721309cc23b36f8dd0b40dc`  
+**Audit baseline:** `178dc55c7cfedcfd5533e4742096a27c2fbfa197`  
 **Scope authority:** `desktop-worker-minimum-scope-rebaseline-2026-12-20.md`  
-**Status:** Repository-level inventory and characterization tests prepared. M1 exit criteria are **not met**: the legacy Host-side plugin execution route remains active.
+**Status:** Legacy Host-side plugin execution route retired from the supported GUI/CLI plugin workflow. Focused regression tests are added; local Windows execution remains pending.
 
-## 1. Executive finding
+## 1. Executive result
 
-Two materially different plugin/algorithm paths coexist:
+The initial audit identified a critical legacy path: `plugins.py` imported user plugin modules in the Host process, registered their callables in the global legacy algorithm registry, and `experiments.runner.run_experiment` invoked those callables directly. GUI, CLI, public API and sensitivity entry points reached that runner. A background thread did not provide process isolation.
 
-1. **Legacy plugin path:** the desktop application and CLI discover user plugin files, import them with `importlib` in the current application process, register their `run` callables in the global legacy algorithm registry, and invoke those callables from the legacy experiment runner. GUI background execution uses a Python thread, not a separate OS process. This is a real Host-side arbitrary-code execution route.
-2. **API v2 / Worker foundation:** static metadata parsing, a metadata-only API v2 registry, a callable-based API v2 runner, curated Worker runtime, bootstrap validation, IPC/RPC and coordinator/lifecycle components exist. However, the Worker bootstrap does not dispatch user plugins, the runtime manifest sets `plugin_execution_enabled` to false, and no production application module composes `SandboxRunCoordinator`.
+The M1 remediation now makes the plugin subsystem fail closed:
 
-The Worker infrastructure therefore does **not** currently redirect the existing desktop or CLI plugin workflow into the Worker. Legacy plugin module code and algorithm callables can execute in the Host process.
+- `plugins.py` no longer imports `importlib`, creates module specs, calls `exec_module`, reads plugin source, enumerates plugin directories or registers user callables.
+- `discover_plugins` returns a disabled report without touching the plugin directory.
+- `load_plugin_from_file` returns `skipped` without opening or importing the supplied path.
+- The Streamlit plugin panel reports that user plugins are unavailable and does not expose the legacy upload/reload flow.
+- The CLI plugin-load command rejects the request before copying the source file. The CLI plugin-list command reports the disabled status.
+- Built-in algorithms GA, PSO, DE and SADE remain registered and continue to use the existing trusted algorithm runner.
+- Existing user plugin source files are preserved; no files are deleted.
+- Worker plugin dispatch remains disabled. No in-process fallback is introduced.
 
-This is a repository source audit. It does not claim that Windows ACL/AppContainer behavior or packaged process isolation has been validated on the user's machine.
+This is a repository-level software-route change. It does **not** prove the M3 Windows protected-file access boundary.
 
-## 2. Legacy discovery, import and registration
+## 2. Route inventory
 
-| Step | Location | Observed behavior | Security classification |
-|---|---|---|---|
-| Plugin directory | `src/wds_optimizer/plugins.py:76-91` | Uses `WDS_OPTIMIZER_PLUGINS_DIR` or `~/.wds_optimizer/plugins/`. | Host-side source discovery. |
-| Module import | `plugins.py:114-132` | Calls `spec.loader.exec_module(module)`. Module-level plugin code runs during import. | **Host code execution.** |
-| Validation/registration | `plugins.py:186-293` | Imports first, then reads `ALGORITHM_META`, checks `run`, validates metadata/signature, and registers the callable. | Validation occurs after top-level code has run. |
-| Directory discovery | `plugins.py:295-344` | Enumerates top-level `*.py` files and calls `load_plugin_from_file`. | Host-side discovery/import. |
-| UI startup/reload/upload | `app/streamlit_app.py:802-892` | Discovers, reloads and loads uploaded plugins through the legacy loader. | Host process. |
-| CLI startup/plugin management | `cli.py:633-694, 1079-1087` | CLI startup discovers plugins; plugin-load copies and loads a plugin. | CLI process, before optimization. |
+### 2.1 Legacy route found and retired
 
-The loader's own module documentation warns that plugins have full system access and are not sandboxed. The implementation confirms it: `exec_module` runs before metadata/signature validation. Invalid metadata does not make import safe.
-
-## 3. Legacy algorithm invocation
-
-The observed call chain is:
-
-```text
-GUI startup / upload / reload ─┐
-                              ├─> plugins.discover_plugins()
-CLI startup / plugins load ───┘        |
-                                       v
-                              load_plugin_from_file()
-                                       |
-                                       v
-                              _import_module_from_path()
-                                       |
-                                       v
-                              spec.loader.exec_module()
-                                       |
-                                       v
-                              ALGORITHM_REGISTRY[short_id]["run"]
-                                       |
-                                       v
-                              experiments.runner.run_experiment()
-                                       |
-                                       v
-                              algo_fn(problem, config, ...)
-```
-
-Evidence:
-
-- `src/wds_optimizer/plugins.py:114-132, 186-293, 295-344`
-- `src/wds_optimizer/algorithms/registry.py:100-145`
-- `src/wds_optimizer/experiments/runner.py:71-86, 194-198`
-
-The experiment runner retrieves `ALGORITHM_REGISTRY[algo]["run"]` and invokes it directly. It does not create a process or route the call through IPC.
-
-### Callers of the legacy experiment runner
-
-| Entry point | Location | Route |
+| Step | Previous behavior | M1 disposition |
 |---|---|---|
-| Public programmatic API | `src/wds_optimizer/api.py:685-740` | `run_optimization` calls `run_experiment`. |
-| Streamlit experiment UI | `src/wds_optimizer/app/streamlit_app.py:2683` | A `BackgroundJob` target calls `run_experiment`. |
-| Single-parameter sensitivity | `src/wds_optimizer/sensitivity/runner.py:151-198` | Calls `run_experiment` for each value. |
-| Batch sensitivity | `src/wds_optimizer/sensitivity/batch.py:326-396` | Calls `run_experiment` for each enabled row/value. |
-| CLI run | `src/wds_optimizer/cli.py:376` and `api.py:685-740` | CLI calls `run_optimization`, reaching the same runner. |
-| CLI sensitivity | `src/wds_optimizer/cli.py` sensitivity command | Uses the sensitivity batch runner, which reaches `run_experiment`. |
+| Directory discovery | `plugins.discover_plugins` enumerated `*.py` in the configured plugin directory. | Disabled; it does not enumerate the directory. |
+| Module import | `_import_module_from_path` used `importlib.util.spec_from_file_location` and `exec_module`. | Import helper and imports removed. |
+| Metadata validation | Loader inspected `ALGORITHM_META` after importing the module. | No source is read; the legacy loader returns `skipped`. |
+| Registry insertion | Plugin `run` callable was inserted into `ALGORITHM_REGISTRY`. | No plugin registration occurs. |
+| Algorithm invocation | `experiments.runner.run_experiment` called the registry callable in the caller's process. | Runner remains for built-in algorithms; plugin subsystem can no longer insert user callables. |
+| GUI plugin workflow | Startup/reload/upload called discovery/loader. | Panel reports plugins unavailable and returns before legacy management controls. |
+| CLI plugin workflow | CLI startup discovered plugins; `plugins load` copied and imported source. | Discovery is fail-closed; load rejects before copy/import. |
 
-The Streamlit `BackgroundJob` uses `threading.Thread` (`src/wds_optimizer/app/jobs.py:1-20, 50-70`). A thread shares the Host interpreter, address space, imported modules and process identity; it is not a process boundary.
+### 2.2 Trusted built-in execution routes retained
 
-## 4. API v2 path and Worker activation
+The existing trusted execution paths remain:
 
-| Component | Location | Established behavior | Not established |
-|---|---|---|---|
-| Static metadata parser | `algorithm_api/plugin_metadata.py:95-150` | AST + `ast.literal_eval`; does not import/execute plugin module. | Does not run algorithm or create OS boundary. |
-| Source snapshot | `algorithm_api/plugin_snapshot.py` | Bounded source read, UTF-8 decode and SHA-256 identity. Its module documentation says it does not execute plugin code or establish a sandbox. | Snapshot inherits parent DACL; it does not certify ACL security. |
-| API v2 registry | `algorithm_api/registry.py` | Stores validated metadata only. | Does not load or execute algorithms. |
-| API v2 runner | `algorithm_api/runner.py` | Invokes the callable passed to `run_algorithm` using an injected Evaluator protocol. | Not a process boundary; it executes in its caller's process. |
-| Import-boundary tests | `tests/test_algorithm_api_worker_import_boundary.py` | Importing the API v2 runner in a fresh interpreter does not load Host/GUI modules. | Does not prove production Worker launch or plugin dispatch. |
-
-### Curated runtime and bootstrap
-
-- `worker_runtime_builder.py:20-35, 249-321` defines an explicit source allowlist containing API v2 models/context/metadata/runner and IPC/RPC components. It does not copy the legacy `plugins.py` loader or arbitrary user plugin files.
-- `worker_runtime_builder.py:391` writes `"plugin_execution_enabled": False` into the manifest.
-- `worker_bootstrap.py:212-250, 729-774` validates that flag and supports fixed self-check/RPC probe entry points only. Unsupported execution arguments are rejected; the default path reports that runtime dispatch is not implemented and plugin execution is unavailable.
-- `tests/test_algorithm_api_worker_bootstrap.py` verifies isolated startup, rejection of unsupported execution arguments and unavailable default dispatch.
-
-### Coordinator and production wiring
-
-`algorithm_api/sandbox/run_coordinator.py:5, 68-70, 120-145, 198-245` defines an injected orchestration boundary. A `SecurityGate` is mandatory; a missing/failing gate cannot authorize Worker resume.
-
-A source-tree scan found no production import, construction or call site for `SandboxRunCoordinator` outside its defining module. The coordinator is a tested/injected foundation, not a connected product execution route. The new M1 test guards this finding against unnoticed source-tree drift.
-
-**Route conclusion:**
-- Legacy GUI/API/CLI plugin execution: **Host process, active**.
-- API v2 callable runner: **implemented, no production call site found**.
-- Worker bootstrap: **self-check/RPC probes only; user-plugin dispatch unavailable**.
-- Coordinator: **exists, requires SecurityGate, not production-wired**.
-- The legacy route is not a Worker fallback; it is the existing independent public execution path and must be handled explicitly.
-
-## 5. Host-only modules and import boundary
-
-The legacy Host/application side imports WNTR, hydraulic simulation, optimization, Streamlit/GUI, application API and legacy algorithm registry modules. In particular:
-
-- `src/wds_optimizer/api.py` imports WNTR, hydraulic simulation, problem construction and the legacy algorithm registry.
-- `src/wds_optimizer/app/streamlit_app.py` imports Streamlit, WNTR, legacy registry, application API and plugin management.
-- `src/wds_optimizer/cli.py` imports the legacy registry, public API and plugin loader.
-
-The Worker bootstrap's forbidden prefixes include `wds_optimizer.api`, `wds_optimizer.hydraulics`, `wntr`, `streamlit` and `plotly`. This is consistent with the intended separation, but import checks do not prove filesystem denial, token restrictions, absence of unintended native handles or successful production launch under an enforced Windows identity.
-
-## 6. Protected installation-file access
-
-### Existing building blocks
-
-| Component | Evidence | Actual scope |
+| Entry point | Source | Behavior |
 |---|---|---|
-| AppContainer profile | `sandbox/windows_appcontainer.py:1-4, 172-180` | Creates/owns a per-run profile/SID; does not create process, configure ACLs or claim sandboxing. |
-| Suspended process | `sandbox/windows_process.py:1-5, 969-1000` | Creates a suspended AppContainer process; caller must establish separate ACL/quota gates before resume. |
-| Resource factory | `sandbox/windows_resource_factory.py:40-58, 75-105` | Requires injected workspace factory; does not provision directories or enforce ACL/quota/storage isolation. |
-| ACL inspector | `sandbox/windows_acl.py:1-4` | Read-only path/DACL feasibility inspection; does not grant access or prove isolation. |
-| Native ACL probe | `sandbox/windows_acl_probe.py:1-30` | Test-only DACL change on one disposable directory beneath a fresh AppContainer LocalAppData; not a packaged-installation denial test. |
-| Protected-file handle reader | `sandbox/service_win32_protected_file_api.py:1-4, 80-125` | Reads an already-open bounded file handle; does not open paths, change ACLs or establish Worker policy. |
-| Protected-path traversal | `sandbox/service_win32_protected_path_walk.py:1-8, 236-321` | Handle-relative contract for a fixed protected registry path, not WDS installation-file isolation. |
+| Public API | `src/wds_optimizer/api.py` | `run_optimization` calls the legacy experiment runner for registered built-ins. |
+| Streamlit experiment UI | `src/wds_optimizer/app/streamlit_app.py` | Runs the built-in experiment target through `BackgroundJob`. |
+| Single-parameter sensitivity | `src/wds_optimizer/sensitivity/runner.py` | Calls the experiment runner for selected registered algorithms. |
+| Batch sensitivity | `src/wds_optimizer/sensitivity/batch.py` | Calls the experiment runner for enabled rows. |
+| CLI run | `src/wds_optimizer/cli.py` | Calls `run_optimization`; plugin IDs are no longer added to algorithm choices. |
 
-### Missing proof
+The Streamlit `BackgroundJob` uses `threading.Thread`. This remains acceptable for trusted built-in algorithms; it is not treated as an isolation boundary for untrusted code.
 
-The audited code does not establish a production-connected policy that:
+### 2.3 API v2 and Worker path
 
-1. Identifies exact packaged WDS Host installation directories to protect.
-2. Grants Worker read/execute only to curated runtime and required inputs.
-3. Denies Worker reads of protected Host code/private application files.
-4. Restricts writes to a run-specific workspace and all other Worker-writable locations.
-5. Applies and verifies ACLs before process resume.
-6. Tests effective allow/deny from inside the actual Worker identity against representative installed files.
-7. Records supported Windows build, package layout, token, ACL and actual outcomes.
+| Component | Current state | M1 conclusion |
+|---|---|---|
+| Static metadata parser | AST + `ast.literal_eval`; does not execute plugin source. | Safe metadata-only helper, not an execution route. |
+| Plugin source snapshot | Bounded source read and SHA-256 identity; explicitly does not establish an OS sandbox or DACL. | Not a security boundary. |
+| API v2 registry | Metadata-only. | Does not load or execute user algorithms. |
+| API v2 runner | Invokes an injected callable in its caller's process. | Must be called from Worker after dispatch is implemented; not a process boundary itself. |
+| Curated Worker runtime | Explicit allowlist; excludes legacy `plugins.py` and arbitrary user plugin files. | Useful Worker foundation. |
+| Worker manifest/bootstrap | `plugin_execution_enabled=False`; default dispatch reports unavailable. | User code remains disabled. |
+| `SandboxRunCoordinator` | Requires injected `SecurityGate`; no production composition site outside its defining module was found. | Not connected to product dispatch. |
 
-The AppContainer profile, process launcher, ACL inspector and disposable ACL probe are separate building blocks. Their existence must not be combined into a claim that protected installation-file access is already denied.
+### 2.4 Supported execution-route conclusion
 
-No authoritative protected-installation path allowlist or production workspace ACL provider was identified in the audited composition. Exact paths must be defined from the real packaging/install layout during M3, not guessed here.
+- User plugin source through the supported GUI/CLI plugin subsystem: **disabled without reading or importing the source**.
+- Built-in algorithms: **remain executable through the trusted legacy runner**.
+- API v2 runner: **implemented but has no production call site**.
+- Worker bootstrap: **self-check/RPC probe entry points only; user-plugin dispatch unavailable**.
+- Coordinator: **exists but is not production-wired**.
+- No in-process fallback is available through the plugin subsystem.
 
-## 7. Existing and new tests
+The M1 tests scan the production source tree for coordinator composition and API v2 runner call sites so that future wiring changes require an inventory update.
 
-Relevant existing tests:
+## 3. Host-only modules and import boundary
 
-- `tests/test_plugins.py` — legacy loader/discovery compatibility; not sandbox evidence.
-- `tests/test_algorithm_api_plugin_metadata.py` — AST/literal parsing and non-execution of dynamic metadata expressions.
-- `tests/test_algorithm_api_worker_import_boundary.py` — API v2 runner import isolation.
-- `tests/test_algorithm_api_worker_bootstrap.py` — bootstrap validation and disabled plugin dispatch.
-- `tests/test_algorithm_api_worker_runtime_builder.py` and `tests/test_algorithm_api_worker_runtime_manifest.py` — curated runtime and manifest.
-- `tests/test_algorithm_api_sandbox_run_coordinator.py` — injected coordinator/SecurityGate ordering with test doubles, not production wiring.
-- Windows ACL/AppContainer tests and opt-in probes — component evidence only, not packaged protected-installation denial.
+The Host application imports WNTR, hydraulic simulation, optimization, Streamlit/GUI, application API and the built-in algorithm registry. The Worker bootstrap's forbidden prefixes include `wds_optimizer.api`, `wds_optimizer.hydraulics`, `wntr`, `streamlit` and `plotly`.
 
-New `tests/test_algorithm_api_m1_execution_route_inventory.py`:
-1. Uses a harmless temporary marker to demonstrate module-level plugin code executes in the current Host/test process before metadata validation.
-2. Tracks legacy import → registry callable → experiment-runner chain.
-3. Tracks API, GUI, CLI and sensitivity call sites to the legacy runner.
-4. Confirms the coordinator has no production composition site outside its defining module.
-5. Confirms the API v2 runner has no product call site.
+The import-boundary tests establish module-loading constraints in a fresh interpreter. They do not prove filesystem denial, token restrictions, absence of unintended native handles, or successful production launch under an enforced Windows identity.
 
-The first test intentionally characterizes unsafe current behavior. It must be replaced with a denial/Worker-boundary assertion when the legacy route is retired. A passing characterization test is not a security pass.
+## 4. Protected installation-file access audit
 
-## 8. M1 focused validation
+Existing components remain limited building blocks:
+
+| Component | Actual scope |
+|---|---|
+| `windows_appcontainer.py` | Creates/owns a per-run AppContainer profile/SID; does not configure ACLs or create a process. |
+| `windows_process.py` | Creates a suspended AppContainer process; caller must establish separate ACL/quota gates before resume. |
+| `windows_resource_factory.py` | Requires an injected workspace factory; does not provision directories or enforce ACL/quota/storage isolation. |
+| `windows_acl.py` | Read-only path/DACL feasibility inspection; does not grant access or prove isolation. |
+| `windows_acl_probe.py` | Test-only DACL probe against a disposable AppContainer LocalAppData directory, not the packaged WDS installation. |
+| `service_win32_protected_file_api.py` | Reads an already-open bounded file handle; does not open paths or change ACLs. |
+| `service_win32_protected_path_walk.py` | Handle-relative traversal contract for a fixed protected registry path, not WDS installation-file isolation. |
+
+M3 still needs to identify exact protected packaged-installation paths, define the Worker-readable runtime/input and writable workspace, apply ACLs before resume, and test effective allow/deny from inside the actual Worker identity. No claim of protected-file isolation is made by M1.
+
+## 5. Changed files
+
+Production changes:
+
+- `src/wds_optimizer/plugins.py` — removed in-process module import/validation/registration; fail-closed compatibility facade.
+- `src/wds_optimizer/app/streamlit_app.py` — plugin panel reports temporary unavailability and does not expose legacy loading controls.
+- `src/wds_optimizer/cli.py` — plugin load rejects before copying; list reports disabled status.
+
+Tests:
+
+- `tests/test_plugins.py` — replaced legacy successful-load expectations with no-read/no-import/no-execution tests.
+- `tests/test_gui_plugins.py` — verifies GUI discovery does not register or execute user plugin files.
+- `tests/test_algorithm_api_m1_execution_route_inventory.py` — verifies the fail-closed loader, trusted built-in runner call sites, lack of production coordinator wiring and lack of API v2 runner call sites.
+
+Documentation:
+
+- `docs/plugins.md` — documents temporary unavailability and the future security gates.
+- `docs/development/m1-execution-route-inventory.md` — this inventory and M1 disposition.
+
+No Worker dispatch, AppContainer policy, protected-file ACL, IPC protocol or runtime manifest behavior was enabled or changed.
+
+## 6. Focused validation
 
 Run in PowerShell:
 
 ```powershell
-python -m py_compile tests/test_algorithm_api_m1_execution_route_inventory.py
+python -m py_compile src/wds_optimizer/plugins.py src/wds_optimizer/app/streamlit_app.py src/wds_optimizer/cli.py tests/test_plugins.py tests/test_gui_plugins.py tests/test_algorithm_api_m1_execution_route_inventory.py
 
-python -m pytest -q tests/test_algorithm_api_m1_execution_route_inventory.py tests/test_plugins.py tests/test_algorithm_api_plugin_metadata.py tests/test_algorithm_api_worker_import_boundary.py tests/test_algorithm_api_worker_bootstrap.py tests/test_algorithm_api_worker_runtime_builder.py tests/test_algorithm_api_worker_runtime_manifest.py tests/test_algorithm_api_sandbox_run_coordinator.py
+python -m pytest -q tests/test_algorithm_api_m1_execution_route_inventory.py tests/test_plugins.py tests/test_gui_plugins.py tests/test_algorithm_api_plugin_metadata.py tests/test_algorithm_api_worker_import_boundary.py tests/test_algorithm_api_worker_bootstrap.py tests/test_algorithm_api_worker_runtime_builder.py tests/test_algorithm_api_worker_runtime_manifest.py tests/test_algorithm_api_sandbox_run_coordinator.py tests/test_algorithm_api_runner.py tests/test_runner.py
 ```
 
-These tests do not substitute for native Windows access tests. Actual effective-access validation belongs to M3 after protected installation paths and workspace policy are defined.
+The tests are committed but have not been executed in the user's Windows environment. No local pass result is claimed.
 
-**Execution status:** tests are added but have not been executed in the user's Windows environment. No local test result is claimed.
+## 7. M1 exit decision
 
-## 9. M1 exit decision
+**Implementation disposition:** the supported legacy user-plugin import/execute routes have been disabled; trusted built-in algorithm execution remains intact.
 
-**Deliverables:** repository-level route inventory and focused characterization tests prepared.
+**M1 repository criteria:** implementation and regression coverage are prepared. Final closure is pending the user's focused Windows test run and any resulting corrections.
 
-**M1 exit criteria: NOT MET.**
-
-The required claim that production plugin code is not imported/executed in the Host is false in the current repository. The active legacy path is explicitly identified and covered by characterization tests.
-
-The next implementation decision is not to activate the Worker. First, legacy plugin loading and dispatch must be retired, disabled or replaced behind a deliberate compatibility cutover, accounting for GUI/API/CLI/sensitivity behavior. Built-in algorithm execution must be preserved while ensuring that no user-supplied plugin callable can reach the legacy Host runner.
-
-No production source, runtime policy or execution behavior is changed in this M1 audit package. Do not start M2 by enabling arbitrary user code until the M1 cutover decision and M3 protected-file access policy are resolved.
+**M3 remains open:** protected installation-file access must still be established and proven from inside the actual Worker. Worker plugin execution must remain disabled until M3 and the subsequent Worker dispatch/integration gates are satisfied.

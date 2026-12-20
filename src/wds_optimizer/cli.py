@@ -46,7 +46,7 @@ from wds_optimizer.algorithms.registry import (
 )
 from wds_optimizer.plugins import (
     discover_plugins, get_plugin_short_ids, last_report,
-    load_plugin_from_file, plugins_dir,
+    load_plugin_from_file, plugin_execution_available, plugins_dir,
 )
 from wds_optimizer.optimization.policies import CONSTRAINT_POLICIES
 from wds_optimizer.api import (
@@ -637,7 +637,8 @@ def cmd_plugins_list(args) -> int:
 
     print(f"Plugins directory: {pdir}")
     if not report.enabled:
-        print("Plugins are disabled via WDS_OPTIMIZER_DISABLE_PLUGINS=1.")
+        for warning in report.warnings:
+            print(f"Plugin status: {warning}")
         return EXIT_OK
 
     if report.loaded:
@@ -668,7 +669,15 @@ def cmd_plugins_list(args) -> int:
 
 
 def cmd_plugins_load(args) -> int:
-    """Copy a plugin file into the plugins directory and load it."""
+    """Reject legacy plugin installation until isolated Worker dispatch exists."""
+    if not plugin_execution_available():
+        print(
+            "Error: user-supplied plugin execution is unavailable until the "
+            "isolated Worker dispatch and filesystem boundary are verified.",
+            file=sys.stderr,
+        )
+        return EXIT_INVALID_INPUT
+
     import shutil
     src = Path(args.path)
     if not src.exists():
@@ -1077,9 +1086,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    # Discover plugins BEFORE building the parser, so that
-    # `--algo choices` includes any plugin short_ids.  Failures are
-    # reported to stderr but do not abort the CLI.
+    # Plugin discovery is fail-closed until isolated Worker dispatch
+    # is available; built-in algorithms still populate the parser choices.
     try:
         discover_plugins(verbose=False)
     except Exception as e:
