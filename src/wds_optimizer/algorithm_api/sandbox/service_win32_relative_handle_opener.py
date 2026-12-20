@@ -53,6 +53,7 @@ class RelativeHandleFacts:
     link_count: int
     dacl_present: bool
     dacl_nonnull: bool
+    dacl_defaulted: bool = False
 
 
 @dataclass(slots=True)
@@ -176,8 +177,8 @@ class RelativeHandleWorkerAclOpener:
             raise WorkerAclLeaseError("ACL targets require NTFS with persistent ACL support.")
         if expected_volume is not None and facts.volume_serial_number != expected_volume:
             raise WorkerAclLeaseError("ACL target path crossed a volume boundary.")
-        if not facts.dacl_present or not facts.dacl_nonnull:
-            raise WorkerAclLeaseError("Missing or NULL DACL is not a leaseable target.")
+        if not facts.dacl_present or not facts.dacl_nonnull or facts.dacl_defaulted:
+            raise WorkerAclLeaseError("Missing, NULL, or defaulted DACL is not a leaseable target.")
         if (
             type(facts.volume_serial_number) is not int
             or not 0 <= facts.volume_serial_number <= 0xFFFFFFFF
@@ -215,6 +216,7 @@ class Win32RelativeHandleApi:
         self._status_to_error.restype = wintypes.ULONG
         from .windows_acl import _CtypesWindowsAclApi
         self._inspector = _CtypesWindowsAclApi()
+        self._dacl_probe = Win32RawDaclApi.from_system()
 
         class UNICODE_STRING(ctypes.Structure):
             _fields_ = [
@@ -267,7 +269,7 @@ class Win32RelativeHandleApi:
         name_buffer = ctypes.create_unicode_buffer(component)
         name = self._unicode_string_type(
             len(component.encode("utf-16-le")),
-            len(component.encode("utf-16-le")),
+            len(component.encode("utf-16-le")) + 2,
             ctypes.cast(name_buffer, self._wintypes.LPWSTR),
         )
         attributes = self._object_attributes_type(
@@ -301,6 +303,9 @@ class Win32RelativeHandleApi:
             final_path, attributes, volume, file_id, filesystem, flags,
             links, dacl_present, dacl_nonnull, _ace_count, _acl_bytes, _protected,
         ) = values
+        # The raw adapter also rejects absent, NULL, defaulted, malformed, or
+        # over-bounded DACLs on every ancestor, not only on the final leaf.
+        self._dacl_probe.read_file_dacl(int(handle))
         return RelativeHandleFacts(
             final_path=final_path,
             attributes=attributes,
@@ -311,6 +316,7 @@ class Win32RelativeHandleApi:
             link_count=links,
             dacl_present=dacl_present,
             dacl_nonnull=dacl_nonnull,
+            dacl_defaulted=False,
         )
 
     def close(self, handle: object) -> None:
