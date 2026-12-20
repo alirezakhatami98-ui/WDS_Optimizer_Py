@@ -48,11 +48,7 @@ class FakeRelativeApi:
         if component == self.fail_component:
             raise OSError("injected relative-open failure")
         handle = f"{parent}/{component}"
-        expected = "C:\\" + handle.split("C:\\", 1)[-1].replace("root:C:\\", "")
-        if parent == "root:C:\\":
-            expected = "C:\\" + component
-        else:
-            expected = parent.replace("root:C:\\", "C:\\") + "\\" + component
+        expected = self.facts_by_handle[parent].final_path.rstrip("\\\\") + "\\\\" + component
         self.facts_by_handle[handle] = facts(
             expected, directory=directory, file_id=len(self.opened) + 100
         )
@@ -94,6 +90,7 @@ def test_opens_each_component_relative_to_retained_parent_and_closes_reverse():
         (lambda f: facts(f.final_path, volume=99), "volume boundary"),
         (lambda f: RelativeHandleFacts(f.final_path, f.attributes, f.volume_serial_number, f.file_id, "ReFS", f.filesystem_flags, f.link_count, True, True), "NTFS"),
         (lambda f: RelativeHandleFacts(f.final_path, f.attributes, f.volume_serial_number, f.file_id, f.filesystem, f.filesystem_flags, f.link_count, False, False), "DACL"),
+        (lambda f: RelativeHandleFacts(f.final_path, f.attributes, f.volume_serial_number, f.file_id, f.filesystem, f.filesystem_flags, f.link_count, True, True, True), "defaulted DACL"),
         (lambda f: facts(r"C:\\Elsewhere\\runtime", file_id=f.file_id), "unexpected final path"),
     ],
 )
