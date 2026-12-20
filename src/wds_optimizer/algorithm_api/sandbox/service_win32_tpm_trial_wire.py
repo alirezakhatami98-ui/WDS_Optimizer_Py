@@ -166,15 +166,13 @@ def validate_trial_public_key_fixture(fixture: TrialPublicKeyFixture) -> bytes:
     # Fixed TPMT_PUBLIC profile: ECC, SHA-256, sign-only, empty authPolicy,
     # NULL symmetric, ECDSA/SHA-256, NIST P-256, NULL KDF, 32-byte X and Y.
     expected_prefix = bytes.fromhex("0023000b00040000000000100018000b00030010")
-    if public[:18] != expected_prefix:
+    if public[:20] != expected_prefix:
         raise TpmTrialWireError("TPMT_PUBLIC fields differ from the frozen fixture profile.")
-    if public[18:20] != b"\\x00\\x20" or public[52:54] != b"\\x00\\x20":
+    if public[20:22] != b"\x00\x20" or public[54:56] != b"\x00\x20":
         raise TpmTrialWireError("P-256 coordinate size is not exactly 32 bytes.")
 
-    x = int.from_bytes(public[20:52], "big")
-    y = int.from_bytes(public[54:86], "big")
-    if public[86:88] != b"\\x00\\x00":
-        raise TpmTrialWireError("TPMT_PUBLIC fixture has unexpected trailing bytes.")
+    x = int.from_bytes(public[22:54], "big")
+    y = int.from_bytes(public[56:88], "big")
     if not (0 < x < _P256_P and 0 < y < _P256_P):
         raise TpmTrialWireError("P-256 coordinate is outside the field.")
     rhs = (pow(x, 3, _P256_P) - 3 * x + _P256_B) % _P256_P

@@ -62,12 +62,12 @@ def test_start_auth_session_command_has_exact_fixed_wire_profile():
     assert int.from_bytes(command[2:6], "big") == len(command)
     assert int.from_bytes(command[6:10], "big") == TPM_CC_START_AUTH_SESSION
     assert command[10:18] == TPM_RH_NULL.to_bytes(4, "big") * 2
-    assert command[18:20] == b"\\x00\\x20"
+    assert command[18:20] == b"\x00\x20"
     assert command[20:52] == nonce
-    assert command[52:54] == b"\\x00\\x00"
+    assert command[52:54] == b"\x00\x00"
     assert command[54] == TPM_SE_TRIAL
-    assert command[55:57] == b"\\x00\\x10"
-    assert command[57:59] == b"\\x00\\x0b"
+    assert command[55:57] == b"\x00\x10"
+    assert command[57:59] == b"\x00\x0b"
 
 
 @pytest.mark.parametrize("nonce", [None, "x", b"", bytes(31), bytes(33)])
@@ -80,7 +80,7 @@ def test_parse_start_auth_session_response_accepts_exact_session_and_nonce():
     handle = 0x02000042
     nonce = bytes(range(32))
     parsed = parse_start_auth_session_response(
-        _response(handle.to_bytes(4, "big") + b"\\x00\\x20" + nonce)
+        _response(handle.to_bytes(4, "big") + b"\x00\x20" + nonce)
     )
     assert parsed.handle == handle
     assert parsed.nonce_tpm == nonce
@@ -89,10 +89,10 @@ def test_parse_start_auth_session_response_accepts_exact_session_and_nonce():
 @pytest.mark.parametrize(
     "body",
     [
-        b"\\x01\\x00\\x00\\x42\\x00\\x20" + bytes(32),
-        b"\\x80\\x00\\x00\\x42\\x00\\x1f" + bytes(31),
-        b"\\x02\\x00\\x00\\x42\\x00\\x20" + bytes(32) + b"extra",
-        b"\\x02\\x00\\x00\\x42",
+        b"\x01\x00\x00\x42\x00\x20" + bytes(32),
+        b"\x80\x00\x00\x42\x00\x1f" + bytes(31),
+        b"\x02\x00\x00\x42\x00\x20" + bytes(32) + b"extra",
+        b"\x02\x00\x00\x42",
     ],
 )
 def test_parse_start_auth_session_rejects_bad_handle_nonce_or_trailing_data(body):
@@ -106,7 +106,7 @@ def test_load_external_command_has_empty_private_area_and_exact_public_fixture()
     assert command[:2] == TPM_ST_NO_SESSIONS.to_bytes(2, "big")
     assert int.from_bytes(command[2:6], "big") == len(command)
     assert int.from_bytes(command[6:10], "big") == TPM_CC_LOAD_EXTERNAL
-    assert command[10:12] == b"\\x00\\x00"
+    assert command[10:12] == b"\x00\x00"
     assert int.from_bytes(command[12:14], "big") == 88
     assert command[14:102] == SERVICE_READ_TEST_KEY.public_area
     assert command[102:106] == TPM_RH_NULL.to_bytes(4, "big")
@@ -123,7 +123,7 @@ def test_load_external_rejects_fixture_outside_allowlist():
 
     altered = replace(
         SERVICE_READ_TEST_KEY,
-        public_area=SERVICE_READ_TEST_KEY.public_area[:-1] + b"\\x01",
+        public_area=SERVICE_READ_TEST_KEY.public_area[:-1] + b"\x01",
     )
     with pytest.raises(TpmTrialWireError):
         build_load_external_command(altered)
@@ -137,7 +137,7 @@ def test_load_external_rejects_fixture_outside_allowlist():
     ],
 )
 def test_parse_load_external_response_requires_exact_fixture_name(fixture, handle):
-    body = handle.to_bytes(4, "big") + b"\\x00\\x22" + fixture.expected_name
+    body = handle.to_bytes(4, "big") + b"\x00\x22" + fixture.expected_name
     parsed = parse_load_external_response(
         _response(body), expected_fixture=fixture
     )
@@ -148,7 +148,7 @@ def test_parse_load_external_response_requires_exact_fixture_name(fixture, handl
 def test_parse_load_external_rejects_wrong_name():
     body = (
         (0x80000001).to_bytes(4, "big")
-        + b"\\x00\\x22"
+        + b"\x00\x22"
         + bytes(34)
     )
     with pytest.raises(TpmTrialWireError, match="Name"):
@@ -160,9 +160,9 @@ def test_parse_load_external_rejects_wrong_name():
 @pytest.mark.parametrize(
     "body",
     [
-        b"\\x02\\x00\\x00\\x01\\x00\\x22" + SERVICE_READ_TEST_KEY.expected_name,
-        b"\\x80\\x00\\x00\\x01\\x00\\x21" + SERVICE_READ_TEST_KEY.expected_name[:-1],
-        b"\\x80\\x00\\x00\\x01\\x00\\x22" + SERVICE_READ_TEST_KEY.expected_name + b"x",
+        b"\x02\x00\x00\x01\x00\x22" + SERVICE_READ_TEST_KEY.expected_name,
+        b"\x80\x00\x00\x01\x00\x21" + SERVICE_READ_TEST_KEY.expected_name[:-1],
+        b"\x80\x00\x00\x01\x00\x22" + SERVICE_READ_TEST_KEY.expected_name + b"x",
     ],
 )
 def test_parse_load_external_rejects_bad_handle_size_or_trailing_data(body):
@@ -173,7 +173,7 @@ def test_parse_load_external_rejects_bad_handle_size_or_trailing_data(body):
 
 
 def test_response_parser_rejects_header_size_tag_and_tpm_error():
-    valid = _response((0x02000001).to_bytes(4, "big") + b"\\x00\\x20" + bytes(32))
+    valid = _response((0x02000001).to_bytes(4, "big") + b"\x00\x20" + bytes(32))
     with pytest.raises(TpmTrialWireError):
         parse_start_auth_session_response(valid[:-1])
     with pytest.raises(TpmTrialWireError):
