@@ -183,3 +183,103 @@ def test_response_parser_rejects_header_size_tag_and_tpm_error():
     with pytest.raises(TpmTrialCommandError) as exc:
         parse_start_auth_session_response(_response(b"", rc=0x00000101))
     assert exc.value.response_code == 0x00000101
+
+
+from wds_optimizer.algorithm_api.sandbox.service_win32_tpm_trial_wire import (
+    TPM_CC_POLICY_COMMAND_CODE, TPM_CC_POLICY_GET_DIGEST, TPM_CC_POLICY_OR,
+    TPM_CC_POLICY_SIGNED, TPM_CC_FLUSH_CONTEXT, TPM_TRIAL_SIGNATURE,
+    build_flush_context_command, build_policy_command_code_command,
+    build_policy_get_digest_command, build_policy_or_command,
+    build_policy_signed_command_for_handle, parse_flush_context_response,
+    parse_policy_command_code_response, parse_policy_get_digest_response,
+    parse_policy_or_response, parse_policy_signed_response,
+)
+
+
+def test_policy_command_code_exact_profile_and_allowlist():
+    cmd = build_policy_command_code_command(0x02000042, 0x0000014E)
+    assert int.from_bytes(cmd[6:10], "big") == TPM_CC_POLICY_COMMAND_CODE
+    assert cmd[10:14] == (0x02000042).to_bytes(4, "big")
+    assert cmd[14:] == bytes.fromhex("0000014e")
+    assert build_policy_command_code_command(0x02000042, 0x00000134)
+    for invalid in (0, 0x176, 0x189, None):
+        with pytest.raises(TpmTrialWireError):
+            build_policy_command_code_command(0x02000042, invalid)
+    with pytest.raises(TpmTrialWireError):
+        build_policy_command_code_command(0x80000001, 0x14E)
+
+
+def test_policy_signed_exact_trial_wire_profile_and_separate_refs():
+    nonce = bytes(range(32))
+    cmd = build_policy_signed_command_for_handle(SERVICE_READ_TEST_KEY, 0x80000001, 0x02000042, nonce)
+    assert int.from_bytes(cmd[6:10], "big") == TPM_CC_POLICY_SIGNED
+    assert cmd[10:14] == (0x80000001).to_bytes(4, "big")
+    assert cmd[14:18] == (0x02000042).to_bytes(4, "big")
+    assert cmd[18:20] == b"\x00\x20" and cmd[20:52] == nonce
+    assert cmd[52:54] == b"\x00\x00"
+    ref = b"WDS/TrustRegistry/NVRead/v1"
+    assert cmd[54:56] == len(ref).to_bytes(2, "big")
+    assert cmd[56:56+len(ref)] == ref
+    offset = 56 + len(ref)
+    assert cmd[offset:offset+4] == bytes(4)
+    assert cmd[offset+4:] == TPM_TRIAL_SIGNATURE
+    other = build_policy_signed_command_for_handle(PROVISIONER_INCREMENT_TEST_KEY, 0x80000002, 0x02000042, nonce)
+    assert b"WDS/TrustRegistry/NVIncrement/v1" in other
+    for bad in (None, b"", bytes(31), bytes(33)):
+        with pytest.raises(TpmTrialWireError):
+            build_policy_signed_command_for_handle(SERVICE_READ_TEST_KEY, 0x80000001, 0x02000042, bad)
+    with pytest.raises(TpmTrialWireError):
+        build_policy_signed_command_for_handle(SERVICE_READ_TEST_KEY, 0x02000042, 0x02000043, nonce)
+
+
+def test_policy_signed_response_is_empty_timeout_without_ticket():
+    parse_policy_signed_response(_response(b"\x00\x00"))
+    for body in (b"", b"\x00\x00extra"):
+        with pytest.raises(TpmTrialWireError):
+            parse_policy_signed_response(_response(body))
+
+
+def test_policy_get_digest_exact_request_and_response():
+    cmd = build_policy_get_digest_command(0x02000042)
+    assert int.from_bytes(cmd[6:10], "big") == TPM_CC_POLICY_GET_DIGEST
+    assert cmd[10:14] == (0x02000042).to_bytes(4, "big")
+    expected = bytes(range(32))
+    assert parse_policy_get_digest_response(_response(b"\x00\x20" + expected)) == expected
+    for body in (b"", b"\x00\x1f" + bytes(31), b"\x00\x21" + bytes(33), b"\x00\x20" + bytes(32) + b"x"):
+        with pytest.raises(TpmTrialWireError):
+            parse_policy_get_digest_response(_response(body))
+
+
+def test_policy_or_exact_order_and_validation():
+    read, increment = bytes(range(32)), bytes(reversed(range(32)))
+    cmd = build_policy_or_command(0x02000042, read, increment)
+    assert int.from_bytes(cmd[6:10], "big") == TPM_CC_POLICY_OR
+    assert cmd[10:14] == (0x02000042).to_bytes(4, "big")
+    assert cmd[14:18] == bytes.fromhex("00000002")
+    assert cmd[18:20] == b"\x00\x20" and cmd[20:52] == read
+    assert cmd[52:54] == b"\x00\x20" and cmd[54:86] == increment
+    with pytest.raises(TpmTrialWireError):
+        build_policy_or_command(0x02000042, read, b"short")
+    with pytest.raises(TpmTrialWireError):
+        build_policy_or_command(0x02000042, read, read)
+    with pytest.raises(TpmTrialWireError):
+        build_policy_or_command(0x80000001, read, increment)
+
+
+def test_flush_context_fixed_handle_allowlist():
+    session = build_flush_context_command(0x02000042)
+    obj = build_flush_context_command(0x80000001)
+    assert int.from_bytes(session[6:10], "big") == TPM_CC_FLUSH_CONTEXT
+    assert session[10:14] == (0x02000042).to_bytes(4, "big")
+    assert obj[10:14] == (0x80000001).to_bytes(4, "big")
+    with pytest.raises(TpmTrialWireError):
+        build_flush_context_command(0x40000007)
+
+
+def test_empty_policy_command_responses_reject_trailing_data():
+    parse_policy_command_code_response(_response(b""))
+    parse_policy_or_response(_response(b""))
+    parse_flush_context_response(_response(b""))
+    for parser in (parse_policy_command_code_response, parse_policy_or_response, parse_flush_context_response):
+        with pytest.raises(TpmTrialWireError):
+            parser(_response(b"x"))

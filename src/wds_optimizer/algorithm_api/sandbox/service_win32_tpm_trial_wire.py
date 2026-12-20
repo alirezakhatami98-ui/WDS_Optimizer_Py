@@ -290,3 +290,142 @@ __all__ = [
     "parse_start_auth_session_response",
     "validate_trial_public_key_fixture",
 ]
+
+from wds_optimizer.algorithm_api.sandbox.service_win32_tpm_nv_policy_digest import (
+    PROVISIONER_INCREMENT_POLICY_REF, SERVICE_READ_POLICY_REF,
+    TPM_CC_NV_INCREMENT, TPM_CC_NV_READ,
+)
+
+TPM_CC_POLICY_SIGNED = 0x00000160
+TPM_CC_POLICY_COMMAND_CODE = 0x0000016C
+TPM_CC_POLICY_OR = 0x00000171
+TPM_CC_POLICY_GET_DIGEST = 0x00000189
+TPM_CC_FLUSH_CONTEXT = 0x00000165
+TPM_ALG_ECDSA = 0x0018
+TPM_POLICY_SESSION_HANDLE_TYPE = 0x02
+TPM_TRANSIENT_HANDLE_TYPE = 0x80
+TPM_SHA256_DIGEST_SIZE = 32
+TPM_TRIAL_SIGNATURE = (
+    _u16(TPM_ALG_ECDSA) + _u16(TPM_ALG_SHA256)
+    + _u16(32) + bytes(31) + b"\x01"
+    + _u16(32) + bytes(31) + b"\x01"
+)
+
+
+def _validate_session_handle(handle: object) -> int:
+    value = _u32(handle, "policy_session_handle")
+    if value >> 24 != TPM_POLICY_SESSION_HANDLE_TYPE:
+        raise TpmTrialWireError("handle is not a TPM policy/HMAC session handle.")
+    return value
+
+
+def _validate_transient_handle(handle: object) -> int:
+    value = _u32(handle, "transient_object_handle")
+    if value >> 24 != TPM_TRANSIENT_HANDLE_TYPE:
+        raise TpmTrialWireError("handle is not a transient object handle.")
+    return value
+
+
+def build_policy_command_code_command(policy_session_handle: int, command_code: int) -> bytes:
+    session = _validate_session_handle(policy_session_handle)
+    if type(command_code) is not int or command_code not in (TPM_CC_NV_READ, TPM_CC_NV_INCREMENT):
+        raise TpmTrialWireError("command_code is outside the fixed trial allowlist.")
+    return _command(TPM_CC_POLICY_COMMAND_CODE, (session,), _u32_bytes(command_code))
+
+
+def parse_policy_command_code_response(response: bytes) -> None:
+    _parse_empty_success(response, command="PolicyCommandCode")
+
+
+def build_policy_signed_command_for_handle(
+    fixture: TrialPublicKeyFixture,
+    transient_object_handle: int,
+    policy_session_handle: int,
+    nonce_tpm: bytes,
+) -> bytes:
+    """Build trial-only PolicySigned; dummy ECDSA is structural, never evidence."""
+    validate_trial_public_key_fixture(fixture)
+    object_handle = _validate_transient_handle(transient_object_handle)
+    session = _validate_session_handle(policy_session_handle)
+    if not isinstance(nonce_tpm, bytes) or len(nonce_tpm) != TPM_NONCE_SIZE:
+        raise TpmTrialWireError("nonce_tpm must be exactly 32 immutable bytes.")
+    if fixture is SERVICE_READ_TEST_KEY:
+        policy_ref = SERVICE_READ_POLICY_REF
+    elif fixture is PROVISIONER_INCREMENT_TEST_KEY:
+        policy_ref = PROVISIONER_INCREMENT_POLICY_REF
+    else:
+        raise TpmTrialWireError("public key fixture is outside the fixed allowlist.")
+    if not 1 <= len(policy_ref) <= 32:
+        raise AssertionError("fixed policyRef is outside the TPM nonce bound.")
+    parameters = (
+        _u16(len(nonce_tpm)) + nonce_tpm
+        + _u16(0)
+        + _u16(len(policy_ref)) + policy_ref
+        + (0).to_bytes(4, "big", signed=True)
+        + TPM_TRIAL_SIGNATURE
+    )
+    return _command(TPM_CC_POLICY_SIGNED, (object_handle, session), parameters)
+
+
+def parse_policy_signed_response(response: bytes) -> None:
+    """Require empty timeout and no ticket, as specified for this trial profile."""
+    body = _parse_success_response(response, minimum_size=12)
+    if body != b"\x00\x00":
+        raise TpmTrialWireError("trial PolicySigned response must contain an empty timeout and no ticket.")
+
+
+def build_policy_get_digest_command(policy_session_handle: int) -> bytes:
+    return _command(TPM_CC_POLICY_GET_DIGEST, (_validate_session_handle(policy_session_handle),), b"")
+
+
+def parse_policy_get_digest_response(response: bytes) -> bytes:
+    body = _parse_success_response(response, minimum_size=12)
+    digest, end = _read_2b(body, 0, expected_size=TPM_SHA256_DIGEST_SIZE, field="policyDigest")
+    if end != len(body):
+        raise TpmTrialWireError("PolicyGetDigest response has trailing bytes.")
+    return digest
+
+
+def build_policy_or_command(
+    policy_session_handle: int, service_read_digest: bytes, provisioner_increment_digest: bytes
+) -> bytes:
+    session = _validate_session_handle(policy_session_handle)
+    digests = (service_read_digest, provisioner_increment_digest)
+    if any(not isinstance(item, bytes) or len(item) != TPM_SHA256_DIGEST_SIZE for item in digests):
+        raise TpmTrialWireError("PolicyOR requires two immutable 32-byte digests.")
+    if digests[0] == digests[1]:
+        raise TpmTrialWireError("PolicyOR branch digests must be distinct.")
+    parameters = (2).to_bytes(4, "big") + b"".join(_u16(32) + item for item in digests)
+    return _command(TPM_CC_POLICY_OR, (session,), parameters)
+
+
+def parse_policy_or_response(response: bytes) -> None:
+    _parse_empty_success(response, command="PolicyOR")
+
+
+def build_flush_context_command(transient_handle: int) -> bytes:
+    handle = _u32(transient_handle, "transient_handle")
+    if handle >> 24 not in (TPM_POLICY_SESSION_HANDLE_TYPE, TPM_TRANSIENT_HANDLE_TYPE):
+        raise TpmTrialWireError("FlushContext handle is outside the transient allowlist.")
+    return _command(TPM_CC_FLUSH_CONTEXT, (handle,), b"")
+
+
+def parse_flush_context_response(response: bytes) -> None:
+    _parse_empty_success(response, command="FlushContext")
+
+
+def _parse_empty_success(response: bytes, *, command: str) -> None:
+    body = _parse_success_response(response)
+    if body:
+        raise TpmTrialWireError(f"{command} response must have an empty parameter area.")
+
+
+__all__ += [
+    "TPM_CC_FLUSH_CONTEXT", "TPM_CC_POLICY_COMMAND_CODE", "TPM_CC_POLICY_GET_DIGEST",
+    "TPM_CC_POLICY_OR", "TPM_CC_POLICY_SIGNED", "TPM_TRIAL_SIGNATURE",
+    "build_flush_context_command", "build_policy_command_code_command",
+    "build_policy_get_digest_command", "build_policy_or_command",
+    "build_policy_signed_command_for_handle", "parse_flush_context_response",
+    "parse_policy_command_code_response", "parse_policy_get_digest_response",
+    "parse_policy_or_response", "parse_policy_signed_response",
+]
