@@ -63,7 +63,6 @@ def test_native_set_security_info_propagation_and_restore_on_nested_tree():
     root_handle = None
     safe_to_delete = False
     original_root = None
-    expected_root = None
     try:
         root_handle, _identity = backend.open_validated_target(root_target)
         original_root = backend.read_raw_dacl(root_handle)
@@ -96,6 +95,9 @@ def test_native_set_security_info_propagation_and_restore_on_nested_tree():
             path: applied_children[path].fingerprint != original_children[path].fingerprint
             for path in original_children
         }
+        assert any(changed_while_applied.values()), (
+            "The inheritable root ACEs did not change any existing descendant DACL."
+        )
 
         backend.write_raw_dacl(
             root_handle,
