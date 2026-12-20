@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20  
 **Branch:** `work/p2-windows-sandbox`  
-**Status:** M3.1 path classification is implemented and its focused unit tests are user-verified; handle-backed filesystem-object inventory has been added but still requires local/native verification. ACL mutation, token inspection, and AppContainer access probes are not implemented.
+**Status:** M3.1 path classification and handle-backed inventory are implemented; focused policy/inventory/ACL tests were user-verified (51 passed), and the inventory modules passed local py_compile. M3.2 now has a pure least-privilege ACE plan; native handle-bound ACL mutation, read-back, ownership/restore, token inspection, and AppContainer access probes remain pending.
 **Scope authority:** `desktop-worker-minimum-scope-rebaseline-2026-12-20.md`  
 **Prerequisite evidence:** M1 legacy Host plugin execution disabled; M2 curated Worker bundle built and native suspended AppContainer launch verified.  
 **Security rule:** No user plugin is imported or executed during M3.
@@ -133,7 +133,7 @@ ACL operations should be performed against validated handles, not by trusting a 
 
 User-verified pure path-policy tests: `tests/test_algorithm_api_sandbox_worker_file_access_policy.py` — **23 passed in 0.44s**. The first implementation slice is therefore limited to canonical path syntax and overlap classification. A follow-on handle-backed inventory module and injected tests now connect those policy roots to the existing native path inspector; no native ACL mutation or AppContainer access conclusion is claimed from these tests.
 
-## 4. Required M3 implementation slices
+### M3.2a implementation record — pure filesystem ACE plan (2026-12-20)\n\n`worker_file_access_acl_policy.py` now defines immutable root/descendant ACE plans for the exact per-run AppContainer package SID. Runtime ACEs are read/execute-only; workspace root rights are separated from descendant create/write/delete rights so the Worker is not granted DELETE on the workspace root. The plan rejects non-AppContainer/broad trustees and does not include WRITE_DAC or WRITE_OWNER. Protected paths have no allow-plan. This is pure policy data only: it does not open handles, change a DACL, establish inheritance behavior on NTFS, or prove effective access. The native adapter must consume this plan only after opening and validating the target object, and must verify actual inherited access in the later AppContainer probe.\n\n## 4. Required M3 implementation slices
 
 ### M3.1 — Trusted path inventory and policy model
 
