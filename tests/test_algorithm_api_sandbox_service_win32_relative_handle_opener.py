@@ -309,3 +309,29 @@ def test_rejects_malformed_native_handle_facts():
     opener = RelativeHandleWorkerAclOpener(api)
     with pytest.raises(WorkerAclLeaseError, match="malformed facts"):
         opener.open(WorkerAclTarget(r"C:\\WDS\\runtime", "runtime", True))
+
+
+
+def test_accepts_handle_reported_long_name_for_relative_8dot3_component():
+    # The configured child may be addressed by its 8.3 alias while
+    # GetFinalPathNameByHandleW reports the long-name spelling.
+    long_name_facts = facts(r"C:\\Users\\bank jame", file_id=501)
+    RelativeHandleWorkerAclOpener._validate_component(
+        long_name_facts,
+        r"C:\\Users\\BANKJA~1",
+        directory=True,
+        expected_volume=42,
+        expected_parent_path=r"C:\\Users",
+    )
+
+
+def test_rejects_relative_child_resolved_under_different_parent():
+    redirected_facts = facts(r"C:\\Elsewhere\\bank jame", file_id=502)
+    with pytest.raises(WorkerAclLeaseError, match="outside its expected parent"):
+        RelativeHandleWorkerAclOpener._validate_component(
+            redirected_facts,
+            r"C:\\Users\\BANKJA~1",
+            directory=True,
+            expected_volume=42,
+            expected_parent_path=r"C:\\Users",
+        )
