@@ -202,6 +202,55 @@ def _validate_acl(value: bytes) -> tuple[int, int, int]:
     return revision, ace_count, offset
 
 
+def _snapshot_mismatch_details(
+    expected: WorkerRawDaclSnapshot,
+    observed: WorkerRawDaclSnapshot,
+) -> str:
+    """Describe exact read-back differences without weakening equality checks."""
+    details: list[str] = []
+    if expected.owner_sid != observed.owner_sid:
+        details.append("owner SID differs")
+    if expected.descriptor_control != observed.descriptor_control:
+        details.append(
+            f"descriptor_control expected=0x{expected.descriptor_control:04X} "
+            f"observed=0x{observed.descriptor_control:04X}"
+        )
+    if expected.dacl_present != observed.dacl_present:
+        details.append("DACL_PRESENT differs")
+    if expected.dacl_defaulted != observed.dacl_defaulted:
+        details.append("DACL_DEFAULTED differs")
+    left = expected.dacl_bytes
+    right = observed.dacl_bytes
+    if left != right:
+        first = next(
+            (index for index, pair in enumerate(zip(left, right)) if pair[0] != pair[1]),
+            min(len(left), len(right)),
+        )
+        start = max(0, first - 8)
+        end = first + 16
+        details.append(
+            f"DACL bytes expected_len={len(left)} observed_len={len(right)} "
+            f"first_difference={first} "
+            f"expected_window={left[start:end].hex()} "
+            f"observed_window={right[start:end].hex()} "
+            f"expected_sha256={hashlib.sha256(left).hexdigest()} "
+            f"observed_sha256={hashlib.sha256(right).hexdigest()}"
+        )
+        def ace_layout(value: bytes) -> str:
+            _revision, count, _end = _validate_acl(value)
+            entries: list[str] = []
+            offset = ACL_HEADER_SIZE
+            for _ in range(count):
+                kind, flags, size = struct.unpack_from("<BBH", value, offset)
+                entries.append(f"{kind:02X}/{flags:02X}/{size}")
+                offset += size
+            return "[" + ",".join(entries) + "]"
+        details.append(
+            f"ACE layout expected={ace_layout(left)} observed={ace_layout(right)}"
+        )
+    return "; ".join(details) if details else "fingerprints differ for an unclassified reason"
+
+
 def append_worker_acl_aces(
     original_dacl: bytes,
     plan: Sequence[WorkerFileAclAcePlan],
@@ -371,11 +420,13 @@ class WorkerFileAccessAclLease:
                     protected=entry.original.dacl_protected,
                 )
                 applied = self._backend.read_raw_dacl(entry.handle)
-                if (
-                    not isinstance(applied, WorkerRawDaclSnapshot)
-                    or applied.fingerprint != entry.applied.fingerprint
-                ):
-                    raise WorkerAclLeaseError("DACL read-back did not match the requested ACL.")
+                if not isinstance(applied, WorkerRawDaclSnapshot):
+                    raise WorkerAclLeaseError("DACL read-back returned an invalid snapshot.")
+                if applied.fingerprint != entry.applied.fingerprint:
+                    details = _snapshot_mismatch_details(entry.applied, applied)
+                    raise WorkerAclLeaseError(
+                        f"DACL read-back did not match the requested ACL: {details}"
+                    )
 
             self._state = WorkerAclLeaseState.APPLIED
             self._record = WorkerAclRecoveryRecord(
@@ -391,7 +442,9 @@ class WorkerFileAccessAclLease:
                         "Backend retains quarantined native handles after ACL setup failure."
                     )
             except BaseException as rollback_error:
-                self._quarantine(f"ACL setup failed and rollback was incomplete: {rollback_error}")
+                self._quarantine(
+                    f"ACL setup failed ({primary}); rollback was incomplete: {rollback_error}"
+                )
                 raise WorkerAclLeaseError(self._reason or "ACL setup rollback failed.") from primary
             self._state = WorkerAclLeaseState.RESTORED
             raise WorkerAclLeaseError(
