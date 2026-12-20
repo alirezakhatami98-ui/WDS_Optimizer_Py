@@ -33,6 +33,22 @@ our_datas = [
     (str(here / "networks"), "networks"),
 ]
 
+# The Worker is a separate CPython process, never the PyInstaller Host EXE.
+# Refuse to build a release that silently omits its pinned runtime bundle.
+worker_bundle_root = here / "build" / "worker-bundle"
+worker_python = worker_bundle_root / "worker-python"
+worker_runtime = worker_bundle_root / "worker-runtime"
+for required_dir in (worker_bundle_root, worker_python, worker_runtime):
+    if required_dir.is_symlink() or not required_dir.is_dir():
+        raise SystemExit(
+            "Missing or unsafe Worker bundle directory: "
+            f"{required_dir}. Run tools/prepare_worker_bundle.py first."
+        )
+our_datas.extend([
+    (str(worker_python), "worker-python"),
+    (str(worker_runtime), "worker-runtime"),
+])
+
 hiddenimports = (
     st_hidden
     + pl_hidden
