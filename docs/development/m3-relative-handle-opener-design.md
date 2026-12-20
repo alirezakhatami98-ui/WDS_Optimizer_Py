@@ -1,0 +1,84 @@
+# M3.2b — Validated relative-handle opener design
+
+**Status:** Design decision; implementation and native verification pending.  
+**Branch:** `work/p2-windows-sandbox`
+
+## 1. Security objective
+
+Provide the ACL lease coordinator with a persistent handle to each trusted runtime/workspace target. The same target handle must be used for DACL capture, mutation, read-back, and restoration. Path inspection followed by a second, unrelated path open is prohibited because it creates a time-of-check/time-of-use (TOCTOU) substitution window.
+
+The opener accepts only trusted `WorkerAclTarget` configuration. It never accepts plugin-controlled paths and never resolves paths supplied over IPC.
+
+## 2. Required opening strategy
+
+Use native relative opens:
+
+1. Parse and normalize a local absolute drive path using the existing strict path grammar. Reject UNC/device/extended-device paths, alternate data streams, dot components after normalization, empty components, and volume roots as policy targets.
+2. Open the drive root once with a typed `CreateFileW` call using `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT`, requesting only the rights needed to inspect and retain the directory handle.
+3. For each subsequent component, call `NtCreateFile` with `OBJECT_ATTRIBUTES.RootDirectory` set to the already-open parent directory handle and `ObjectName` containing exactly one path component. Do not pass a reconstructed absolute path to the native open.
+4. Set `OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE` where supported, and `FILE_OPEN_REPARSE_POINT` plus the appropriate directory/non-directory open option. Any unsupported flag, reparse status, or ambiguous native status is a hard failure.
+5. Keep every successfully opened ancestor handle alive for the lifetime of the target handle. Do not close the parent chain after opening the leaf.
+6. Do not permit delete sharing on retained path-component handles. If existing sharing state prevents a safe open, fail closed rather than weakening the share mode.
+7. Validate every opened component from its handle before using it as the next parent. Reject reparse attributes, non-directory ancestors, a final path that differs from the expected canonical component, a volume change, and any non-NTFS or non-persistent-ACL volume.
+8. Validate the final target's expected object type, volume serial, file ID, and link count. Files must have exactly one hard link. Directories must have a positive link count and must not alias another configured policy root.
+9. Return an opaque backend-owned handle bundle. The public lease backend must not expose raw ancestor handles or allow callers to substitute them.
+
+## 3. Native handle rights and lifetime
+
+- Request only `READ_CONTROL`, `WRITE_DAC`, `FILE_READ_ATTRIBUTES`, and the minimum synchronization/access rights required by the chosen native open mode.
+- Do not request `WRITE_OWNER`, `WRITE_DAC` on ancestors, generic write, delete, or security privilege escalation.
+- The leaf handle must remain stable and be passed unchanged to `Win32RawDaclApi.read_file_dacl` and `write_file_dacl`.
+- Ancestor and leaf handles are owned by one backend object. Close in reverse order, exactly once.
+- A close failure is a lease cleanup failure. Do not silently discard the handle bundle or report restoration complete.
+
+## 4. Validation requirements
+
+For each component and the final leaf, collect handle-derived facts:
+- final normalized DOS path from `GetFinalPathNameByHandleW`;
+- volume serial and filesystem name/flags from `GetVolumeInformationByHandleW`;
+- file ID, attributes, and link count from `GetFileInformationByHandle` (or a stronger file-ID API if the implementation uses it consistently);
+- reparse-point and directory attributes;
+- DACL presence/non-null/defaulted state from the descriptor adapter.
+
+All identity values must be compared against the expected values derived during this same open walk. Do not trust an earlier, closed-handle inventory as proof of the newly-opened object's identity. The inventory remains useful as a preflight diagnostic only.
+
+## 5. Error handling
+
+- Convert NTSTATUS using `RtlNtStatusToDosError` for diagnostics, while preserving the original status in internal error context.
+- Treat unexpected success statuses, informational reparse statuses, partial handle creation, invalid native handles, and failed cleanup as errors.
+- On any failure, close all handles already opened in reverse order. If any close fails, surface a cleanup error and retain enough backend state for explicit quarantine/recovery.
+- No fallback to absolute-path `CreateFileW`, no fallback to the current read-only inspector, and no ACL mutation after an incomplete walk.
+- Do not change any ACL until every target handle has been opened and validated and the lease coordinator has captured every original DACL required for rollback.
+
+## 6. Concurrency and residual limits
+
+Relative opens remove the unsafe gap between checking a parent path and opening its child. Retained handles plus restrictive share modes reduce rename/substitution opportunities during the lease. They do not defend against a local administrator, kernel compromise, or a privileged actor capable of changing filesystem state outside the product threat model. The implementation must not claim protection against those actors.
+
+Windows DACL updates still lack compare-and-swap semantics. The lease must continue to compare fingerprints immediately before restore, refuse to overwrite divergence, and quarantine ambiguous states.
+
+## 7. Test plan
+
+### Injected tests
+- every child open receives the exact previously-opened parent handle and one component name;
+- parent handles remain open until leaf/backend close;
+- reparse-point rejection at root, intermediate component, and leaf;
+- non-directory ancestor, unexpected leaf type, path redirection, volume change, non-NTFS, missing persistent ACL support, hard-linked file, and duplicate target identity rejection;
+- native status failures at every open step close all earlier handles in reverse order;
+- close failures remain visible and do not mark the backend closed;
+- no absolute-path reopen occurs after the root handle is acquired;
+- the leaf handle passed to raw-DACL read/write is exactly the handle returned by the opener.
+
+### Native probe
+Use only a newly-created disposable NTFS temporary tree. Exercise directory and file targets, nested components, a deliberately-created reparse-point component, and cleanup. Do not mutate repository, project, installation, user-profile, or real Worker bundle ACLs.
+
+The native probe must first prove the opener's identity and reparse checks without mutating ACLs. Only after that succeeds may a separate disposable-tree test exercise DACL apply/read-back/restore.
+
+## 8. Exit criteria
+
+This design is not implementation evidence. M3.2b remains open until:
+- the injected opener/backend tests pass;
+- the Windows native opener probe passes on disposable NTFS objects;
+- the raw-DACL adapter is connected to the exact persistent leaf handle;
+- the disposable-tree ACL mutation probe proves apply/read-back/rollback/restore;
+- the M3.2b regression suite and existing ACL/inventory suite pass;
+- no plugin or Worker activation path can invoke the lease before M3.3–M3.6 are complete.
