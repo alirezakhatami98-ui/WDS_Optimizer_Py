@@ -128,7 +128,9 @@ def _command(command_code: int, handles: tuple[int, ...], parameters: bytes) -> 
 def _parse_success_response(response: bytes, *, minimum_size: int = 10) -> bytes:
     if not isinstance(response, bytes):
         raise TpmTrialWireError("response must be immutable bytes.")
-    if len(response) < minimum_size or len(response) > MAX_TPM_TRIAL_RESPONSE_BYTES:
+    # TPM error responses contain only the 10-byte header. Inspect the header
+    # and TPM response code before enforcing the success-body minimum.
+    if len(response) < 10 or len(response) > MAX_TPM_TRIAL_RESPONSE_BYTES:
         raise TpmTrialWireError("response length is outside the fixed bound.")
     tag = int.from_bytes(response[0:2], "big")
     size = int.from_bytes(response[2:6], "big")
@@ -141,6 +143,8 @@ def _parse_success_response(response: bytes, *, minimum_size: int = 10) -> bytes
         if len(response) != 10:
             raise TpmTrialWireError("TPM error response contains trailing bytes.")
         raise TpmTrialCommandError(response_code)
+    if len(response) < minimum_size:
+        raise TpmTrialWireError("successful TPM response is shorter than its fixed profile.")
     return response[10:]
 
 
