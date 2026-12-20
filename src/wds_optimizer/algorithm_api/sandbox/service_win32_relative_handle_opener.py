@@ -24,6 +24,7 @@ from .worker_file_access_acl_lease import (
 _READ_CONTROL = 0x00020000
 _WRITE_DAC = 0x00040000
 _FILE_READ_ATTRIBUTES = 0x00000080
+_FILE_TRAVERSE = 0x00000020
 _SYNCHRONIZE = 0x00100000
 _FILE_SHARE_READ = 0x1
 _FILE_SHARE_WRITE = 0x2
@@ -79,11 +80,12 @@ def _canonical_target(path: str) -> tuple[str, tuple[str, ...]]:
     drive, tail = ntpath.splitdrive(path)
     if len(drive) != 2 or drive[1] != ":" or not tail.startswith("\\") or ":" in tail:
         raise SandboxSetupError("ACL target must be a local absolute drive path without streams.")
-    parts = tuple(part for part in tail.split("\\") if part)
+    raw_parts = tail[1:].split("\\")
+    if not raw_parts or any(not part for part in raw_parts):
+        raise SandboxSetupError("ACL target contains an empty path component.")
+    parts = tuple(raw_parts)
     if not parts or any(part in {".", ".."} or part.endswith((" ", ".")) for part in parts):
         raise SandboxSetupError("ACL target contains an invalid path component.")
-    if any(part in {"", "."} for part in parts):
-        raise SandboxSetupError("ACL target contains an empty or dot path component.")
     return ntpath.normpath(drive + "\\" + "\\".join(parts)), parts
 
 
@@ -246,7 +248,7 @@ class Win32RelativeHandleApi:
         self._io_status_type = IO_STATUS_BLOCK
 
     def open_volume_root(self, drive: str) -> object:
-        access = _READ_CONTROL | _FILE_READ_ATTRIBUTES | _SYNCHRONIZE
+        access = _READ_CONTROL | _FILE_READ_ATTRIBUTES | _FILE_TRAVERSE | _SYNCHRONIZE
         handle = self._create_file(
             drive, access, _FILE_SHARE_READ | _FILE_SHARE_WRITE, None,
             _OPEN_EXISTING,
@@ -290,7 +292,9 @@ class Win32RelativeHandleApi:
             None, 0, _FILE_SHARE_READ | _FILE_SHARE_WRITE,
             _FILE_OPEN, options, None, 0,
         ))
-        if status < 0 or not output.value:
+        if status != 0 or not output.value:
+            if output.value:
+                self._close(output)
             winerror = int(self._status_to_error(status)) if status < 0 else 0
             raise WorkerAclLeaseError(
                 f"NtCreateFile(relative component) failed: NTSTATUS 0x{status & 0xFFFFFFFF:08X}, Win32 {winerror}."
