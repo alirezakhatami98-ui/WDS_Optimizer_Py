@@ -57,6 +57,14 @@ class RelativeHandleFacts:
     dacl_defaulted: bool = False
 
 
+class RelativeHandleOpenError(WorkerAclLeaseError):
+    """Open failed and cleanup left handles requiring recovery."""
+
+    def __init__(self, message: str, *, remaining_handles: tuple[object, ...]) -> None:
+        super().__init__(message)
+        self.remaining_handles = remaining_handles
+
+
 @dataclass(slots=True)
 class _HandleBundle:
     handles: list[object]
@@ -102,6 +110,25 @@ class RelativeHandleWorkerAclOpener:
         if api is None:
             raise TypeError("api is required.")
         self._api = api
+        self._quarantined_handles: list[object] = []
+
+    @property
+    def quarantined_handles(self) -> tuple[object, ...]:
+        return tuple(self._quarantined_handles)
+
+    def retry_quarantined_cleanup(self) -> None:
+        failures: list[BaseException] = []
+        while self._quarantined_handles:
+            handle = self._quarantined_handles[-1]
+            try:
+                self._api.close(handle)
+            except BaseException as exc:
+                failures.append(exc)
+                break
+            else:
+                self._quarantined_handles.pop()
+        if failures:
+            raise WorkerAclLeaseError("Quarantined relative handles remain open.") from failures[0]
 
     def open(self, target: WorkerAclTarget) -> _HandleBundle:
         if not isinstance(target, WorkerAclTarget):
@@ -147,15 +174,19 @@ class RelativeHandleWorkerAclOpener:
                     return _HandleBundle(handles=handles, leaf=child, identity=identity)
             raise WorkerAclLeaseError("ACL target walk did not produce a leaf handle.")
         except BaseException as primary:
+            remaining: list[object] = []
             failures: list[BaseException] = []
             for handle in reversed(handles):
                 try:
                     self._api.close(handle)
                 except BaseException as exc:
                     failures.append(exc)
+                    remaining.append(handle)
             if failures:
-                raise WorkerAclLeaseError(
-                    "Relative handle walk failed and one or more acquired handles could not be closed."
+                self._quarantined_handles.extend(remaining)
+                raise RelativeHandleOpenError(
+                    "Relative handle walk failed and acquired handles remain quarantined.",
+                    remaining_handles=tuple(remaining),
                 ) from primary
             raise
 
