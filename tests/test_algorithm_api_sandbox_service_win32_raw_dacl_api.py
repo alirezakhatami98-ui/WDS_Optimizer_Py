@@ -31,7 +31,7 @@ class Fn:
 
 class FakeApis:
     def __init__(self, *, null_dacl=False):
-        self.owner_sid = bytes((1, 4, 0, 0, 0, 0, 0, 5)) + struct.pack("<IIII", 21, 1, 2, 1001)
+        self.owner_sid = bytes((1, 5, 0, 0, 0, 0, 0, 5)) + struct.pack("<IIIII", 21, 1, 2, 3, 1001)
         opaque_ace = bytes((0x7F, 0x55, 8, 0)) + b"ABCD"
         # AclSize includes unused capacity; AclBytesInUse does not.
         self.acl = bytearray(struct.pack("<BBHHH", 2, 0, 20, 1, 0) + opaque_ace + b"FREE")
