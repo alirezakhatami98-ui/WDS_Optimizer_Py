@@ -190,4 +190,4 @@ def test_failed_open_cleanup_retains_handles_for_explicit_retry():
     assert opener.quarantined_handles == ("root:C:\\",)
     opener.retry_quarantined_cleanup()
     assert opener.quarantined_handles == ()
-    assert api.closed == ["root:C:\\/WDS"]
+    assert api.closed == ["root:C:\\/WDS", "root:C:\\"]
