@@ -114,7 +114,7 @@ def test_appends_three_exact_aces_and_preserves_existing_opaque_ace_bytes():
 def test_rejects_truncated_malformed_or_oversized_raw_acl():
     with pytest.raises(WorkerAclLeaseError):
         append_worker_acl_aces(b"short", plan())
-    malformed = struct.pack("<BBHHH", 2, 0, 12, 1, 0) + bytes((0, 0, 4, 0))
+    malformed = struct.pack("<BBHHH", 2, 0, 12, 1, 0) + bytes((0, 0, 3, 0))
     with pytest.raises(WorkerAclLeaseError):
         append_worker_acl_aces(malformed, plan())
 
