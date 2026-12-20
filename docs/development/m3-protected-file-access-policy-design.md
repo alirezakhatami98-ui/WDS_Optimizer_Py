@@ -133,7 +133,11 @@ ACL operations should be performed against validated handles, not by trusting a 
 
 User-verified pure path-policy tests: `tests/test_algorithm_api_sandbox_worker_file_access_policy.py` — **23 passed in 0.44s**. The first implementation slice is therefore limited to canonical path syntax and overlap classification. A follow-on handle-backed inventory module and injected tests now connect those policy roots to the existing native path inspector; no native ACL mutation or AppContainer access conclusion is claimed from these tests.
 
-### M3.2a implementation record — pure filesystem ACE plan (2026-12-20)\n\n`worker_file_access_acl_policy.py` now defines immutable root/descendant ACE plans for the exact per-run AppContainer package SID. Runtime ACEs are read/execute-only; workspace root rights are separated from descendant create/write/delete rights so the Worker is not granted DELETE on the workspace root. The plan rejects non-AppContainer/broad trustees and does not include WRITE_DAC or WRITE_OWNER. Protected paths have no allow-plan. This is pure policy data only: it does not open handles, change a DACL, establish inheritance behavior on NTFS, or prove effective access. The native adapter must consume this plan only after opening and validating the target object, and must verify actual inherited access in the later AppContainer probe.\n\n## 4. Required M3 implementation slices
+### M3.2a implementation record — pure filesystem ACE plan (2026-12-20)
+
+`worker_file_access_acl_policy.py` now defines immutable root/descendant ACE plans for the exact per-run AppContainer package SID. Runtime ACEs are read/execute-only; workspace root rights are separated from descendant create/write/delete rights so the Worker is not granted DELETE on the workspace root. The plan rejects non-AppContainer/broad trustees and does not include WRITE_DAC or WRITE_OWNER. Protected paths have no allow-plan. This is pure policy data only: it does not open handles, change a DACL, establish inheritance behavior on NTFS, or prove effective access. The native adapter must consume this plan only after opening and validating the target object, and must verify actual inherited access in the later AppContainer probe.
+
+## 4. Required M3 implementation slices
 
 ### M3.1 — Trusted path inventory and policy model
 
