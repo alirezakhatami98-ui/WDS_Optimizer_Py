@@ -29,7 +29,7 @@ The threat model does not promise protection against the device owner, a local a
 |---|---|---|---|
 | **M1 — Freeze scope and inventory execution routes** | Identify all algorithm import/execution paths and close legacy in-process user-plugin execution. | **COMPLETE** | Route audit, fail-closed legacy facade, GUI/CLI/API regression showing no Host plugin import/read/execute. |
 | **M2 — Complete a minimal real Worker launch** | Build a pinned standalone CPython runtime and create/own a real suspended Windows Worker process. | **IN PROGRESS** | Reproducible bundle, resolver and import-boundary tests, native suspended launch/Job verification/cleanup, and packaged Host build verification. |
-| **M3 — Establish protected-file access policy** | Apply and verify exact per-run AppContainer filesystem permissions; prove runtime read, workspace write, and protected Host-file denial from inside the real Worker identity. | **IN PROGRESS — M3.1 INVENTORY TESTS PASS; M3.2 PURE ACE PLAN ADDED, NATIVE MUTATION PENDING** | Native AppContainer access probe, descriptor read-back, token identity verification, rollback/cleanup evidence, packaged-path probe. |
+| **M3 — Establish protected-file access policy** | Apply and verify exact per-run AppContainer filesystem permissions; prove runtime read, workspace write, and protected Host-file denial from inside the real Worker identity. | **IN PROGRESS — M3.1 VERIFIED; M3.2a PURE ACE PLAN VERIFIED (68 TESTS); M3.2b HANDLE-BOUND LEASE DESIGN RECORDED, NATIVE IMPLEMENTATION PENDING** | Native AppContainer access probe, descriptor read-back, token identity verification, rollback/cleanup evidence, packaged-path probe. |
 | **M4 — Integrate algorithm dispatch and Host-owned evaluation** | Import user algorithm only in Worker; route evaluations through bounded IPC to Host-owned WNTR/evaluator; validate results in Host. | **NOT STARTED** | Real test algorithm completes Worker → IPC → Host Evaluator → Worker; invalid/malicious result rejected. |
 | **M5 — Failure handling and adversarial regression** | Exercise exceptions, malformed IPC, timeouts, cancellation, hostile filesystem attempts, repeated runs, and cleanup. | **NOT STARTED** | Host remains usable; no fallback; process exit and cleanup confirmed; failed runs never reported successful. |
 | **M6 — Product UX and release qualification** | Responsibility warning/approval UX, exact-source digest approval, packaged build, platform matrix, residual-risk documentation, and review. | **NOT STARTED** | Reproducible release package and completed release checklist/independent review. |
@@ -73,7 +73,7 @@ No Worker bootstrap or user plugin was resumed during the M2 launch probe.
 User-reported evidence on 2026-12-20:
 - `tests/test_algorithm_api_sandbox_worker_file_access_policy.py`: **23 passed in 0.44s**.
 - `worker_file_access_policy.py` provides pure canonical-path and overlap classification; it does not inspect or mutate filesystem objects.
-- `worker_file_access_inventory.py` now composes the policy with the existing handle-backed Windows path inspector, validates object type/final path and rejects distinct policy roots resolving to the same volume/file identity. The focused policy/inventory/Windows ACL regression reported by the user passed: **51 passed in 0.90s**. Native Windows path inspection still requires verification.
+- `worker_file_access_inventory.py` now composes the policy with the existing handle-backed Windows path inspector, validates object type/final path and rejects distinct policy roots resolving to the same volume/file identity. The focused policy/inventory/Windows ACL regression reported by the user passed: **51 passed in 0.90s**. The subsequent M3.2a ACL-plan regression reported by the user passed: **68 passed in 1.21s**, including the policy, inventory, and Windows ACL test modules. Native Windows path inspection still requires verification.
 
 The implementation audit confirms:
 - windows_appcontainer.py creates/owns a fresh capability-free AppContainer profile/SID but does not configure filesystem ACLs.
@@ -82,7 +82,7 @@ The implementation audit confirms:
 - service_win32_security_descriptor_api.py reads and parses security descriptors and contains a strict exact-ACE verifier, but it is not a complete filesystem ACL mutation/ownership solution.
 - No fixed in-container probe currently proves runtime readability, workspace write access, or protected Host-file denial.
 
-The M3 design is recorded in docs/development/m3-protected-file-access-policy-design.md. M3.1 path policy and handle-backed inventory tests have been user-verified. M3.2 now includes a pure, immutable root/file-descendant/directory-descendant ACE plan for runtime read/execute and workspace access, bound to the exact AppContainer package SID. This plan is not a native ACL change and does not prove effective permissions. Native handle-bound ACL mutation, descriptor read-back/restore ownership, AppContainer token inspection, and runtime/workspace/protected-file access probes remain unimplemented. The Worker remains unavailable for user-plugin execution.
+The M3 design is recorded in docs/development/m3-protected-file-access-policy-design.md. M3.1 path policy and handle-backed inventory tests have been user-verified. M3.2a adds a pure, immutable root/file-descendant/directory-descendant ACE plan for runtime read/execute and workspace access, bound to the exact AppContainer package SID; the user-reported focused regression passed **68 tests**. This plan is not a native ACL change and does not prove effective permissions. A source audit found that the current path inventory closes its handles and the existing descriptor snapshot discards raw ACE bytes, so neither is suitable as the native mutation/restore owner. The separate handle-bound lease contract is recorded in docs/development/m3-native-acl-lease-design.md, including exact raw-DACL preservation, read-back, confirmed-exit restoration, divergence quarantine, and the limitation of non-atomic Windows DACL updates. Native lease implementation, AppContainer token inspection, and runtime/workspace/protected-file access probes remain unimplemented. The Worker remains unavailable for user-plugin execution.
 
 ## 4. Release blockers
 
@@ -101,7 +101,7 @@ Until the applicable gates are closed, arbitrary user-source execution must rema
 | Order | Workstream | Next action | Required evidence |
 |---|---|---|---|
 | 1 | M2 | Run the actual PyInstaller onedir build using the prepared build/worker-bundle; inspect the packaged Worker directories. | Successful build and verified worker-python / worker-runtime contents in output. |
-| 2 | M3 | Complete and verify the handle-backed path inventory, then implement the native ACL adapter and descriptor ownership/restore on disposable NTFS objects. | Final-path/object identity checks, exact per-run SID policy, safe rollback, injected failure coverage. |
+| 2 | M3 | Implement the M3.2b native handle-bound ACL lease from docs/development/m3-native-acl-lease-design.md and test it only on disposable NTFS objects. | Final-path/object identity checks, raw-DACL preservation, exact per-run SID policy, read-back, safe rollback, divergence quarantine, injected failure coverage. |
 | 3 | M3 | Add token inspection and fixed trusted AppContainer access probe. | Actual runtime read, workspace write, protected-file denial, unrelated-user-data denial, and zero inherited handles. |
 | 4 | M3 | Integrate the policy owner into suspended Worker construction only after the standalone native probe passes. | Fail-closed launch and retryable ACL/profile cleanup. |
 | 5 | M4–M6 | Proceed in milestone order after M3; retain hard storage quotas as an independent release gate. | Each milestone's exit evidence above. |
@@ -114,6 +114,7 @@ Until the applicable gates are closed, arbitrary user-source execution must rema
 | m2-worker-launch-runtime-design.md | Pinned runtime, bundle, suspended process launch, and M2 design. |
 | m2-worker-local-verification.md | Exact M2 local commands and user-reported verification record. |
 | m3-protected-file-access-policy-design.md | M3 filesystem policy, implementation slices, probe design, and exit criteria. |
+| m3-native-acl-lease-design.md | M3.2b native handle-bound ACL mutation, raw descriptor preservation, lease lifecycle, rollback, and quarantine contract. |
 | p2-sandbox-master-plan-legacy-archive-2026-12-19.md | Preserved former P0–P6 roadmap and historical status. |
 | Existing protocol, IPC, evaluator, supervisor, and Windows API documents | Component-level contracts and historical implementation evidence; none supersedes this M1–M6 roadmap. |
 
