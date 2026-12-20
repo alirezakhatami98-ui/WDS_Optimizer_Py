@@ -207,9 +207,14 @@ def append_worker_acl_aces(
     if ace_count + len(items) > MAX_ACE_COUNT:
         raise WorkerAclLeaseError("Resulting DACL exceeds the supported ACE count.")
     sids = {item.trustee_sid for item in items}
-    scopes = {item.scope for item in items}
-    if len(sids) != 1 or scopes != {"root", "descendant_files", "descendant_directories"}:
-        raise WorkerAclLeaseError("ACE plan does not contain one complete per-SID policy.")
+    if len(sids) != 1:
+        raise WorkerAclLeaseError("ACE plan must use exactly one trustee SID.")
+    sid = next(iter(sids))
+    if (
+        items != build_worker_file_acl_ace_plan("runtime", sid)
+        and items != build_worker_file_acl_ace_plan("workspace", sid)
+    ):
+        raise WorkerAclLeaseError("ACE plan does not exactly match a reviewed runtime/workspace policy.")
     appended = bytearray()
     for item in items:
         sid = _sid_to_bytes(item.trustee_sid)
