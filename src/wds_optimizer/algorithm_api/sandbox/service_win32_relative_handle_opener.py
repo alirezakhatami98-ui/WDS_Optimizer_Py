@@ -141,7 +141,10 @@ class RelativeHandleWorkerAclOpener:
                 root_facts, drive + "\\", directory=True, expected_volume=None
             )
             expected_volume = root_facts.volume_serial_number
-            current_path = drive + "\\"
+            # Continue from the handle-derived canonical parent path. Windows
+            # may report a long name even when the configured component used
+            # its valid 8.3 alias; the relative handle chain remains authoritative.
+            current_path = _normalized_final(root_facts.final_path)
 
             for index, component in enumerate(components):
                 is_leaf = index == len(components) - 1
@@ -151,12 +154,14 @@ class RelativeHandleWorkerAclOpener:
                 )
                 handles.append(child)
                 current = child
-                current_path = ntpath.join(current_path, component)
+                expected_child_path = ntpath.join(current_path, component)
                 facts = self._api.inspect(child)
                 self._validate_component(
-                    facts, current_path, directory=is_directory,
+                    facts, expected_child_path, directory=is_directory,
                     expected_volume=expected_volume,
+                    expected_parent_path=current_path,
                 )
+                current_path = _normalized_final(facts.final_path)
                 if is_leaf:
                     if not is_directory and facts.link_count != 1:
                         raise WorkerAclLeaseError("File ACL targets with multiple hard links are forbidden.")
@@ -195,6 +200,7 @@ class RelativeHandleWorkerAclOpener:
         *,
         directory: bool,
         expected_volume: int | None,
+        expected_parent_path: str | None = None,
     ) -> None:
         if not isinstance(facts, RelativeHandleFacts):
             raise WorkerAclLeaseError("Native handle inspection returned invalid facts.")
@@ -217,8 +223,20 @@ class RelativeHandleWorkerAclOpener:
             raise WorkerAclLeaseError("Reparse-point components are forbidden in ACL targets.")
         if bool(facts.attributes & _FILE_ATTRIBUTE_DIRECTORY) is not directory:
             raise WorkerAclLeaseError("ACL target path component has an unexpected object type.")
-        if _normalized_final(facts.final_path) != _normalized_final(expected_path):
-            raise WorkerAclLeaseError("Relative handle resolved to an unexpected final path.")
+        actual_final = _normalized_final(facts.final_path)
+        if expected_parent_path is None:
+            path_matches = actual_final == _normalized_final(expected_path)
+        else:
+            # NtCreateFile opened exactly one component relative to the already
+            # validated parent handle. Compare the handle-derived parent path,
+            # not the lexical leaf spelling: GetFinalPathNameByHandleW may
+            # expand an 8.3 component to its long-name spelling.
+            actual_parent = _normalized_final(ntpath.dirname(actual_final))
+            path_matches = actual_parent == _normalized_final(expected_parent_path)
+            actual_leaf = ntpath.basename(actual_final)
+            path_matches = path_matches and bool(actual_leaf) and actual_leaf not in {".", ".."}
+        if not path_matches:
+            raise WorkerAclLeaseError("Relative handle resolved outside its expected parent path.")
         if facts.filesystem.upper() != "NTFS" or not facts.filesystem_flags & _FILE_PERSISTENT_ACLS:
             raise WorkerAclLeaseError("ACL targets require NTFS with persistent ACL support.")
         if expected_volume is not None and facts.volume_serial_number != expected_volume:
