@@ -209,6 +209,8 @@ class Win32RawDaclApi:
                 descriptor, ctypes.byref(control), ctypes.byref(revision)
             ):
                 raise self._error("GetSecurityDescriptorControl")
+            if revision.value != 1 or not (control.value & 0x0004):
+                raise WorkerAclLeaseError("Security descriptor revision or DACL_PRESENT state is invalid.")
             present = ctypes.c_int()
             dacl = ctypes.c_void_p()
             defaulted = ctypes.c_int()
@@ -229,12 +231,14 @@ class Win32RawDaclApi:
             ):
                 raise self._error("GetAclInformation")
             bytes_in_use = int(info.AclBytesInUse)
+            bytes_free = int(info.AclBytesFree)
             ace_count = int(info.AceCount)
             if (
                 acl_size < ctypes.sizeof(_ACL_HEADER)
                 or acl_size > MAX_ACL_SIZE
                 or bytes_in_use < ctypes.sizeof(_ACL_HEADER)
-                or bytes_in_use > acl_size
+                or bytes_free < 0
+                or bytes_in_use + bytes_free != acl_size
                 or ace_count != header_count
                 or ace_count > MAX_ACE_COUNT
             ):
