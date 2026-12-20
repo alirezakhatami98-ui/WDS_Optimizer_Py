@@ -261,3 +261,24 @@ def test_backend_close_failure_keeps_remaining_bundle_for_retry():
     backend.close_handle(bundle)
     assert bundle.closed is True
     assert bundle.handles == []
+
+
+
+def test_rejects_malformed_native_handle_facts():
+    api = FakeRelativeApi()
+    original_inspect = api.inspect
+
+    def inspect(handle):
+        result = original_inspect(handle)
+        if handle.endswith("/runtime"):
+            return RelativeHandleFacts(
+                result.final_path, True, result.volume_serial_number,
+                result.file_id, result.filesystem, result.filesystem_flags,
+                result.link_count, result.dacl_present, result.dacl_nonnull,
+            )
+        return result
+
+    api.inspect = inspect
+    opener = RelativeHandleWorkerAclOpener(api)
+    with pytest.raises(WorkerAclLeaseError, match="malformed facts"):
+        opener.open(WorkerAclTarget(r"C:\\WDS\\runtime", "runtime", True))
