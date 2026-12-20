@@ -23,7 +23,13 @@ def _make_bundle(root: Path) -> Path:
         "format": "wds-worker-runtime-manifest",
         "format_version": 1,
         "api_version": 2,
-        "python": {"target": "3.13", "implementation": "CPython", "platform": "win_amd64"},
+        "python": {
+            "minimum": "3.11",
+            "maximum_exclusive": "3.14",
+            "target": "3.13",
+            "implementation": "CPython",
+            "platform": "win_amd64",
+        },
         "numpy": {"required": True, "bundled": True, "version": "2.2.6"},
         "plugin_execution_enabled": False,
     }
@@ -47,7 +53,11 @@ def test_resolver_accepts_only_the_pinned_bundle_layout(tmp_path):
     assert bundle.bootstrap == (tmp_path / "bundle" / "worker-runtime" / "worker_bootstrap.py").resolve()
 
 @pytest.mark.parametrize(
-    "mutation", ["plugin_enabled", "wrong_python", "wrong_numpy", "extra_pth_path"],
+    "mutation",
+    [
+        "plugin_enabled", "wrong_python", "wrong_numpy",
+        "extra_pth_path", "duplicate_manifest_key",
+    ],
 )
 def test_resolver_rejects_policy_or_runtime_mismatch(tmp_path, mutation):
     root = _make_bundle(tmp_path / "bundle")
@@ -59,7 +69,7 @@ def test_resolver_rejects_policy_or_runtime_mismatch(tmp_path, mutation):
         manifest["python"]["target"] = "3.12"
     elif mutation == "wrong_numpy":
         manifest["numpy"]["version"] = "2.2.5"
-    else:
+    elif mutation == "extra_pth_path":
         (root / "worker-python" / "python313._pth").write_text(
             "python313.zip\n.\nC:\\unexpected\n", encoding="utf-8"
         )

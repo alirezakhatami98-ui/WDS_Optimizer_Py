@@ -84,8 +84,8 @@ def resolve_worker_runtime_bundle(bundle_root: str | Path) -> WorkerRuntimeBundl
     numpy_info = manifest.get("numpy")
     if (
         manifest.get("format") != "wds-worker-runtime-manifest"
-        or manifest.get("format_version") != 1
-        or manifest.get("api_version") != 2
+        or (type(manifest.get("format_version")) is not int or manifest.get("format_version") != 1)
+        or (type(manifest.get("api_version")) is not int or manifest.get("api_version") != 2)
         or manifest.get("plugin_execution_enabled") is not False
         or not isinstance(python_info, dict)
         or python_info.get("minimum") != "3.11"
