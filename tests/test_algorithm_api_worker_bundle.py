@@ -63,7 +63,13 @@ def test_resolver_rejects_policy_or_runtime_mismatch(tmp_path, mutation):
         (root / "worker-python" / "python313._pth").write_text(
             "python313.zip\n.\nC:\\unexpected\n", encoding="utf-8"
         )
-    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    if mutation == "duplicate_manifest_key":
+        manifest_path.write_text(
+            '{"format":"wds-worker-runtime-manifest","format":"bad"}',
+            encoding="utf-8",
+        )
+    else:
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(SandboxSetupError):
         worker_bundle.resolve_worker_runtime_bundle(root)
 

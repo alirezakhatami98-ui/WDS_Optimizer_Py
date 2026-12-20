@@ -42,9 +42,14 @@ def _safe_member(info: zipfile.ZipInfo) -> str | None:
         or "\x00" in name or name.startswith("/") or ":" in name
     ):
         raise WorkerRuntimeBuildError("CPython archive contains an unsafe member path.")
-    path = PurePosixPath(name.rstrip("/"))
-    if path.is_absolute() or not path.parts or any(
-        part in ("", ".", "..") for part in path.parts
+    raw_path = name[:-1] if name.endswith("/") else name
+    raw_parts = raw_path.split("/")
+    path = PurePosixPath(raw_path)
+    if (
+        path.is_absolute()
+        or not raw_parts
+        or any(part in ("", ".", "..") for part in raw_parts)
+        or not path.parts
     ):
         raise WorkerRuntimeBuildError("CPython archive contains a traversal path.")
     mode = (info.external_attr >> 16) & 0xFFFF

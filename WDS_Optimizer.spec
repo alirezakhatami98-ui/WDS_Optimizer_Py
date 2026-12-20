@@ -3,6 +3,7 @@
 """PyInstaller spec for WDS Optimizer (onedir mode)."""
 
 from pathlib import Path
+import stat
 from PyInstaller.utils.hooks import collect_all, collect_data_files
 
 block_cipher = None
@@ -39,7 +40,19 @@ worker_bundle_root = here / "build" / "worker-bundle"
 worker_python = worker_bundle_root / "worker-python"
 worker_runtime = worker_bundle_root / "worker-runtime"
 for required_dir in (worker_bundle_root, worker_python, worker_runtime):
-    if required_dir.is_symlink() or not required_dir.is_dir():
+    try:
+        info = required_dir.lstat()
+        attributes = getattr(info, "st_file_attributes", 0)
+        is_reparse = bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    except OSError:
+        is_reparse = True
+        info = None
+    if (
+        info is None
+        or stat.S_ISLNK(info.st_mode)
+        or is_reparse
+        or not stat.S_ISDIR(info.st_mode)
+    ):
         raise SystemExit(
             "Missing or unsafe Worker bundle directory: "
             f"{required_dir}. Run tools/prepare_worker_bundle.py first."

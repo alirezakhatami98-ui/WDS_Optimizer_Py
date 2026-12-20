@@ -35,6 +35,15 @@ def _require_plain_file(path: Path, label: str) -> None:
     if _is_reparse_or_link(path) or not path.is_file():
         raise SandboxSetupError(f"Worker bundle {label} is missing or unsafe.")
 
+def _reject_duplicate_manifest_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate runtime manifest key: {key!r}.")
+        result[key] = value
+    return result
+
+
 def resolve_worker_runtime_bundle(bundle_root: str | Path) -> WorkerRuntimeBundle:
     """Validate the fixed on-disk layout without executing any bundle file."""
     supplied = Path(bundle_root)
@@ -63,7 +72,10 @@ def resolve_worker_runtime_bundle(bundle_root: str | Path) -> WorkerRuntimeBundl
         raw = manifest_path.read_bytes()
         if len(raw) > 4 * 1024 * 1024:
             raise ValueError("manifest exceeds the size limit")
-        manifest = json.loads(raw.decode("utf-8"))
+        manifest = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_manifest_keys,
+        )
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise SandboxSetupError("Worker runtime manifest is unreadable or invalid.") from exc
     if not isinstance(manifest, dict):
@@ -76,6 +88,8 @@ def resolve_worker_runtime_bundle(bundle_root: str | Path) -> WorkerRuntimeBundl
         or manifest.get("api_version") != 2
         or manifest.get("plugin_execution_enabled") is not False
         or not isinstance(python_info, dict)
+        or python_info.get("minimum") != "3.11"
+        or python_info.get("maximum_exclusive") != "3.14"
         or python_info.get("target") != "3.13"
         or python_info.get("implementation") != "CPython"
         or python_info.get("platform") != "win_amd64"
