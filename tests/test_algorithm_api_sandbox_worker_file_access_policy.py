@@ -61,7 +61,7 @@ def test_workspace_contains_only_its_own_descendants():
         r"\\server\share\worker-runtime",
         r"\\?\C:\WDS\worker-runtime",
         r"\\.\C:\WDS\worker-runtime",
-        r"C:\",
+        "C:\\",
         r"C:\WDS\worker-runtime:stream",
         r"C:\WDS\.\worker-runtime",
         r"C:\WDS\..\worker-runtime",
