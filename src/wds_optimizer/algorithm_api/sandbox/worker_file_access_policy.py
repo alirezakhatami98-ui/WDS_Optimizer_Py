@@ -136,9 +136,12 @@ class WorkerFileAccessPolicy:
         return _contains(self.workspace_root, candidate)
 
     def protected_contains(self, path: str) -> bool:
-        """Return whether a normalized candidate is inside a protected Host path."""
+        """Return whether a candidate is protected and not runtime-allowlisted."""
         candidate = _normalize_local_path(path, "candidate path")
-        return any(_contains(root, candidate) for root in self.protected_paths)
+        inside_protected = any(
+            _contains(root, candidate) for root in self.protected_paths
+        )
+        return inside_protected and not self.runtime_contains(candidate)
 
 
 def build_worker_file_access_policy(
