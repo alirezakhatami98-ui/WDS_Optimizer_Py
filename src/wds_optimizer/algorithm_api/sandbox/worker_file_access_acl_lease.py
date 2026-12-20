@@ -351,7 +351,9 @@ class WorkerFileAccessAclLease:
                 self._quarantine(f"ACL setup failed and rollback was incomplete: {rollback_error}")
                 raise WorkerAclLeaseError(self._reason or "ACL setup rollback failed.") from primary
             self._state = WorkerAclLeaseState.RESTORED
-            raise WorkerAclLeaseError(\n                f"ACL lease setup failed ({primary}); prior changes were rolled back."\n            ) from primary
+            raise WorkerAclLeaseError(
+                f"ACL lease setup failed ({primary}); prior changes were rolled back."
+            ) from primary
 
     def _rollback_applied(self) -> None:
         for entry in reversed(self._entries):
