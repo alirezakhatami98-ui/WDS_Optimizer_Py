@@ -1,114 +1,123 @@
-# WDS Optimizer Sandbox - Master Plan
+# WDS Optimizer — Desktop Worker Master Plan
 
-**Last reconciled:** 2026-12-20
-**Branch:** work/p2-windows-sandbox
-**Status:** Active engineering; NOT production-ready
-**Authoritative roadmap:** P0-P6 below.
-**Current active work packages:** P3 (V2-to-V3 migration readiness/cutover) and P4.1 (Service identity/trust-registry feasibility, currently TPM rollback-anchor validation). P4.2's fixed-child Native Endpoint prototype matrix is complete at its bounded scope; authentication/authorization remain open.
+**Last reconciled:** 2026-12-20  
+**Branch:** work/p2-windows-sandbox  
+**Status:** Active engineering prototype; NOT production-ready  
+**Authoritative roadmap:** M1–M6 in this document  
+**Scope authority:** docs/development/desktop-worker-minimum-scope-rebaseline-2026-12-20.md
 
-> This is the short, authoritative project map. It answers where we are, where we are going, what remains, and what blocks release. Detailed implementation evidence belongs in the execution log; package-level detail belongs in the workstream status. Historical A/B/C and Stage 1/2A/2B/2C/2D labels are retained only when referring to older designs or test records. They are not a second roadmap.
+> This M1–M6 roadmap supersedes the former P0–P6 roadmap for active planning of the initial standalone desktop release. The former roadmap and its evidence remain preserved in the legacy archive and supporting documents; they are historical context, not active prerequisites. Do not resume TPM, Trust Registry, Windows Service, Service-state migration, or Native Service authentication work as a prerequisite for the minimum desktop Worker.
 
-## 1. Project destination
+## 1. Product boundary
 
-Deliver a controlled Windows Worker architecture for user-supplied optimization algorithms, with:
-- Host-owned WNTR/EPANET, hydraulic evaluation, trusted state, GUI, and final result validation.
-- A separate Worker process for algorithm execution, communicating through a narrow, versioned, bounded protocol.
-- A Supervisor/Service boundary that owns process lifecycle, identity, authorization, resource limits, recovery, and cleanup.
-- Native Windows enforcement demonstrated by direct evidence before arbitrary user code is enabled.
-- No silent in-process fallback.
+The initial desktop release executes user-supplied optimization algorithms in a separate Windows Worker process while keeping WDS Host internals, WNTR/EPANET, hydraulic solver state, evaluator, and authoritative result validation in the Host.
 
-The current work is a prototype and security-foundation effort. It is not an authorization to run arbitrary user algorithms.
+Mandatory principles:
+- The Host never imports, evaluates, or executes user plugin code.
+- A fresh Worker process is used for each algorithm run.
+- The Worker receives only a curated runtime, documented public API, serialized inputs, and a narrow IPC contract.
+- The Host owns hydraulic and objective evaluation and validates every Worker result.
+- AppContainer and filesystem policy must be demonstrated by actual access outcomes, not inferred from API calls or ACL text.
+- No in-process fallback is permitted.
+- Arbitrary plugin execution remains disabled until all applicable gates, including hard storage quotas, have passed.
 
-## 2. One roadmap: P0-P6
+The threat model does not promise protection against the device owner, a local administrator, kernel compromise, or a modified/repackaged installation.
 
-| Phase | Objective | Current status | Exit condition |
+## 2. Authoritative roadmap
+
+| Milestone | Objective | Current status | Exit evidence |
 |---|---|---|---|
-| **P0 - Architecture and governance** | Accepted architecture, threat model, security boundaries, evidence discipline, change control. | **BASELINE ESTABLISHED; maintained continuously.** | Architecture and threat requirements are reviewed and internally consistent. |
-| **P1 - Trusted Worker runtime and transport** | Curated runtime/bootstrap, subprocess IPC, protocol, Host Evaluator RPC, Supervisor mechanics. | **IMPLEMENTED IN SLICES; integration and verification gaps remain.** | Reproducible trusted-code end-to-end subprocess prototype; correct ownership and cleanup; no in-process fallback; legacy public route unchanged. |
-| **P2 - Durable Service state and recovery** | Durable Run state, versioned stores, action journal, recovery review, conservative resource ownership. | **V2 FOUNDATION EXISTS; V3 MODEL/ADAPTERS ARE PARTIALLY BUILT; CUTOVER NOT DONE.** | Versioned production store, atomic migration, recovery/lifecycle integration, and verified restart semantics. |
-| **P3 - V2-to-V3 migration and consumer cutover** | Retire active v2 journal writes safely; migrate existing records to immutable archive/quarantine; move lifecycle and consumers to v3. | **ACTIVE; NOT COMPLETE.** P3.1 largely complete; P3.2 partial; P3.3 migration entry point and P3.4 cutover remain. | Atomic, reversible migration; preservation of all records; no post-cutover v2 writes; all consumers version-aware. |
-| **P4 - Native Windows security enforcement** | Service/client identity, authenticated IPC, AppContainer, Job Object, handle isolation, ACLs, storage limits, native recovery evidence. | **ACTIVE ENGINEERING; RELEASE GATES OPEN.** P4.2's fixed-child prototype matrix is complete at its stated scope. Current P4 feasibility work is under P4.1 (protected Service identity/trust provisioning and TPM rollback-anchor validation); authenticated IPC and all other native enforcement gates remain open. | Direct native evidence for every accepted control under the intended deployment identity and supported OS matrix. |
-| **P5 - End-to-end controlled integration** | Compose the verified runtime, Service/Supervisor, IPC, Host Evaluator, and result validation behind explicit gates. | **NOT COMPLETE; production wiring remains gated.** | One reproducible, gated end-to-end path with all prerequisite P1/P2/P4 exits satisfied. |
-| **P6 - Release qualification** | Adversarial testing, supported-platform matrix, performance, UX, documentation, residual-risk acceptance. | **NOT STARTED AS A RELEASE PHASE.** | Independent review and explicit acceptance of all release evidence and residual risks. |
+| **M1 — Freeze scope and inventory execution routes** | Identify all algorithm import/execution paths and close legacy in-process user-plugin execution. | **COMPLETE** | Route audit, fail-closed legacy facade, GUI/CLI/API regression showing no Host plugin import/read/execute. |
+| **M2 — Complete a minimal real Worker launch** | Build a pinned standalone CPython runtime and create/own a real suspended Windows Worker process. | **IN PROGRESS** | Reproducible bundle, resolver and import-boundary tests, native suspended launch/Job verification/cleanup, and packaged Host build verification. |
+| **M3 — Establish protected-file access policy** | Apply and verify exact per-run AppContainer filesystem permissions; prove runtime read, workspace write, and protected Host-file denial from inside the real Worker identity. | **DESIGN BASELINE RECORDED; IMPLEMENTATION NOT YET VERIFIED** | Native AppContainer access probe, descriptor read-back, token identity verification, rollback/cleanup evidence, packaged-path probe. |
+| **M4 — Integrate algorithm dispatch and Host-owned evaluation** | Import user algorithm only in Worker; route evaluations through bounded IPC to Host-owned WNTR/evaluator; validate results in Host. | **NOT STARTED** | Real test algorithm completes Worker → IPC → Host Evaluator → Worker; invalid/malicious result rejected. |
+| **M5 — Failure handling and adversarial regression** | Exercise exceptions, malformed IPC, timeouts, cancellation, hostile filesystem attempts, repeated runs, and cleanup. | **NOT STARTED** | Host remains usable; no fallback; process exit and cleanup confirmed; failed runs never reported successful. |
+| **M6 — Product UX and release qualification** | Responsibility warning/approval UX, exact-source digest approval, packaged build, platform matrix, residual-risk documentation, and review. | **NOT STARTED** | Reproducible release package and completed release checklist/independent review. |
 
-### How the roadmap relates to old labels
+## 3. Verified progress
 
-- Old Stage A/B/C described broad prototype / native enforcement / release-gate groupings. They are historical cross-references, not parallel phases.
-- Current phase numbering is P0-P6 only.
-- P4.2 is a work-package identifier within P4, not a phase alongside P4.
-- Historical Stage 2A/2B/2C/2D labels are internal checkpoints in the P4.2 evidence history. They do not define project-wide stages.
-- Do not introduce another top-level numbering system. Add new work only under an existing P-phase or explicitly review the roadmap first.
+### M1 — Complete
 
-## 3. Where we are now
+The M1 audit found legacy Host-side plugin import through importlib.util.spec_from_file_location / exec_module, followed by metadata validation and registry insertion. GUI, CLI, public API, and experiment entry points were audited.
 
-### P3 - Migration workstream
-- Tracked in-repository v2 consumer inventory, legacy archive/read adapters, read-only recovery/evidence review, startup assessment, schema-version dispatch, and read-only versioned Router composition have been implemented in slices.
-- The active database/default initializer remains v2.
-- Startup Recovery and transactional rename feasibility tests were user-run on 2026-12-19: 8 passed in 1.46s. The v2 Store rejection/lifecycle/schema regression was user-run: 67 passed in 4.45s; the Store dispatcher suite: 12 passed in 1.14s; the read-only router/startup/readiness/dispatch/lifecycle regression: 74 passed in 4.77s; and the three initial versioned-router composition tests: 3 passed in 0.66s.
-- Commit `70bc296` adds focused tests for v2/v3 API separation, v3 Controller-to-Store/Verifier identity, and a real RELEASED transition through the versioned v3 selection. These new tests are awaiting the user's local run.
-- The v3 lifecycle controller remains an isolated full-Service fixture component; active v2 writers, default initialization, and active Service lifecycle remain unchanged.
-- User verification at `ff432bf`: the expanded transactional rename contract passed **5 tests**; the four-module rename/production-schema/production-store/v3-store regression passed **50 tests**. Coverage now includes multi-Run fixtures, SQLite sequence and trigger behavior, rollback, index signatures, and retained Service-table preservation. This remains rename-feasibility evidence only.
-- The v2→v3 field/semantic preservation matrix is now documented in Section 24 of the migration-readiness review. The archive-index naming decision is closed: transactionally replace v2 `idx_resource_ops_run` with the v3 canonical `idx_legacy_resource_ops_run` on `(run_id, phase)`, verifying identical lookup semantics and rollback to the original v2 index.
-- The separate test-only migration entry point, exact production preservation, rollback/fault matrix, commit-ambiguity handling, and controlled cutover remain open.
-- No production Service entry point or migration-on-open behavior is enabled.
+The legacy plugin facade is now fail-closed: discovery does not enumerate/read plugin files, load does not import them, and legacy GUI/CLI paths report that plugin execution is unavailable. Built-in algorithms remain separate and unchanged.
 
-### P4.2 - Native Endpoint work package
-- The fixed-child Launch, Connection, Stream, and Lifecycle prototype matrix is **complete at its bounded prototype scope**.
-- User-reported Orchestrator-focused Mock regression: **91 passed in 1.62s** at `cac9b06`.
-- At `a61d65b`, user-reported adapter/Stream Mock regression: **48 passed in 1.75s**; opt-in Windows Native endpoint connection probe: **9 passed in 1.17s**.
-- Exact-child PID binding, bounded overlapped stream exchange, test-only correlated control flow, malformed-correlation rejection, peer disconnect, child exit, and quarantine behavior have evidence at their stated prototype scope.
-- This does not establish connected-client authentication, authorization, production protocol, Service transport, Worker activation, or arbitrary algorithm execution. These remain separate P4 release gates; P4.2 security work is not complete merely because the fixed-child prototype matrix passed.
+User-reported evidence:
+- Focused plugin/GUI/Worker-boundary/coordinator/runner regression: **107 passed**.
+- tests/test_algorithm_api_plugin_metadata.py: **15 passed**.
 
-## 4. Release blockers - do not waive
+This closes the audited legacy Host execution routes; it does not prove filesystem isolation.
 
-1. **Hard storage limits:** hard per-run and aggregate quotas covering every Worker-writable location are unresolved. Monitoring or cleanup is not a substitute.
-2. **Native identity and authentication:** connected-client token inspection/impersonation, session binding, guaranteed revert, authorization, and hostile same-user boundary are not implemented/verified.
-3. **AppContainer and Job enforcement:** actual Worker token, AppContainer identity, Job policy/read-back, child-process behavior, and packaged-runtime behavior require target-environment evidence.
-4. **Handle and filesystem isolation:** production handle exposure and effective ACLs across every writable/protected path remain open.
-5. **Service and recovery integration:** no production Service activation or authenticated native evidence provider is established.
-6. **Migration/cutover:** P3 remains open; the active database is still v2.
-7. **Integration and qualification:** P1/P5/P6 exits and independent security review are incomplete.
+### M2 — In progress
 
-Until all applicable gates are closed, production Worker activation and arbitrary user-source execution remain disabled.
+Pinned runtime:
+- CPython 3.13.17 Windows x64 embeddable distribution.
+- NumPy 2.2.6 CPython 3.13 Windows x64 wheel.
+- Separate worker-python/ and worker-runtime/ bundle directories.
+- Bundle resolver validates fixed layout, manifest, and isolated ._pth policy without executing bundle files.
+- Worker launcher supplies only the fixed bootstrap/self-check and returns the process suspended; it does not resume or authorize plugin execution.
 
-## 5. Next actions
+User-reported evidence on 2026-12-20:
+- Runtime bundle directories and required files exist.
+- Focused regression including runtime builder, bundle resolver, bundle preparation, and native-launch test: **35 passed, 1 skipped in 2.21s**.
+- Earlier opt-in native Windows suspended-launch probe: **1 passed in 1.05s**. It created a real AppContainer Worker process, verified it remained suspended, and closed it without activation.
 
-| Order | Workstream | Next action | Completion evidence |
+Still open:
+- Build the actual PyInstaller onedir Host package with the Worker bundle embedded and verify the resulting layout.
+- Record packaged build evidence in the M2 local verification record.
+
+No Worker bootstrap or user plugin was resumed during the M2 launch probe.
+
+### M3 — Design and audit baseline
+
+The implementation audit confirms:
+- windows_appcontainer.py creates/owns a fresh capability-free AppContainer profile/SID but does not configure filesystem ACLs.
+- windows_process.py creates a suspended AppContainer process, configures/verifies its Job Object, and uses no inherited handles when IPC is absent.
+- windows_acl.py performs read-only path inspection; it does not modify ACLs or prove access.
+- service_win32_security_descriptor_api.py reads and parses security descriptors and contains a strict exact-ACE verifier, but it is not a complete filesystem ACL mutation/ownership solution.
+- No fixed in-container probe currently proves runtime readability, workspace write access, or protected Host-file denial.
+
+The M3 design is recorded in docs/development/m3-protected-file-access-policy-design.md. It requires temporary per-run AppContainer ACE ownership, descriptor read-back, safe restoration after confirmed process exit, actual access tests from inside the AppContainer, token identity verification, and zero inherited handles for the M3 configuration. M3 implementation and native access verification have not yet been claimed.
+
+## 4. Release blockers
+
+1. **Protected installation files:** M3 must demonstrate denial through real AppContainer file-open attempts.
+2. **Workspace and storage:** M3 must restrict filesystem writes to approved locations. Hard per-run and aggregate storage quotas remain a separate mandatory release blocker; cleanup/monitoring alone is insufficient.
+3. **Worker identity and process controls:** exact AppContainer identity, Job policy/read-back, child-process policy, and process cleanup must be verified.
+4. **IPC and Host evaluation:** bounded IPC and Host-owned evaluation must be integrated and tested in M4.
+5. **Failure handling:** cancellation, timeouts, abnormal exits, malformed messages, and ACL cleanup recovery must pass M5.
+6. **Packaged release:** the packaged Host/Worker layout and supported Windows configuration must pass M2/M3/M6 evidence requirements.
+7. **Independent review:** residual risks and the supported threat model must be reviewed before release.
+
+Until the applicable gates are closed, arbitrary user-source execution must remain unavailable.
+
+## 5. Immediate next actions
+
+| Order | Workstream | Next action | Required evidence |
 |---|---|---|---|
-| 1 | Documentation governance | Keep this roadmap, workstream status, and execution log synchronized; do not duplicate historical evidence. | One authoritative P0-P6 map with current package status and blockers. |
-| 2 | P3 | Continue the disposable v2-to-v3 migration harness and preservation/rollback/commit-ambiguity matrix. Keep the active database/default initializer on v2. | Exact preservation, quarantine coverage, empty v3-only journals, atomic rollback, and verified commit classification. |
-| 3 | P4.1 | Validate the fixed public-only P-256 test templates/Names and complete trial-command wire sequence against a disposable software TPM/emulator before considering a Windows TBS diagnostic. The normal development TPM remains read-only. | Both branch digests and final PolicyOR digest match TPM2_PolicyGetDigest; exact Names match; no NV contents or persistent TPM state touched. |
-| 4 | P4.2 | Resume connected-client authentication/session binding and authorization design separately from the completed fixed-child transport prototype. | Native token/session evidence, guaranteed impersonation revert, authorization tests, and independent review. |
-| 5 | P4.3-P4.5 | Address Worker AppContainer/Job enforcement, hard per-Run/aggregate storage limits, and authenticated native evidence/recovery. | Direct evidence for each mandatory control under the intended deployment identity. |
-
-The composed P4.2 Orchestrator probe matrix has passed at its stated fixed-child prototype scope; connected-client authentication and authorization have not. P3 remains active and incomplete. The current P4.1 feasibility subtask is the TPM-backed trust-registry revision anchor: the pure policy calculator has passed the user's 41-test local run at `be02144`, and the fixed public-only P-256 test templates, serialized TPMT_PUBLIC values, and expected Names are now specified in Section 15.2.2. The next gate is independent software-TPM/emulator validation of those fixtures and the full trial command sequence; no Windows TBS trial implementation is authorized yet. Do not use the normal development TPM for trial-session experiments, define/read/increment NV state, migrate the active database, change the default initializer, or activate a Service/Worker. Hard storage quotas and all production identity/authorization controls remain release blockers.
+| 1 | M2 | Run the actual PyInstaller onedir build using the prepared build/worker-bundle; inspect the packaged Worker directories. | Successful build and verified worker-python / worker-runtime contents in output. |
+| 2 | M3 | Implement pure path/ACL policy types and tests, then native ACL apply/read-back/restore on disposable NTFS objects. | Exact per-run SID policy, safe rollback, injected failure coverage. |
+| 3 | M3 | Add token inspection and fixed trusted AppContainer access probe. | Actual runtime read, workspace write, protected-file denial, unrelated-user-data denial, and zero inherited handles. |
+| 4 | M3 | Integrate the policy owner into suspended Worker construction only after the standalone native probe passes. | Fail-closed launch and retryable ACL/profile cleanup. |
+| 5 | M4–M6 | Proceed in milestone order after M3; retain hard storage quotas as an independent release gate. | Each milestone's exit evidence above. |
 
 ## 6. Document map
 
 | Document | Responsibility |
 |---|---|
-| p2-sandbox-master-plan.md | Short authoritative P0-P6 roadmap, current position, blockers, next actions. |
-| p2-sandbox-workstream-status.md | Detailed current status and remaining work for P1, P2, P3, P4.2, P5, and P6. |
-| p2-sandbox-execution-log.md | Concise milestone/evidence index and links to the preserved historical combined plan. |
-| p2-sandbox-master-plan-legacy-archive-2026-12-19.md | Unmodified snapshot of the former combined master plan, retained for complete historical traceability. |
-| p4.2-native-endpoint-orchestrator-design.md | Accepted design boundary and acceptance criteria for the next P4.2 model slice. |
-| p2-sandbox-schema-v2-to-v3-migration-readiness.md | P3 migration contract and implementation status. |
-| p2-sandbox-schema-v3-legacy-consumer-audit.md | P3 tracked-consumer inventory and compatibility limits. |
-| p2-sandbox-v2-writer-retirement-contract.md | P3.2 v2 writer retirement, typed API separation, and v3 lifecycle boundary contract. |
-| p2-threat-protection-checklist.md | Detailed threat register and control status vocabulary. |
-| p2-sandbox-service-contract.md | Service security, storage, lifecycle, and release requirements. |
-| p2-sandbox-service-identity-trust-provisioning-design.md | Proposed SCM Service identity, protected provider trust registry, provisioning, and native acceptance gates. |
-| Other protocol, IPC, native-job, and recovery contracts | Detailed component-specific requirements; they do not replace this roadmap. |
+| desktop-worker-minimum-scope-rebaseline-2026-12-20.md | Scope decision, threat model, M1–M6 baseline, and initial progress estimate. |
+| m2-worker-launch-runtime-design.md | Pinned runtime, bundle, suspended process launch, and M2 design. |
+| m2-worker-local-verification.md | Exact M2 local commands and user-reported verification record. |
+| m3-protected-file-access-policy-design.md | M3 filesystem policy, implementation slices, probe design, and exit criteria. |
+| p2-sandbox-master-plan-legacy-archive-2026-12-19.md | Preserved former P0–P6 roadmap and historical status. |
+| Existing protocol, IPC, evaluator, supervisor, and Windows API documents | Component-level contracts and historical implementation evidence; none supersedes this M1–M6 roadmap. |
 
-## 7. Status and change-control rules
+## 7. Change-control rules
 
-- Update the phase table only when phase-level status or exit evidence changes.
-- Update the workstream status when a package task changes state.
-- Add test/commit details to the execution log; do not append another dashboard or duplicate roadmap to this file.
-- Every claim must distinguish Mock/unit evidence, subprocess evidence, Native Windows evidence, and production evidence.
-- A test pass proves only the behavior it exercised on the stated environment.
-- Do not mark a phase complete while its exit condition or mandatory gates remain open.
-- Keep work on work/p2-windows-sandbox; no new branch or merge to main.
-
-
-The P3 evidence-verification path now has a tested Windows CNG signature primitive, but its trust registry remains gated on P4 Service identity and protected provisioning. The candidate identity/provisioning design is recorded separately; it does not change the active roadmap phase or authorize Service installation.
+- Keep all active work on work/p2-windows-sandbox; do not merge to main.
+- This M1–M6 document is the single active roadmap for the initial desktop Worker.
+- Preserve the former P0–P6 plan as history; do not treat TPM, Trust Registry, Windows Service, P3 migration, or Native Service authentication as initial desktop prerequisites.
+- Distinguish pure/unit tests, injected Win32 tests, native Windows probes, packaged probes, and production evidence.
+- A test pass proves only the behavior it actually exercised.
+- Do not claim a milestone complete while any exit criterion or mandatory release blocker remains open.
+- No in-process fallback and no arbitrary plugin execution before all required gates pass.
