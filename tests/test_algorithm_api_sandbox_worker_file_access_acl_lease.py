@@ -103,7 +103,7 @@ def test_appends_three_exact_aces_and_preserves_existing_opaque_ace_bytes():
     opaque_ace = bytes((0x7F, 0x55, 8, 0)) + b"ABCD"
     original = struct.pack("<BBHHH", 4, 0xA1, 16, 1, 0xB2C3) + opaque_ace
     result = append_worker_acl_aces(original, plan())
-    assert result[:16] == original
+    # Header size/count fields change; preserve the pre-existing ACE payload exactly.\n    assert result[8:16] == original[8:16]
     revision, _sbz1, acl_size, count, _sbz2 = struct.unpack_from("<BBHHH", result)
     assert revision == 4
     assert acl_size == len(result)
