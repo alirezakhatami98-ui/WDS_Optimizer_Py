@@ -71,7 +71,7 @@ def _validate_appcontainer_sid(value: str) -> str:
         )
     if any(int(part) > 0xFFFFFFFF for part in components[3:]):
         raise SandboxSetupError(
-            "AppContainer SID contains an out-of-range subauthority."
+            "AppContainer SID contains an out-of-range subauthority value."
         )
     return value
 
