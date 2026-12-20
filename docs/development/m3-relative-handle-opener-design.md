@@ -73,6 +73,14 @@ Use only a newly-created disposable NTFS temporary tree. Exercise directory and 
 
 The native probe must first prove the opener's identity and reparse checks without mutating ACLs. Only after that succeeds may a separate disposable-tree test exercise DACL apply/read-back/restore.
 
+## 7.1 Short-name and long-name path handling
+
+Windows may accept a configured component through its 8.3 short-name alias while GetFinalPathNameByHandleW reports the corresponding long-name spelling. Exact lexical comparison of the requested leaf path with the handle-reported path therefore rejects a valid relative open (for example, BANKJA~1 versus bank jame).
+
+The opener now anchors each step to the already-validated parent handle and its handle-derived canonical path. For each child, NtCreateFile still receives exactly one configured component and the retained parent handle; after opening, validation requires the resulting handle path's parent directory to equal the previous handle-derived parent path, while the returned leaf must be a single non-empty component. This does not reopen or resolve an absolute path and does not accept a child reported under a different parent. The leaf's canonical handle path and volume/file identity remain the values recorded in the lease.
+
+Injected tests cover both acceptance of a long-name result for an 8.3 alias and rejection of a result under a different parent. Native confirmation remains required.
+
 ## 8. Initial implementation
 
 The first implementation is in `service_win32_relative_handle_opener.py`:
