@@ -198,6 +198,21 @@ class RelativeHandleWorkerAclOpener:
     ) -> None:
         if not isinstance(facts, RelativeHandleFacts):
             raise WorkerAclLeaseError("Native handle inspection returned invalid facts.")
+        if (
+            not isinstance(facts.final_path, str)
+            or not facts.final_path
+            or "\\x00" in facts.final_path
+            or type(facts.attributes) is not int
+            or not 0 <= facts.attributes <= 0xFFFFFFFF
+            or not isinstance(facts.filesystem, str)
+            or not facts.filesystem
+            or type(facts.filesystem_flags) is not int
+            or not 0 <= facts.filesystem_flags <= 0xFFFFFFFF
+            or type(facts.dacl_present) is not bool
+            or type(facts.dacl_nonnull) is not bool
+            or type(facts.dacl_defaulted) is not bool
+        ):
+            raise WorkerAclLeaseError("Native handle inspection returned malformed facts.")
         if facts.attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
             raise WorkerAclLeaseError("Reparse-point components are forbidden in ACL targets.")
         if bool(facts.attributes & _FILE_ATTRIBUTE_DIRECTORY) is not directory:
