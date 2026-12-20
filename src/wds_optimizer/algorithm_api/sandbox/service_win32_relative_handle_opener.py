@@ -9,7 +9,7 @@ import ctypes
 import ntpath
 import sys
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 from .errors import SandboxSetupError, SandboxUnavailableError
 from .service_win32_raw_dacl_api import Win32RawDaclApi
@@ -17,7 +17,6 @@ from .worker_file_access_acl_lease import (
     WorkerAclLeaseError,
     WorkerAclObjectIdentity,
     WorkerAclTarget,
-    WorkerRawDaclSnapshot,
 )
 
 # Native access/share/create constants.
@@ -299,11 +298,12 @@ class Win32RelativeHandleApi:
             None,
         )
         invalid = ctypes.c_void_p(-1).value
-        if handle == invalid:
+        handle_value = handle.value if isinstance(handle, ctypes.c_void_p) else handle
+        if handle_value is None or handle_value == invalid:
             raise WorkerAclLeaseError(
                 f"Opening volume root failed with Win32 error {ctypes.get_last_error()}."
             )
-        return int(handle)
+        return int(handle_value)
 
     def open_relative(self, parent: object, component: str, *, directory: bool, leaf: bool) -> object:
         if not isinstance(component, str) or not component or "\\" in component or "/" in component or ":" in component:
@@ -336,11 +336,12 @@ class Win32RelativeHandleApi:
             _FILE_OPEN, options, None, 0,
         ))
         if status != 0 or not output.value:
-            if output.value:
-                self._close(output)
+            close_error = 0
+            if output.value and not self._close(output):
+                close_error = int(ctypes.get_last_error())
             winerror = int(self._status_to_error(status)) if status < 0 else 0
             raise WorkerAclLeaseError(
-                f"NtCreateFile(relative component) failed: NTSTATUS 0x{status & 0xFFFFFFFF:08X}, Win32 {winerror}."
+                f"NtCreateFile(relative component) failed: NTSTATUS 0x{status & 0xFFFFFFFF:08X}, Win32 {winerror}; cleanup Win32 {close_error}."
             )
         return int(output.value)
 
