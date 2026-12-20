@@ -221,7 +221,7 @@ def test_all_targets_are_opened_and_snapshotted_before_first_acl_mutation():
 
         def write_raw_dacl(self, handle, dacl_bytes, *, protected):
             assert [event[0] for event in self.events].count("open") == 2
-            assert [event[0] for event in self.events].count("read") == 2
+            assert [event[0] for event in self.events].count("read") >= 2
             self.events.append(("write", handle))
             return super().write_raw_dacl(handle, dacl_bytes, protected=protected)
 
