@@ -107,6 +107,7 @@ class WorkerRawDaclSnapshot:
 class WorkerAclLeaseEntry:
     target: WorkerAclTarget
     identity: WorkerAclObjectIdentity
+    handle: object
     original: WorkerRawDaclSnapshot
     applied: WorkerRawDaclSnapshot
 
@@ -228,8 +229,14 @@ class WorkerFileAccessAclLease:
         if not isinstance(appcontainer_sid, str) or not appcontainer_sid.startswith("S-1-15-2-"):
             raise ValueError("appcontainer_sid must be an AppContainer package SID.")
         self._backend = backend
+        _sid_to_bytes(appcontainer_sid)
         self.appcontainer_sid = appcontainer_sid
         self._targets = tuple((target, tuple(plan)) for target, plan in targets)
+        for target, plan in self._targets:
+            if not isinstance(target, WorkerAclTarget):
+                raise TypeError("targets must contain WorkerAclTarget entries.")
+            if any(not isinstance(item, WorkerFileAclAcePlan) or item.trustee_sid != appcontainer_sid for item in plan):
+                raise ValueError("every ACE plan must target the exact lease AppContainer SID.")
         if not self._targets:
             raise ValueError("at least one ACL target is required.")
         self._handles: list[object] = []
@@ -288,18 +295,24 @@ class WorkerFileAccessAclLease:
                 if not isinstance(original, WorkerRawDaclSnapshot):
                     raise WorkerAclLeaseError("Backend returned an invalid raw DACL snapshot.")
                 applied_bytes = append_worker_acl_aces(original.dacl_bytes, plan)
+                expected_applied = WorkerRawDaclSnapshot(
+                    owner_sid=original.owner_sid,
+                    descriptor_control=original.descriptor_control,
+                    dacl_bytes=applied_bytes,
+                    dacl_defaulted=False,
+                    dacl_present=True,
+                )
+                # Record ownership before mutation: SetSecurityInfo may change
+                # the object and then report an error, or read-back may fail.
+                self._entries.append(WorkerAclLeaseEntry(
+                    target, identity, handle, original, expected_applied
+                ))
                 self._backend.write_raw_dacl(
                     handle, applied_bytes, protected=original.dacl_protected
                 )
                 applied = self._backend.read_raw_dacl(handle)
-                if (
-                    not isinstance(applied, WorkerRawDaclSnapshot)
-                    or applied.dacl_bytes != applied_bytes
-                    or applied.owner_sid != original.owner_sid
-                    or applied.dacl_protected != original.dacl_protected
-                ):
+                if not isinstance(applied, WorkerRawDaclSnapshot) or applied.fingerprint != expected_applied.fingerprint:
                     raise WorkerAclLeaseError("DACL read-back did not match the requested ACL.")
-                self._entries.append(WorkerAclLeaseEntry(target, identity, original, applied))
             self._state = WorkerAclLeaseState.APPLIED
             self._record = WorkerAclRecoveryRecord(
                 self.appcontainer_sid, tuple(self._entries), self._state
@@ -316,7 +329,8 @@ class WorkerFileAccessAclLease:
             raise WorkerAclLeaseError("ACL lease setup failed; prior changes were rolled back.") from primary
 
     def _rollback_applied(self) -> None:
-        for entry, handle in zip(reversed(self._entries), reversed(self._handles)):
+        for entry in reversed(self._entries):
+            handle = entry.handle
             current = self._backend.read_raw_dacl(handle)
             if current.fingerprint != entry.applied.fingerprint:
                 raise WorkerAclLeaseError("DACL changed during setup; refusing rollback overwrite.")
@@ -334,7 +348,8 @@ class WorkerFileAccessAclLease:
             raise WorkerAclLeaseError("Only an applied ACL lease can be restored.")
         self._state = WorkerAclLeaseState.RESTORING
         try:
-            for entry, handle in zip(reversed(self._entries), reversed(self._handles)):
+            for entry in reversed(self._entries):
+                handle = entry.handle
                 current = self._backend.read_raw_dacl(handle)
                 if current.fingerprint != entry.applied.fingerprint:
                     raise WorkerAclLeaseError("DACL diverged during Worker lifetime; refusing restore.")
