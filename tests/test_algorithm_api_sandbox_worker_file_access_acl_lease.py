@@ -233,3 +233,24 @@ def test_all_targets_are_opened_and_snapshotted_before_first_acl_mutation():
         "open", "read", "open", "read"
     ]
     lease.restore_after_process_exit(process_exit_confirmed=True)
+
+
+
+def test_quarantines_lease_when_backend_reports_unclosed_relative_handles():
+    class QuarantinedBackend(FakeBackend):
+        has_quarantined_resources = False
+
+        def open_validated_target(self, item):
+            if item.path == "workspace":
+                self.has_quarantined_resources = True
+                raise WorkerAclLeaseError("relative opener cleanup failed")
+            return super().open_validated_target(item)
+
+    backend = QuarantinedBackend()
+    lease, _ = make_lease(backend)
+    with pytest.raises(WorkerAclLeaseError, match="rollback was incomplete"):
+        lease.apply()
+    assert lease.state is WorkerAclLeaseState.QUARANTINED
+    assert backend.closed == ["handle:runtime"]
+    assert lease.recovery_record is not None
+    assert "quarantined native handles" in lease.recovery_record.reason
