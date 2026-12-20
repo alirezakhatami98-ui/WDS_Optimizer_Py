@@ -57,7 +57,7 @@ The script does not download dependencies or execute plugin code.
 
 worker_bundle.py validates the fixed bundle layout, required interpreter files, runtime manifest policy, and isolated ._pth import-path policy without executing any bundle file.
 
-create_suspended_packaged_worker(...) constructs the trusted SandboxConfig and delegates to the existing Windows process backend. It supplies only the fixed Worker bootstrap and --self-check. It returns a Worker whose primary thread is still suspended. It has no plugin-source argument, no resume call, no permissive gate, and no in-process fallback.
+create_suspended_packaged_worker(...) constructs the trusted SandboxConfig and delegates to the existing Windows process backend. It supplies only the fixed Worker bootstrap and --self-check. It returns a Worker whose primary thread is still suspended. It has no plugin-source argument, does not issue resume authorization, and does not call resume(). A separate trusted verifier must authorize activation. No permissive gate or in-process fallback is added.
 
 ### 2.3 PyInstaller packaging
 

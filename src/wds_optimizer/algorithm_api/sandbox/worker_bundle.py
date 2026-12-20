@@ -133,8 +133,10 @@ def create_suspended_packaged_worker(
 ) -> WindowsSuspendedWorker:
     """Create an AppContainer/Job Worker and leave its primary thread suspended.
 
-    This helper has no resume path, SecurityGate, plugin path, or fallback.
-    M3 must prove runtime-read and protected-installation ACLs before activation.
+    This helper does not issue resume authorization or call resume(). A separate
+    trusted verifier must establish M3 runtime-read and protected-installation
+    ACL evidence before it can authorize activation. No plugin path or fallback
+    is accepted here.
     """
     bundle = resolve_worker_runtime_bundle(bundle_root)
     workspace = Path(workspace_root)
