@@ -240,3 +240,43 @@ def test_generated_package_init_files_contain_real_newlines(tmp_path):
     assert b"\\n" not in sandbox_init
     assert b"\n" in sandbox_init
 
+
+
+def test_runtime_publication_uses_non_replacing_directory_rename(tmp_path, monkeypatch):
+    import wds_optimizer.algorithm_api.sandbox.worker_runtime_builder as builder
+
+    staging = tmp_path / ".runtime.staging-test"
+    destination = tmp_path / "runtime"
+    staging.mkdir()
+    (staging / "marker.txt").write_text("complete", encoding="utf-8")
+
+    calls = []
+    real_rename = builder.os.rename
+
+    def recording_rename(source, target):
+        calls.append((Path(source), Path(target)))
+        return real_rename(source, target)
+
+    monkeypatch.setattr(builder.os, "rename", recording_rename)
+    builder._publish_staging_directory(staging, destination)
+
+    assert calls == [(staging, destination)]
+    assert not staging.exists()
+    assert (destination / "marker.txt").read_text(encoding="utf-8") == "complete"
+
+
+def test_runtime_publication_does_not_replace_a_racing_destination(tmp_path):
+    import wds_optimizer.algorithm_api.sandbox.worker_runtime_builder as builder
+
+    staging = tmp_path / ".runtime.staging-race"
+    destination = tmp_path / "runtime"
+    staging.mkdir()
+    (staging / "new.txt").write_text("new", encoding="utf-8")
+    destination.mkdir()
+    (destination / "keep.txt").write_text("keep", encoding="utf-8")
+
+    with pytest.raises(OSError):
+        builder._publish_staging_directory(staging, destination)
+
+    assert (destination / "keep.txt").read_text(encoding="utf-8") == "keep"
+    assert (staging / "new.txt").read_text(encoding="utf-8") == "new"
