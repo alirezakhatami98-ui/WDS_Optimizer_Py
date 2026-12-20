@@ -93,3 +93,39 @@ The implementation is not yet verified evidence. M3.2b remains open until:
 - the disposable-tree ACL mutation probe proves apply/read-back/rollback/restore;
 - the M3.2b regression suite and existing ACL/inventory suite pass;
 - no plugin or Worker activation path can invoke the lease before M3.3–M3.6 are complete.
+
+
+## 10. Local verification commands
+
+Run the injected/unit regression first:
+
+```powershell
+python -m py_compile `
+  src/wds_optimizer/algorithm_api/sandbox/worker_file_access_acl_lease.py `
+  src/wds_optimizer/algorithm_api/sandbox/service_win32_raw_dacl_api.py `
+  src/wds_optimizer/algorithm_api/sandbox/service_win32_relative_handle_opener.py `
+  tests/test_algorithm_api_sandbox_worker_file_access_acl_lease.py `
+  tests/test_algorithm_api_sandbox_service_win32_raw_dacl_api.py `
+  tests/test_algorithm_api_sandbox_service_win32_relative_handle_opener.py `
+  tests/test_algorithm_api_sandbox_service_win32_native_acl_lease_probe.py
+
+python -m pytest -q `
+  tests/test_algorithm_api_sandbox_worker_file_access_acl_lease.py `
+  tests/test_algorithm_api_sandbox_service_win32_raw_dacl_api.py `
+  tests/test_algorithm_api_sandbox_service_win32_relative_handle_opener.py `
+  tests/test_algorithm_api_sandbox_service_win32_native_acl_lease_probe.py `
+  tests/test_algorithm_api_sandbox_worker_file_access_acl_policy.py `
+  tests/test_algorithm_api_sandbox_worker_file_access_policy.py `
+  tests/test_algorithm_api_sandbox_worker_file_access_inventory.py `
+  tests/test_algorithm_api_sandbox_windows_acl.py
+```
+
+Then run the native probe separately, only on a Windows machine with an NTFS temporary directory:
+
+```powershell
+$env:WDS_RUN_WINDOWS_NATIVE_ACL_LEASE_PROBE = "1"
+python -m pytest -q tests/test_algorithm_api_sandbox_service_win32_native_acl_lease_probe.py
+Remove-Item Env:WDS_RUN_WINDOWS_NATIVE_ACL_LEASE_PROBE
+```
+
+The native probe mutates ACLs only on two newly-created child directories under a disposable temporary tree and restores their original DACLs before cleanup. If restoration fails, the test must fail and the lease remains quarantined; do not manually delete or alter the test directory until the failure state has been inspected.
