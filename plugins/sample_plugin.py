@@ -126,6 +126,7 @@ def run(problem, config, *, progress_callback=None,
 
     cache = config.Cache if config.Cache is not None else {}
     n_evals = 0
+    nfe_best = 0
 
     best_score = float("inf")
     best_viol = float("inf")
@@ -147,6 +148,7 @@ def run(problem, config, *, progress_callback=None,
                 best_viol = float(viol[i])
                 best_sol = Pop[:, i].copy()
                 best_feasible = bool(feas[i])
+                nfe_best = n_evals - NP + i + 1
 
         conv[G] = best_score if best_feasible else float("inf")
 
@@ -169,7 +171,7 @@ def run(problem, config, *, progress_callback=None,
     if meta is not None:
         meta["nfe"] = n_evals
         meta["n_sim"] = n_evals
-        meta["nfe_to_best"] = n_evals
+        meta["nfe_to_best"] = nfe_best
         meta["restart_gens"] = []
         meta["epoch_bests"] = []
 
