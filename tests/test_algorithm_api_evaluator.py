@@ -907,3 +907,17 @@ def test_evaluate_population_checks_cancellation_between_candidates(
         assert (1, 1) not in evaluator._cache
     finally:
         evaluator.close()
+
+
+
+def test_evaluator_prefers_uses_its_run_constraint_policy(legacy_problem):
+    problem = make_public_problem(legacy_problem)
+    runtime = _EvaluationRuntime(legacy_problem)
+    evaluator = Evaluator(
+        problem, runtime, constraint_policy="deb_prefers",
+    )
+    feasible = make_result(100.0, 0.0, True)
+    infeasible = make_result(1.0, 0.5, False)
+    assert evaluator.prefers(feasible, infeasible) is True
+    assert evaluator.prefers(infeasible, feasible) is False
+    evaluator.close()

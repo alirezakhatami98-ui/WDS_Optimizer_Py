@@ -31,6 +31,7 @@ from .pso import ALGORITHM_META as PSO_META, run_pso
 from .de import ALGORITHM_META as DE_META, run_de
 from .sade import ALGORITHM_META as SADE_META, run_sade
 from ..optimization.policies import CONSTRAINT_POLICIES
+from ..algorithm_api.metadata import validate_algorithm_metadata
 
 
 _REQUIRED_META_KEYS = (
@@ -120,7 +121,10 @@ def register(short_id: str, *, run: Callable, meta: dict) -> None:
     Raises if the meta is malformed, if the short_id does not match
     ``meta['short_id']``, or if the id is already registered.
     """
-    _validate_meta(meta)
+    if isinstance(meta, dict) and meta.get("api_version") == 2:
+        validate_algorithm_metadata(meta)
+    else:
+        _validate_meta(meta)
     if meta["short_id"] != short_id:
         raise ValueError(
             f"Registry key {short_id!r} does not match "

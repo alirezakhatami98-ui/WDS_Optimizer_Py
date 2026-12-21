@@ -70,28 +70,91 @@ Required keys:
 | `references` | list[str] | Citations (`["-"]` if none) |
 | `params` | list[dict] | Parameters shown in the GUI |
 | `constraint_policy` | str | Must be a key of `CONSTRAINT_POLICIES` |
-| `api_version` | int | Must be `1` |
+| `api_version` | int | `1` (legacy) or `2` (standard API) |
 
-Each param is a dict with:
+The metadata and entrypoint shape depend on the API version. API v1
+remains supported for existing plugins; API v2 is the standard interface
+for new plugins.
+
+### Legacy API v1
+
+The legacy entrypoint is kept for compatibility:
+
+```python
+def run(problem, config, *, progress_callback=None,
+        cancel_callback=None, meta=None):
+    ...
+```
+
+Each v1 param is a dict with:
 
 | Key | Type | Description |
 |-----|------|-------------|
 | `key` | str | Session-state key (e.g. `"my_iters"`) |
 | `name` | str | Short name |
 | `display_name` | str | Label shown in the GUI |
-| `type` | str | `float` / `int` / `choice` / `bool` |
+| `type` | str | API v1: `float` / `int` / `choice` / `bool`; API v2 also supports `str` |
 | `default` | same as type | Default value |
 | `description` | str | Help text |
 | `maps_to` | `None` | **Required** for plugins |
 | `min`/`max`/`step` | number | For `float`/`int` |
 | `choices` | list | For `choice` |
 
-**Plugins must use `maps_to: None`.**  Values are stored in
+**API v1 plugins must use `maps_to: None`.** Values are stored in
 `config.extra[short_id]` and read inside `run()`:
 
 ```python
 my_iters = config.extra.get("MyAlgo", {}).get("my_iters", 100)
 ```
+
+### Standard API v2
+
+For new plugins, set `api_version: 2` and implement the standard
+Runner entrypoint:
+
+```python
+from wds_optimizer.algorithm_api import (
+    AlgorithmResult,
+    ConvergenceHistory,
+)
+
+def run(problem, config, *, evaluator, context) -> AlgorithmResult:
+    ...
+```
+
+The API v2 plugin receives:
+
+- `problem`: immutable public `OptimizationProblem` data (pipe names,
+  variable-pipe flags, diameter choices, junction names and units). It
+  does not contain a WNTR model or private Host runtime.
+- `config`: immutable `AlgorithmConfig` with `seed`,
+  `population_size`, `max_generations` and scalar `params`.
+- `evaluator`: a Worker-side proxy. It exposes `evaluate(candidate)`,
+  `evaluate_population(population)`, `prefers(a, b)`,
+  `constraint_policy`, `nfe` and `n_sim`. Every evaluation request
+  is serviced by the Host's real Evaluator.
+- `context`: a seeded `rng`, `report_progress(...)` and
+  `check_cancelled()`.
+
+Candidates are integer diameter indices, not pipe diameters in metres.
+The population shape is `[NVariablePipes, NPopulation]`. The Host
+validates candidate dimensions and bounds before evaluation.
+
+Return an `AlgorithmResult` containing the best candidate,
+`best_evaluation`, `ConvergenceHistory` and optional
+`diagnostics={"algorithm_specific": {...}}`. The Host does not trust
+the returned score or feasibility: it uses the Host-produced evaluation
+for that candidate. If the returned candidate was never evaluated, the
+Host evaluates it before accepting the result. Generic NFE, simulation
+and runtime diagnostics are Host-owned.
+
+API v2 parameter types are `int`, `float`, `bool`, `str` and
+`choice`. Values are supplied in `config.params`; every parameter
+must be declared in `ALGORITHM_META`. API v2 parameters do not use
+legacy `maps_to` fields. The current GUI renders `int`, `float`,
+`bool` and `choice` controls; a `str` parameter currently receives
+its metadata default unless supplied by another caller. Editable string
+controls are deferred with the other GUI work (G1–G3).
 
 ### run()
 
@@ -147,9 +210,9 @@ Common failure reasons:
 |-------|-----|
 | Missing `ALGORITHM_META` | Add the dict |
 | Missing `run` | Add the function |
-| `api_version` mismatch | Set to `1` |
+| `api_version` mismatch | Use supported version `1` or `2` |
 | `short_id` collision | Rename it |
-| `run()` signature wrong | Accept `(problem, config)` plus optional kwargs |
+| `run()` signature wrong | API v1 accepts `(problem, config)` plus legacy kwargs; API v2 must accept `(problem, config, *, evaluator, context)` |
 | `maps_to` not None | Change to `None` |
 
 ## Reloading
@@ -191,9 +254,12 @@ planned for v0.6.
 
 ## Security
 
-**Plugins are Python code with the permissions of your Windows
-account.**  They can read files, make network requests, and consume
-CPU/memory.  Only install plugins from sources you trust.
+**Plugins are Python code and must be treated as untrusted.** The worker
+limits ordinary file reads, network access and process creation, but
+these are audit-hook guardrails, not an operating-system security
+boundary. A determined plugin using native code or another bypass may
+still act with the permissions of your Windows account. Only install
+plugins from sources you trust.
 
 ### Sandbox and approval (on by default)
 
@@ -225,19 +291,25 @@ a process per plugin.
 
 **While a plugin runs:**
 
-- It **cannot report results**.  It only proposes candidate designs; the
-  app evaluates every candidate itself, tracks the best design, builds
-  the convergence curve and re-evaluates the design the plugin returns.
-  The `score` and `convergence` your plugin returns are ignored (a
-  warning is stored in `meta["extra"]["sandbox"]` if the score
-  disagrees with the app's own evaluation).
+- It cannot make its own score or feasibility authoritative. Both
+  API v1 and API v2 send candidate designs to the Host for evaluation.
+  API v1's returned score/feasibility are ignored. API v2's
+  `best_evaluation` is ignored and replaced with a Host-produced
+  evaluation for the returned candidate (reusing a Host evaluation if
+  that exact candidate was already evaluated). API v2 convergence
+  history is retained as algorithm-reported history after structural
+  validation; it is not a hydraulic result computed by the Host.
+  Values inside `diagnostics["algorithm_specific"]` must be
+  JSON-compatible scalars, lists or string-keyed dictionaries; convert
+  NumPy arrays with `.tolist()` before returning them.
 - A crash, exception or infinite loop cannot take the app down.  A
   wall-clock timeout (default 30 min, `WDS_SANDBOX_TIMEOUT_S`) and an
   evaluation budget (default `5 x NS x (MaxGen + 1)`,
   `WDS_SANDBOX_MAX_EVALS`) stop runaway plugins, and *Stop* works even
   if the plugin ignores `cancel_callback`.
-- It does not see the WNTR network (`problem["wn"]` does not exist) and
-  cannot import the app's internals.
+- It does not receive the WNTR network or private Host runtime. API v2
+  workers can import only the public API v2 modules; API v1 workers get
+  legacy compatibility shims rather than the internal evaluator.
 - **Windows resource limits:** memory per process is capped (default
   2 GB, `WDS_SANDBOX_MEMORY_MB`), the plugin cannot start new processes,
   and the whole process tree is killed on timeout, on Stop, or if the
@@ -245,23 +317,26 @@ a process per plugin.
   continues with a warning (`process_limits` is `job_object` or `none`).
 - **Soft guard:** writing or deleting files outside the run's private
   work folder, starting processes, using the network and loading native
-  libraries are refused with a `PermissionError` that says why.
-  Reading files is allowed.
+  libraries are refused with a `PermissionError`. Reads are restricted
+  to the plugin's own folder, its private work folder and Python runtime
+  paths; direct reads from the installed `wds_optimizer` source tree are
+  refused. Put plugin data files beside the plugin or in its private
+  working directory. This is an audit-hook guardrail, not an OS security
+  boundary.
 
 What changes for plugin authors:
 
-- `evaluate_population(Pop, problem, cache)` still works (it asks the
-  app to evaluate); the `cache` argument is ignored, and it cannot be
-  called while the file is being imported.
-- Only these imports from the app are available:
-  `wds_optimizer.optimization.evaluate`, `...optimization.policies`
-  and `...algorithms.config`.  `check_constraints` is not available
-  (it needs hydraulic results; `evaluate_population` already returns
-  the violation).
+- API v1: `evaluate_population(Pop, problem, cache)` still works (it
+  asks the app to evaluate); the `cache` argument is ignored, and it
+  cannot be called while the file is being imported. Only the documented
+  legacy shim imports are available.
+- API v2: use the supplied `evaluator`; do not import internal
+  optimization, hydraulic or solver modules. The Host owns all hydraulic
+  evaluation and constraint calculations.
 - `print()` output goes to a log, not to the console.
 - To save data, write inside the current working directory (a private
   temporary folder that is deleted after the run), or return it in
-  `meta["extra"]`.
+  API v2 `diagnostics["algorithm_specific"]`.
 
 What it does **not** give you: it is a guardrail, not a security
 boundary.  An approved plugin still runs with your account's

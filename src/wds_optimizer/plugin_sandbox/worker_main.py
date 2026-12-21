@@ -20,6 +20,7 @@ The worker never reports results as truth; it only proposes designs.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import importlib.abc
 import importlib.util
 import inspect
@@ -92,9 +93,10 @@ class _Channel:
         frame = proto.read_frame(self._in, max_bytes=self.max_bytes)
         if frame is None:
             raise _HostGone()
-        header, _blob = frame
+        header, blob = frame
         if header.get("t") != "init":
             raise RuntimeError("first message must be 'init'")
+        self.init_blob = blob
         return header
 
     def start_reader(self):
@@ -108,10 +110,11 @@ class _Channel:
                     break
                 header, blob = frame
                 kind = header.get("t")
-                if kind == "result":
+                if kind in ("result", "evaluation_v2"):
                     self.results.put((header, blob))
                 elif kind == "cancel":
                     self.cancel.set()
+                    self.results.put(None)
         except Exception:
             pass
         self.cancel.set()
@@ -128,20 +131,32 @@ class _Channel:
 # ---------------------------------------------------------------------
 
 class _BlockFinder(importlib.abc.MetaPathFinder):
-    """Refuse every ``wds_optimizer.*`` module that is not shimmed."""
+    """Refuse every wds_optimizer module outside the selected allowlist."""
 
-    ALLOWED = (
+    LEGACY_ALLOWED = (
         "wds_optimizer.optimization.evaluate",
         "wds_optimizer.optimization.policies",
         "wds_optimizer.algorithms.config",
     )
+    API_V2_ALLOWED = (
+        "wds_optimizer.algorithm_api",
+        "wds_optimizer.algorithm_api.models",
+        "wds_optimizer.algorithm_api.context",
+        "wds_optimizer.algorithm_api.metadata",
+        "wds_optimizer.algorithm_api.comparison",
+        "wds_optimizer.algorithm_api.wire",
+    )
+    ALLOWED = LEGACY_ALLOWED + API_V2_ALLOWED
+
+    def __init__(self, allowed=None):
+        self.allowed = tuple(self.ALLOWED if allowed is None else allowed)
 
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.startswith("wds_optimizer."):
+        if fullname.startswith("wds_optimizer.") and fullname not in self.allowed:
             raise ImportError(
                 f"{fullname!r} is not available inside the plugin "
                 f"sandbox. Plugins may import: "
-                f"{', '.join(self.ALLOWED)}."
+                f"{', '.join(self.allowed)}."
             )
         return None
 
@@ -164,6 +179,8 @@ def _unsupported_check_constraints(*_args, **_kwargs):
 
 def _install_shims(evaluate_fn):
     pkg = _make_module("wds_optimizer", package=True)
+    # Permit the public, data-only API v2 modules alongside legacy shims.
+    pkg.__path__ = [str(PKG_ROOT)]
     opt = _make_module("wds_optimizer.optimization", package=True)
     algs = _make_module("wds_optimizer.algorithms", package=True)
     ev = _make_module("wds_optimizer.optimization.evaluate")
@@ -182,6 +199,11 @@ def _install_shims(evaluate_fn):
     opt.evaluate_population = evaluate_fn
     algs.config = cfg
     sys.meta_path.insert(0, _BlockFinder())
+    # Preload the public API modules before the read guard is installed.
+    # Plugins may use these already-loaded models, but cannot reopen the
+    # package source files or import private implementation modules.
+    for module_name in _BlockFinder.API_V2_ALLOWED:
+        importlib.import_module(module_name)
     return cfg
 
 
@@ -242,18 +264,55 @@ def _run_info(run) -> dict:
         "has_var_kw": any(p.kind == kinds.VAR_KEYWORD
                           for p in params.values()),
         "names": list(params),
+        "positional_only": [
+            name for name, p in params.items()
+            if p.kind == kinds.POSITIONAL_ONLY
+        ],
     }
 
 
-def _load_plugin(path: str):
-    spec = importlib.util.spec_from_file_location(
-        "_wds_plugin_sandboxed", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load plugin {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["_wds_plugin_sandboxed"] = module
-    spec.loader.exec_module(module)
+def _load_plugin(path: str, expected_sha256: str | None = None):
+    # Read once, verify the approved digest, and compile those exact bytes.
+    # This avoids a hash-check/import time-of-check-to-time-of-use race.
+    source = Path(path).read_bytes()
+    actual_sha256 = hashlib.sha256(source).hexdigest()
+    if expected_sha256 and actual_sha256 != expected_sha256:
+        raise ImportError(
+            "plugin source changed after approval; reload and approve "
+            "the updated file"
+        )
+    name = "_wds_plugin_sandboxed"
+    module = types.ModuleType(name)
+    module.__file__ = str(path)
+    module.__package__ = ""
+    module.__loader__ = None
+    sys.modules[name] = module
+    try:
+        exec(compile(source, str(path), "exec"), module.__dict__)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
     return module
+
+
+def _install_guard(init: dict) -> None:
+    """Restrict plugin reads to its folder and Python runtime roots."""
+    plugin_path = Path(init["plugin_path"]).resolve()
+    read_roots = [
+        Path(os.getcwd()),
+        plugin_path.parent,
+    ]
+    for entry in sys.path:
+        if isinstance(entry, str) and entry:
+            try:
+                read_roots.append(Path(entry))
+            except (TypeError, ValueError):
+                pass
+    guard.install(
+        os.getcwd(),
+        read_roots=read_roots,
+        deny_read_roots=[PKG_ROOT],
+    )
 
 
 def _setup(chan: _Channel, init: dict, evaluate_fn):
@@ -261,7 +320,7 @@ def _setup(chan: _Channel, init: dict, evaluate_fn):
     limits = init.get("limits") or {}
     cfg_module = _install_shims(evaluate_fn)
     if limits.get("guard", True):
-        guard.install(os.getcwd())
+        _install_guard(init)
     return cfg_module
 
 
@@ -273,15 +332,22 @@ def _inspect(chan: _Channel, init: dict):
             "being loaded")
 
     _setup(chan, init, no_eval)
-    module = _load_plugin(init["plugin_path"])
+    module = _load_plugin(
+        init["plugin_path"], init.get("expected_sha256")
+    )
     has_meta = hasattr(module, "ALGORITHM_META")
     run = getattr(module, "run", None)
+    metadata = _clean(module.ALGORITHM_META) if has_meta else None
     chan.send({
         "t": "inspect_result",
         "has_meta": has_meta,
-        "meta": _clean(module.ALGORITHM_META) if has_meta else None,
+        "meta": metadata,
         "has_run": callable(run),
         "run_info": _run_info(run) if callable(run) else None,
+        "inspection_api_version": (
+            2 if isinstance(metadata, dict)
+            and metadata.get("api_version") == 2 else 1
+        ),
     })
 
 
@@ -295,6 +361,27 @@ def _run(chan: _Channel):
     # Tell the host the process tree is up (before any plugin code runs)
     # so it can lock the Job Object's active-process limit.
     chan.send({"t": "hello"})
+
+    if init.get("mode") in ("api_v2", "inspect_v2"):
+        # API v2 plugins may import only the public, data-only API modules.
+        pkg = _make_module("wds_optimizer", package=True)
+        pkg.__path__ = [str(PKG_ROOT)]
+        sys.meta_path.insert(
+            0, _BlockFinder(_BlockFinder.API_V2_ALLOWED)
+        )
+        api_worker = _load_by_path(
+            "_wds_sandbox_api_v2_worker", HERE / "api_v2_worker.py"
+        )
+        for module_name in _BlockFinder.API_V2_ALLOWED:
+            importlib.import_module(module_name)
+        if limits.get("guard", True):
+            _install_guard(init)
+        if init.get("mode") == "inspect_v2":
+            api_worker.inspect_plugin(chan, init)
+        else:
+            api_worker.run(chan, init, getattr(chan, "init_blob", b""),
+                           proto, PKG_ROOT)
+        return
 
     if init.get("mode") == "inspect":
         _inspect(chan, init)
@@ -339,7 +426,9 @@ def _run(chan: _Channel):
     config = _from_dict(cfg_module.AlgorithmConfig, init["config"])
     config.Cache = {}
 
-    module = _load_plugin(init["plugin_path"])
+    module = _load_plugin(
+        init["plugin_path"], init.get("expected_sha256")
+    )
     run = getattr(module, "run", None)
     if not callable(run):
         raise AttributeError("plugin has no callable run()")
