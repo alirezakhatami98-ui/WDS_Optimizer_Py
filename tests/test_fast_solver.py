@@ -65,6 +65,7 @@ def make_solver(fake_en):
     solver._d_from_m = 1.0
     solver._p_to_m = 1.0
     solver._v_to_ms = 1.0
+    solver._q_to_m3_s = 1.0
     return solver
 
 
@@ -77,6 +78,7 @@ def test_solve_result_returns_successful_hydraulic_result():
     assert result.converged is True
     np.testing.assert_allclose(result.pressures, [25.0])
     np.testing.assert_allclose(result.velocities, [1.5])
+    np.testing.assert_allclose(result.flows, [1.5])
     assert result.warnings == ("EPANET warning 2",)
     assert fake.errcodelist == []
 
@@ -90,7 +92,21 @@ def test_error_1_returns_hydraulic_failure_and_recovers():
     assert result.converged is False
     assert result.pressures is None
     assert result.velocities is None
+    assert result.flows is None
     assert fake.recovered is True
+
+
+def test_non_finite_fast_flow_marks_result_unconverged():
+    class NonFiniteFlowEN(FakeEN):
+        def ENgetlinkvalue(self, index, parameter):
+            self.errcode = 0
+            return float("nan") if parameter == fast_solver_module._EN_FLOW else 1.5
+
+    result = make_solver(NonFiniteFlowEN()).solve_result([0.3])
+
+    assert result.converged is False
+    assert result.flows is not None
+    assert np.isnan(result.flows).all()
 
 
 def test_error_110_returns_hydraulic_failure_and_recovers():

@@ -17,6 +17,7 @@ def test_converged_result_accepts_hydraulic_arrays():
     np.testing.assert_array_equal(result.pressures, pressures)
     np.testing.assert_array_equal(result.velocities, velocities)
     assert result.converged is True
+    assert result.flows is None
     assert result.warnings == ()
 
 
@@ -124,3 +125,38 @@ def test_warnings_must_contain_only_strings():
             converged=True,
             warnings=["valid warning", 123],
         )
+
+
+def test_flows_are_copied_and_read_only():
+    flows = np.array([0.012, -0.004])
+    result = HydraulicResult(
+        pressures=np.array([30.0]),
+        velocities=np.array([1.2, 0.8]),
+        converged=True,
+        flows=flows,
+    )
+    flows[0] = 999.0
+    np.testing.assert_array_equal(result.flows, [0.012, -0.004])
+    assert result.flows.flags.writeable is False
+    with pytest.raises(ValueError):
+        result.flows[0] = 1.0
+
+
+def test_flows_must_be_one_dimensional():
+    with pytest.raises(ValueError, match="one-dimensional"):
+        HydraulicResult(
+            pressures=np.array([30.0]),
+            velocities=np.array([1.2]),
+            converged=True,
+            flows=np.array([[0.1, 0.2]]),
+        )
+
+
+def test_flows_preserve_signed_direction():
+    result = HydraulicResult(
+        pressures=np.array([30.0]),
+        velocities=np.array([1.2]),
+        converged=True,
+        flows=np.array([-0.25]),
+    )
+    np.testing.assert_array_equal(result.flows, [-0.25])

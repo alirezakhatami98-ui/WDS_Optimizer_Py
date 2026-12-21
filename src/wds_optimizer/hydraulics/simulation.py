@@ -76,25 +76,35 @@ def _run_hydraulic_simulation_result(
 
     pressures = (
         results.node["pressure"]
-        .iloc[0][junction_names]
+        .iloc[0].loc[list(junction_names)]
         .to_numpy(dtype=float)
     )
 
     velocities = np.abs(
         results.link["velocity"]
-        .iloc[0][pipe_names]
+        .iloc[0].loc[list(pipe_names)]
+        .to_numpy(dtype=float)
+    )
+
+    # WNTR exposes EPANET link flowrate in SI units (m^3/s). Keep
+    # the sign: it carries the actual simulated flow direction.
+    flows = (
+        results.link["flowrate"]
+        .iloc[0].loc[list(pipe_names)]
         .to_numpy(dtype=float)
     )
 
     if not (
         np.all(np.isfinite(pressures))
         and np.all(np.isfinite(velocities))
+        and np.all(np.isfinite(flows))
     ):
         return HydraulicResult(
             pressures=pressures,
             velocities=velocities,
             converged=False,
             warnings=warnings,
+            flows=flows,
         )
 
     return HydraulicResult(
@@ -102,6 +112,7 @@ def _run_hydraulic_simulation_result(
         velocities=velocities,
         converged=True,
         warnings=warnings,
+        flows=flows,
     )
 
 
@@ -120,7 +131,7 @@ def run_hydraulic_simulation(wn, full_diameters, pipe_names, junction_names):
             print(f"[run_hydraulic_simulation] EPANET error: {type(e).__name__}: {e}")
             return None, None, False
 
-    Pj = results.node["pressure"].iloc[0][junction_names].to_numpy(dtype=float)
+    Pj = results.node["pressure"].iloc[0].loc[list(junction_names)].to_numpy(dtype=float)
     Vpipes = np.abs(
         results.link["velocity"].iloc[0][pipe_names].to_numpy(dtype=float)
     )

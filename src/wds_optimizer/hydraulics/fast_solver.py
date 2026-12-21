@@ -41,6 +41,7 @@ from .results import HydraulicResult
 
 # EPANET 2.2 toolkit parameter codes
 _EN_DIAMETER = 0
+_EN_FLOW = 8
 _EN_VELOCITY = 9
 _EN_PRESSURE = 11
 
@@ -95,6 +96,7 @@ class FastEpanetSolver:
         self._d_from_m = _eu.from_si(flow, 1.0, _eu.HydParam.PipeDiameter)
         self._p_to_m = _eu.to_si(flow, 1.0, _eu.HydParam.Pressure)
         self._v_to_ms = _eu.to_si(flow, 1.0, _eu.HydParam.Velocity)
+        self._q_to_m3_s = _eu.to_si(flow, 1.0, _eu.HydParam.Flow)
 
         tmpdir = tempfile.mkdtemp(prefix="wds_epanet_")
         en = None
@@ -145,6 +147,7 @@ class FastEpanetSolver:
             warning_start = len(en.errcodelist)
 
             pressures = None
+            flows = None
             velocities = None
             failed = False
             warnings = ()
@@ -190,6 +193,18 @@ class FastEpanetSolver:
                             count=len(self._node_idx),
                         ) * self._p_to_m
 
+                        # EPANET reports signed link flow in the model's
+                        # configured flow units. Convert to SI without
+                        # discarding direction; velocity remains a magnitude.
+                        flows = np.fromiter(
+                            (
+                                en.ENgetlinkvalue(i, _EN_FLOW)
+                                for i in self._link_idx
+                            ),
+                            dtype=float,
+                            count=len(self._link_idx),
+                        ) * self._q_to_m3_s
+
                         velocities = np.abs(
                             np.fromiter(
                                 (
@@ -218,18 +233,21 @@ class FastEpanetSolver:
                 return HydraulicResult(
                     pressures=None,
                     velocities=None,
+                    flows=None,
                     converged=False,
                     warnings=warnings,
                 )
 
             converged = bool(
                 np.all(np.isfinite(pressures))
+                and np.all(np.isfinite(flows))
                 and np.all(np.isfinite(velocities))
             )
 
             return HydraulicResult(
                 pressures=pressures,
                 velocities=velocities,
+                flows=flows,
                 converged=converged,
                 warnings=warnings,
             )

@@ -13,8 +13,10 @@ class HydraulicResult:
     problem:
     - pressures: junction order
     - velocities: pipe order
+    - flows: pipe order, signed flow rate
 
-    A failed simulation may return None for both arrays.
+    A failed simulation may return None for any unavailable arrays.
+    The flows field is optional for backward compatibility with existing backends.
     Warnings are preserved independently of convergence status.
     """
 
@@ -22,6 +24,7 @@ class HydraulicResult:
     velocities: np.ndarray | None
     converged: bool
     warnings: tuple[str, ...] = ()
+    flows: np.ndarray | None = None
 
     def __post_init__(self):
         if not isinstance(self.converged, (bool, np.bool_)):
@@ -29,7 +32,7 @@ class HydraulicResult:
 
         object.__setattr__(self, "converged", bool(self.converged))
 
-        for field_name in ("pressures", "velocities"):
+        for field_name in ("pressures", "velocities", "flows"):
             values = getattr(self, field_name)
 
             if values is None:
