@@ -330,8 +330,13 @@ def fake_worker(tmp_path, body: str):
 
 
 def run_fake(tmp_path, problem, config, body):
+    # The Host pins every plugin by content hash before launching a worker.
+    # Hostile-worker tests exercise protocol handling, so provide a real
+    # placeholder source file rather than bypassing that production check.
+    plugin_path = tmp_path / "unused.py"
+    plugin_path.write_text("# fake worker protocol test\\n", encoding="utf-8")
     return run_plugin_sandboxed(
-        tmp_path / "unused.py", problem, config,
+        plugin_path, problem, config,
         _worker_command=fake_worker(tmp_path, body))
 
 
