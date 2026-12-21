@@ -310,6 +310,11 @@ def _validate_loaded(name: str, meta, has_run: bool, check_signature,
         return LoadResult("failed", error=msg)
 
     version = meta.get("api_version")
+    if version is None:
+        msg = "missing required metadata field 'api_version'"
+        _note(name, msg, verbose)
+        return LoadResult("failed", short_id=short_id, error=msg)
+
     if isinstance(version, bool) or version not in SUPPORTED_API_VERSIONS:
         msg = (
             f"api_version={version!r} is not supported "
