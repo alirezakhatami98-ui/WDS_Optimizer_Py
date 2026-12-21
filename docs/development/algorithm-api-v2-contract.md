@@ -4,7 +4,7 @@
 **Project:** WDS Optimizer  
 **Status:** Living technical specification  
 **Target:** v1.0.0  
-**Last updated:** 2026-12-01
+**Last updated:** 2026-12-21
 
 ---
 
@@ -248,7 +248,6 @@ Constraint calculations must still be performed when hydraulic arrays are not re
 ### 4.6 ConvergenceHistory
 
 **Status: ACCEPTED**
-
 ```python
 @dataclass
 class ConvergenceHistory:
@@ -497,8 +496,7 @@ evaluator.n_sim
 
 Validation rules:
 
-- Candidate must be one-dimensional.
-- Candidate length must equal `NVar`.
+- Candidate must be one-dimensional.- Candidate length must equal `NVar`.
 - Each gene must be an integer index in `[0, ND)`.
 - Boolean and floating-point candidate arrays are rejected.
 - Invalid inputs must raise `TypeError` or `ValueError`.
@@ -748,7 +746,6 @@ Implementation notes:
 - Warning preservation must not change candidate feasibility or comparison behavior by itself.
 
 ---
-
 ## 9. Hydraulic Cache
 
 **Status: IMPLEMENTED — E3 locally verified**
@@ -998,7 +995,6 @@ Historical verification results (before E7):
 These results are historical and predate E7. They are retained
 for implementation history; the latest verification results are
 recorded in Section 19.
-
 ### 13.2 Accepted but Implementation Not Yet Verified
 
 - Built-in algorithm migration.
@@ -1248,7 +1244,6 @@ architectural decisions must be preserved.
 ### Evaluator and Core Integration
 
 #### E1 — Evaluator Runtime Boundary and Construction
-
 **Status: COMPLETED**
 
 **Objective**
@@ -1497,7 +1492,6 @@ cancellation before and during population evaluation.
 **Local implementation and verification**
 
 The E4 implementation includes:
-
 - Full population validation before candidate evaluation.
 - Preservation of the documented `[NVar, NPopulation]` orientation.
 - Ordered tuple results.
@@ -1747,8 +1741,7 @@ end-to-end integration tests.
 
 The integration tests exercise the following path:
 
-`build_problem()` → `_build_evaluator()` → `run_algorithm()`
-→ `Evaluator` → hydraulic backend.
+`build_problem()` → `_build_evaluator()` → `run_algorithm()`→ `Evaluator` → hydraulic backend.
 
 The following scenarios are covered:
 
@@ -1997,7 +1990,6 @@ Rules:
 - `unregister()` does not raise `AlgorithmNotFoundError` for a missing identifier; it returns `False`.
 - Metadata validation exceptions (`TypeError` and `ValueError`) propagate unchanged.
 - The base exception provides a common type for Registry-specific errors.
-
 ### P1.8 Metadata Validation and Data Isolation
 
 The Registry must reuse:
@@ -2196,131 +2188,78 @@ P2 remains responsible for sandbox architecture and enforceable process/resource
 
 ## 19. Current Development Position
 
-**Last reviewed:** 2026-12-01
+**Last verified against GitHub `main`: 2026-12-21**
 
-The core components of Algorithm API v2 have been implemented and tested, including the public data models, configuration, algorithm context, metadata, evaluation runtime, hydraulic backend adapter, Evaluator, public API construction, and standard execution Runner.
+This section is the authoritative current-status summary. Earlier implementation records remain as historical evidence and must not override the status recorded here.
 
-### Completed Work Packages
+### 19.1 Completed Work Packages
 
-**E1 — Evaluator Runtime Boundary and Construction**
+| Work package | Current status | Evidence / scope |
+|---|---|---|
+| E1–E7 | **COMPLETED** | Public API v2 models, runtime, hydraulic backend, Evaluator, cache, cancellation, construction factory, standard Runner, and end-to-end regression integration are present in `main`. |
+| P1 | **COMPLETED** | `algorithm_api/registry.py` and `tests/test_algorithm_api_registry.py` are present in `main`. The in-memory metadata Registry is implemented. |
+| P2 | **COMPLETED** | The separate `docs/development/plugin-sandbox-spec.md` records M1–M3 as implemented. The current sandbox includes worker-process isolation, Windows Job Object controls, process-tree termination, guard hooks, plugin consent, worker inspection, and default-on execution. |
 
-Completed. Established the private evaluation runtime, Evaluator construction boundary, and resource ownership model.
+E1–E7 are complete. Their detailed historical implementation and verification records are retained in the preceding sections.
 
-**E2 — Hydraulic Backend Adapter and Failure Classification**
+P1 is complete in the current mainline repository. Its original implementation record's “final review pending” wording is historical and is superseded by its presence in the consolidated main branch.
 
-Completed, committed, and pushed. Implemented the hydraulic backend abstraction, Fast Solver and WNTR integration, hydraulic failure classification, warning preservation, and resource cleanup.
+P2 is complete according to the current sandbox specification and the implementation present in `main`. The sandbox is enabled by default; `WDS_PLUGIN_SANDBOX=0` disables it. Its security boundary and non-goals are defined in `docs/development/plugin-sandbox-spec.md`.
 
-**E3 — Single-Candidate Evaluation and Run-Scoped Cache**
+### 19.2 Remaining Work Packages
 
-Completed, committed, and pushed. Implemented candidate evaluation, evaluation counters, raw hydraulic result caching, and independent cache ownership for each Run.
+| ID | Work package | Current status | What remains |
+|---|---|---|---|
+| P3 | Standard execution of custom plugins through the API v2 Runner | **NOT COMPLETED** | Connect plugin inspection/loading, metadata and configuration handling, sandbox execution, and result handling to the API v2 `run_algorithm()` contract. |
+| B1 | Migration of GA, PSO, DE, and SADE to API v2 | **NOT COMPLETED** | Migrate all four built-in algorithms to the public models, Evaluator, AlgorithmContext, and standard Runner; preserve algorithm-specific behavior and verify regression compatibility. |
+| G1 | Algorithm management dialog | **NOT COMPLETED** | Design and implement the dedicated GUI workflow for selecting, importing, and managing built-in and custom algorithms. |
+| G2 | Constraint Handling dialog | **NOT COMPLETED** | Design and implement the dedicated constraint-policy management workflow. The initial public scope remains limited to built-in policies. |
+| G3 | Code editor, source management, and validation | **NOT COMPLETED** | Implement source viewing/editing, persistence, validation, and error presentation in the GUI. Select the editor technology only after evaluating Streamlit integration. |
 
-**E4 — Population Evaluation and Cancellation**
+### 19.3 Important Boundary: P2 Is Not P3
 
-Completed, committed, and pushed. Implemented atomic population validation, ordered evaluation results, cancellation checks, and preservation of counters for completed work.
+The current sandbox implementation executes plugins through the legacy plugin interface. Its host adapter exposes a legacy-style `run(problem, config, progress_callback, cancel_callback, meta)` execution path.
 
-**E5 — Core Construction and Public API Integration**
+The API v2 Standard Runner in `src/wds_optimizer/algorithm_api/runner.py` exposes `run_algorithm()` and invokes algorithms using the API v2 entrypoint:
 
-Completed, committed, and pushed. Implemented the internal `_build_evaluator()` factory in `src/wds_optimizer/api.py`.
+```python
+run(problem, config, *, evaluator, context)
+```
 
-The factory constructs the public `OptimizationProblem`, private `_EvaluationRuntime`, and `Evaluator` while preserving the existing public API behavior. The legacy `run_optimization()` execution path remains unchanged.
+The presence of both implementations does not establish that they are integrated.
 
-**E6 — Standard Runner Integration**
+In particular, the current built-in algorithms in `src/wds_optimizer/algorithms/ga.py`, `pso.py`, `de.py`, and `sade.py` still expose their legacy execution interfaces. Their presence and continued operation do not mean that B1 has been completed.
 
-Completed, committed, and pushed on branch `work/e6-standard-runner`.
+Therefore:
 
-Implemented `src/wds_optimizer/algorithm_api/runner.py` with the public `run_algorithm()` entrypoint.
+- P2 provides the sandbox execution and process/resource-control foundation.
+- P3 must integrate custom plugin execution with the API v2 Runner without weakening the sandbox boundary or allowing plugins to report trusted evaluation results.
+- B1 must migrate the four built-in algorithms to API v2.
+- G1–G3 are separate GUI work packages and must not be started until their design and dependencies are agreed.
 
-The Standard Runner:
+### 19.4 Recommended Implementation Sequence
 
-- Creates a run-specific random number generator using `config.seed`.
-- Constructs and supplies `AlgorithmContext`.
-- Connects progress and cancellation callbacks.
-- Creates and manages the Evaluator lifecycle.
-- Invokes the documented algorithm entrypoint.
-- Measures algorithm execution time.
-- Validates the returned `AlgorithmResult`, including consistency between the best candidate and its evaluation.
-- Finalizes generic diagnostics using Evaluator counters and measured runtime.
-- Preserves algorithm-specific diagnostics.
-- Closes the Evaluator on success, failure, and cancellation.
+The recommended sequence is:
 
-The legacy `experiments/runner.py` and `run_optimization()`
-execution path have not been migrated to API v2. Their
-compatibility with the new API v2 implementation was
-verified through regression tests during E7.
+1. **P3 — API v2 custom-plugin execution.** Reconcile the legacy sandbox protocol with the API v2 Evaluator and Runner. Define how candidate evaluation, cancellation, progress, diagnostics, and final results cross the process boundary.
+2. **B1 — Built-in algorithm migration.** Migrate GA, PSO, DE, and SADE to the same public API and Runner used by custom algorithms.
+3. **G1–G3 — GUI work.** Begin only after the user has presented and approved the intended GUI direction. The three GUI packages require separate design and acceptance criteria.
 
-**E7 — End-to-End Integration and Regression Verification**
+This sequence is a recommendation, not an approval to begin GUI implementation. Any architectural change to the accepted public API or sandbox contract requires explicit review.
 
-Completed and locally verified.
+### 19.5 Verification and Evidence Policy
 
-Added `tests/test_algorithm_api_integration.py` with four
-end-to-end scenarios covering successful optimization,
-hydraulic failure, independent Run cache isolation, and
-cancellation with resource cleanup.
+The repository contains historical test results from earlier work packages. Those results are implementation history, not a claim that the complete test suite was rerun on 2026-12-21.
 
-Verification:
+For every remaining work package:
 
-- Integration tests: 4 passed.
-- API v2 test group: 324 passed, 369 deselected.
-- Full test suite: 685 passed, 8 deselected.
-- `git diff --check`: no errors.
+- Inspect the current `main` implementation before changing code.
+- Define acceptance criteria before implementation.
+- Add focused tests for the new behavior.
+- Run relevant API v2 and regression tests.
+- Run the complete test suite when appropriate.
+- Run `git diff --check`.
+- Record actual command output, commit SHA, and the verified branch.
+- Do not mark a package complete based only on the existence of code or a passing isolated test.
 
-The legacy `run_optimization()` execution path remains
-unchanged and its existing regression tests pass. No
-built-in algorithm migration, plugin execution, sandbox,
-or GUI work was performed in E7.
-
-### Latest Verification Evidence
-
-The latest verification was performed after the E7 result-validation fix.
-
-- Integration tests: 4 passed.
-- API v2 test group: 324 passed, 369 deselected.
-- Full test suite: 685 passed, 8 deselected.
-- `git diff --check`: no errors.
-
-E6 implementation commits:
-
-- `3b199e3` — `feat(api): add standard algorithm runner`
-- `0daee1a` — `fix(api): validate result pair consistency`
-
-Both commits were pushed to `work/e6-standard-runner`.
-
-### Current Development Position
-
-**Completed through:** E7 — End-to-End Integration and Regression Verification.
-
-**Current branch:** `work/p1-plugin-registry`.
-
-**Current work package:** P1 — Plugin Registry and Lifecycle (implementation and local verification completed; final review pending).
-
-The API v2 public models, Evaluator, hydraulic execution
-boundary, public API construction, standard Runner, and
-end-to-end integration have been implemented and verified.
-
-The legacy `run_optimization()` execution path remains
-unchanged and continues to be covered by regression tests.
-
-P1 — Plugin Registry is currently implemented on the active branch and its reported local focused, API v2, and full-suite verification has passed. Final review and pull-request preparation remain. Sandbox architecture, custom plugin execution, built-in algorithm migration, and GUI plugin management remain subsequent work packages.
-
-### Baseline Commits
-
-The following commits establish the development baseline:
-
-- Evaluator validation primitives:
-  `49661ef`
-- Session-based development roadmap:
-  `b1f620b`
-- E1 — Evaluator Runtime Boundary:
-  `625f89c57d1970e85076d8d092b7d7287e43b0b1`
-- E2 — add hydraulic backend adapter and failure classification
-  `fe178e9a4c870d3103b7ad488a89890e2fd8b288`
-- E3 — implement single-candidate evaluation and run-scoped cache
-  `9204d9b61581c5cddf50f6cfa2c7762731405bb1`
-- E4 — implement population evaluation and cancellation
-  `8f18916867fbfb66ef873d8552670be4d9bbc05c`
-- E5 — integrate public problem and evaluator factory
-  `85d154aa10e69ec2380435ab4528516cea9cd87d`
-- E6 — complete standard runner integration
-  `11c4a18868ce96764b61c7b234b64cdf35d2bcaa`
-- E7 — complete Algorithm API v2 E7 integration
-  `f740228ac13344ab5429efe505f2f1593c50abbe`
+The current next implementation package is **P3**. GUI work remains on hold pending the user's design direction.
