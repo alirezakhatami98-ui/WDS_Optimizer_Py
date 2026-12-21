@@ -21,6 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`SandboxCancelled` keeps the host-side best-so-far).
 - `docs/plugins.md` documents the behaviour and its limits.
 
+#### Plugin sandbox, M2 (Windows resource limits)
+- `plugin_sandbox.jobobject`: Windows Job Object via `ctypes`
+  (kill-on-close for the whole process tree, per-process memory cap,
+  no new child processes after start-up). The worker is started
+  suspended, put in the job, then resumed, so the venv launcher's child
+  interpreter inherits the limits.
+- `SandboxLimits.memory_limit_bytes` (default 2 GB,
+  `WDS_SANDBOX_MEMORY_MB`); a memory hit is reported as
+  `SandboxLimitError`. `meta["extra"]["sandbox"]` now records
+  `process_limits` and `peak_memory_bytes`.
+- Falls back to M1 behaviour (with a warning) if the job cannot be
+  created; other platforms are unchanged.
+
 #### Sensitivity analysis GUI (v0.8.2)
 - New "4. Sensitivity Analysis" section in the sidebar with a single
   button that opens a modal dialog.

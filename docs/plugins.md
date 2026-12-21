@@ -206,6 +206,14 @@ What this gives you:
   plugins, and *Stop* works even if the plugin ignores `cancel_callback`.
 - The plugin does not see the WNTR network (`problem["wn"]` does not
   exist) and cannot import the app's internals.
+- **Windows resource limits (M2):** the worker runs in a Windows Job
+  Object: memory per process is capped (default 2 GB,
+  `WDS_SANDBOX_MEMORY_MB`), the plugin cannot start new processes, and
+  the whole process tree is killed on timeout, on Stop, or if the app
+  closes or crashes.  If the job cannot be created, the run continues
+  without these limits and a warning is stored in
+  `meta["extra"]["sandbox"]["warnings"]` (`process_limits` shows
+  `job_object` or `none`).
 
 What changes for plugin authors:
 
@@ -220,9 +228,9 @@ What changes for plugin authors:
 
 What it does **not** give you: it is a guardrail, not a security
 boundary.  The plugin still runs with your account's permissions, so
-it can read your files or use the network.  Limits on memory and child
-processes (Windows Job Object) and an import/file-access guard are
-planned for M2/M3, and the sandbox will become the default after that.
+it can read your files or use the network.  An import/file-access guard
+and a first-run consent dialog are planned for M3, after which the
+sandbox will become the default.
 
 To disable plugin loading in a sensitive environment:
 
