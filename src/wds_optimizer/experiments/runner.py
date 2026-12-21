@@ -1,11 +1,16 @@
 """Multi-run experiment orchestration (mirror of runExperiment.m)."""
 
 import copy
+import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from numbers import Integral, Real
 from typing import Callable, Optional
 
 import numpy as np
+
+from ..algorithm_api.context import OptimizationCancelled
+from ..algorithm_api.models import AlgorithmConfig as APIv2Config
 
 from ..algorithms.config import AlgorithmConfig, build_algorithm_config
 from ..algorithms.ga import GACancelled
@@ -67,6 +72,72 @@ class ExperimentResult:
     use_pmax: bool = False
     use_vmin: bool = False
     use_vmax: bool = True
+
+
+def _build_api_v2_config(meta: dict, legacy_config, seed: int) -> APIv2Config:
+    """Resolve and validate plugin parameter values for the public API v2."""
+    supplied = legacy_config.extra.get(meta["short_id"], {})
+    if not isinstance(supplied, dict):
+        raise ValueError(
+            f"Plugin parameters for {meta['short_id']} must be a mapping"
+        )
+    specs = meta["params"]
+    known = {item["key"] for item in specs}
+    unknown = set(supplied) - known
+    if unknown:
+        raise ValueError(
+            f"Unknown API v2 parameters for {meta['short_id']}: "
+            f"{sorted(unknown)}"
+        )
+
+    params = {}
+    for spec in specs:
+        key = spec["key"]
+        value = supplied.get(key, spec["default"])
+        kind = spec["type"]
+        if kind == "int":
+            if isinstance(value, bool) or not isinstance(value, Integral):
+                raise TypeError(f"Plugin parameter {key!r} must be an integer")
+            value = int(value)
+        elif kind == "float":
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, Real)
+                or not math.isfinite(float(value))
+            ):
+                raise TypeError(f"Plugin parameter {key!r} must be finite numeric")
+            value = float(value)
+        elif kind == "bool":
+            if not isinstance(value, bool):
+                raise TypeError(f"Plugin parameter {key!r} must be boolean")
+        elif kind == "str":
+            if not isinstance(value, str):
+                raise TypeError(f"Plugin parameter {key!r} must be a string")
+        elif kind == "choice":
+            if not any(
+                type(value) is type(choice) and value == choice
+                for choice in spec["choices"]
+            ):
+                raise ValueError(
+                    f"Plugin parameter {key!r} must be one of "
+                    f"{spec['choices']!r}"
+                )
+        else:
+            raise ValueError(f"Unsupported API v2 parameter type {kind!r}")
+
+        if kind in ("int", "float"):
+            if "min" in spec and value < spec["min"]:
+                raise ValueError(f"Plugin parameter {key!r} is below its minimum")
+            if "max" in spec and value > spec["max"]:
+                raise ValueError(f"Plugin parameter {key!r} exceeds its maximum")
+        params[key] = value
+
+    return APIv2Config(
+        seed=int(seed),
+        population_size=int(legacy_config.NS),
+        max_generations=int(legacy_config.MaxGen),
+        params=params,
+    )
 
 
 def run_experiment(
@@ -192,13 +263,68 @@ def run_experiment(
             meta = {}                      # filled by the algorithm
             t0 = time.perf_counter()
             try:
-                algo_fn = ALGORITHM_REGISTRY[algo]["run"]
-                score, pos, conv, feas = algo_fn(
-                    problem, cfg,
-                    progress_callback=per_run_cb,
-                    cancel_callback=cancel_callback,
-                    meta=meta,
+                entry = ALGORITHM_REGISTRY[algo]
+                algo_fn = entry["run"]
+                api_version = getattr(
+                    algo_fn, "_wds_api_version",
+                    entry.get("meta", {}).get("api_version", 1),
                 )
+                if api_version == 2:
+                    api_v2_config = _build_api_v2_config(
+                        entry["meta"], cfg, int(run_seeds[r])
+                    )
+                    # Imported lazily to avoid the api -> experiment runner
+                    # module cycle during application startup.
+                    from ..api import _build_evaluator
+                    from ..algorithm_api.runner import run_algorithm
+
+                    v2_result = run_algorithm(
+                        algo_fn,
+                        api_v2_config,
+                        evaluator_factory=lambda *, cancellation_check: (
+                            _build_evaluator(
+                                problem,
+                                constraint_policy=cfg.constraint_policy,
+                                cancellation_check=cancellation_check,
+                            )
+                        ),
+                        progress_callback=per_run_cb,
+                        cancellation_check=cancel_callback,
+                    )
+                    if v2_result.best_candidate is None:
+                        raise RuntimeError(
+                            "API v2 algorithm returned no best candidate"
+                        )
+                    full_position = np.asarray(
+                        problem["InitialD"], dtype=float
+                    ).copy()
+                    full_position[problem["VariablePipes"]] = problem["D"][
+                        v2_result.best_candidate
+                    ]
+                    score = float(v2_result.best_evaluation.cost)
+                    pos = full_position
+                    feas = bool(v2_result.best_evaluation.feasible)
+                    conv = np.asarray(
+                        v2_result.convergence.best_cost, dtype=float
+                    ).copy()
+                    specific = dict(
+                        v2_result.diagnostics.get("algorithm_specific", {})
+                    )
+                    meta = {
+                        "nfe": int(v2_result.diagnostics["nfe"]),
+                        "n_sim": int(v2_result.diagnostics["n_sim"]),
+                        "nfe_to_best": int(specific.get("nfe_to_best", 0)),
+                        "restart_gens": list(specific.get("restart_gens", [])),
+                        "epoch_bests": list(specific.get("epoch_bests", [])),
+                        "extra": specific,
+                    }
+                else:
+                    score, pos, conv, feas = algo_fn(
+                        problem, cfg,
+                        progress_callback=per_run_cb,
+                        cancel_callback=cancel_callback,
+                        meta=meta,
+                    )
                 dt = time.perf_counter() - t0
                 runs.append(RunRecord(
                     algorithm=algo, run_index=r + 1, seed=int(run_seeds[r]),
@@ -212,7 +338,8 @@ def run_experiment(
                     extra=dict(meta.get("extra", {})),
                 ))
             except (GACancelled, PSOCancelled, DECancelled,
-                    SADECancelled, SandboxCancelled) as e:
+                    SADECancelled, SandboxCancelled,
+                    OptimizationCancelled) as e:
                 # If the algorithm attached its best-so-far
                 # (score, position, convergence, feasible) keep it.
                 partial = getattr(e, "partial", None)

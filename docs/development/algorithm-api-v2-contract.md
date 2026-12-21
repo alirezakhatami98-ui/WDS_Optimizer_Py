@@ -2188,7 +2188,8 @@ P2 remains responsible for sandbox architecture and enforceable process/resource
 
 ## 19. Current Development Position
 
-**Last verified against GitHub `main`: 2026-12-21**
+**Baseline verified against GitHub `main`: 2026-12-21**  
+**P3 implementation status on `feature/p3-api-v2-plugin-execution`: 2026-12-22**
 
 This section is the authoritative current-status summary. Earlier implementation records remain as historical evidence and must not override the status recorded here.
 
@@ -2210,7 +2211,7 @@ P2 is complete according to the current sandbox specification and the implementa
 
 | ID | Work package | Current status | What remains |
 |---|---|---|---|
-| P3 | Standard execution of custom plugins through the API v2 Runner | **NOT COMPLETED** | Connect plugin inspection/loading, metadata and configuration handling, sandbox execution, and result handling to the API v2 `run_algorithm()` contract. |
+| P3 | Standard execution of custom plugins through the API v2 Runner | **IN PROGRESS — verification pending** | The feature branch now contains the wire layer, Worker/Host adapter, API v2 plugin inspection/registration, parameter resolution, and `run_experiment()` dispatch. Focused tests are added but have not yet been run locally; Windows and full regression verification remain. |
 | B1 | Migration of GA, PSO, DE, and SADE to API v2 | **NOT COMPLETED** | Migrate all four built-in algorithms to the public models, Evaluator, AlgorithmContext, and standard Runner; preserve algorithm-specific behavior and verify regression compatibility. |
 | G1 | Algorithm management dialog | **NOT COMPLETED** | Design and implement the dedicated GUI workflow for selecting, importing, and managing built-in and custom algorithms. |
 | G2 | Constraint Handling dialog | **NOT COMPLETED** | Design and implement the dedicated constraint-policy management workflow. The initial public scope remains limited to built-in policies. |

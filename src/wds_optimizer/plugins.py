@@ -1,8 +1,8 @@
 """Plugin discovery, loading, and validation.
 
-Discovers Python files in a user-configurable directory, imports
-them, validates their ALGORITHM_META and run() signature, and
-registers them with the algorithm registry.
+Discovers Python files in a user-configurable directory, inspects
+them in a worker process, validates their ALGORITHM_META and run()
+signature, and registers them with the algorithm registry.
 
 Directory
 ---------
@@ -15,19 +15,18 @@ Plugin file
 A single .py file at the top level of the plugins directory.
 It must export:
 
-    ALGORITHM_META : dict    — same schema as built-in algorithms,
-                                plus required "api_version": 1
-    run(...)       : callable — same signature as built-in algorithms
+    ALGORITHM_META : dict    — API v1 legacy or API v2 metadata schema
+    run(...)       : callable — API v1 legacy or API v2 Standard Runner entrypoint
 
-For plugin params, META entries MUST use "maps_to": None.  Values
-land in ``config.extra[short_id]`` and are read inside run() as:
-
-    my_lr = config.extra.get("MyAlgo", {}).get("my_lr", 0.1)
+API v1 plugin params use "maps_to": None and land in
+``config.extra[short_id]``. API v2 params are resolved into the
+public ``AlgorithmConfig.params`` mapping.
 
 Security
 --------
-Plugins are arbitrary Python code with the permissions of the current
-user.  Only install plugins from sources you trust.
+Plugins are arbitrary Python code. The worker applies resource and
+audit-hook guardrails, but this is not an OS security boundary. Only
+install plugins from sources you trust.
 
 Since M3 of the plugin sandbox (``WDS_PLUGIN_SANDBOX=0`` turns it off):
 
@@ -61,14 +60,20 @@ from .algorithms.registry import (
     _validate_meta,
     register,
 )
+from .algorithm_api.metadata import validate_algorithm_metadata
 from .plugin_sandbox import (
     SandboxError, make_sandboxed_run, sandbox_enabled,
+)
+from .plugin_sandbox.api_v2 import (
+    inspect_sandboxed_api_v2_plugin,
+    make_sandboxed_api_v2_run,
 )
 from .plugin_sandbox.consent import ConsentStore, InspectCache, file_sha256
 from .plugin_sandbox.host import inspect_plugin
 
 
-CURRENT_API_VERSION = 1
+CURRENT_API_VERSION = 2
+SUPPORTED_API_VERSIONS = (1, 2)
 _REQUIRED_RUN_KWARGS = ("progress_callback", "cancel_callback", "meta")
 
 
@@ -225,9 +230,74 @@ def _check_run_info(info: Optional[dict]) -> None:
             )
 
 
+def _check_run_info_v2(info: Optional[dict]) -> None:
+    """Validate the API v2 entrypoint signature from worker inspection."""
+    if not info or not info.get("introspectable", False):
+        return
+    if int(info.get("positional", 0)) < 2:
+        raise ValueError(
+            "API v2 run() must accept (problem, config) as its first "
+            "two positional arguments"
+        )
+    if info.get("has_var_kw"):
+        return
+    names = info.get("names", [])
+    positional_only = set(info.get("positional_only", []))
+    missing = [
+        name for name in ("evaluator", "context")
+        if name not in names or name in positional_only
+    ]
+    if missing:
+        raise ValueError(
+            "API v2 run() must accept keyword arguments "
+            f"{missing}, or accept **kwargs"
+        )
+
+
+def _check_run_signature_v2(run_callable) -> None:
+    """Validate a local API v2 entrypoint before registering it."""
+    try:
+        signature = inspect.signature(run_callable)
+    except (ValueError, TypeError):
+        return
+    parameters = signature.parameters
+    positional = [
+        p for p in parameters.values()
+        if p.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+    ]
+    if len(positional) < 2:
+        raise ValueError(
+            "API v2 run() must accept (problem, config) as its first "
+            "two positional arguments"
+        )
+    has_var_kw = any(
+        p.kind == inspect.Parameter.VAR_KEYWORD
+        for p in parameters.values()
+    )
+    if has_var_kw:
+        return
+    missing = []
+    for name in ("evaluator", "context"):
+        parameter = parameters.get(name)
+        if parameter is None or parameter.kind == inspect.Parameter.POSITIONAL_ONLY:
+            missing.append(name)
+    if missing:
+        raise ValueError(
+            "API v2 run() must accept keyword arguments "
+            f"{missing}, or accept **kwargs"
+        )
+
+
 def _validate_loaded(name: str, meta, has_run: bool, check_signature,
                      verbose: bool) -> Optional[LoadResult]:
-    """Checks shared by both load paths; ``None`` means "valid"."""
+    """Validate metadata and entrypoint for API v1 or API v2."""
+    if not isinstance(meta, dict):
+        msg = "ALGORITHM_META must be a dictionary"
+        _note(name, msg, verbose)
+        return LoadResult("failed", error=msg)
     short_id = meta.get("short_id", "")
     if not isinstance(short_id, str) or not short_id:
         msg = "ALGORITHM_META['short_id'] must be a non-empty string"
@@ -239,14 +309,11 @@ def _validate_loaded(name: str, meta, has_run: bool, check_signature,
         _note(name, msg, verbose)
         return LoadResult("failed", error=msg)
 
-    if "api_version" not in meta:
-        msg = "ALGORITHM_META is missing 'api_version' (current: 1)"
-        _note(name, msg, verbose)
-        return LoadResult("failed", error=msg)
-    if meta["api_version"] != CURRENT_API_VERSION:
+    version = meta.get("api_version")
+    if isinstance(version, bool) or version not in SUPPORTED_API_VERSIONS:
         msg = (
-            f"api_version={meta['api_version']} is not supported "
-            f"(current: {CURRENT_API_VERSION})"
+            f"api_version={version!r} is not supported "
+            "(supported versions: 1, 2)"
         )
         _note(name, msg, verbose)
         return LoadResult("skipped", short_id=short_id, error=msg)
@@ -260,11 +327,23 @@ def _validate_loaded(name: str, meta, has_run: bool, check_signature,
         return LoadResult("skipped", short_id=short_id, error=msg)
 
     try:
-        _validate_meta(meta)
-        _check_param_maps_to(meta)
+        if version == 1:
+            _validate_meta(meta)
+            _check_param_maps_to(meta)
+        else:
+            normalized = validate_algorithm_metadata(meta)
+            # API v2 parameters belong to AlgorithmConfig.params; they do
+            # not map onto legacy family fields.
+            if any(p.get("maps_to") is not None
+                   for p in normalized["params"]):
+                raise ValueError(
+                    "API v2 plugin params must use maps_to=None or omit it"
+                )
+            meta.clear()
+            meta.update(normalized)
         check_signature()
-    except ValueError as e:
-        msg = str(e)
+    except (TypeError, ValueError) as error:
+        msg = str(error)
         _note(name, msg, verbose)
         return LoadResult("failed", error=msg)
     return None
@@ -350,13 +429,48 @@ def _load_sandboxed(path: Path, *, verbose: bool, trust: bool) -> LoadResult:
     info = cache.get(sha)
     if info is None:
         try:
-            info = inspect_plugin(path)
+            info = inspect_plugin(path, expected_sha256=sha)
+            # Retry API v2 import failures in the dedicated restricted
+            # inspection worker; this also handles stale inspection caches.
+            if (
+                not info.get("ok")
+                and "wds_optimizer.algorithm_api" in str(info.get("error", ""))
+            ):
+                info = inspect_sandboxed_api_v2_plugin(
+                    path, expected_sha256=sha
+                )
+            elif (
+                info.get("ok")
+                and isinstance(info.get("meta"), dict)
+                and info["meta"].get("api_version") == 2
+                and info.get("inspection_api_version") != 2
+            ):
+                info = inspect_sandboxed_api_v2_plugin(
+                    path, expected_sha256=sha
+                )
         except SandboxError as e:
             msg = f"could not load in the sandbox: {e}"
             _note(name, msg, verbose)
             return LoadResult("failed", error=msg, sha256=sha)
         if info.get("ok"):
             cache.put(sha, info)
+
+    if (
+        info.get("ok")
+        and isinstance(info.get("meta"), dict)
+        and info["meta"].get("api_version") == 2
+        and info.get("inspection_api_version") != 2
+    ):
+        try:
+            info = inspect_sandboxed_api_v2_plugin(
+                path, expected_sha256=sha
+            )
+            if info.get("ok"):
+                cache.put(sha, info)
+        except SandboxError as e:
+            msg = f"could not inspect API v2 plugin in the sandbox: {e}"
+            _note(name, msg, verbose)
+            return LoadResult("failed", error=msg, sha256=sha)
 
     if not info.get("ok"):
         msg = str(info.get("error", "plugin failed to load"))
@@ -371,16 +485,30 @@ def _load_sandboxed(path: Path, *, verbose: bool, trust: bool) -> LoadResult:
     if not isinstance(meta, dict):
         msg = "ALGORITHM_META must be a dictionary"
         _note(name, msg, verbose)
-        return LoadResult("failed", error=msg, sha256=sha)
+        return LoadResult("failed", error="ALGORITHM_META must be a dictionary",
+                          sha256=sha)
 
+    version = meta.get("api_version")
+    signature_check = (
+        (lambda: _check_run_info_v2(info.get("run_info")))
+        if version == 2
+        else (lambda: _check_run_info(info.get("run_info")))
+    )
     problem = _validate_loaded(
-        name, meta, bool(info.get("has_run")),
-        lambda: _check_run_info(info.get("run_info")), verbose)
+        name, meta, bool(info.get("has_run")), signature_check, verbose
+    )
     if problem is not None:
         problem.sha256 = sha
         return problem
 
-    run_fn = make_sandboxed_run(path, meta["short_id"])
+    if version == 2:
+        run_fn = make_sandboxed_api_v2_run(
+            path, expected_sha256=sha
+        )
+    else:
+        run_fn = make_sandboxed_run(
+            path, meta["short_id"], expected_sha256=sha
+        )
     result = _register(name, meta["short_id"], run_fn, meta, verbose)
     result.sha256 = sha
     return result
@@ -406,12 +534,24 @@ def _load_in_process(path: Path, *, verbose: bool) -> LoadResult:
         return LoadResult("failed", error=msg)
     meta = module.ALGORITHM_META
 
+    version = meta.get("api_version") if isinstance(meta, dict) else None
+    signature_check = (
+        (lambda: _check_run_signature_v2(module.run))
+        if version == 2
+        else (lambda: _check_run_signature(module.run))
+    )
     problem = _validate_loaded(
         name, meta, hasattr(module, "run") and callable(module.run),
-        lambda: _check_run_signature(module.run), verbose)
+        signature_check, verbose)
     if problem is not None:
         return problem
-    return _register(name, meta["short_id"], module.run, meta, verbose)
+
+    run_fn = module.run
+    if version == 2:
+        run_fn._wds_api_version = 2
+        run_fn._wds_sandboxed = False
+        run_fn._wds_plugin_path = str(path.resolve())
+    return _register(name, meta["short_id"], run_fn, meta, verbose)
 
 
 # ---------------------------------------------------------------------

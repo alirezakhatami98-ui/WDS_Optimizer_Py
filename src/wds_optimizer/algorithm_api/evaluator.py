@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 
 from .runtime import _EvaluationRuntime
+from .comparison import prefers as _prefers
+from .comparison import validate_constraint_policy as _validate_constraint_policy
 
 from ..hydraulics.results import HydraulicResult
 from ..optimization.cost import calculate_cost_from_indices
@@ -12,13 +14,6 @@ from ..optimization.constraints import check_constraints
 from .models import EvaluationResult, OptimizationProblem, INVALID_VIOLATION
 
 
-_FIXED_PENALTY = 1e9
-
-_SUPPORTED_POLICIES = frozenset({
-    "deb_prefers",
-    "fixed_penalty_prefers",
-    "simple_cost_only_prefers",
-})
 
 
 def _validate_problem(problem: OptimizationProblem) -> None:
@@ -121,61 +116,6 @@ def _validate_population(
         )
 
     return np.array(array, dtype=np.int64, copy=True)
-
-
-def _validate_constraint_policy(policy: str) -> str:
-    if not isinstance(policy, str):
-        raise TypeError("constraint_policy must be a string.")
-
-    if policy not in _SUPPORTED_POLICIES:
-        raise ValueError(
-            f"Unknown constraint policy {policy!r}. "
-            f"Supported policies: {sorted(_SUPPORTED_POLICIES)}"
-        )
-
-    return policy
-
-
-def _prefers(
-    result_a: EvaluationResult,
-    result_b: EvaluationResult,
-    policy: str,
-) -> bool:
-    """Return True when result_a is strictly preferred to result_b."""
-
-    if not isinstance(result_a, EvaluationResult):
-        raise TypeError("result_a must be an EvaluationResult.")
-
-    if not isinstance(result_b, EvaluationResult):
-        raise TypeError("result_b must be an EvaluationResult.")
-
-    policy = _validate_constraint_policy(policy)
-
-    if policy == "deb_prefers":
-        if result_a.feasible != result_b.feasible:
-            return bool(result_a.feasible)
-
-        if result_a.feasible:
-            return result_a.cost < result_b.cost
-
-        return result_a.violation < result_b.violation
-
-    if policy == "fixed_penalty_prefers":
-        effective_a = (
-            result_a.cost
-            if result_a.feasible
-            else result_a.cost + _FIXED_PENALTY
-        )
-        effective_b = (
-            result_b.cost
-            if result_b.feasible
-            else result_b.cost + _FIXED_PENALTY
-        )
-
-        return effective_a < effective_b
-
-    # simple_cost_only_prefers
-    return result_a.cost < result_b.cost
 
 
 class Evaluator:
@@ -437,6 +377,15 @@ class Evaluator:
                 self._check_cancelled()
 
         return tuple(results)
+
+    def prefers(
+        self,
+        result_a: EvaluationResult,
+        result_b: EvaluationResult,
+    ) -> bool:
+        """Compare two public evaluations using this run's policy."""
+        self._ensure_open()
+        return _prefers(result_a, result_b, self._constraint_policy)
 
     def close(self) -> None:
         """Close this Evaluator and release its per-run resources."""

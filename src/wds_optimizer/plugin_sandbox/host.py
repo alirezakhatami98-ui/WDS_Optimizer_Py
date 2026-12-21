@@ -28,6 +28,7 @@ from ..optimization.evaluate import evaluate_population
 from ..optimization.policies import get_policy
 from . import jobobject, protocol
 from .config import SandboxLimits
+from .consent import file_sha256
 
 _WORKER_SCRIPT = Path(__file__).with_name("worker_main.py")
 _POLL_S = 0.05
@@ -378,6 +379,7 @@ class _WorkerSession:
 
 
 def inspect_plugin(plugin_path, *, limits: Optional[SandboxLimits] = None,
+                   expected_sha256: Optional[str] = None,
                    _worker_command: Optional[list[str]] = None) -> dict:
     """Import a plugin file *inside the sandbox* and report its metadata.
 
@@ -391,13 +393,16 @@ def inspect_plugin(plugin_path, *, limits: Optional[SandboxLimits] = None,
     protocol violations.
     """
     limits = limits or SandboxLimits.from_env()
+    plugin_path = str(Path(plugin_path).resolve())
+    expected_sha256 = expected_sha256 or file_sha256(plugin_path)
     warnings: list[str] = []
     session = _WorkerSession(
         limits, _worker_command or _default_command(), warnings)
     try:
         session.send({
             "t": "init", "mode": "inspect",
-            "plugin_path": str(Path(plugin_path).resolve()),
+            "plugin_path": plugin_path,
+            "expected_sha256": expected_sha256,
             "limits": _limits_header(limits),
         })
         deadline = time.monotonic() + limits.inspect_timeout_s
@@ -431,6 +436,9 @@ def inspect_plugin(plugin_path, *, limits: Optional[SandboxLimits] = None,
                     "has_run": bool(header.get("has_run")),
                     "run_info": run_info if isinstance(run_info, dict)
                     else None,
+                    "inspection_api_version": header.get(
+                        "inspection_api_version", 1
+                    ),
                 }
             elif msg == "error":
                 text = str(header.get("message", "plugin error"))
@@ -464,6 +472,7 @@ def run_plugin_sandboxed(
     cancel_callback: Optional[Callable[[], bool]] = None,
     meta: Optional[dict] = None,
     limits: Optional[SandboxLimits] = None,
+    expected_sha256: Optional[str] = None,
     _worker_command: Optional[list[str]] = None,
 ):
     """Run one plugin in a child process.
@@ -476,6 +485,7 @@ def run_plugin_sandboxed(
     limits = limits or SandboxLimits.from_env()
     max_evals = limits.resolve_max_evaluations(config)
     plugin_path = str(Path(plugin_path).resolve())
+    expected_sha256 = expected_sha256 or file_sha256(plugin_path)
     nvar = len(problem["VariablePipes"])
     nd = len(problem["D"])
     max_gen = int(config.MaxGen)
@@ -537,6 +547,7 @@ def run_plugin_sandboxed(
         send({
             "t": "init",
             "plugin_path": plugin_path,
+            "expected_sha256": expected_sha256,
             "short_id": short_id,
             "problem": _public_problem(problem),
             "config": cfg_dict,
@@ -722,17 +733,23 @@ def _finish(header, blob, problem, cache, tracker, policy, max_gen,
 #  Registry integration
 # ---------------------------------------------------------------------
 
-def make_sandboxed_run(plugin_path, short_id: str, *, original_run=None,
-                       limits: Optional[SandboxLimits] = None):
+def make_sandboxed_run(
+    plugin_path, short_id: str, *, original_run=None,
+    limits: Optional[SandboxLimits] = None,
+    expected_sha256: Optional[str] = None,
+):
     """Return a ``run()`` with the legacy signature that executes the
     plugin in the sandbox (what the registry stores for plugins)."""
+
+    pinned_sha256 = expected_sha256 or file_sha256(plugin_path)
 
     def run(problem, config, *, progress_callback=None,
             cancel_callback=None, meta=None):
         return run_plugin_sandboxed(
             plugin_path, problem, config, short_id=short_id,
             progress_callback=progress_callback,
-            cancel_callback=cancel_callback, meta=meta, limits=limits)
+            cancel_callback=cancel_callback, meta=meta, limits=limits,
+            expected_sha256=pinned_sha256)
 
     if original_run is not None:
         functools.update_wrapper(run, original_run)  # keeps source viewer
