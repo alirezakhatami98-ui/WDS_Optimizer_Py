@@ -86,8 +86,9 @@ class SandboxCancelled(SandboxError):
 # ---------------------------------------------------------------------
 
 def sandbox_enabled() -> bool:
-    """M1: opt-in via WDS_PLUGIN_SANDBOX=1 (default flips in M3)."""
-    return os.environ.get("WDS_PLUGIN_SANDBOX", "") == "1"
+    """On by default since M3; ``WDS_PLUGIN_SANDBOX=0`` turns it off."""
+    return os.environ.get("WDS_PLUGIN_SANDBOX", "1").strip().lower() \
+        not in ("0", "false", "off", "no")
 
 
 def _public_problem(problem: dict) -> dict:
@@ -114,11 +115,13 @@ def _clean_env(workdir: str) -> dict:
 
 def _default_command() -> list[str]:
     if getattr(sys, "frozen", False):
-        raise SandboxError(
-            "plugin sandbox is not supported in the frozen (PyInstaller) "
-            "build yet; it needs a launcher '--plugin-worker' entry "
-            "(planned for M3)."
-        )
+        # PyInstaller build: the frozen exe re-runs itself in worker mode
+        # (launcher.py handles ``--plugin-worker``) and executes the
+        # bundled worker_main.py source with the bundled numpy.
+        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        script = (base / "wds_optimizer" / "plugin_sandbox"
+                  / "worker_main.py")
+        return [sys.executable, "--plugin-worker", str(script)]
     return [sys.executable, "-E", str(_WORKER_SCRIPT)]
 
 
@@ -213,6 +216,241 @@ def _float_list(value):
 
 
 # ---------------------------------------------------------------------
+#  One worker process (shared by run and inspect)
+# ---------------------------------------------------------------------
+
+def _limits_header(limits: SandboxLimits) -> dict:
+    return {
+        "max_frame_bytes": limits.max_frame_bytes,
+        "max_progress_bytes": limits.max_progress_bytes,
+        "guard": limits.guard_enabled,
+    }
+
+
+class _WorkerSession:
+    """Owns the worker process, its Job Object, pipes and work folder.
+
+    Creating it starts the process (suspended -> job -> resumed on
+    Windows); ``close()`` always kills the whole tree and cleans up.
+    """
+
+    def __init__(self, limits: SandboxLimits, cmd: list[str],
+                 warnings: list[str]):
+        self.limits = limits
+        self.warnings = warnings
+        self.workdir = tempfile.mkdtemp(prefix="wds_plugin_")
+        self.stop = threading.Event()
+        self.stderr_tail = bytearray()
+        self.threads: list[threading.Thread] = []
+        self.inbox: "queue.Queue" = queue.Queue(maxsize=64)
+        self.job = None
+        self.job_locked = False
+        self.proc = None
+        try:
+            self._start(cmd)
+        except BaseException:
+            self.close()
+            raise
+
+    def _start(self, cmd: list[str]):
+        limits = self.limits
+        if limits.use_job_object:
+            try:
+                self.job = jobobject.create_job(
+                    memory_limit_bytes=limits.memory_limit_bytes)
+            except Exception as exc:
+                self.job = None
+                self._no_limits(exc)
+        popen_kwargs = dict(
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, cwd=self.workdir,
+            env=_clean_env(self.workdir), close_fds=True,
+        )
+        suspended = self.job is not None and os.name == "nt"
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = (
+                subprocess.CREATE_NO_WINDOW
+                | (jobobject.CREATE_SUSPENDED if suspended else 0))
+        self.proc = subprocess.Popen(cmd, **popen_kwargs)
+
+        if self.job is not None:
+            try:
+                self.job.assign(self.proc.pid)
+            except Exception as exc:
+                self.job.close()
+                self.job = None
+                self._no_limits(exc)
+        if suspended:
+            jobobject.resume_process(self.proc.pid)  # even without a job
+
+        for target, args in (
+            (_stdout_reader, (self.proc.stdout, self.inbox, self.stop,
+                              limits.max_frame_bytes)),
+            (_stderr_drain, (self.proc.stderr, self.stderr_tail,
+                             limits.stderr_tail_bytes)),
+        ):
+            t = threading.Thread(target=target, args=args, daemon=True)
+            t.start()
+            self.threads.append(t)
+
+    def _no_limits(self, exc):
+        self.warnings.append(
+            f"process limits unavailable ({exc}); the plugin runs "
+            "without memory and child-process limits")
+
+    def send(self, header, blob=b""):
+        try:
+            protocol.write_frame(self.proc.stdin, header, blob,
+                                 max_bytes=self.limits.max_frame_bytes)
+        except (BrokenPipeError, OSError, ValueError):
+            pass  # the reader thread will report EOF
+
+    def lock_children(self):
+        """After the worker's hello: no process beyond those now alive."""
+        if self.job is None or self.job_locked:
+            return
+        self.job_locked = True
+        try:
+            self.job.limit_active_processes(self.job.active_processes())
+        except Exception as exc:
+            self.warnings.append(f"could not limit child processes ({exc})")
+
+    def memory_exceeded(self) -> bool:
+        limit = self.limits.memory_limit_bytes
+        if self.job is None or not limit:
+            return False
+        try:
+            return self.job.peak_process_memory() >= 0.9 * limit
+        except Exception:
+            return False
+
+    def memory_error(self) -> "SandboxLimitError":
+        return SandboxLimitError(
+            "plugin exceeded the memory limit of "
+            f"{self.limits.memory_limit_bytes // (1024 * 1024)} MB")
+
+    def reader_alive(self) -> bool:
+        return self.threads[0].is_alive()
+
+    def crash_message(self) -> str:
+        try:
+            self.proc.wait(timeout=1.0)   # EOF can arrive before the exit
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(0.05)                  # let the stderr drain finish
+        tail = bytes(self.stderr_tail).decode("utf-8", "replace").strip()
+        msg = ("worker process ended unexpectedly "
+               f"(exit code {self.proc.poll()})")
+        if tail:
+            msg += f"; stderr tail:\n{tail[-self.limits.max_error_chars:]}"
+        return msg
+
+    def close(self):
+        self.stop.set()
+        if self.job is not None:
+            try:
+                self.job.terminate()   # whole process tree, not just worker
+            except Exception:
+                pass
+        proc = self.proc
+        if proc is not None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        for t in self.threads:
+            t.join(timeout=1.0)
+        if self.job is not None:
+            try:
+                self.job.close()
+            except Exception:
+                pass
+        shutil.rmtree(self.workdir, ignore_errors=True)
+
+
+def inspect_plugin(plugin_path, *, limits: Optional[SandboxLimits] = None,
+                   _worker_command: Optional[list[str]] = None) -> dict:
+    """Import a plugin file *inside the sandbox* and report its metadata.
+
+    The host never executes plugin code.  Returns a dict:
+
+    * ``{"ok": True, "has_meta", "meta", "has_run", "run_info"}`` or
+    * ``{"ok": False, "error": "<text>"}`` when importing the file fails
+      (syntax error, exception at import time, blocked import, ...).
+
+    Raises ``SandboxError`` subclasses for timeouts, crashes and
+    protocol violations.
+    """
+    limits = limits or SandboxLimits.from_env()
+    warnings: list[str] = []
+    session = _WorkerSession(
+        limits, _worker_command or _default_command(), warnings)
+    try:
+        session.send({
+            "t": "init", "mode": "inspect",
+            "plugin_path": str(Path(plugin_path).resolve()),
+            "limits": _limits_header(limits),
+        })
+        deadline = time.monotonic() + limits.inspect_timeout_s
+        while True:
+            if time.monotonic() > deadline:
+                raise SandboxTimeout(
+                    "plugin took longer than "
+                    f"{limits.inspect_timeout_s:.0f} s to load")
+            try:
+                kind, header, _blob = session.inbox.get(timeout=_POLL_S)
+            except queue.Empty:
+                if (session.proc.poll() is not None
+                        and not session.reader_alive()):
+                    raise SandboxCrash(session.crash_message())
+                continue
+            if kind == "protocol_error":
+                raise SandboxProtocolError(header)
+            if kind == "eof":
+                if session.memory_exceeded():
+                    raise session.memory_error()
+                raise SandboxCrash(session.crash_message())
+            msg = header.get("t")
+            if msg == "hello":
+                session.lock_children()
+            elif msg == "inspect_result":
+                run_info = header.get("run_info")
+                return {
+                    "ok": True,
+                    "has_meta": bool(header.get("has_meta")),
+                    "meta": header.get("meta"),
+                    "has_run": bool(header.get("has_run")),
+                    "run_info": run_info if isinstance(run_info, dict)
+                    else None,
+                }
+            elif msg == "error":
+                text = str(header.get("message", "plugin error"))
+                syntax = header.get("syntax")
+                if isinstance(syntax, dict):
+                    text = (f"Syntax error at line {syntax.get('lineno')}: "
+                            f"{syntax.get('msg')}")
+                if ("MemoryError" in text and session.job is not None
+                        and limits.memory_limit_bytes):
+                    raise session.memory_error()
+                return {"ok": False,
+                        "error": text[:limits.max_error_chars]}
+            else:
+                raise SandboxProtocolError(
+                    f"unexpected message type {msg!r} while loading")
+    finally:
+        session.close()
+
+
+# ---------------------------------------------------------------------
 #  Main entry point
 # ---------------------------------------------------------------------
 
@@ -283,81 +521,17 @@ def run_plugin_sandboxed(
                 tracker.convergence(max_gen),
                 bool(tracker.best_viol == 0.0))
 
-    workdir = tempfile.mkdtemp(prefix="wds_plugin_")
-    proc = None
-    stop = threading.Event()
-    stderr_tail = bytearray()
-    threads: list[threading.Thread] = []
+    session = None
     try:
         cmd = _worker_command or _default_command()
-        if limits.use_job_object:
-            try:
-                job = jobobject.create_job(
-                    memory_limit_bytes=limits.memory_limit_bytes)
-            except Exception as exc:
-                job = None
-                warnings.append(
-                    f"process limits unavailable ({exc}); the plugin runs "
-                    "without memory and child-process limits")
-        popen_kwargs = dict(
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, cwd=workdir,
-            env=_clean_env(workdir), close_fds=True,
-        )
-        suspended = job is not None and os.name == "nt"
-        if os.name == "nt":
-            popen_kwargs["creationflags"] = (
-                subprocess.CREATE_NO_WINDOW
-                | (jobobject.CREATE_SUSPENDED if suspended else 0))
-        proc = subprocess.Popen(cmd, **popen_kwargs)
-
-        if job is not None:
-            try:
-                job.assign(proc.pid)
-            except Exception as exc:
-                job.close()
-                job = None
-                warnings.append(
-                    f"process limits unavailable ({exc}); the plugin runs "
-                    "without memory and child-process limits")
-        if suspended:
-            jobobject.resume_process(proc.pid)  # always, even without a job
-        job_locked = False
-
-        def memory_exceeded() -> bool:
-            if job is None or not limits.memory_limit_bytes:
-                return False
-            try:
-                return (job.peak_process_memory()
-                        >= 0.9 * limits.memory_limit_bytes)
-            except Exception:
-                return False
-
-        def memory_error():
-            return SandboxLimitError(
-                "plugin exceeded the memory limit of "
-                f"{limits.memory_limit_bytes // (1024 * 1024)} MB")
-
-        inbox: "queue.Queue" = queue.Queue(maxsize=64)
-        for target, args in (
-            (_stdout_reader,
-             (proc.stdout, inbox, stop, limits.max_frame_bytes)),
-            (_stderr_drain,
-             (proc.stderr, stderr_tail, limits.stderr_tail_bytes)),
-        ):
-            t = threading.Thread(target=target, args=args, daemon=True)
-            t.start()
-            threads.append(t)
-
-        worker_gone = False
-
-        def send(header, blob=b""):
-            nonlocal worker_gone
-            try:
-                protocol.write_frame(proc.stdin, header, blob,
-                                     max_bytes=limits.max_frame_bytes)
-            except (BrokenPipeError, OSError, ValueError):
-                worker_gone = True  # the reader will report EOF
+        session = _WorkerSession(limits, cmd, warnings)
+        job = session.job
+        proc = session.proc
+        inbox = session.inbox
+        send = session.send
+        memory_exceeded = session.memory_exceeded
+        memory_error = session.memory_error
+        crash_message = session.crash_message
 
         cfg_dict = dataclasses.asdict(dataclasses.replace(config, Cache=None))
         send({
@@ -366,28 +540,12 @@ def run_plugin_sandboxed(
             "short_id": short_id,
             "problem": _public_problem(problem),
             "config": cfg_dict,
-            "limits": {
-                "max_frame_bytes": limits.max_frame_bytes,
-                "max_progress_bytes": limits.max_progress_bytes,
-            },
+            "limits": _limits_header(limits),
         })
 
         t0 = time.monotonic()
         cancel_sent = False
         cancel_deadline = 0.0
-
-        def crash_message():
-            try:
-                proc.wait(timeout=1.0)   # EOF can arrive before the exit
-            except subprocess.TimeoutExpired:
-                pass
-            time.sleep(0.05)             # let stderr drain finish
-            tail = bytes(stderr_tail).decode("utf-8", "replace").strip()
-            code = proc.poll()
-            msg = f"worker process ended unexpectedly (exit code {code})"
-            if tail:
-                msg += f"; stderr tail:\n{tail[-limits.max_error_chars:]}"
-            return msg
 
         while True:
             now = time.monotonic()
@@ -407,7 +565,7 @@ def run_plugin_sandboxed(
             try:
                 kind, header, blob = inbox.get(timeout=_POLL_S)
             except queue.Empty:
-                if proc.poll() is not None and not threads[0].is_alive():
+                if proc.poll() is not None and not session.reader_alive():
                     if cancel_sent:
                         fill_meta()
                         raise SandboxCancelled(partial=partial())
@@ -427,13 +585,7 @@ def run_plugin_sandboxed(
             msg = header.get("t")
 
             if msg == "hello":
-                if job is not None and not job_locked:
-                    job_locked = True
-                    try:  # no further processes beyond the tree now alive
-                        job.limit_active_processes(job.active_processes())
-                    except Exception as exc:
-                        warnings.append(
-                            f"could not limit child processes ({exc})")
+                session.lock_children()
                 continue
 
             if msg == "evaluate":
@@ -501,34 +653,8 @@ def run_plugin_sandboxed(
                 raise SandboxProtocolError(
                     f"unexpected message type {msg!r}")
     finally:
-        stop.set()
-        if job is not None:
-            try:
-                job.terminate()   # whole process tree, not just the worker
-            except Exception:
-                pass
-        if proc is not None:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
-                try:
-                    stream.close()
-                except Exception:
-                    pass
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                pass
-        for t in threads:
-            t.join(timeout=1.0)
-        if job is not None:
-            try:
-                job.close()
-            except Exception:
-                pass
-        shutil.rmtree(workdir, ignore_errors=True)
+        if session is not None:
+            session.close()
 
 
 def _finish(header, blob, problem, cache, tracker, policy, max_gen,

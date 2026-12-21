@@ -22,6 +22,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.abc
 import importlib.util
+import inspect
 import json
 import os
 import queue
@@ -41,6 +42,9 @@ if sys.path and Path(sys.path[0] or ".").resolve() == HERE:
 
 import numpy as np  # noqa: E402
 
+# Never write .pyc files next to the user's plugin.
+sys.dont_write_bytecode = True
+
 
 def _load_by_path(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, str(path))
@@ -57,6 +61,7 @@ def _load_by_path(name: str, path: Path):
 
 
 proto = _load_by_path("_wds_sandbox_protocol", HERE / "protocol.py")
+guard = _load_by_path("_wds_sandbox_guard", HERE / "guard.py")
 
 
 class _HostGone(BaseException):
@@ -221,6 +226,65 @@ def _clean(value, default=None):
         return default
 
 
+def _run_info(run) -> dict:
+    """What the host needs to validate run()'s signature."""
+    try:
+        sig = inspect.signature(run)
+    except (ValueError, TypeError):
+        return {"introspectable": False}
+    params = sig.parameters
+    kinds = inspect.Parameter
+    return {
+        "introspectable": True,
+        "positional": sum(
+            1 for p in params.values()
+            if p.kind in (kinds.POSITIONAL_ONLY, kinds.POSITIONAL_OR_KEYWORD)),
+        "has_var_kw": any(p.kind == kinds.VAR_KEYWORD
+                          for p in params.values()),
+        "names": list(params),
+    }
+
+
+def _load_plugin(path: str):
+    spec = importlib.util.spec_from_file_location(
+        "_wds_plugin_sandboxed", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load plugin {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["_wds_plugin_sandboxed"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _setup(chan: _Channel, init: dict, evaluate_fn):
+    """Shims, guard and bytecode policy; returns the config module."""
+    limits = init.get("limits") or {}
+    cfg_module = _install_shims(evaluate_fn)
+    if limits.get("guard", True):
+        guard.install(os.getcwd())
+    return cfg_module
+
+
+def _inspect(chan: _Channel, init: dict):
+    """Import the plugin and report its metadata; never runs run()."""
+    def no_eval(*_a, **_k):
+        raise RuntimeError(
+            "evaluate_population() cannot be used while the plugin is "
+            "being loaded")
+
+    _setup(chan, init, no_eval)
+    module = _load_plugin(init["plugin_path"])
+    has_meta = hasattr(module, "ALGORITHM_META")
+    run = getattr(module, "run", None)
+    chan.send({
+        "t": "inspect_result",
+        "has_meta": has_meta,
+        "meta": _clean(module.ALGORITHM_META) if has_meta else None,
+        "has_run": callable(run),
+        "run_info": _run_info(run) if callable(run) else None,
+    })
+
+
 def _run(chan: _Channel):
     init = chan.read_init()
     limits = init.get("limits") or {}
@@ -231,6 +295,10 @@ def _run(chan: _Channel):
     # Tell the host the process tree is up (before any plugin code runs)
     # so it can lock the Job Object's active-process limit.
     chan.send({"t": "hello"})
+
+    if init.get("mode") == "inspect":
+        _inspect(chan, init)
+        return
 
     eval_lock = threading.Lock()
     counter = [0]
@@ -265,19 +333,13 @@ def _run(chan: _Channel):
                 raise RuntimeError("out-of-order reply from host")
             return proto.decode_results(blob, ns)
 
-    cfg_module = _install_shims(evaluate_population)
+    cfg_module = _setup(chan, init, evaluate_population)
 
     problem = _build_problem(init["problem"])
     config = _from_dict(cfg_module.AlgorithmConfig, init["config"])
     config.Cache = {}
 
-    spec = importlib.util.spec_from_file_location(
-        "_wds_plugin_sandboxed", init["plugin_path"])
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load plugin {init['plugin_path']}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["_wds_plugin_sandboxed"] = module
-    spec.loader.exec_module(module)
+    module = _load_plugin(init["plugin_path"])
     run = getattr(module, "run", None)
     if not callable(run):
         raise AttributeError("plugin has no callable run()")
@@ -332,11 +394,15 @@ def main() -> int:
     except BaseException as exc:  # noqa: BLE001 - report everything
         limit = 4000
         try:
-            chan.send({
+            header = {
                 "t": "error",
                 "message": f"{type(exc).__name__}: {exc}"[:limit],
                 "traceback": traceback.format_exc()[-limit:],
-            })
+            }
+            if isinstance(exc, SyntaxError):
+                header["syntax"] = {"lineno": exc.lineno,
+                                    "msg": str(exc.msg)[:limit]}
+            chan.send(header)
         except BaseException:
             pass
         code = 0

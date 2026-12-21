@@ -1,4 +1,4 @@
-"""Simple process-isolation sandbox for user plugins (M1).
+"""Simple process-isolation sandbox for user plugins.
 
 See ``docs/development/plugin-sandbox-spec.md``.  The plugin runs in a
 child process and never reports results: it only proposes candidate
@@ -17,6 +17,7 @@ from .host import (
     SandboxLimitError,
     SandboxProtocolError,
     SandboxTimeout,
+    inspect_plugin,
     make_sandboxed_run,
     run_plugin_sandboxed,
     sandbox_enabled,
@@ -32,6 +33,7 @@ __all__ = [
     "SandboxCancelled",
     "PluginRuntimeError",
     "run_plugin_sandboxed",
+    "inspect_plugin",
     "make_sandboxed_run",
     "sandbox_enabled",
 ]

@@ -29,6 +29,10 @@ class SandboxLimits:
     # Windows Job Object (ignored on other platforms). The memory cap is
     # per process (committed memory); ``None`` disables it.
     use_job_object: bool = True
+    # Soft audit-hook guard inside the worker (no processes, network or
+    # writes outside the work folder). Not a security boundary.
+    guard_enabled: bool = True
+    inspect_timeout_s: float = 30.0
     memory_limit_bytes: Optional[int] = 2 * 1024 * _MiB
 
     def resolve_max_evaluations(self, config) -> int:
