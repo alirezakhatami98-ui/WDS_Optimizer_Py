@@ -301,27 +301,14 @@ def make_sandboxed_api_v2_run(
                             authoritative = evaluator.evaluate(
                                 result.best_candidate
                             )
-                    specific = dict(
-                        result.diagnostics.get("algorithm_specific", {})
-                    )
-                    peak_memory = None
-                    if session.job is not None:
-                        try:
-                            peak_memory = session.job.peak_process_memory()
-                        except Exception:
-                            pass
-                    specific["sandbox"] = {
-                        "warnings": list(warnings),
-                        "process_limits": (
-                            "job_object" if session.job is not None else "none"
-                        ),
-                        "peak_memory_bytes": peak_memory,
-                    }
+                    # Sandbox telemetry is Host-owned and must not be
+                    # injected into algorithm_specific diagnostics, which
+                    # are reserved for values reported by the algorithm.
                     return AlgorithmResult(
                         best_candidate=result.best_candidate,
                         best_evaluation=authoritative,
                         convergence=result.convergence,
-                        diagnostics={"algorithm_specific": specific},
+                        diagnostics=result.diagnostics,
                     )
 
                 if message == "error":
