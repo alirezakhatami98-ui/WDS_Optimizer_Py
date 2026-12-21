@@ -18,13 +18,25 @@ modifying the source code.
 
 2. Edit the file: change `ALGORITHM_META` and implement `run()`.
 
-3. Verify it loaded:
+3. Approve it.  A plugin file only runs after you approve that exact
+   file (see *Sandbox and approval* below).  The easiest way is to let
+   the CLI copy and approve it in one step:
+
+   ```
+   wds-optimize plugins load my_plugin.py
+   ```
+
+   If you copied the file by hand, it is listed as *Awaiting approval*
+   until you run `wds-optimize plugins trust my_plugin.py` (or press
+   *Approve* in the GUI).
+
+4. Verify it loaded:
 
    ```
    wds-optimize plugins list
    ```
 
-4. Run it:
+5. Run it:
 
    ```
    wds-optimize run --inp net.inp --d D.txt --cost Cost.txt \
@@ -164,9 +176,11 @@ The sidebar's "🔌 Plugins" expander (inside section 3) provides:
   the app.
 - **📂 Open folder** — opens the plugins directory in your file
   manager.
-- **Load plugin from file** — pick a `.py` file from disk; it is
-  copied into the plugins directory and loaded immediately.
-- **List** of loaded, failed, and skipped plugins.
+- **Load plugin from file** — pick a `.py` file from disk; *Install &
+  approve* copies it into the plugins directory, approves that exact
+  file and loads it.
+- **List** of loaded, failed, skipped plugins, and files **awaiting
+  approval** (with an *Approve* button each; they have not been run).
 
 On first use, a security warning appears; you must acknowledge it
 before managing plugins.
@@ -181,63 +195,79 @@ planned for v0.6.
 account.**  They can read files, make network requests, and consume
 CPU/memory.  Only install plugins from sources you trust.
 
-### Optional process isolation (M1, opt-in)
+### Sandbox and approval (on by default)
 
-Set `WDS_PLUGIN_SANDBOX=1` before starting the app or CLI and a
-plugin's `run()` executes in a separate process:
+Plugins are checked and run in a separate, limited process.  This is on
+by default; set `WDS_PLUGIN_SANDBOX=0` to go back to the old behaviour
+(plugin imported and run inside the app).  In PowerShell (this terminal
+only; `set` does not work there, use `$env:`):
 
 ```
-set WDS_PLUGIN_SANDBOX=1        # Windows
-export WDS_PLUGIN_SANDBOX=1     # Linux/macOS (development only)
+$env:WDS_PLUGIN_SANDBOX = "0"
 ```
 
-What this gives you:
+**Approval.**  A plugin file is neither imported nor run until you
+approve *that exact file* (its SHA-256 hash is remembered in
+`plugin_consent.json` next to the plugins).  Editing the file asks
+again.
 
-- The plugin **cannot report results**.  It only proposes candidate
-  designs; the app evaluates every candidate itself, tracks the best
-  design, builds the convergence curve and re-evaluates the design the
-  plugin returns.  The `score` and `convergence` your plugin returns
-  are ignored (a warning is stored in `meta["extra"]["sandbox"]` if the
-  score disagrees with the app's own evaluation).
-- A crash, exception or infinite loop in a plugin cannot take the app
-  down: failures are reported as plugin errors, a wall-clock timeout
-  (default 30 min, `WDS_SANDBOX_TIMEOUT_S`) and an evaluation budget
-  (default `5 x NS x (MaxGen + 1)`, `WDS_SANDBOX_MAX_EVALS`) stop runaway
-  plugins, and *Stop* works even if the plugin ignores `cancel_callback`.
-- The plugin does not see the WNTR network (`problem["wn"]` does not
-  exist) and cannot import the app's internals.
-- **Windows resource limits (M2):** the worker runs in a Windows Job
-  Object: memory per process is capped (default 2 GB,
-  `WDS_SANDBOX_MEMORY_MB`), the plugin cannot start new processes, and
-  the whole process tree is killed on timeout, on Stop, or if the app
-  closes or crashes.  If the job cannot be created, the run continues
-  without these limits and a warning is stored in
-  `meta["extra"]["sandbox"]["warnings"]` (`process_limits` shows
-  `job_object` or `none`).
+- CLI: `wds-optimize plugins load my_plugin.py` copies the file and asks
+  for approval (`--yes` in scripts).  A file you copied by hand shows up
+  under *Awaiting approval* in `wds-optimize plugins list`; approve it
+  with `wds-optimize plugins trust my_plugin.py`.
+- GUI: *Install & approve uploaded plugin*, or the *Approve* button next
+  to a file under *Awaiting approval*.
+
+**Loading.**  The file is imported only inside the worker process (to
+read `ALGORITHM_META`), never in the app.  The result is cached per file
+hash in `plugin_inspect_cache.json`, so starting the app does not spawn
+a process per plugin.
+
+**While a plugin runs:**
+
+- It **cannot report results**.  It only proposes candidate designs; the
+  app evaluates every candidate itself, tracks the best design, builds
+  the convergence curve and re-evaluates the design the plugin returns.
+  The `score` and `convergence` your plugin returns are ignored (a
+  warning is stored in `meta["extra"]["sandbox"]` if the score
+  disagrees with the app's own evaluation).
+- A crash, exception or infinite loop cannot take the app down.  A
+  wall-clock timeout (default 30 min, `WDS_SANDBOX_TIMEOUT_S`) and an
+  evaluation budget (default `5 x NS x (MaxGen + 1)`,
+  `WDS_SANDBOX_MAX_EVALS`) stop runaway plugins, and *Stop* works even
+  if the plugin ignores `cancel_callback`.
+- It does not see the WNTR network (`problem["wn"]` does not exist) and
+  cannot import the app's internals.
+- **Windows resource limits:** memory per process is capped (default
+  2 GB, `WDS_SANDBOX_MEMORY_MB`), the plugin cannot start new processes,
+  and the whole process tree is killed on timeout, on Stop, or if the
+  app closes or crashes.  If the limits cannot be applied the run
+  continues with a warning (`process_limits` is `job_object` or `none`).
+- **Soft guard:** writing or deleting files outside the run's private
+  work folder, starting processes, using the network and loading native
+  libraries are refused with a `PermissionError` that says why.
+  Reading files is allowed.
 
 What changes for plugin authors:
 
 - `evaluate_population(Pop, problem, cache)` still works (it asks the
-  app to evaluate); the `cache` argument is ignored.
+  app to evaluate); the `cache` argument is ignored, and it cannot be
+  called while the file is being imported.
 - Only these imports from the app are available:
   `wds_optimizer.optimization.evaluate`, `...optimization.policies`
   and `...algorithms.config`.  `check_constraints` is not available
   (it needs hydraulic results; `evaluate_population` already returns
   the violation).
 - `print()` output goes to a log, not to the console.
+- To save data, write inside the current working directory (a private
+  temporary folder that is deleted after the run), or return it in
+  `meta["extra"]`.
 
 What it does **not** give you: it is a guardrail, not a security
-boundary.  The plugin still runs with your account's permissions, so
-it can read your files or use the network.  An import/file-access guard
-and a first-run consent dialog are planned for M3, after which the
-sandbox will become the default.
-
-To disable plugin loading in a sensitive environment:
-
-```
-set WDS_OPTIMIZER_DISABLE_PLUGINS=1    # Windows
-export WDS_OPTIMIZER_DISABLE_PLUGINS=1 # Linux/macOS
-```
+boundary.  An approved plugin still runs with your account's
+permissions, and a determined plugin can get around an audit hook (for
+example with native code).  The real protection is approving only
+plugins you trust.
 
 ## Sharing a plugin
 

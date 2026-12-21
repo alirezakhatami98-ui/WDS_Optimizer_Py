@@ -34,6 +34,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Falls back to M1 behaviour (with a warning) if the job cannot be
   created; other platforms are unchanged.
 
+#### Plugin sandbox, M3 (approval, guard, default on)
+- **The sandbox is now on by default** (`WDS_PLUGIN_SANDBOX=0` restores
+  the old in-process behaviour).
+- A plugin file is not imported or run until the user approves that
+  exact file (SHA-256). New CLI command `wds-optimize plugins trust`,
+  `plugins load` asks for approval (`--yes`), and the GUI has an
+  *Awaiting approval* list with *Approve* buttons.
+- The plugin file is imported only inside the worker (a new inspect
+  mode), never in the app; results are cached per file hash.
+- Soft audit-hook guard in the worker: no process creation, network or
+  native-library loading, and no writes or deletes outside the run's
+  private work folder.
+- Frozen (PyInstaller) builds: `launcher.py --plugin-worker` runs the
+  bundled worker script.
+- `PluginLoadReport.pending` and `LoadResult.status == "pending"`;
+  `trust_plugin()`, `is_plugin_trusted()`, `revoke_plugin()`.
+
 #### Sensitivity analysis GUI (v0.8.2)
 - New "4. Sensitivity Analysis" section in the sidebar with a single
   button that opens a modal dialog.
