@@ -26,6 +26,10 @@ class SandboxLimits:
     max_progress_bytes: int = 256 * 1024
     max_error_chars: int = 4000
     stderr_tail_bytes: int = 16 * 1024
+    # Windows Job Object (ignored on other platforms). The memory cap is
+    # per process (committed memory); ``None`` disables it.
+    use_job_object: bool = True
+    memory_limit_bytes: Optional[int] = 2 * 1024 * _MiB
 
     def resolve_max_evaluations(self, config) -> int:
         if self.max_evaluations is not None:
@@ -36,8 +40,9 @@ class SandboxLimits:
 
     @classmethod
     def from_env(cls) -> "SandboxLimits":
-        """Defaults, overridable with WDS_SANDBOX_TIMEOUT_S and
-        WDS_SANDBOX_MAX_EVALS (invalid values are ignored)."""
+        """Defaults, overridable with WDS_SANDBOX_TIMEOUT_S,
+        WDS_SANDBOX_MAX_EVALS and WDS_SANDBOX_MEMORY_MB (invalid values
+        are ignored)."""
         kwargs = {}
         raw = os.environ.get("WDS_SANDBOX_TIMEOUT_S")
         if raw:
@@ -53,6 +58,14 @@ class SandboxLimits:
                 value = int(raw)
                 if value > 0:
                     kwargs["max_evaluations"] = value
+            except ValueError:
+                pass
+        raw = os.environ.get("WDS_SANDBOX_MEMORY_MB")
+        if raw:
+            try:
+                value = int(raw)
+                if value > 0:
+                    kwargs["memory_limit_bytes"] = value * _MiB
             except ValueError:
                 pass
         return cls(**kwargs)

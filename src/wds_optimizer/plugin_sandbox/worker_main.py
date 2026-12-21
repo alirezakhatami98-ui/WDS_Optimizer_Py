@@ -228,6 +228,9 @@ def _run(chan: _Channel):
     chan.max_progress_bytes = int(
         limits.get("max_progress_bytes", chan.max_progress_bytes))
     chan.start_reader()
+    # Tell the host the process tree is up (before any plugin code runs)
+    # so it can lock the Job Object's active-process limit.
+    chan.send({"t": "hello"})
 
     eval_lock = threading.Lock()
     counter = [0]

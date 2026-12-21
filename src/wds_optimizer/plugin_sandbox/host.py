@@ -26,7 +26,7 @@ import numpy as np
 
 from ..optimization.evaluate import evaluate_population
 from ..optimization.policies import get_policy
-from . import protocol
+from . import jobobject, protocol
 from .config import SandboxLimits
 
 _WORKER_SCRIPT = Path(__file__).with_name("worker_main.py")
@@ -248,6 +248,7 @@ def run_plugin_sandboxed(
     warnings: list[str] = []
     plugin_meta: dict = {}
     claimed: dict = {}
+    job = None  # Windows Job Object, created after the process starts
 
     def fill_meta():
         if meta is None:
@@ -259,10 +260,18 @@ def run_plugin_sandboxed(
         meta["epoch_bests"] = _float_list(plugin_meta.get("epoch_bests"))
         extra = plugin_meta.get("extra")
         extra = dict(extra) if isinstance(extra, dict) else {}
+        peak = None
+        if job is not None:
+            try:
+                peak = job.peak_process_memory()
+            except Exception:
+                peak = None
         extra["sandbox"] = {
             "warnings": list(warnings),
             "plugin_claimed_score": claimed.get("score"),
             "max_evaluations": max_evals,
+            "process_limits": "job_object" if job is not None else "none",
+            "peak_memory_bytes": peak,
         }
         meta["extra"] = extra
 
@@ -281,14 +290,53 @@ def run_plugin_sandboxed(
     threads: list[threading.Thread] = []
     try:
         cmd = _worker_command or _default_command()
+        if limits.use_job_object:
+            try:
+                job = jobobject.create_job(
+                    memory_limit_bytes=limits.memory_limit_bytes)
+            except Exception as exc:
+                job = None
+                warnings.append(
+                    f"process limits unavailable ({exc}); the plugin runs "
+                    "without memory and child-process limits")
         popen_kwargs = dict(
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, cwd=workdir,
             env=_clean_env(workdir), close_fds=True,
         )
+        suspended = job is not None and os.name == "nt"
         if os.name == "nt":
-            popen_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+            popen_kwargs["creationflags"] = (
+                subprocess.CREATE_NO_WINDOW
+                | (jobobject.CREATE_SUSPENDED if suspended else 0))
         proc = subprocess.Popen(cmd, **popen_kwargs)
+
+        if job is not None:
+            try:
+                job.assign(proc.pid)
+            except Exception as exc:
+                job.close()
+                job = None
+                warnings.append(
+                    f"process limits unavailable ({exc}); the plugin runs "
+                    "without memory and child-process limits")
+        if suspended:
+            jobobject.resume_process(proc.pid)  # always, even without a job
+        job_locked = False
+
+        def memory_exceeded() -> bool:
+            if job is None or not limits.memory_limit_bytes:
+                return False
+            try:
+                return (job.peak_process_memory()
+                        >= 0.9 * limits.memory_limit_bytes)
+            except Exception:
+                return False
+
+        def memory_error():
+            return SandboxLimitError(
+                "plugin exceeded the memory limit of "
+                f"{limits.memory_limit_bytes // (1024 * 1024)} MB")
 
         inbox: "queue.Queue" = queue.Queue(maxsize=64)
         for target, args in (
@@ -372,9 +420,21 @@ def run_plugin_sandboxed(
                 if cancel_sent:
                     fill_meta()
                     raise SandboxCancelled(partial=partial())
+                if memory_exceeded():
+                    raise memory_error()
                 raise SandboxCrash(crash_message())
 
             msg = header.get("t")
+
+            if msg == "hello":
+                if job is not None and not job_locked:
+                    job_locked = True
+                    try:  # no further processes beyond the tree now alive
+                        job.limit_active_processes(job.active_processes())
+                    except Exception as exc:
+                        warnings.append(
+                            f"could not limit child processes ({exc})")
+                continue
 
             if msg == "evaluate":
                 req_id, w_nvar, ns = (header.get("id"), header.get("nvar"),
@@ -430,6 +490,9 @@ def run_plugin_sandboxed(
                 if cancel_sent:
                     fill_meta()
                     raise SandboxCancelled(partial=partial())
+                if ("MemoryError" in text and job is not None
+                        and limits.memory_limit_bytes):
+                    raise memory_error()
                 raise PluginRuntimeError(
                     text[:limits.max_error_chars],
                     str(header.get("traceback", ""))[-limits.max_error_chars:])
@@ -439,6 +502,11 @@ def run_plugin_sandboxed(
                     f"unexpected message type {msg!r}")
     finally:
         stop.set()
+        if job is not None:
+            try:
+                job.terminate()   # whole process tree, not just the worker
+            except Exception:
+                pass
         if proc is not None:
             try:
                 proc.kill()
@@ -455,6 +523,11 @@ def run_plugin_sandboxed(
                 pass
         for t in threads:
             t.join(timeout=1.0)
+        if job is not None:
+            try:
+                job.close()
+            except Exception:
+                pass
         shutil.rmtree(workdir, ignore_errors=True)
 
 
