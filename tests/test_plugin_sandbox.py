@@ -701,9 +701,12 @@ def test_win_timeout_kills_the_whole_process_tree(tmp_path, problem, config):
         while True:
             pass
     """)
+    # The guard would (rightly) refuse writing the pid file outside the
+    # work folder; this test is about the Job Object, not the guard.
     with pytest.raises(SandboxTimeout):
-        run_plugin_sandboxed(path, problem, config,
-                             limits=SandboxLimits(wall_timeout_s=3.0))
+        run_plugin_sandboxed(
+            path, problem, config,
+            limits=SandboxLimits(wall_timeout_s=3.0, guard_enabled=False))
     pid = int(pidfile.read_text())
     deadline = time.monotonic() + 5
     while _pid_alive(pid) and time.monotonic() < deadline:
