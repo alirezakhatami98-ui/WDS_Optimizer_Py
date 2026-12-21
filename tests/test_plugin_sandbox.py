@@ -269,6 +269,8 @@ LOOP_FOREVER = HEADER + """
         while {condition}:
             pop = np.random.randint(0, 4, size=(nvar, 4))
             evaluate_population(pop, problem, {{}})
+            if progress_callback:
+                progress_callback({{"evaluated": True}})
         return 0.0, None, None, False
 """
 
@@ -279,12 +281,15 @@ LOOP_FOREVER = HEADER + """
 ])
 def test_cancel_keeps_host_side_partial(tmp_path, problem, config, condition):
     path = write_plugin(tmp_path, LOOP_FOREVER.format(condition=condition))
-    start = time.monotonic()
+    # Cancel only after the host has really evaluated something; a fixed
+    # delay is flaky because worker start-up is slow on Windows.
+    progress = []
     limits = SandboxLimits(max_evaluations=10**9, cancel_grace_s=0.7)
     with pytest.raises(SandboxCancelled) as ei:
         run_plugin_sandboxed(
             path, problem, config, limits=limits,
-            cancel_callback=lambda: time.monotonic() - start > 0.6)
+            progress_callback=progress.append,
+            cancel_callback=lambda: bool(progress))
     score, pos, conv, feasible = ei.value.partial
     assert np.isfinite(score) and pos.shape == (NVAR + 1,)
     assert conv.shape == (config.MaxGen,)
