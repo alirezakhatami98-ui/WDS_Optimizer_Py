@@ -44,6 +44,7 @@ import numpy as np
 from wds_optimizer.algorithms.registry import (
     ALGORITHM_REGISTRY, list_algorithms,
 )
+from wds_optimizer.plugin_sandbox import sandbox_enabled
 from wds_optimizer.plugins import (
     discover_plugins, get_plugin_short_ids, last_report,
     load_plugin_from_file, plugins_dir,
@@ -649,6 +650,13 @@ def cmd_plugins_list(args) -> int:
     else:
         print("\nNo plugins loaded.")
 
+    if report.pending:
+        print(f"\nAwaiting approval ({len(report.pending)}) - not executed:")
+        for path, _msg in report.pending:
+            print(f"  {path}")
+            print(f"    Approve with: wds-optimize plugins trust "
+                  f"{Path(path).name}")
+
     if report.failed:
         print(f"\nFailed ({len(report.failed)}):")
         for path, err in report.failed:
@@ -665,6 +673,45 @@ def cmd_plugins_list(args) -> int:
         print(f"\nWarning: {w}")
 
     return EXIT_OK
+
+
+def _confirm_plugin_trust(path: Path, assume_yes: bool) -> bool:
+    """Ask the user to approve this exact plugin file."""
+    print(f"\nPlugin file: {path}")
+    print("A plugin is Python code.  It runs in a separate, limited "
+          "process, but still with your\naccount's permissions.  Only "
+          "approve plugins from sources you trust.")
+    if assume_yes:
+        return True
+    if not sys.stdin.isatty():
+        print("Not approved: this is a non-interactive session.  "
+              "Re-run with --yes to approve.", file=sys.stderr)
+        return False
+    answer = input("Approve and run this exact file? [y/N] ")
+    return answer.strip().lower() in ("y", "yes")
+
+
+def cmd_plugins_trust(args) -> int:
+    """Approve a plugin file that is waiting for approval."""
+    path = Path(args.path)
+    if not path.exists():
+        for cand in (plugins_dir() / args.path,
+                     plugins_dir() / f"{args.path}.py"):
+            if cand.exists():
+                path = cand
+                break
+        else:
+            print(f"Error: {args.path} not found", file=sys.stderr)
+            return EXIT_INVALID_INPUT
+    if not _confirm_plugin_trust(path, args.yes):
+        return EXIT_INVALID_INPUT
+    result = load_plugin_from_file(path, verbose=True, trust=True)
+    if result.status == "loaded":
+        print(f"Approved and loaded {result.short_id!r}")
+        return EXIT_OK
+    print(f"{result.status.capitalize()}: {result.error}", file=sys.stderr)
+    return (EXIT_INVALID_INPUT if result.status == "skipped"
+            else EXIT_UNEXPECTED)
 
 
 def cmd_plugins_load(args) -> int:
@@ -691,12 +738,15 @@ def cmd_plugins_load(args) -> int:
     shutil.copy2(src, dst)
     print(f"Copied {src.name} -> {dst}")
 
-    result = load_plugin_from_file(dst, verbose=True)
+    trust = False
+    if sandbox_enabled():
+        trust = _confirm_plugin_trust(dst, args.yes)
+    result = load_plugin_from_file(dst, verbose=True, trust=trust)
     if result.status == "loaded":
         print(f"Loaded {result.short_id!r}")
         return EXIT_OK
     print(f"{result.status.capitalize()}: {result.error}", file=sys.stderr)
-    return (EXIT_INVALID_INPUT if result.status == "skipped"
+    return (EXIT_INVALID_INPUT if result.status in ("skipped", "pending")
             else EXIT_UNEXPECTED)
 
 # ---------------------------------------------------------------------------
@@ -1023,7 +1073,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pl_load.add_argument("--force", action="store_true",
                            help="Overwrite if a plugin with the same "
                                 "filename exists.")
+    p_pl_load.add_argument("--yes", action="store_true",
+                           help="Approve the plugin without asking "
+                                "(required in non-interactive sessions).")
     p_pl_load.set_defaults(func=cmd_plugins_load)
+
+    p_pl_trust = pl_sub.add_parser(
+        "trust", help="Approve a plugin that is awaiting approval.",
+    )
+    p_pl_trust.add_argument(
+        "path", help="Plugin file name (in the plugins directory) or path.")
+    p_pl_trust.add_argument("--yes", action="store_true",
+                            help="Approve without asking.")
+    p_pl_trust.set_defaults(func=cmd_plugins_trust)
 
     p_sens = sub.add_parser(
         "sensitivity",

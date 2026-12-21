@@ -15,6 +15,25 @@ import webbrowser
 from pathlib import Path
 
 
+def _run_plugin_worker() -> None:
+    """``WDS_Optimizer.exe --plugin-worker <worker_main.py>``.
+
+    The plugin sandbox starts its worker by re-running this executable
+    (a frozen build has no separate Python interpreter).  Runs the
+    bundled worker script with the bundled numpy and exits; it must
+    happen before anything heavy (Streamlit, WNTR) is imported.
+    """
+    import runpy
+    script = sys.argv[2]
+    sys.argv = [script]
+    runpy.run_path(script, run_name="__main__")
+    raise SystemExit(0)
+
+
+if len(sys.argv) >= 3 and sys.argv[1] == "--plugin-worker":
+    _run_plugin_worker()
+
+
 def _resource_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))

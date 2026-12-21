@@ -88,7 +88,7 @@ from wds_optimizer.history import (
 )
 from wds_optimizer.plugins import (
     discover_plugins, get_plugin_short_ids, last_report,
-    load_plugin_from_file, plugins_dir, reset_plugins,
+    load_plugin_from_file, plugins_dir, reset_plugins, trust_plugin,
 )
 
 # =====================================================================
@@ -813,7 +813,12 @@ def _render_plugin_source(run_fn) -> None:
     """Show the source code of a plugin's run() function, read-only."""
     try:
         import inspect
-        source = inspect.getsource(run_fn)
+        plugin_file = getattr(run_fn, "_wds_plugin_path", None)
+        if plugin_file:   # sandboxed plugin: show the file, not the wrapper
+            from pathlib import Path as _Path
+            source = _Path(plugin_file).read_text(encoding="utf-8")
+        else:
+            source = inspect.getsource(run_fn)
         st.code(source, language="python")
     except (OSError, TypeError) as e:
         st.caption(f"Source not available: {e}")
@@ -830,9 +835,10 @@ def _render_plugins_panel() -> None:
     # ---- First-time security warning ----
     if not st.session_state.get("_plugins_security_ack"):
         st.warning(
-            "⚠ Plugins are Python code with full system access. "
-            "Only install plugins from sources you trust. "
-            "There is no sandbox in v0.5."
+            "⚠ Plugins are Python code. They run in a separate, limited "
+            "process and a plugin file only runs after you approve that "
+            "exact file, but it still has your account's permissions. "
+            "Only approve plugins from sources you trust."
         )
         ack = st.checkbox(
             "I understand and accept the risk.",
@@ -882,14 +888,15 @@ def _render_plugins_panel() -> None:
     )
     if uploaded is not None:
         if st.button(
-            "Install uploaded plugin",
+            "Install & approve uploaded plugin",
             key="plugins_install_upload", width="stretch",
         ):
             try:
                 pdir.mkdir(parents=True, exist_ok=True)
                 dst = pdir / uploaded.name
                 dst.write_bytes(uploaded.getvalue())
-                result = load_plugin_from_file(dst, verbose=False)
+                result = load_plugin_from_file(
+                    dst, verbose=False, trust=True)
                 if result.status == "loaded":
                     st.success(f"Loaded {result.short_id}")
                     # Refresh the cached report
@@ -915,6 +922,25 @@ def _render_plugins_panel() -> None:
             st.markdown(f"- `{sid}` — {display}")
     else:
         st.caption("No plugins loaded.")
+
+    # ---- Files waiting for the user's approval (never executed) ----
+    if report.pending:
+        st.markdown(f"**Awaiting approval ({len(report.pending)})**")
+        st.caption("These files have not been run. Approve a file only "
+                   "if you trust where it came from; editing a file "
+                   "asks again.")
+        for i, (path, _msg) in enumerate(report.pending):
+            pc1, pc2 = st.columns([3, 1])
+            pc1.caption(f"`{Path(path).name}`")
+            if pc2.button("Approve", key=f"plugins_approve_{i}"):
+                try:
+                    trust_plugin(path)
+                    reset_plugins()
+                    st.session_state._plugins_report = discover_plugins(
+                        verbose=False)
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Approval failed: {type(e).__name__}: {e}")
 
     # ---- Errors from last discovery ----
     if report.failed:

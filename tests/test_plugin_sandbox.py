@@ -441,11 +441,13 @@ def clean_plugins(tmp_path, monkeypatch):
     plugins_mod._reset_for_tests()
 
 
-def test_sample_plugin_runs_unchanged_in_sandbox(problem, config, monkeypatch):
+def test_sample_plugin_runs_unchanged_in_sandbox(
+        clean_plugins, problem, config, monkeypatch):
     monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
-    result = plugins_mod.load_plugin_from_file(REPO / "plugins" / "sample_plugin.py")
+    result = plugins_mod.load_plugin_from_file(
+        REPO / "plugins" / "sample_plugin.py", trust=True)
     try:
-        assert result.status == "loaded"
+        assert result.status == "loaded", result.error
         run = ALGORITHM_REGISTRY["MyRandomSearch"]["run"]
         assert getattr(run, "_wds_sandboxed", False)
         meta = {}
@@ -458,9 +460,21 @@ def test_sample_plugin_runs_unchanged_in_sandbox(problem, config, monkeypatch):
         plugins_mod._reset_for_tests()
 
 
-def test_sandbox_is_opt_in_in_m1(clean_plugins, monkeypatch):
+def test_sandbox_is_on_by_default_and_can_be_disabled(monkeypatch):
+    from wds_optimizer.plugin_sandbox import sandbox_enabled
     monkeypatch.delenv("WDS_PLUGIN_SANDBOX", raising=False)
-    result = plugins_mod.load_plugin_from_file(REPO / "plugins" / "sample_plugin.py")
+    assert sandbox_enabled() is True
+    for off in ("0", "false", "OFF", "no"):
+        monkeypatch.setenv("WDS_PLUGIN_SANDBOX", off)
+        assert sandbox_enabled() is False
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
+    assert sandbox_enabled() is True
+
+
+def test_legacy_in_process_loading_when_disabled(clean_plugins, monkeypatch):
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "0")
+    result = plugins_mod.load_plugin_from_file(
+        REPO / "plugins" / "sample_plugin.py")
     try:
         assert result.status == "loaded"
         run = ALGORITHM_REGISTRY["MyRandomSearch"]["run"]
@@ -695,3 +709,302 @@ def test_win_timeout_kills_the_whole_process_tree(tmp_path, problem, config):
     while _pid_alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert not _pid_alive(pid)
+
+
+# ---------------------------------------------------------------------
+#  M3: soft guard inside the worker
+# ---------------------------------------------------------------------
+
+MINIMAL_OK = HEADER + """
+    def run(problem, config, *, progress_callback=None,
+            cancel_callback=None, meta=None):
+        {extra}
+        nvar = len(problem["VariablePipes"])
+        pop = np.full((nvar, 1), 3, dtype=int)
+        evaluate_population(pop, problem, {{}})
+        pos = problem["InitialD"].copy()
+        pos[problem["VariablePipes"]] = problem["D"][3]
+        return 0.0, pos, None, True
+"""
+
+
+def minimal_plugin(tmp_path, extra: str):
+    return write_plugin(tmp_path, MINIMAL_OK.format(extra=extra))
+
+
+@pytest.mark.parametrize("extra", [
+    "import subprocess; subprocess.run(['echo', 'x'])",
+    "import os; os.system('echo x')",
+    "import socket; socket.socket().connect(('127.0.0.1', 9))",
+])
+def test_guard_blocks_processes_and_network(tmp_path, problem, config, extra):
+    path = minimal_plugin(tmp_path, extra)
+    with pytest.raises(PluginRuntimeError,
+                       match="blocked by the plugin sandbox guard"):
+        run_plugin_sandboxed(path, problem, config,
+                             limits=SandboxLimits(use_job_object=False))
+
+
+def test_guard_blocks_writes_outside_work_folder(tmp_path, problem, config):
+    target = tmp_path / "evil.txt"
+    path = minimal_plugin(
+        tmp_path, f"open(r'{target}', 'w').write('x')")
+    with pytest.raises(PluginRuntimeError, match="blocked by the plugin"):
+        run_plugin_sandboxed(path, problem, config)
+    assert not target.exists()
+
+
+def test_guard_blocks_deleting_outside_files(tmp_path, problem, config):
+    victim = tmp_path / "keep.txt"
+    victim.write_text("keep")
+    path = minimal_plugin(tmp_path, f"import os; os.remove(r'{victim}')")
+    with pytest.raises(PluginRuntimeError, match="blocked by the plugin"):
+        run_plugin_sandboxed(path, problem, config)
+    assert victim.read_text() == "keep"
+
+
+def test_guard_allows_reads_and_the_work_folder(tmp_path, problem, config):
+    path = minimal_plugin(
+        tmp_path,
+        "open('scratch.txt', 'w').write('hi'); "
+        "assert open('scratch.txt').read() == 'hi'; "
+        "open(__file__).read(); "
+        "import tempfile; tempfile.NamedTemporaryFile().close()")
+    score, *_ = run_plugin_sandboxed(path, problem, config)
+    assert np.isfinite(score)
+
+
+def test_guard_can_be_disabled(tmp_path, problem, config):
+    target = tmp_path / "allowed.txt"
+    path = minimal_plugin(tmp_path, f"open(r'{target}', 'w').write('x')")
+    run_plugin_sandboxed(path, problem, config,
+                         limits=SandboxLimits(guard_enabled=False))
+    assert target.exists()
+
+
+# ---------------------------------------------------------------------
+#  M3: consent store and inspection cache
+# ---------------------------------------------------------------------
+
+def test_consent_store_roundtrip_and_hash(tmp_path):
+    from wds_optimizer.plugin_sandbox.consent import (
+        ConsentStore, file_sha256)
+    f = tmp_path / "a.py"
+    f.write_text("x = 1")
+    sha = file_sha256(f)
+    store = ConsentStore(tmp_path)
+    assert not store.is_trusted(sha)
+    store.trust(sha, "a.py")
+    assert store.is_trusted(sha) and sha in store.all()
+    f.write_text("x = 2")                       # edited -> new hash
+    assert not store.is_trusted(file_sha256(f))
+    assert store.revoke(sha) and not store.is_trusted(sha)
+    assert store.revoke(sha) is False
+
+
+def test_consent_and_cache_survive_corrupt_files(tmp_path):
+    from wds_optimizer.plugin_sandbox.consent import (
+        ConsentStore, InspectCache)
+    (tmp_path / "plugin_consent.json").write_text("{not json")
+    (tmp_path / "plugin_inspect_cache.json").write_text("[1, 2")
+    assert ConsentStore(tmp_path).all() == {}
+    assert InspectCache(tmp_path).get("x") is None
+    ConsentStore(tmp_path).trust("abc", "p.py")     # recovers
+    assert ConsentStore(tmp_path).is_trusted("abc")
+    cache = InspectCache(tmp_path)
+    cache.put("abc", {"ok": True})
+    assert cache.get("abc") == {"ok": True}
+
+
+# ---------------------------------------------------------------------
+#  M3: inspect_plugin (the host never imports plugin files)
+# ---------------------------------------------------------------------
+
+def test_inspect_reports_metadata(tmp_path):
+    from wds_optimizer.plugin_sandbox import inspect_plugin
+    info = inspect_plugin(REPO / "plugins" / "sample_plugin.py")
+    assert info["ok"] and info["has_meta"] and info["has_run"]
+    assert info["meta"]["short_id"] == "MyRandomSearch"
+    assert "progress_callback" in info["run_info"]["names"]
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("def run(:\n", "Syntax error at line 1"),
+    ("raise ValueError('boom')\n", "ValueError: boom"),
+    ("import os\nos.system('echo x')\n", "blocked by the plugin sandbox"),
+    ("from wds_optimizer.api import run_optimization\n",
+     "not available inside the plugin sandbox"),
+    ("from wds_optimizer.optimization.evaluate import evaluate_population\n"
+     "evaluate_population([[0]], {}, {})\n", "being loaded"),
+])
+def test_inspect_reports_import_failures(tmp_path, body, expected):
+    from wds_optimizer.plugin_sandbox import inspect_plugin
+    info = inspect_plugin(write_plugin(tmp_path, body))
+    assert info["ok"] is False
+    assert expected in info["error"]
+
+
+def test_inspect_times_out_on_import_time_loop(tmp_path):
+    from wds_optimizer.plugin_sandbox import inspect_plugin
+    path = write_plugin(tmp_path, "while True:\n    pass\n")
+    with pytest.raises(SandboxTimeout):
+        inspect_plugin(path, limits=SandboxLimits(inspect_timeout_s=1.0))
+
+
+# ---------------------------------------------------------------------
+#  M3: plugin loading with consent
+# ---------------------------------------------------------------------
+
+_sample_ns: dict = {}
+exec(compile((REPO / "plugins" / "sample_plugin.py").read_text(
+    encoding="utf-8"), "sample_plugin.py", "exec"), _sample_ns)
+
+
+def meta_text(short_id="Sbx", **overrides) -> str:
+    """A complete, valid ALGORITHM_META assignment (from the sample)."""
+    meta = dict(_sample_ns["ALGORITHM_META"])
+    meta.update(short_id=short_id, params=[])
+    meta.update(overrides)
+    return "ALGORITHM_META = " + repr(meta) + "\n"
+
+
+VALID_META = meta_text()
+VALID_RUN = """
+def run(problem, config, *, progress_callback=None,
+        cancel_callback=None, meta=None):
+    return 0.0, None, None, True
+"""
+
+
+@pytest.fixture
+def sandboxed(clean_plugins, monkeypatch):
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
+    return clean_plugins
+
+
+def test_unapproved_plugin_is_pending_and_never_executed(
+        sandboxed, tmp_path):
+    marker = tmp_path / "ran.txt"
+    f = sandboxed / "p.py"
+    f.write_text(VALID_META + VALID_RUN
+                 + f"\nopen(r'{marker}', 'w').write('x')\n")
+    result = plugins_mod.load_plugin_from_file(f)
+    assert result.status == "pending" and result.sha256
+    assert not marker.exists()
+    assert "Sbx" not in ALGORITHM_REGISTRY
+    report = plugins_mod.discover_plugins()
+    assert [Path(p).name for p, _ in report.pending] == ["p.py"]
+    assert not marker.exists()
+
+
+def test_approved_plugin_loads_without_running_in_host(sandboxed):
+    import builtins
+    f = sandboxed / "p.py"
+    f.write_text("import builtins\nbuiltins._WDS_LEAK = True\n"
+                 + VALID_META + VALID_RUN)
+    result = plugins_mod.load_plugin_from_file(f, trust=True)
+    assert result.status == "loaded", result.error
+    assert plugins_mod.is_plugin_trusted(f)
+    assert not hasattr(builtins, "_WDS_LEAK")   # ran only in the worker
+    assert getattr(ALGORITHM_REGISTRY["Sbx"]["run"], "_wds_sandboxed")
+
+
+def test_inspection_is_cached_and_edit_requires_new_approval(
+        sandboxed, monkeypatch):
+    f = sandboxed / "p.py"
+    f.write_text(VALID_META + VALID_RUN)
+    assert plugins_mod.load_plugin_from_file(f, trust=True).status == "loaded"
+
+    plugins_mod.reset_plugins()
+    monkeypatch.setattr(
+        plugins_mod, "inspect_plugin",
+        lambda *a, **k: pytest.fail("worker should not be started again"))
+    assert plugins_mod.load_plugin_from_file(f).status == "loaded"
+
+    plugins_mod.reset_plugins()
+    f.write_text(VALID_META + VALID_RUN + "\n# edited\n")
+    assert plugins_mod.load_plugin_from_file(f).status == "pending"
+
+
+def test_discovery_after_trust_loads_the_plugin(sandboxed):
+    f = sandboxed / "p.py"
+    f.write_text(VALID_META + VALID_RUN)
+    assert plugins_mod.discover_plugins().pending
+    plugins_mod.trust_plugin(f)
+    plugins_mod.reset_plugins()
+    report = plugins_mod.discover_plugins()
+    assert report.loaded == ["Sbx"] and not report.pending
+
+
+@pytest.mark.parametrize("body, status, expected", [
+    ("def run(:\n", "failed", "Syntax error at line 1"),
+    (VALID_RUN, "failed", "missing ALGORITHM_META"),
+    (meta_text(api_version=99) + VALID_RUN, "skipped", "api_version=99"),
+    (VALID_META, "failed", "missing callable 'run'"),
+    (VALID_META + "def run(a):\n    pass\n", "failed", "at least"),
+    (VALID_META + "def run(problem, config):\n    pass\n", "failed",
+     "missing keyword arguments"),
+    (VALID_META + "raise RuntimeError('at import')\n", "failed",
+     "RuntimeError: at import"),
+])
+def test_validation_errors_match_in_process_behaviour(
+        sandboxed, body, status, expected):
+    f = sandboxed / "p.py"
+    f.write_text(body)
+    result = plugins_mod.load_plugin_from_file(f, trust=True)
+    assert result.status == status
+    assert expected in result.error
+
+
+def test_loaded_sandboxed_plugin_runs(sandboxed, problem, config):
+    f = sandboxed / "rs.py"
+    f.write_text(meta_text("RS") + textwrap.dedent(HONEST))
+    assert plugins_mod.load_plugin_from_file(f, trust=True).status == "loaded"
+    run = ALGORITHM_REGISTRY["RS"]["run"]
+    score, pos, conv, feasible = run(problem, config, meta={})
+    assert np.isfinite(score) and pos.shape == (NVAR + 1,)
+
+
+# ---------------------------------------------------------------------
+#  M3: frozen build / launcher dispatch
+# ---------------------------------------------------------------------
+
+def test_launcher_runs_the_worker(tmp_path, problem, config):
+    path = write_plugin(tmp_path, HONEST)
+    cmd = [sys.executable, str(REPO / "launcher.py"), "--plugin-worker",
+           str(SANDBOX_SRC / "worker_main.py")]
+    score, *_ = run_plugin_sandboxed(path, problem, config,
+                                     _worker_command=cmd)
+    assert np.isfinite(score)
+
+
+def test_frozen_command_uses_the_bundled_worker(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    cmd = host_mod._default_command()
+    assert cmd[1] == "--plugin-worker"
+    assert Path(cmd[2]) == (tmp_path / "wds_optimizer" / "plugin_sandbox"
+                            / "worker_main.py")
+
+
+# ---------------------------------------------------------------------
+#  M3: CLI
+# ---------------------------------------------------------------------
+
+def test_cli_load_requires_approval_and_trust_command(
+        sandboxed, tmp_path, capsys, monkeypatch):
+    from wds_optimizer import cli
+    src = tmp_path / "src" / "cli_plug.py"
+    src.parent.mkdir()
+    src.write_text(meta_text("CliP") + VALID_RUN)
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    rc = cli.main(["plugins", "load", str(src)])
+    assert rc != 0 and "ALGORITHM_REGISTRY" not in capsys.readouterr().out
+    assert "CliP" not in ALGORITHM_REGISTRY            # copied, not run
+
+    assert cli.main(["plugins", "list"]) == 0
+    assert "Awaiting approval" in capsys.readouterr().out
+
+    assert cli.main(["plugins", "trust", "cli_plug.py", "--yes"]) == 0
+    assert "CliP" in ALGORITHM_REGISTRY

@@ -27,12 +27,19 @@ land in ``config.extra[short_id]`` and are read inside run() as:
 Security
 --------
 Plugins are arbitrary Python code with the permissions of the current
-user.  Only install plugins from sources you trust.  With
-WDS_PLUGIN_SANDBOX=1 a plugin's run() executes in a separate process
-(see wds_optimizer.plugin_sandbox) that cannot report results: the host
-evaluates every candidate itself.  This is a guardrail, not a hard
-security boundary.  Importing the plugin file for ALGORITHM_META still
-happens in this process.
+user.  Only install plugins from sources you trust.
+
+Since M3 of the plugin sandbox (``WDS_PLUGIN_SANDBOX=0`` turns it off):
+
+* a plugin file is neither imported nor run until the user approved that
+  exact file (SHA-256 of its content, see ``plugin_sandbox.consent``);
+  an unapproved file is reported as *pending*;
+* the file is imported only inside a worker process, never in the app;
+* ``run()`` executes in that worker, which cannot report results (the
+  app evaluates every candidate itself), runs under a Windows Job Object
+  with memory/process limits and a soft audit-hook guard.
+
+This is a guardrail, not a hard security boundary.
 
 A malformed or failing plugin never crashes the app: every step
 (import, META validation, signature check, register) is wrapped in
@@ -54,7 +61,11 @@ from .algorithms.registry import (
     _validate_meta,
     register,
 )
-from .plugin_sandbox import make_sandboxed_run, sandbox_enabled
+from .plugin_sandbox import (
+    SandboxError, make_sandboxed_run, sandbox_enabled,
+)
+from .plugin_sandbox.consent import ConsentStore, InspectCache, file_sha256
+from .plugin_sandbox.host import inspect_plugin
 
 
 CURRENT_API_VERSION = 1
@@ -64,9 +75,10 @@ _REQUIRED_RUN_KWARGS = ("progress_callback", "cancel_callback", "meta")
 @dataclass
 class LoadResult:
     """Result of loading one plugin file."""
-    status: str              # "loaded" | "skipped" | "failed"
+    status: str              # "loaded" | "skipped" | "failed" | "pending"
     short_id: str = ""
     error: str = ""
+    sha256: str = ""         # set for sandboxed loads
 
 
 @dataclass
@@ -76,6 +88,7 @@ class PluginLoadReport:
     loaded: list[str] = field(default_factory=list)
     failed: list[tuple[str, str]] = field(default_factory=list)
     skipped: list[tuple[str, str]] = field(default_factory=list)
+    pending: list[tuple[str, str]] = field(default_factory=list)  # need approval
     warnings: list[str] = field(default_factory=list)
 
 
@@ -188,116 +201,217 @@ def _check_param_maps_to(meta: dict) -> None:
 #  Load one file
 # ---------------------------------------------------------------------
 
-def load_plugin_from_file(path: str | Path, *, verbose: bool = False) -> LoadResult:
-    """Load, validate, and register one plugin file.
+def _note(name: str, msg: str, verbose: bool) -> None:
+    if verbose:
+        print(f"[plugins] {name}: {msg}", file=sys.stderr)
 
-    Never raises on file-level problems; returns a LoadResult with
-    status "loaded" / "skipped" / "failed" and a human-readable error.
-    """
-    path = Path(path)
-    name = path.name
 
-    # ---- Import ----
-    try:
-        module = _import_module_from_path(path)
-    except SyntaxError as e:
-        msg = f"Syntax error at line {e.lineno}: {e.msg}"
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
-        return LoadResult("failed", error=msg)
-    except Exception as e:
-        msg = f"{type(e).__name__}: {e}"
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
-        return LoadResult("failed", error=msg)
+def _check_run_info(info: Optional[dict]) -> None:
+    """Same rules as ``_check_run_signature``, from the worker's report."""
+    if not info or not info.get("introspectable", False):
+        return  # cannot introspect: trust the user
+    if int(info.get("positional", 0)) < 2:
+        raise ValueError(
+            "run() must accept at least (problem, config) as the first "
+            "two positional arguments"
+        )
+    if not info.get("has_var_kw"):
+        names = info.get("names", [])
+        missing = [k for k in _REQUIRED_RUN_KWARGS if k not in names]
+        if missing:
+            raise ValueError(
+                f"run() is missing keyword arguments {missing}; add them "
+                f"or accept **kwargs"
+            )
 
-    # ---- Required exports ----
-    if not hasattr(module, "ALGORITHM_META"):
-        msg = "missing ALGORITHM_META dictionary"
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
-        return LoadResult("failed", error=msg)
-    meta = module.ALGORITHM_META
 
-    # Extract short_id early so subsequent checks (api_version skip,
-    # collision) can reference it without re-parsing meta.
+def _validate_loaded(name: str, meta, has_run: bool, check_signature,
+                     verbose: bool) -> Optional[LoadResult]:
+    """Checks shared by both load paths; ``None`` means "valid"."""
     short_id = meta.get("short_id", "")
     if not isinstance(short_id, str) or not short_id:
         msg = "ALGORITHM_META['short_id'] must be a non-empty string"
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
+        _note(name, msg, verbose)
         return LoadResult("failed", error=msg)
 
-    if not hasattr(module, "run") or not callable(module.run):
+    if not has_run:
         msg = "missing callable 'run' function"
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
+        _note(name, msg, verbose)
         return LoadResult("failed", error=msg)
 
-    # ---- api_version ----
     if "api_version" not in meta:
         msg = "ALGORITHM_META is missing 'api_version' (current: 1)"
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
+        _note(name, msg, verbose)
         return LoadResult("failed", error=msg)
     if meta["api_version"] != CURRENT_API_VERSION:
         msg = (
             f"api_version={meta['api_version']} is not supported "
             f"(current: {CURRENT_API_VERSION})"
         )
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
+        _note(name, msg, verbose)
         return LoadResult("skipped", short_id=short_id, error=msg)
 
-    # ---- short_id collision ----
     if short_id in ALGORITHM_REGISTRY:
         if short_id in _PLUGIN_SHORT_IDS:
             msg = f"already loaded as {short_id!r}"
         else:
             msg = f"short_id {short_id!r} collides with an existing algorithm"
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
+        _note(name, msg, verbose)
         return LoadResult("skipped", short_id=short_id, error=msg)
 
-    # ---- META validation (uses registry's _validate_meta) ----
     try:
         _validate_meta(meta)
-    except ValueError as e:
-        msg = str(e)
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
-        return LoadResult("failed", error=msg)
-
-    # ---- Plugin-specific rules ----
-    try:
         _check_param_maps_to(meta)
-        _check_run_signature(module.run)
+        check_signature()
     except ValueError as e:
         msg = str(e)
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
+        _note(name, msg, verbose)
         return LoadResult("failed", error=msg)
+    return None
 
-    # ---- Register ----
-    run_fn = module.run
-    if sandbox_enabled():
-        # Opt-in (WDS_PLUGIN_SANDBOX=1) in M1: the plugin executes in a
-        # child process and never reports results itself.  Note the file
-        # was still imported above to read ALGORITHM_META; moving that
-        # step into the worker is planned for M3.
-        run_fn = make_sandboxed_run(path, short_id, original_run=module.run)
+
+def _register(name: str, short_id: str, run_fn, meta: dict,
+              verbose: bool) -> LoadResult:
     try:
         register(short_id, run=run_fn, meta=meta)
     except ValueError as e:
         msg = str(e)
-        if verbose:
-            print(f"[plugins] {name}: {msg}", file=sys.stderr)
+        _note(name, msg, verbose)
         return LoadResult("failed", error=msg)
-
     _PLUGIN_SHORT_IDS.add(short_id)
     if verbose:
         print(f"[plugins] loaded {short_id!r} from {name}")
     return LoadResult("loaded", short_id=short_id)
+
+
+def _state_dir() -> Path:
+    """Consent and inspection caches live next to the plugin files."""
+    return plugins_dir()
+
+
+def trust_plugin(path: str | Path) -> str:
+    """Record the user's approval of this exact file; returns its hash.
+
+    Callers must only use this after an explicit user action (CLI
+    confirmation, GUI button).
+    """
+    path = Path(path)
+    sha = file_sha256(path)
+    ConsentStore(_state_dir()).trust(sha, path.name)
+    return sha
+
+
+def is_plugin_trusted(path: str | Path) -> bool:
+    try:
+        return ConsentStore(_state_dir()).is_trusted(file_sha256(path))
+    except OSError:
+        return False
+
+
+def revoke_plugin(path: str | Path) -> bool:
+    return ConsentStore(_state_dir()).revoke(file_sha256(path))
+
+
+def load_plugin_from_file(path: str | Path, *, verbose: bool = False,
+                          trust: bool = False) -> LoadResult:
+    """Load, validate, and register one plugin file.
+
+    Never raises on file-level problems; returns a LoadResult with
+    status "loaded" / "skipped" / "failed" / "pending" and a
+    human-readable error.  With the sandbox on (default) an unapproved
+    file is "pending" and is not executed in any way; pass
+    ``trust=True`` only after the user explicitly approved this file.
+    """
+    path = Path(path)
+    if sandbox_enabled():
+        return _load_sandboxed(path, verbose=verbose, trust=trust)
+    return _load_in_process(path, verbose=verbose)
+
+
+def _load_sandboxed(path: Path, *, verbose: bool, trust: bool) -> LoadResult:
+    name = path.name
+    try:
+        sha = file_sha256(path)
+    except OSError as e:
+        msg = f"{type(e).__name__}: {e}"
+        _note(name, msg, verbose)
+        return LoadResult("failed", error=msg)
+
+    store = ConsentStore(_state_dir())
+    if not store.is_trusted(sha):
+        if not trust:
+            msg = ("not approved yet; the file has not been executed. "
+                   "Approve it to load this plugin")
+            _note(name, msg, verbose)
+            return LoadResult("pending", error=msg, sha256=sha)
+        store.trust(sha, name)
+
+    cache = InspectCache(_state_dir())
+    info = cache.get(sha)
+    if info is None:
+        try:
+            info = inspect_plugin(path)
+        except SandboxError as e:
+            msg = f"could not load in the sandbox: {e}"
+            _note(name, msg, verbose)
+            return LoadResult("failed", error=msg, sha256=sha)
+        if info.get("ok"):
+            cache.put(sha, info)
+
+    if not info.get("ok"):
+        msg = str(info.get("error", "plugin failed to load"))
+        _note(name, msg, verbose)
+        return LoadResult("failed", error=msg, sha256=sha)
+
+    if not info.get("has_meta"):
+        msg = "missing ALGORITHM_META dictionary"
+        _note(name, msg, verbose)
+        return LoadResult("failed", error=msg, sha256=sha)
+    meta = info.get("meta")
+    if not isinstance(meta, dict):
+        msg = "ALGORITHM_META must be a dictionary"
+        _note(name, msg, verbose)
+        return LoadResult("failed", error=msg, sha256=sha)
+
+    problem = _validate_loaded(
+        name, meta, bool(info.get("has_run")),
+        lambda: _check_run_info(info.get("run_info")), verbose)
+    if problem is not None:
+        problem.sha256 = sha
+        return problem
+
+    run_fn = make_sandboxed_run(path, meta["short_id"])
+    result = _register(name, meta["short_id"], run_fn, meta, verbose)
+    result.sha256 = sha
+    return result
+
+
+def _load_in_process(path: Path, *, verbose: bool) -> LoadResult:
+    """Legacy path (``WDS_PLUGIN_SANDBOX=0``): import in this process."""
+    name = path.name
+    try:
+        module = _import_module_from_path(path)
+    except SyntaxError as e:
+        msg = f"Syntax error at line {e.lineno}: {e.msg}"
+        _note(name, msg, verbose)
+        return LoadResult("failed", error=msg)
+    except Exception as e:
+        msg = f"{type(e).__name__}: {e}"
+        _note(name, msg, verbose)
+        return LoadResult("failed", error=msg)
+
+    if not hasattr(module, "ALGORITHM_META"):
+        msg = "missing ALGORITHM_META dictionary"
+        _note(name, msg, verbose)
+        return LoadResult("failed", error=msg)
+    meta = module.ALGORITHM_META
+
+    problem = _validate_loaded(
+        name, meta, hasattr(module, "run") and callable(module.run),
+        lambda: _check_run_signature(module.run), verbose)
+    if problem is not None:
+        return problem
+    return _register(name, meta["short_id"], module.run, meta, verbose)
 
 
 # ---------------------------------------------------------------------
@@ -347,6 +461,8 @@ def discover_plugins(*, verbose: bool = False) -> PluginLoadReport:
         result = load_plugin_from_file(py, verbose=verbose)
         if result.status == "loaded":
             report.loaded.append(result.short_id)
+        elif result.status == "pending":
+            report.pending.append((str(py), result.error))
         elif result.status == "skipped":
             report.skipped.append((str(py), result.error))
         else:
