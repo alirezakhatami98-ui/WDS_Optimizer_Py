@@ -5,7 +5,9 @@ machinery: protocol, worker, limits, cancellation and result integrity.
 """
 from __future__ import annotations
 
+import os
 import struct
+import sys
 import textwrap
 import time
 from pathlib import Path
@@ -22,7 +24,7 @@ from wds_optimizer.plugin_sandbox import (
     make_sandboxed_run, run_plugin_sandboxed,
 )
 from wds_optimizer.plugin_sandbox import host as host_mod
-from wds_optimizer.plugin_sandbox import protocol
+from wds_optimizer.plugin_sandbox import jobobject, protocol
 
 REPO = Path(__file__).resolve().parents[1]
 SANDBOX_SRC = REPO / "src" / "wds_optimizer" / "plugin_sandbox"
@@ -479,3 +481,217 @@ def test_wrapper_keeps_source_for_the_gui_viewer(tmp_path):
     wrapped = make_sandboxed_run(path, "X", original_run=ns["run"])
     assert wrapped._wds_sandboxed is True
     assert "return 1, None, None, True" in inspect.getsource(wrapped)
+
+
+# ---------------------------------------------------------------------
+#  M2: Job Object plumbing (cross-platform, with a fake job)
+# ---------------------------------------------------------------------
+
+class FakeJob:
+    def __init__(self, *, peak=0, fail_assign=False):
+        self.peak, self.fail_assign = peak, fail_assign
+        self.assigned_pid = None
+        self.active_limit = None
+        self.terminated = self.closed = False
+
+    def assign(self, pid):
+        if self.fail_assign:
+            raise OSError("access denied (fake)")
+        self.assigned_pid = pid
+
+    def active_processes(self):
+        return 1
+
+    def limit_active_processes(self, n):
+        self.active_limit = n
+
+    def peak_process_memory(self):
+        return self.peak
+
+    def terminate(self, exit_code=1):
+        self.terminated = True
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def fake_job(monkeypatch):
+    holder = {}
+
+    def install(**kwargs):
+        holder["job"] = FakeJob(**kwargs)
+        monkeypatch.setattr(jobobject, "create_job",
+                            lambda **kw: holder["job"])
+        return holder["job"]
+    return install
+
+
+def test_job_lifecycle(tmp_path, problem, config, fake_job):
+    job = fake_job()
+    path = write_plugin(tmp_path, HONEST)
+    meta = {}
+    run_plugin_sandboxed(path, problem, config, meta=meta)
+    assert isinstance(job.assigned_pid, int)
+    assert job.active_limit == 1          # locked after the worker's hello
+    assert job.terminated and job.closed
+    sb = meta["extra"]["sandbox"]
+    assert sb["process_limits"] == "job_object"
+    assert sb["warnings"] == []
+
+
+def test_job_is_cleaned_up_after_failures(tmp_path, problem, config, fake_job):
+    job = fake_job()
+    path = write_plugin(tmp_path, """
+    def run(problem, config, **kw):
+        raise ValueError("boom")
+    """)
+    with pytest.raises(PluginRuntimeError):
+        run_plugin_sandboxed(path, problem, config)
+    assert job.terminated and job.closed
+
+
+def test_job_assign_failure_degrades_with_warning(
+        tmp_path, problem, config, fake_job):
+    job = fake_job(fail_assign=True)
+    path = write_plugin(tmp_path, HONEST)
+    meta = {}
+    run_plugin_sandboxed(path, problem, config, meta=meta)
+    sb = meta["extra"]["sandbox"]
+    assert sb["process_limits"] == "none"
+    assert any("process limits unavailable" in w for w in sb["warnings"])
+    assert job.closed
+
+
+def test_memory_error_under_cap_is_reported_as_limit(
+        tmp_path, problem, config, fake_job):
+    fake_job()
+    path = write_plugin(tmp_path, """
+    def run(problem, config, **kw):
+        raise MemoryError()
+    """)
+    with pytest.raises(SandboxLimitError, match="memory limit of 2048 MB"):
+        run_plugin_sandboxed(path, problem, config)
+
+
+def test_worker_death_near_cap_is_reported_as_memory(
+        tmp_path, problem, config, fake_job):
+    fake_job(peak=2 * 1024 ** 3)
+    path = write_plugin(tmp_path, """
+    import os
+    def run(problem, config, **kw):
+        os._exit(1)
+    """)
+    with pytest.raises(SandboxLimitError, match="memory limit"):
+        run_plugin_sandboxed(path, problem, config)
+
+
+def test_job_can_be_disabled(tmp_path, problem, config, fake_job):
+    job = fake_job()
+    path = write_plugin(tmp_path, HONEST)
+    run_plugin_sandboxed(path, problem, config,
+                         limits=SandboxLimits(use_job_object=False))
+    assert job.assigned_pid is None
+
+
+def test_limits_from_env(monkeypatch):
+    monkeypatch.setenv("WDS_SANDBOX_MEMORY_MB", "512")
+    monkeypatch.setenv("WDS_SANDBOX_TIMEOUT_S", "12.5")
+    lim = SandboxLimits.from_env()
+    assert lim.memory_limit_bytes == 512 * 1024 * 1024
+    assert lim.wall_timeout_s == 12.5
+    monkeypatch.setenv("WDS_SANDBOX_MEMORY_MB", "abc")
+    assert SandboxLimits.from_env().memory_limit_bytes == 2 * 1024 ** 3
+
+
+@pytest.mark.skipif(os.name == "nt", reason="job objects exist on Windows")
+def test_no_job_object_off_windows():
+    assert jobobject.create_job() is None
+
+
+# ---------------------------------------------------------------------
+#  M2: real Windows Job Object (skipped on other platforms)
+# ---------------------------------------------------------------------
+
+windows_only = pytest.mark.skipif(
+    os.name != "nt", reason="needs a real Windows Job Object")
+
+
+def _pid_alive(pid: int) -> bool:
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    handle = k32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong()
+        k32.GetExitCodeProcess(handle, ctypes.byref(code))
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        k32.CloseHandle(handle)
+
+
+@windows_only
+def test_win_struct_sizes():
+    import ctypes
+    expected = 144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112
+    assert ctypes.sizeof(
+        jobobject.JOBOBJECT_EXTENDED_LIMIT_INFORMATION) == expected
+
+
+@windows_only
+def test_win_real_job_is_applied(tmp_path, problem, config):
+    path = write_plugin(tmp_path, HONEST)
+    meta = {}
+    run_plugin_sandboxed(path, problem, config, meta=meta)
+    sb = meta["extra"]["sandbox"]
+    assert sb["process_limits"] == "job_object", sb["warnings"]
+    assert sb["warnings"] == []
+    assert sb["peak_memory_bytes"] and sb["peak_memory_bytes"] > 0
+
+
+@windows_only
+def test_win_child_processes_are_blocked(tmp_path, problem, config):
+    path = write_plugin(tmp_path, """
+    import subprocess, sys
+    def run(problem, config, **kw):
+        subprocess.Popen([sys.executable, "-c", "pass"]).wait()
+        return 0.0, None, None, True
+    """)
+    with pytest.raises(PluginRuntimeError):
+        run_plugin_sandboxed(path, problem, config)
+
+
+@windows_only
+def test_win_memory_cap_is_enforced(tmp_path, problem, config):
+    path = write_plugin(tmp_path, """
+    def run(problem, config, **kw):
+        blocks = [bytearray(100 * 1024 * 1024) for _ in range(12)]
+        for b in blocks:
+            b[::4096] = b"x" * len(b[::4096])
+        return 0.0, None, None, True
+    """)
+    with pytest.raises(SandboxLimitError, match="memory limit"):
+        run_plugin_sandboxed(
+            path, problem, config,
+            limits=SandboxLimits(memory_limit_bytes=400 * 1024 * 1024))
+
+
+@windows_only
+def test_win_timeout_kills_the_whole_process_tree(tmp_path, problem, config):
+    pidfile = tmp_path / "pid.txt"
+    path = write_plugin(tmp_path, f"""
+    import os
+    def run(problem, config, **kw):
+        open(r"{pidfile}", "w").write(str(os.getpid()))
+        while True:
+            pass
+    """)
+    with pytest.raises(SandboxTimeout):
+        run_plugin_sandboxed(path, problem, config,
+                             limits=SandboxLimits(wall_timeout_s=3.0))
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while _pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not _pid_alive(pid)
