@@ -178,9 +178,9 @@ def test_sandboxed_api_v2_plugin_runs_through_standard_runner(tmp_path):
     assert result.diagnostics["algorithm_specific"]["worker"] is True
     assert result.diagnostics["algorithm_specific"]["nfe_seen"] == 2
     assert result.diagnostics["algorithm_specific"]["n_sim_seen"] == 2
-    assert result.diagnostics["algorithm_specific"]["sandbox"][
-        "process_limits"
-    ] == "none"
+    # Sandbox telemetry is Host-owned; algorithm_specific is reserved for
+    # diagnostics explicitly returned by the plugin.
+    assert "sandbox" not in result.diagnostics["algorithm_specific"]
     assert progress == [{
         "generation": 1,
         "max_generations": 3,
