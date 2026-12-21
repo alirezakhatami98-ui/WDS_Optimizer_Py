@@ -58,7 +58,12 @@ from wds_optimizer.hydraulics.units import (
     velocity_from_si, velocity_to_si,
     diameter_to_display,
 )
-from wds_optimizer.app.network_map import build_network_figure
+from wds_optimizer.app.map_inspector import build_element_inspector
+from wds_optimizer.app.network_map import (
+    add_map_selection_overlay,
+    build_network_figure, validate_map_result_alignment,
+    map_selection_event_state, validate_map_selection,
+)
 from wds_optimizer.app.state import init_state
 from wds_optimizer.app.uploads import read_uploaded
 from wds_optimizer.app.jobs import BackgroundJob
@@ -2792,7 +2797,15 @@ def _job_panel():
             xaxis_title="Generation / Iteration", yaxis_title="Best cost",
             showlegend=False,
         )
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(
+            fig,
+            width="stretch",
+            config={
+                "scrollZoom": True,
+                "displaylogo": False,
+                "modeBarButtonsToAdd": ["resetScale2d"],
+            },
+        )
 
     elif job.kind == "sensitivity":
         if "Phase" not in prog:
@@ -3988,6 +4001,14 @@ def _render_design_hydraulics_tab():
         + ("✓ Converged" if conv_ok else "⚠ Not converged")
     )
 
+def _clear_network_map_selection():
+    """Clear semantic and Plotly selection state without touching the model."""
+    st.session_state.pop("network_map_selected_element", None)
+    st.session_state["_network_map_chart_generation"] = (
+        int(st.session_state.get("_network_map_chart_generation", 0)) + 1
+    )
+
+
 def _render_map_tab():
     if st.session_state.inp_path is None:
         st.info("Load an .inp file first.")
@@ -4000,6 +4021,8 @@ def _render_map_tab():
     pos = None
     Pj_si = None
     Vp_si = None
+    algo = None
+    run_index = None
 
     if experiment is not None and snap is not None:
         st.subheader("Select a run to display")
@@ -4050,6 +4073,18 @@ def _render_map_tab():
     fixed_1based = []
 
     if experiment is not None and snap is not None and pos is not None:
+        try:
+            validate_map_result_alignment(
+                snap["junction_names"], snap["pipe_names"],
+                Pj_si, Vp_si, pos,
+            )
+        except ValueError as exc:
+            st.error(
+                "Cannot display this run on the network map because its "
+                f"result data does not match the network snapshot: {exc}"
+            )
+            return
+
         pressures = {
             n: pressure_from_si(p, units)
             for n, p in zip(snap["junction_names"], Pj_si)
@@ -4084,7 +4119,126 @@ def _render_map_tab():
         show_labels=show_labels,
         units=units,
     )
-    st.plotly_chart(fig, width="stretch")
+    # Keep only a semantic selection identity in session state. A file
+    # replacement at the same path also invalidates the previous selection.
+    inp_file = Path(st.session_state.inp_path)
+    try:
+        file_stat = inp_file.stat()
+        network_token = (
+            str(inp_file.resolve()), file_stat.st_mtime_ns, file_stat.st_size
+        )
+    except OSError:
+        network_token = str(inp_file)
+
+    if st.session_state.get("_network_map_model_token") != network_token:
+        st.session_state["_network_map_model_token"] = network_token
+        st.session_state.pop("network_map_selected_element", None)
+        st.session_state["_network_map_chart_generation"] = (
+            int(st.session_state.get("_network_map_chart_generation", 0)) + 1
+        )
+
+    current_selection = st.session_state.get("network_map_selected_element")
+    if current_selection is not None:
+        valid_selection = validate_map_selection(current_selection, wn)
+        if valid_selection is None:
+            st.session_state.pop("network_map_selected_element", None)
+        else:
+            st.session_state["network_map_selected_element"] = valid_selection
+
+    if current_selection is not None:
+        add_map_selection_overlay(fig, wn, current_selection)
+
+    chart_key = (
+        "network_map_chart_"
+        f"{int(st.session_state.get('_network_map_chart_generation', 0))}"
+    )
+    chart_event = st.plotly_chart(
+        fig,
+        width="stretch",
+        key=chart_key,
+        on_select="rerun",
+        selection_mode="points",
+        config={
+            "scrollZoom": True,
+            "displaylogo": False,
+            "modeBarButtonsToAdd": ["resetScale2d"],
+        },
+    )
+    event_received, selected_element = map_selection_event_state(
+        chart_event, wn
+    )
+    if event_received and selected_element != current_selection:
+        if selected_element is None:
+            st.session_state.pop("network_map_selected_element", None)
+        else:
+            st.session_state["network_map_selected_element"] = selected_element
+        # The figure was built using the previous selection. Rerun now so
+        # the overlay and inspector are rendered from the same new identity.
+        st.rerun()
+
+    persisted_selection = st.session_state.get("network_map_selected_element")
+
+    if persisted_selection is None:
+        st.caption("Select a junction, reservoir, tank, or pipe on the map to inspect its attributes.")
+    else:
+        fixed_names = set()
+        if snap is not None:
+            snapshot_pipe_names = list(snap.get("pipe_names", []))
+            for index in snap.get("FixedPipes", []):
+                try:
+                    fixed_index = int(index)
+                    if 0 <= fixed_index < len(snapshot_pipe_names):
+                        fixed_names.add(snapshot_pipe_names[fixed_index])
+                except (TypeError, ValueError):
+                    continue
+
+        inspector = build_element_inspector(
+            wn,
+            persisted_selection,
+            units=units,
+            pressures=pressures,
+            velocities=velocities,
+            diameters=diameters,
+            fixed_pipe_names=fixed_names if snap is not None else None,
+            pmin=pmin_for_map,
+            pmax=pmax_for_map,
+            run_label=(
+                f"{algo} / run {run_index}"
+                if algo is not None and run_index is not None
+                else "Selected run"
+            ),
+        )
+        if inspector is not None:
+            st.divider()
+            header_col, clear_col = st.columns([5, 1])
+            with header_col:
+                st.subheader(f"Selected element · {inspector['title']}")
+            with clear_col:
+                st.button(
+                    "Clear selection",
+                    key="clear_network_map_selection",
+                    on_click=_clear_network_map_selection,
+                    width="stretch",
+                )
+            for section in inspector["sections"]:
+                st.markdown(f"**{section['title']}**")
+                st.dataframe(
+                    pd.DataFrame(section["fields"]),
+                    width="stretch",
+                    hide_index=True,
+                )
+        else:
+            st.session_state.pop("network_map_selected_element", None)
+
+    diagnostics = (fig.layout.meta or {}).get(
+        "coordinate_diagnostics", []
+    )
+    for diagnostic in diagnostics:
+        st.warning(
+            "The schematic map is partial. " + diagnostic
+            + ". Add valid XY coordinates to the affected elements "
+            "in the input network to display them."
+        )
 
     if experiment is None:
         st.caption(

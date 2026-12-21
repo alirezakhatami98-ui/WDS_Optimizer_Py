@@ -354,3 +354,69 @@ def test_sensitivity_validator_checks_parameter_ranges(app_source):
     assert 'minimum = info.get("min")' in app_source
     assert 'maximum = info.get("max")' in app_source
     assert "math.isfinite(value)" in app_source
+
+
+def test_network_map_enables_scroll_zoom_and_reset(app_source):
+    """The schematic map exposes Plotly zoom and an explicit reset control."""
+    map_start = app_source.index("def _render_map_tab():")
+    map_end = app_source.index("\ndef _render_all_runs_tab():", map_start)
+    map_source = app_source[map_start:map_end]
+
+    assert '"scrollZoom": True' in map_source
+    assert '"displaylogo": False' in map_source
+    assert '"modeBarButtonsToAdd": ["resetScale2d"]' in map_source
+    assert 'st.plotly_chart(' in map_source
+
+
+def test_gui_dependency_sets_require_streamlit_135_or_newer():
+    import tomllib
+    from pathlib import Path
+
+    project_file = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    project = tomllib.loads(project_file.read_text(encoding="utf-8"))
+    optional = project["project"]["optional-dependencies"]
+
+    for extra in ("gui", "dev", "all"):
+        assert "streamlit>=1.35" in optional[extra]
+        assert not any(
+            requirement == "streamlit>=1.30"
+            for requirement in optional[extra]
+        )
+
+
+
+def test_network_map_uses_streamlit_point_selection_and_stable_key(app_source):
+    map_start = app_source.index("def _render_map_tab():")
+    map_end = app_source.index("\ndef _render_all_runs_tab():", map_start)
+    map_source = app_source[map_start:map_end]
+
+    assert 'chart_key = (' in map_source
+    assert 'key=chart_key' in map_source
+    assert 'on_select="rerun"' in map_source
+    assert 'selection_mode="points"' in map_source
+    assert "map_selection_event_state(" in map_source
+    assert "event_received, selected_element" in map_source
+    assert 'st.session_state["network_map_selected_element"]' in map_source
+
+
+
+def test_network_map_renders_read_only_inspector_and_clear_control(app_source):
+    assert "from wds_optimizer.app.map_inspector import build_element_inspector" in app_source
+    assert "build_element_inspector(" in app_source
+    assert 'key="clear_network_map_selection"' in app_source
+    assert 'on_click=_clear_network_map_selection' in app_source
+    assert '_network_map_chart_generation' in app_source
+    assert 'st.dataframe(' in app_source
+
+
+
+def test_network_map_applies_selected_element_overlay(app_source):
+    assert "add_map_selection_overlay" in app_source
+    assert "add_map_selection_overlay(fig, wn, current_selection)" in app_source
+
+
+def test_map_selection_change_forces_consistent_overlay_rerender(app_source):
+    assert "map_selection_event_state(" in app_source
+    assert "if event_received and selected_element != current_selection:" in app_source
+    assert "st.rerun()" in app_source
+    assert "The figure was built using the previous selection." in app_source
