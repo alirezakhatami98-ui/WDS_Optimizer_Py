@@ -51,3 +51,5 @@ temp*/
 *.bin
 temp.inp
 temp.rpt
+# Optimal-design sensitivity study artifacts
+artifacts/optimal_design_sensitivity/

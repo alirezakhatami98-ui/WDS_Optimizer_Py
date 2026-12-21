@@ -129,7 +129,10 @@ def run_sade(problem, config,
         meta["epoch_bests"] = epoch_bests
 
     Conv = np.zeros(MaxGen)
-    ProgressInterval = max(1, MaxGen // 50)
+    # Study runners may request every-generation progress to capture exact
+    # first-feasible generation without changing the normal UI callback rate.
+    every_generation = bool(meta is not None and meta.get("progress_every_generation"))
+    ProgressInterval = 1 if every_generation else max(1, MaxGen // 50)
     ProgressFailed = False
 
     def _draw_params(n):
@@ -147,6 +150,7 @@ def run_sade(problem, config,
     GlobalSol = _discretize(X[:, ib], ND)
     GlobalCost, GlobalViol = EpochCost, EpochViol
     nfe_best = n_evals
+    initial_feasible = bool(GlobalViol == 0.0)
 
     def _partial(G):
         pos = problem["InitialD"].copy()
@@ -292,7 +296,14 @@ def run_sade(problem, config,
                         "MaxGenerations": MaxGen,
                         "BestCost": float(Conv[G]),
                         "Feasible": bool(GlobalViol == 0.0),
-                        "Convergence": Conv[: G + 1].copy(),
+                        "InitialFeasible": initial_feasible,
+                        # Per-generation study callbacks consume this view
+                        # immediately; avoid quadratic history-copy overhead.
+                        "Convergence": (
+                            Conv[: G + 1]
+                            if every_generation
+                            else Conv[: G + 1].copy()
+                        ),
                         "NFE": n_evals,
                         "Cv": cv,
                         "Restarts": len(restart_gens),
