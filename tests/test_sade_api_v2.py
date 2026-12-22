@@ -18,7 +18,7 @@ from wds_optimizer.algorithm_api.models import (
     PipeInfo,
 )
 from wds_optimizer.algorithms.config import build_algorithm_config
-from wds_optimizer.algorithms.sade import run_sade
+from wds_optimizer.algorithms.sade import ALGORITHM_META, run_sade
 
 
 class _CachedEvaluator:
@@ -83,6 +83,11 @@ def _api_config(seed=7, population=20, generations=40, **overrides):
         seed=seed, population_size=population,
         max_generations=generations, params=params,
     )
+
+
+def test_sade_metadata_has_no_restart_parameters():
+    keys = {item["key"] for item in ALGORITHM_META["params"]}
+    assert not any(key.startswith("sade_restart_") for key in keys)
 
 
 def test_sade_api_v2_matches_legacy_without_restart():
@@ -150,6 +155,8 @@ def test_sade_api_v2_reports_adaptation_and_stopping_diagnostics():
     assert details["generations"] == 12
     assert details["nfe_to_best"] > 0
     assert result.convergence.best_cost.shape == (12,)
+    assert "restart_gens" not in details
+    assert "epoch_bests" not in details
 
 
 def test_sade_api_v2_convergence_stop():
