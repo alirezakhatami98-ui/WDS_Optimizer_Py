@@ -104,7 +104,7 @@ def main():
 
     # ---- 6. Verify final hydraulics for both algorithms ----
     for label, run in (("GA", ga_run), ("PSO", pso_run)):
-        print(f"\\nFinal hydraulic check ({label} solution):")
+        print(f"\nFinal hydraulic check ({label} solution):")
         P_final, V_final, converged = run_hydraulic_simulation(
             wn, run.position, pipe_names, junction_names
         )
