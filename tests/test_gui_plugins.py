@@ -7,13 +7,11 @@ Does not exercise Streamlit rendering.  Covers:
 from __future__ import annotations
 
 import textwrap
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
-from wds_optimizer import plugins as plugins_mod
 from wds_optimizer.plugins import (
     PluginLoadReport, _reset_for_tests, load_plugin_from_file,
 )
