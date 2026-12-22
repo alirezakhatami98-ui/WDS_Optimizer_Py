@@ -167,6 +167,8 @@ def test_sade_stops_when_cv_below_tol():
     )
     assert meta["extra"]["converged"] is True
     assert meta["extra"]["stopped_by_stagnation"] is False
+    assert "restart_gens" not in meta
+    assert "epoch_bests" not in meta
 
 
 def test_sade_use_conv_false_runs_more_generations():
