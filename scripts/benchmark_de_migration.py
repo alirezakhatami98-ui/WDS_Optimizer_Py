@@ -125,7 +125,6 @@ def main() -> int:
 
     problem, wn, pipe_names, junction_names = _build_problem(args.network)
     config = build_algorithm_config(NS=ns, MaxGen=max_gen)
-    config.Restart.Enabled = False
     config.constraint_policy = "deb_prefers"
     config.DE.F = args.f
     config.DE.CR = args.cr
@@ -134,7 +133,7 @@ def main() -> int:
     print(
         f"DE migration benchmark | {args.network} | {args.label}\n"
         f"commit={_git_commit()} runs={args.runs} experiment_seed={args.seed} "
-        f"NS={ns} MaxGen={max_gen} Restart=OFF Pmin=30m only "
+        f"NS={ns} MaxGen={max_gen} Restart=REMOVED Pmin=30m only "
         f"F={args.f} CR={args.cr} strategy={args.strategy}",
         flush=True,
     )
@@ -242,7 +241,6 @@ def main() -> int:
         "runs": args.runs,
         "population_size": ns,
         "max_generations": max_gen,
-        "restart_enabled": False,
         "strategy": args.strategy,
         "F": args.f,
         "CR": args.cr,
