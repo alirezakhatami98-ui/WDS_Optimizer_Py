@@ -930,11 +930,11 @@ def _algorithm_manager_dialog() -> None:
                 except Exception as exc:
                     st.error(f"Could not open the native file picker: {exc}")
         with path_col:
-            candidate = st.session_state.get("_plugin_candidate_path", "")
-            if candidate:
-                st.caption(f"Selected source: `{candidate}`")
-            else:
-                st.caption("No source file selected.")
+            candidate = st.text_input(
+                "Original source path",
+                key="_plugin_candidate_path",
+                placeholder="Or paste the absolute path to a .py file",
+            )
 
         if candidate and st.button(
             "Inspect and register source",
