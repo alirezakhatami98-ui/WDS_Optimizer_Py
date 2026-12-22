@@ -31,18 +31,12 @@ def _run_to_dict(r: RunRecord) -> dict:
         ),
         "status": r.status,
         "error_message": r.error_message,
-        "restart_gens": [int(g) for g in getattr(r, "restart_gens", [])],
         "nfe": int(getattr(r, "nfe", 0)),
         "n_sim": int(getattr(r, "n_sim", 0)),
         "nfe_to_best": int(getattr(r, "nfe_to_best", 0)),
         "extra": {k: (list(v) if isinstance(v, (list, tuple, np.ndarray))
                       else v)
                   for k, v in (getattr(r, "extra", {}) or {}).items()},
-        # inf (no feasible design in that epoch) is stored as null
-        "epoch_bests": [
-            float(c) if np.isfinite(c) else None
-            for c in getattr(r, "epoch_bests", [])
-        ],
     }
 
 
@@ -63,15 +57,10 @@ def _dict_to_run(d: dict) -> RunRecord:
         ),
         status=d["status"],
         error_message=d["error_message"],
-        restart_gens=list(d.get("restart_gens", [])),   # old files: []
         nfe=int(d.get("nfe", 0)),                       # old files: 0
         n_sim=int(d.get("n_sim", 0)),
         nfe_to_best=int(d.get("nfe_to_best", 0)),
         extra=dict(d.get("extra", {})),                 # old files: {}
-        epoch_bests=[
-            float("inf") if c is None else float(c)
-            for c in d.get("epoch_bests", [])
-        ],
     )
 
 
@@ -149,7 +138,6 @@ def build_snapshot(
             "NS":              experiment.NS,
             "MaxGen":          experiment.MaxGen,
             "cancelled":       bool(getattr(experiment, "cancelled", False)),
-            "restart":         dict(getattr(experiment, "restart", {}) or {}),
             "runs": {
                 algo: [_run_to_dict(r) for r in runs]
                 for algo, runs in experiment.runs.items()
@@ -217,7 +205,6 @@ def restore_experiment(data: dict) -> ExperimentResult:
         variable_pipes=np.array(problem.get("VariablePipes", [])),
         fixed_pipes=np.array(problem.get("FixedPipes", [])),
         cancelled=bool(exp.get("cancelled", False)),
-        restart=dict(exp.get("restart", {})),
         Pmax=float(problem.get("Pmax", 100.0)),
         Vmin=float(problem.get("Vmin", 0.0)),
         use_pmin=bool(problem.get("use_pmin", True)),
