@@ -353,7 +353,7 @@ def test_api_v2_plugin_is_inspected_and_registered_in_worker(
     tmp_path, monkeypatch,
 ):
     monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
-    monkeypatch.setattr(plugins_mod, "plugins_dir", lambda: tmp_path)
+    monkeypatch.setattr(plugins_mod, "_state_dir", lambda: tmp_path)
     plugins_mod.reset_plugins()
     plugin = write_plugin(tmp_path, """
         from wds_optimizer.algorithm_api import AlgorithmResult
