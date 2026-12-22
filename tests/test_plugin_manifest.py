@@ -1,6 +1,7 @@
 """Tests for the persistent original-path plugin registry."""
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -131,3 +132,18 @@ def test_malformed_entries_are_reported(data_dir):
     )
     with pytest.raises(manifest.PluginManifestError, match="absolute"):
         manifest.list_registered_plugins()
+
+
+
+def test_registration_rejects_digest_if_source_changed_after_inspection(
+        data_dir, tmp_path):
+    source = tmp_path / "changing.py"
+    source.write_text("first = True\n", encoding="utf-8")
+    inspected_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    source.write_text("second = True\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="changed after Worker inspection"):
+        manifest.register_plugin_source(
+            source, metadata=_metadata(), sha256=inspected_digest
+        )
+    assert manifest.list_registered_plugins() == []
