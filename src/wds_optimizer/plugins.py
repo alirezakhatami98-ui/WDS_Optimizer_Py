@@ -521,6 +521,10 @@ def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
 
     for entry in entries:
         source = Path(entry["source_path"])
+        short_id = entry["short_id"]
+        if short_id in _PLUGIN_SHORT_IDS:
+            report.loaded.append(short_id)
+            continue
         result = load_plugin_from_file(source, verbose=verbose, trust=False)
         if result.status == "loaded":
             report.loaded.append(result.short_id)
