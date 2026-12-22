@@ -1059,9 +1059,14 @@ def _algorithm_manager_dialog() -> None:
                     except OSError as exc:
                         st.caption(f"Source export unavailable: {exc}")
 
+                confirmed_remove = st.checkbox(
+                    "Confirm removal of this registration",
+                    key=f"plugin_remove_confirm_{index}",
+                )
                 if st.button(
                     "Remove registration",
                     key=f"plugin_remove_{index}",
+                    disabled=not confirmed_remove,
                 ):
                     try:
                         remove_registered_plugin(source)
