@@ -315,6 +315,7 @@ def run_experiment(
                                 problem,
                                 constraint_policy=cfg.constraint_policy,
                                 cancellation_check=cancellation_check,
+                                result_cache=cfg.Cache,
                             )
                         ),
                         progress_callback=per_run_cb,
