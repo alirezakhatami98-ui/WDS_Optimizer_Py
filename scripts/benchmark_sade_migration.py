@@ -1,6 +1,6 @@
 """Controlled SADE migration benchmark for Twoloop and Hanoi.
 
-Run this exact script at the pre-SA​​DE-API-v2 baseline and at the API-v2
+Run this exact script at the pre-SADE-API-v2 baseline and at the API-v2
 commit. Keep network, seeds, population, generations, parameters, and
 constraints identical. Restart, Cv termination, and StagnationMax are
 disabled so the comparison isolates the API migration over a fixed budget.
