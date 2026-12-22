@@ -43,6 +43,7 @@ from wds_optimizer.algorithms.de import run_de
 def test_default_constraint_policy():
     cfg = AlgorithmConfig()
     assert cfg.constraint_policy == "deb_prefers"
+    assert not hasattr(cfg, "Restart")
 
 
 def test_run_experiment_propagates_policy():
