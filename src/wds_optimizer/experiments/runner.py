@@ -307,17 +307,22 @@ def run_experiment(
                     from ..api import _build_evaluator
                     from ..algorithm_api.runner import run_algorithm
 
+                    def _make_v2_evaluator(*, cancellation_check):
+                        evaluator_kwargs = {
+                            "constraint_policy": cfg.constraint_policy,
+                            "cancellation_check": cancellation_check,
+                        }
+                        # Preserve compatibility with injected evaluator
+                        # factories that implement the pre-cache signature.
+                        # The cache argument is needed only when a cache exists.
+                        if cfg.Cache is not None:
+                            evaluator_kwargs["result_cache"] = cfg.Cache
+                        return _build_evaluator(problem, **evaluator_kwargs)
+
                     v2_result = run_algorithm(
                         algo_fn,
                         api_v2_config,
-                        evaluator_factory=lambda *, cancellation_check: (
-                            _build_evaluator(
-                                problem,
-                                constraint_policy=cfg.constraint_policy,
-                                cancellation_check=cancellation_check,
-                                result_cache=cfg.Cache,
-                            )
-                        ),
+                        evaluator_factory=_make_v2_evaluator,
                         progress_callback=per_run_cb,
                         cancellation_check=cancel_callback,
                     )
