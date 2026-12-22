@@ -238,7 +238,7 @@ def _run_sade_legacy(problem, config,
         f_hist.append(float(np.mean(Fvec)))
         cr_hist.append(float(np.mean(CRvec)))
 
-        # ---- update epoch / global bests ----
+        # ---- update global best ----
         ib = _best_index(cost, viol, policy)
         improved = policy(
             cost[ib], viol[ib], GlobalCost, GlobalViol
