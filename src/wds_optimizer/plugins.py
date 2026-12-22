@@ -521,13 +521,16 @@ def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
 
     The legacy plugins directory is intentionally never scanned.
     """
+    global _LAST_REPORT
     report = PluginLoadReport(enabled=plugins_enabled())
     if not report.enabled:
+        _LAST_REPORT = report
         return report
     try:
         entries = list_registered_plugins()
     except PluginManifestError as exc:
         report.warnings.append(str(exc))
+        _LAST_REPORT = report
         return report
 
     for entry in entries:
@@ -545,6 +548,7 @@ def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
             report.skipped.append((str(source), result.error))
         else:
             report.failed.append((str(source), result.error))
+    _LAST_REPORT = report
     return report
 
 
@@ -765,11 +769,13 @@ def discover_plugins(*, verbose: bool = False) -> PluginLoadReport:
     Plugins are registered only from an explicit user-selected source path.
     Files left in the legacy plugins directory are ignored.
     """
+    global _LAST_REPORT
     report = PluginLoadReport(enabled=plugins_enabled())
     report.warnings.append(
         "Automatic plugin-directory discovery is disabled. "
         "Register a source file through Algorithm Manager."
     )
+    _LAST_REPORT = report
     if verbose:
         print(f"[plugins] {report.warnings[-1]}", file=sys.stderr)
     return report
