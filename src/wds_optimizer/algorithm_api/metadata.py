@@ -39,7 +39,7 @@ _METADATA_REQUIRED = frozenset(
 )
 
 _METADATA_OPTIONAL = frozenset(
-    {"author", "version", "tags"}
+    {"author", "version", "tags", "notes"}
 )
 
 _PARAM_REQUIRED = frozenset(
@@ -451,6 +451,13 @@ def validate_algorithm_metadata(
             data["tags"],
             "tags",
             unique=True,
+        )
+
+    if "notes" in data:
+        result["notes"] = _require_string(
+            data["notes"],
+            "notes",
+            allow_empty=True,
         )
 
     return result
