@@ -93,7 +93,14 @@ def _build_api_v2_config(meta: dict, legacy_config, seed: int) -> APIv2Config:
     params = {}
     for spec in specs:
         key = spec["key"]
-        value = supplied.get(key, spec["default"])
+        if key in supplied:
+            value = supplied[key]
+        elif spec.get("maps_to"):
+            value = legacy_config
+            for attribute in spec["maps_to"].split("."):
+                value = getattr(value, attribute)
+        else:
+            value = spec["default"]
         kind = spec["type"]
         if kind == "int":
             if isinstance(value, bool) or not isinstance(value, Integral):
