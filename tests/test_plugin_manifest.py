@@ -1,0 +1,132 @@
+"""Tests for the persistent original-path plugin registry."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from wds_optimizer import plugin_manifest as manifest
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "user-data"))
+    return tmp_path / "user-data"
+
+
+def _metadata(short_id="ManifestAlgo"):
+    return {
+        "short_id": short_id,
+        "display_name": f"{short_id} Display",
+        "description": "Manifest test algorithm.",
+        "api_version": 2,
+        "params": [],
+    }
+
+
+def test_empty_manifest_is_not_created_until_registration(data_dir):
+    assert manifest.list_registered_plugins() == []
+    assert not (data_dir / manifest.MANIFEST_NAME).exists()
+
+
+def test_register_persists_original_absolute_path_and_metadata(data_dir, tmp_path):
+    source = tmp_path / "external" / "algo.py"
+    source.parent.mkdir()
+    source.write_text("# user-owned source\n", encoding="utf-8")
+
+    entry = manifest.register_plugin_source(
+        source, metadata=_metadata(), sha256="a" * 64
+    )
+
+    assert entry["source_path"] == str(source.resolve())
+    assert entry["short_id"] == "ManifestAlgo"
+    assert entry["metadata_snapshot"] == _metadata()
+    assert manifest.list_registered_plugins() == [entry]
+    assert source.read_text(encoding="utf-8") == "# user-owned source\n"
+
+
+def test_register_does_not_copy_or_rewrite_source(data_dir, tmp_path):
+    source = tmp_path / "my_algorithm.py"
+    original = b"# exact source bytes\r\nvalue = 1\r\n"
+    source.write_bytes(original)
+
+    manifest.register_plugin_source(
+        source, metadata=_metadata(), sha256="b" * 64
+    )
+
+    assert source.read_bytes() == original
+    assert list(data_dir.iterdir()) == [data_dir / manifest.MANIFEST_NAME]
+
+
+def test_duplicate_path_is_rejected(data_dir, tmp_path):
+    source = tmp_path / "algo.py"
+    source.write_text("pass\n", encoding="utf-8")
+    manifest.register_plugin_source(
+        source, metadata=_metadata(), sha256="c" * 64
+    )
+    with pytest.raises(ValueError, match="already registered"):
+        manifest.register_plugin_source(
+            source, metadata=_metadata("OtherAlgo"), sha256="d" * 64
+        )
+
+
+def test_duplicate_short_id_is_rejected(data_dir, tmp_path):
+    first = tmp_path / "first.py"
+    second = tmp_path / "second.py"
+    first.write_text("pass\n", encoding="utf-8")
+    second.write_text("pass\n", encoding="utf-8")
+    manifest.register_plugin_source(
+        first, metadata=_metadata(), sha256="e" * 64
+    )
+    with pytest.raises(ValueError, match="already registered"):
+        manifest.register_plugin_source(
+            second, metadata=_metadata(), sha256="f" * 64
+        )
+
+
+def test_unregister_removes_only_registration(data_dir, tmp_path):
+    source = tmp_path / "user_algo.py"
+    source.write_text("user_owned = True\n", encoding="utf-8")
+    manifest.register_plugin_source(
+        source, metadata=_metadata(), sha256="1" * 64
+    )
+
+    assert manifest.unregister_plugin_source(source) is True
+    assert manifest.unregister_plugin_source(source) is False
+    assert manifest.list_registered_plugins() == []
+    assert source.read_text(encoding="utf-8") == "user_owned = True\n"
+
+
+def test_corrupt_manifest_is_reported_and_not_overwritten(data_dir, tmp_path):
+    data_dir.mkdir()
+    path = data_dir / manifest.MANIFEST_NAME
+    original = "{ definitely not json"
+    path.write_text(original, encoding="utf-8")
+
+    with pytest.raises(manifest.PluginManifestError, match="Cannot read"):
+        manifest.list_registered_plugins()
+    with pytest.raises(manifest.PluginManifestError):
+        manifest.register_plugin_source(
+            tmp_path / "algo.py", metadata=_metadata(), sha256="2" * 64
+        )
+    assert path.read_text(encoding="utf-8") == original
+
+
+def test_unsupported_manifest_version_is_reported(data_dir):
+    data_dir.mkdir()
+    (data_dir / manifest.MANIFEST_NAME).write_text(
+        json.dumps({"version": 999, "plugins": []}), encoding="utf-8"
+    )
+    with pytest.raises(manifest.PluginManifestError, match="Unsupported"):
+        manifest.list_registered_plugins()
+
+
+def test_malformed_entries_are_reported(data_dir):
+    data_dir.mkdir()
+    (data_dir / manifest.MANIFEST_NAME).write_text(
+        json.dumps({"version": 1, "plugins": [{"source_path": "relative.py"}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(manifest.PluginManifestError, match="absolute"):
+        manifest.list_registered_plugins()
