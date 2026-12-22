@@ -1,0 +1,198 @@
+"""Persistent registry for user-selected plugin source files.
+
+The registry stores original absolute paths and a metadata snapshot for
+manager display. It never copies, moves, edits, or deletes plugin source.
+Execution consent remains in the separate hash-bound ConsentStore.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+MANIFEST_VERSION = 1
+MANIFEST_NAME = "plugin_registry.json"
+
+
+class PluginManifestError(ValueError):
+    """The persistent plugin registry is malformed or unsupported."""
+
+
+def user_data_dir() -> Path:
+    """Return the per-user WDS data directory, independent of plugin paths."""
+    override = os.environ.get("WDS_OPTIMIZER_DATA_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
+    return (Path.home() / ".wds_optimizer").resolve()
+
+
+def manifest_path() -> Path:
+    return user_data_dir() / MANIFEST_NAME
+
+
+def _path_key(value: str | os.PathLike) -> str:
+    return os.path.normcase(str(Path(value).expanduser().resolve()))
+
+
+def _empty_manifest() -> dict:
+    return {"version": MANIFEST_VERSION, "plugins": []}
+
+
+def _read_manifest() -> dict:
+    path = manifest_path()
+    if not path.exists():
+        return _empty_manifest()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise PluginManifestError(
+            f"Cannot read plugin registry {path}: {exc}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise PluginManifestError("Plugin registry root must be an object")
+    if data.get("version") != MANIFEST_VERSION:
+        raise PluginManifestError(
+            f"Unsupported plugin registry version: {data.get('version')!r}"
+        )
+    entries = data.get("plugins")
+    if not isinstance(entries, list):
+        raise PluginManifestError("Plugin registry 'plugins' must be a list")
+    seen_paths: set[str] = set()
+    seen_ids: set[str] = set()
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise PluginManifestError(
+                f"Plugin registry entry {index} must be an object"
+            )
+        source = entry.get("source_path")
+        short_id = entry.get("short_id")
+        if not isinstance(source, str) or not Path(source).is_absolute():
+            raise PluginManifestError(
+                f"Plugin registry entry {index} has no absolute source_path"
+            )
+        if not isinstance(short_id, str) or not short_id:
+            raise PluginManifestError(
+                f"Plugin registry entry {index} has no valid short_id"
+            )
+        key = _path_key(source)
+        if key in seen_paths:
+            raise PluginManifestError(
+                f"Duplicate source path in plugin registry: {source}"
+            )
+        if short_id in seen_ids:
+            raise PluginManifestError(
+                f"Duplicate plugin short_id in registry: {short_id}"
+            )
+        seen_paths.add(key)
+        seen_ids.add(short_id)
+    return data
+
+
+def _write_manifest(data: dict) -> None:
+    path = manifest_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as stream:
+            json.dump(data, stream, indent=2, sort_keys=True, ensure_ascii=False)
+            stream.write("\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def list_registered_plugins() -> list[dict[str, Any]]:
+    """Return defensive copies of manifest entries in registration order."""
+    return [dict(entry) for entry in _read_manifest()["plugins"]]
+
+
+def get_registered_plugin(source_path: str | os.PathLike) -> dict | None:
+    key = _path_key(source_path)
+    for entry in _read_manifest()["plugins"]:
+        if _path_key(entry["source_path"]) == key:
+            return dict(entry)
+    return None
+
+
+def register_plugin_source(
+    source_path: str | os.PathLike,
+    *,
+    metadata: dict,
+    sha256: str,
+) -> dict:
+    """Persist an inspected source path and display snapshot, without trust."""
+    source = Path(source_path).expanduser().resolve()
+    if source.suffix.lower() != ".py":
+        raise ValueError("Plugin source must be a .py file")
+    if not source.is_file():
+        raise FileNotFoundError(source)
+    if not isinstance(metadata, dict):
+        raise TypeError("Plugin metadata must be a dictionary")
+    short_id = metadata.get("short_id")
+    if not isinstance(short_id, str) or not short_id:
+        raise ValueError("Plugin metadata has no valid short_id")
+    if not isinstance(sha256, str) or len(sha256) != 64:
+        raise ValueError("A valid SHA-256 digest is required")
+
+    data = _read_manifest()
+    source_key = _path_key(source)
+    for entry in data["plugins"]:
+        if _path_key(entry["source_path"]) == source_key:
+            raise ValueError(f"Plugin source is already registered: {source}")
+        if entry["short_id"] == short_id:
+            raise ValueError(
+                f"Plugin short_id {short_id!r} is already registered "
+                f"from {entry['source_path']}"
+            )
+
+    # Metadata is a display/diagnostic snapshot only. The source file
+    # remains authoritative and G3 refresh will re-inspect it.
+    safe_meta = json.loads(json.dumps(metadata, ensure_ascii=False))
+    entry = {
+        "source_path": str(source),
+        "short_id": short_id,
+        "display_name": str(metadata.get("display_name", short_id)),
+        "description": str(metadata.get("description", "")),
+        "api_version": int(metadata.get("api_version", 0)),
+        "sha256": sha256.lower(),
+        "metadata_snapshot": safe_meta,
+        "registered_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    data["plugins"].append(entry)
+    _write_manifest(data)
+    return dict(entry)
+
+
+def unregister_plugin_source(source_path: str | os.PathLike) -> bool:
+    """Remove only a registry entry; never touch the user's source file."""
+    key = _path_key(source_path)
+    data = _read_manifest()
+    kept = [
+        entry for entry in data["plugins"]
+        if _path_key(entry["source_path"]) != key
+    ]
+    if len(kept) == len(data["plugins"]):
+        return False
+    data["plugins"] = kept
+    _write_manifest(data)
+    return True
+
+
+def clear_manifest_for_tests() -> None:
+    """Test helper; production code must use unregister_plugin_source."""
+    path = manifest_path()
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
