@@ -152,3 +152,18 @@ def test_trust_refuses_a_digest_that_does_not_match_current_source(
     with pytest.raises(ValueError, match="no longer matches"):
         plugins.trust_plugin(source, expected_sha256="0" * 64)
     assert not plugins.is_plugin_trusted(source)
+
+
+
+def test_registration_reuses_only_an_existing_exact_hash_approval(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "previously-approved.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    plugins.trust_plugin(source)
+
+    result = plugins.register_plugin(source)
+
+    assert result.status == "loaded"
+    assert result.short_id == "RegisteredAlgo"
+    assert "RegisteredAlgo" in ALGORITHM_REGISTRY
