@@ -102,8 +102,8 @@ class PluginLoadReport:
     warnings: list[str] = field(default_factory=list)
 
 
-# Module-level state: short_ids registered from plugin files, and the
-# last discovery report.  Kept private; helpers expose read-only views.
+# Module-level state: short_ids registered from manifest-backed plugin
+# sources, and the latest restoration report.
 _PLUGIN_SHORT_IDS: set[str] = set()
 _LAST_REPORT: Optional[PluginLoadReport] = None
 
@@ -122,7 +122,7 @@ def plugins_dir() -> Path:
 
 
 def plugins_enabled() -> bool:
-    """False if discovery is disabled via env var."""
+    """False if custom plugin restoration/loading is disabled via env var."""
     return os.environ.get("WDS_OPTIMIZER_DISABLE_PLUGINS", "") != "1"
 
 
@@ -398,6 +398,11 @@ def inspect_plugin_file(path: str | Path, *, verbose: bool = False) -> LoadResul
 
     try:
         info = inspect_plugin(source, expected_sha256=sha)
+        if not isinstance(info, dict):
+            return LoadResult(
+                "failed", error="Worker returned malformed inspection data",
+                sha256=sha,
+            )
         if (
             not info.get("ok")
             and "wds_optimizer.algorithm_api" in str(info.get("error", ""))
