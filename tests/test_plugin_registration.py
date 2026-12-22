@@ -167,3 +167,23 @@ def test_registration_reuses_only_an_existing_exact_hash_approval(
     assert result.status == "loaded"
     assert result.short_id == "RegisteredAlgo"
     assert "RegisteredAlgo" in ALGORITHM_REGISTRY
+
+
+
+def test_manifest_loader_rejects_a_source_changed_after_inspection(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "pinned.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    registered = plugins.register_plugin(source)
+    assert registered.status == "pending"
+
+    plugins.trust_plugin(source, expected_sha256=registered.sha256)
+    source.write_text(SOURCE + "\n# changed after inspection\n", encoding="utf-8")
+    result = plugins.load_plugin_from_file(
+        source, expected_sha256=registered.sha256
+    )
+
+    assert result.status == "pending"
+    assert "does not match" in result.error
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
