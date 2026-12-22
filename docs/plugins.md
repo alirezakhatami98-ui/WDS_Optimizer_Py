@@ -68,7 +68,7 @@ wds-optimize plugins list
 Approve the exact registered source revision:
 
 ```powershell
-wds-optimize plugins trust "C:\\Users\\you\\Documents\\my_algorithm.py"
+wds-optimize plugins trust "C:\Users\you\Documents\my_algorithm.py"
 ```
 
 For non-interactive approval, add `--yes` to the `trust` command only.
