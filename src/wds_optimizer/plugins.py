@@ -479,6 +479,10 @@ def register_plugin(path: str | Path, *, verbose: bool = False) -> LoadResult:
             error=f"Could not register plugin: {exc}",
             sha256=inspected.sha256, metadata=inspected.metadata,
         )
+    # A prior approval for the identical SHA-256 remains valid. This
+    # reuses existing consent; registration itself never creates consent.
+    if is_plugin_trusted(path):
+        return load_plugin_from_file(path, verbose=verbose, trust=False)
     return LoadResult(
         "pending", short_id=inspected.short_id,
         error="Registered. Explicit approval is required before execution.",
