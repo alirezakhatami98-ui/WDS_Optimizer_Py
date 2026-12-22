@@ -220,7 +220,7 @@ Therefore the optimization-run budget is:
 
 If a physical parameter has only one admissible direction, reduce the scenario count accordingly. Do not spend the saved budget inventing unsupported scenarios.
 
-Additional fixed-design and post-optimization hydraulic evaluations are required and should be counted separately from SADE runs. The optimization evaluation budget per run depends on population, generations, convergence, restarts, and cache behavior; record observed NFE and hydraulic simulation counts rather than assuming a single exact number.
+Additional fixed-design and post-optimization hydraulic evaluations are required and should be counted separately from SADE runs. The optimization evaluation budget per run depends on population, generations, convergence, and cache behavior; record observed NFE and hydraulic simulation counts rather than assuming a single exact number.
 
 The pilot must measure wall time and actual hydraulic simulation counts before committing to the main study. If the measured cost is excessive, review the experimental budget/configuration before running the main matrix; do not silently change optimizer settings between scenarios.
 
@@ -315,7 +315,6 @@ Freeze SADE-specific settings to the paper-faithful implementation defaults:
 - Coefficient-of-variation convergence enabled.
 - Tolerance: 1e-6.
 - Stagnation safeguard: 300 generations.
-- Restart disabled.
 - Constraint policy: deb_prefers.
 - Parallel execution disabled for the initial controlled study.
 - A new empty evaluation cache for every scenario × seed run.
@@ -384,7 +383,7 @@ Implement a private runner around the existing ALGORITHM_REGISTRY["SADE"]["run"]
 For one network × scenario × seed:
 1. Allocate a fresh scenario network and a fresh optimization problem.
 2. Build a fresh AlgorithmConfig with the network's frozen NS/MaxGen and copied SADE settings.
-3. Set config.Seed to the exact persisted run seed, config.Cache = {}, config.Restart.Enabled = False, config.Parallel.Enabled = False, and config.constraint_policy = "deb_prefers".
+3. Set config.Seed to the exact persisted run seed, config.Cache = {}, config.Parallel.Enabled = False, and config.constraint_policy = "deb_prefers".
 4. Initialize Fast EPANET through the strict existing _validated_solver(problem) function. Do not call generic get_solver to initialize it, because that helper catches validation errors and silently disables Fast EPANET.
 5. Inject the validated solver into the fresh problem as problem["_solver"] = solver. This is intentional: the existing evaluate_population calls get_solver(problem), which returns the already-injected instance without another initialization or fallback.
 6. Invoke the registered SADE run function with a fresh meta = {}, no shared callbacks, and the fresh problem/config.
@@ -480,7 +479,7 @@ Each run JSON stores:
 - start/end timestamps, elapsed seconds, status, error class/message and traceback reference where appropriate;
 - algorithm identity and full effective SADE configuration;
 - backend identity, backend validation outcome and version information;
-- NFE, NFE-to-best, hydraulic simulation count, convergence/stagnation flags, generations, restart history, and SADE diagnostics (Cv, mean F, mean CR);
+- NFE, NFE-to-best, hydraulic simulation count, convergence/stagnation flags, generations, and SADE diagnostics (Cv, mean F, mean CR);
 - objective score, feasibility, aggregate violation, full diameter position and a clear statement whether the result is optimized or fixed-design;
 - references/checksums for numeric arrays;
 - per-family enabled flags, SI thresholds, extrema, attaining IDs, violation counts, mean normalized violations;
