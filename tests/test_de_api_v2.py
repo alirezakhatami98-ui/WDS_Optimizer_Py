@@ -164,7 +164,9 @@ def test_de_is_deterministic_for_a_fixed_seed(problem, strategy):
     np.testing.assert_array_equal(
         first.convergence.best_cost, second.convergence.best_cost
     )
-    assert first_evaluator.seen == second_evaluator.seen
+    assert len(first_evaluator.seen) == len(second_evaluator.seen)
+    for left, right in zip(first_evaluator.seen, second_evaluator.seen):
+        np.testing.assert_array_equal(left, right)
     assert first.diagnostics == second.diagnostics
 
 
