@@ -419,7 +419,18 @@ def inspect_plugin_file(path: str | Path, *, verbose: bool = False) -> LoadResul
             "failed", error=f"could not inspect in the sandbox: {exc}",
             sha256=sha,
         )
+    except Exception as exc:
+        return LoadResult(
+            "failed",
+            error=f"inspection failed: {type(exc).__name__}: {exc}",
+            sha256=sha,
+        )
 
+    if not isinstance(info, dict):
+        return LoadResult(
+            "failed", error="Worker returned malformed inspection data",
+            sha256=sha,
+        )
     if not info.get("ok"):
         return LoadResult(
             "failed", error=str(info.get("error", "plugin inspection failed")),
