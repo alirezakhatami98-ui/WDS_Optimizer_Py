@@ -202,20 +202,6 @@ def _stderr_drain(stream, tail: bytearray, keep: int):
         pass
 
 
-def _int_list(value):
-    if not isinstance(value, list):
-        return []
-    return [int(x) for x in value if isinstance(x, (int, float))
-            and not isinstance(x, bool) and math.isfinite(x)]
-
-
-def _float_list(value):
-    if not isinstance(value, list):
-        return []
-    return [float(x) for x in value if isinstance(x, (int, float))
-            and not isinstance(x, bool)]
-
-
 # ---------------------------------------------------------------------
 #  One worker process (shared by run and inspect)
 # ---------------------------------------------------------------------
