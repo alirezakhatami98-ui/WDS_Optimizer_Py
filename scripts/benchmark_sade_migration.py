@@ -120,7 +120,6 @@ def main() -> int:
 
     problem, wn, pipe_names, junction_names = _build_problem(args.network)
     config = build_algorithm_config(NS=ns, MaxGen=max_gen)
-    config.Restart.Enabled = False
     config.constraint_policy = "deb_prefers"
     config.SADE.UseConvergence = False
     config.SADE.StagnationMax = 0
@@ -129,7 +128,7 @@ def main() -> int:
         f"SADE migration benchmark | {args.network} | {args.label}\n"
         f"commit={_git_commit()} runs={args.runs} "
         f"experiment_seed={args.seed} NS={ns} MaxGen={max_gen} "
-        "Restart=OFF Cv-stop=OFF StagnationMax=0 Pmin=30m only "
+        "Restart=REMOVED Cv-stop=OFF StagnationMax=0 Pmin=30m only "
         "F=[0.1,0.9] CR=[0.1,0.9]",
         flush=True,
     )
@@ -248,7 +247,6 @@ def main() -> int:
         "runs": args.runs,
         "population_size": ns,
         "max_generations": max_gen,
-        "restart_enabled": False,
         "cv_termination_enabled": False,
         "stagnation_max": 0,
         "parameters": {
