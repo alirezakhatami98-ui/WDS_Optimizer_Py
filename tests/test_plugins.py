@@ -9,12 +9,9 @@ import pytest
 from wds_optimizer.algorithms.registry import (
     ALGORITHM_REGISTRY, list_algorithms,
 )
-from wds_optimizer import plugins as plugins_mod
 from wds_optimizer.plugins import (
-    LoadResult, PluginLoadReport,
-    discover_plugins, get_plugin_short_ids,
-    last_report, load_plugin_from_file, plugins_dir, plugins_enabled,
-    _reset_for_tests,
+    discover_plugins, get_plugin_short_ids, load_plugin_from_file,
+    plugins_dir, plugins_enabled, _reset_for_tests,
 )
 
 
