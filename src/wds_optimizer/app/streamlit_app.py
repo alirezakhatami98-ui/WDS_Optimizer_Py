@@ -810,12 +810,6 @@ def _restore_registered_plugins_if_needed() -> None:
     st.session_state._plugins_discovered = True
 
 
-# Kept as a private compatibility alias for existing integrations. It no
-# longer scans a directory; it restores only the persistent source manifest.
-def _restore_registered_plugins_if_needed() -> None:
-    _restore_registered_plugins_if_needed()
-
-
 def _choose_plugin_source() -> str:
     """Open a native file picker so the original path can be registered."""
     import tkinter as tk
@@ -4431,7 +4425,7 @@ def _build_excel_export(result: ExperimentResult) -> bytes:
 def main():
     init_state()
     _header()
-    _discover_plugins_if_needed()
+    _restore_registered_plugins_if_needed()
 
     actions = _render_sidebar()
 
