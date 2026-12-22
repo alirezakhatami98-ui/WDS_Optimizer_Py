@@ -4,7 +4,7 @@
 **Project:** WDS Optimizer  
 **Status:** Living technical specification  
 **Target:** v1.0.0  
-**Last updated:** 2026-12-21
+**Last updated:** 2026-12-23
 
 ---
 
@@ -893,52 +893,75 @@ Built-in algorithms and custom algorithms must ultimately share the same public 
 
 ## 11. GUI Plugin Experience
 
-**Status: ACCEPTED at conceptual level — detailed UI implementation OPEN**
+**Architecture status: ACCEPTED — implementation status: NOT STARTED**
 
-### 11.1 Algorithm Tab Organization
+The GUI separates choosing an algorithm for the current optimization run from managing the installed algorithm collection.
 
-The current `3. Algorithm` tab is too crowded because both Constraint Handling and Algorithms to Run contain plugin-related functionality.
+### 11.1 Main Algorithm Selection
 
-The target is a clearer layout with separate entry points:
+The main window retains the existing algorithm selector. A compact `Manage` action opens the dedicated Algorithm Manager. The main window remains focused on configuring and running an optimization; file-management controls do not clutter the normal run workflow.
 
-- Constraint Handling
-- Algorithms to Run
+### 11.2 Algorithm Manager
 
-Each should open a dedicated management dialog.
+The dedicated manager lists built-in and custom algorithms and supports importing, inspecting metadata, registering, exporting/downloading, and removing custom registrations.
 
-### 11.2 Algorithm Management Dialog
+For a custom algorithm, `ALGORITHM_META` is the authoritative source of `short_id`, `display_name`, `description`, API version, parameters, and other declared metadata. The GUI must not create a second independently editable copy of these fields. Metadata is displayed from the inspected source. Changes are made in the user's external IDE and then re-inspected.
 
-The intended dialog should support:
+The initial import format is a single Python `.py` file. New plugin development should use API v2 and the downloadable API v2 template. Existing API v1 compatibility must not be broken; where the current loader supports API v1, the GUI must label that compatibility path clearly rather than presenting it as the recommended new-plugin contract.
 
-- Selecting built-in or custom algorithms.
-- Importing a user algorithm.
-- Naming the algorithm.
-- Writing a detailed description.
-- Viewing and editing source code.
-- Validating the plugin.
-- Saving a custom algorithm.
-- Managing previously imported algorithms.
+### 11.3 Source Ownership and Persistence
 
-### 11.3 Constraint Handling Dialog
+A custom plugin remains at the original filesystem path selected by the user. Importing it registers that path; it does not silently move, copy, rewrite, or take ownership of the user's source file.
 
-Constraint handling should have a similarly clear and consistent workflow.
+A versioned, persistent user-level plugin manifest records the registered source path and the minimum metadata needed to rediscover and display the registration. This GUI manifest is distinct from the in-memory `AlgorithmRegistry` and from the SHA-256 consent/inspection stores. The implementation must define atomic writes, malformed-manifest recovery, duplicate path/identifier handling, and safe path normalization.
 
-The v1.0.0 scope uses built-in policies. Custom constraint policies are not included in the initial public plugin contract.
+At application startup, registered source paths are rechecked and inspected through the existing Worker-based plugin inspection path. Source inspection must not import or execute arbitrary plugin code in the Host. A missing, inaccessible, or invalid source is shown as a visible status; it must not crash application startup or silently disappear from the manager.
 
-### 11.4 Code Editor
+### 11.4 Import, Trust, and Registration
 
-The GUI should provide a proper code editor.
+Importing a file and trusting/executing its code are separate user decisions. The application inspects the file in the Worker, validates the supported metadata and entrypoint, and presents the identity and source details before registration. The exact source bytes are identified by SHA-256. Registration must not imply consent to execute the code. The existing explicit, hash-bound P2/P3 trust workflow remains authoritative.
 
-A Monaco-like editing experience is preferred, but the final implementation must consider:
+A new or changed hash must not inherit trust from an earlier version. The GUI must explain that changed source requires fresh review/approval before execution.
 
-- Streamlit compatibility.
-- Python syntax highlighting.
-- Editing and validation workflow.
-- Source-code loading and saving.
-- Error display.
-- Safe interaction with the plugin execution environment.
+### 11.5 Built-in and Custom Source Actions
 
-The specific editor component remains OPEN until integration is evaluated.
+Built-in algorithms are immutable from the manager: users may inspect and download their source, but may not remove or overwrite them through the GUI.
+
+Custom algorithms may be removed from the WDS registration. Removing a registration must never delete or modify the user's original source file. Export/download returns the original source bytes rather than reconstructing code from metadata.
+
+The application should provide a downloadable API v2 plugin template and downloadable source for the installed built-in algorithms. Source licensing and attribution notices must be retained where applicable.
+
+### 11.6 Constraint Handling Dialog
+
+The existing constraint-policy selector is moved into a dedicated Constraint Handling dialog. The initial scope exposes only the three supported built-in policies: `deb_prefers`, `fixed_penalty_prefers`, and `simple_cost_only_prefers`.
+
+The dialog explains each policy and clearly indicates the active selection. The selected policy retains its current semantics and scope: it applies globally to all algorithms in the current experiment, unless a separately approved API/Runner change defines otherwise.
+
+This dialog concerns the algorithm's constraint-comparison policy. It does not replace the physical network constraint inputs (Pmin, Pmax, Vmin, Vmax, and fixed pipes), which remain separate optimization-problem settings. Custom Python constraint policies are out of scope for v1.0.0.
+
+### 11.7 Read-only Source Viewer
+
+The application provides a professional, strictly read-only Python source viewer. Editing and saving source code inside WDS Optimizer are explicitly out of scope; users edit in their preferred external IDE.
+
+The viewer should support line numbers, Python syntax highlighting, search, selection/copy, scrolling, source path, source hash, and last-inspected/modified information. Monaco Editor is the preferred candidate, subject to a focused Streamlit integration and maintenance assessment. The component must not expose an edit or save path.
+
+### 11.8 Refresh and Source Change Semantics
+
+Refresh re-reads the registered original path, computes the current SHA-256, and performs Worker-side inspection and validation. It does not silently select a different file if the original path is missing or moved; the user must explicitly locate and register the replacement path.
+
+- Unchanged valid source is reported as up to date.
+- Changed and valid source is presented as a new source revision and requires fresh trust/approval before execution.
+- A missing or inaccessible source is marked `Source missing` or `Source unavailable`.
+- Invalid changed source is marked `Update failed`; the previous metadata may remain visible for diagnosis, but the changed file must not be executed using stale trust or a stale source pin.
+- A changed `short_id` is treated as an identity change and requires explicit re-registration; it is not silently renamed in place.
+
+Refresh and viewer implementation details are assigned to G3. G1 establishes the persistent source registration and the manager workflow.
+
+### 11.9 Technology and Security Constraints
+
+The GUI remains a client of the existing API v2, Registry, Worker inspection, consent, and sandbox boundaries. GUI code must not import plugin source in the Host as a shortcut for metadata extraction or code inspection. No arbitrary dependency installation, package-manager execution, ZIP plugin bundles, or custom constraint-policy loading is introduced by G1–G3.
+
+The viewer technology is not finalized until the G3 integration spike confirms compatibility, accessibility, packaging, and maintainability.
 
 ---
 
@@ -1807,9 +1830,9 @@ integration has reached a stable, tested state:
   restrictions.
 - **P3:** Standard execution of custom plugins through the Runner.
 - **B1:** Migration of GA, PSO, DE, and SADE to the API v2 contract.
-- **G1:** Algorithm management dialog.
-- **G2:** Constraint Handling dialog.
-- **G3:** Code editor, source management, and validation experience.
+- **G1:** Persistent Algorithm Manager, source-path registration, import/export, and custom-plugin lifecycle.
+- **G2:** Dedicated Constraint Handling dialog for the three supported built-in comparison policies.
+- **G3:** Read-only source viewer, source refresh, change detection, and re-validation experience.
 
 Each of these packages must receive a dedicated objective, acceptance
 criteria, and prompt before implementation begins. Their detailed
@@ -2211,11 +2234,11 @@ P2 sandbox execution is enabled by default; `WDS_PLUGIN_SANDBOX=0` is the explic
 
 | ID | Work package | Status | What remains |
 |---|---|---|---|
-| G1 | Algorithm management dialog | **NOT STARTED** | Design and implement the dedicated GUI workflow for selecting, importing, and managing built-in and custom algorithms. |
-| G2 | Constraint Handling dialog | **NOT STARTED** | Design and implement the constraint-policy workflow. Initial public scope remains limited to supported built-in policies. |
-| G3 | Code editor, source management, and validation | **NOT STARTED** | Define source viewing/editing, persistence, validation, and error presentation; evaluate Streamlit editor integration before selecting technology. |
+| G1 | Algorithm Manager | **DESIGN ACCEPTED; IMPLEMENTATION NOT STARTED** | Implement persistent registration of original source paths, Worker-based import/inspection, built-in/custom listing, metadata display, export/template download, and safe custom-registration removal. |
+| G2 | Constraint Handling Manager | **DESIGN ACCEPTED; IMPLEMENTATION NOT STARTED** | Move the existing global comparison-policy selector into a dedicated dialog; explain and select only the three supported built-in policies. Physical network constraints remain separate. |
+| G3 | Read-only Source Viewer, Refresh, and Validation | **DESIGN ACCEPTED; IMPLEMENTATION NOT STARTED** | Implement a read-only Python viewer, original-path refresh, SHA-256 change detection, Worker-side re-inspection, error/status presentation, and fresh trust for changed source. |
 
-G1–G3 remain separate packages. No GUI implementation is implied or approved by completion of P3 or B1. The next package should be selected only after the intended GUI direction and acceptance criteria are agreed.
+G1–G3 have an accepted architecture and scope, but no GUI implementation is authorized by this design update alone. Each package retains its own implementation branch, detailed task plan, acceptance tests, and verification record. G1 is the next implementation package; G2 and G3 follow in that order.
 
 ### 19.3 Current API and Execution Boundaries
 
@@ -2329,4 +2352,226 @@ The benchmark-script cleanup following that verification only removes obsolete R
 | Full local test suite | **PASS** |
 | Windows and Ubuntu CI plus Linux CLI smoke | **PASS** |
 
-B1 is complete. This record does not authorize GUI work packages G1–G3; those remain pending a separate design decision and acceptance criteria.
+B1 is complete. The GUI work-package architecture and scope for G1–G3 are accepted in Sections 11 and 21–23. Their implementations remain pending and must be completed and verified as separate work packages.
+
+
+---
+
+## 21. G1 — Algorithm Manager and Plugin Source Registration
+
+**Architecture status: ACCEPTED**  
+**Implementation status: NOT STARTED**  
+**Priority: First GUI work package**
+
+### 21.1 Objective
+
+Deliver a dedicated Algorithm Manager that allows users to register, inspect, select, export, and remove custom algorithms without editing WDS Optimizer's internal source tree. The main optimization window retains a simple algorithm selector and a compact Manage action.
+
+### 21.2 Scope
+
+- Add a dedicated Algorithm Manager dialog opened from the main algorithm-selection area.
+- List built-in and custom algorithms with clear type and lifecycle status.
+- Import a single `.py` file from an arbitrary user-selected filesystem path.
+- Inspect and validate the plugin through the existing Worker-based loader path; do not import plugin source in the Host.
+- Display metadata extracted from `ALGORITHM_META`, including identifier, display name, description, API version, author/version when supplied, parameters, and constraint policy.
+- Register the original absolute source path; do not copy, move, rewrite, or delete the user's source.
+- Persist custom registrations in a versioned user-level manifest separate from the in-memory AlgorithmRegistry and the consent/inspection stores.
+- Restore registrations across application restarts and report missing, inaccessible, malformed, incompatible, or duplicate entries without crashing startup.
+- Provide a downloadable API v2 plugin template.
+- Provide source download for installed built-in algorithms and export of the exact original custom source bytes.
+- Permit removal of custom registrations only. Built-in algorithms cannot be removed or overwritten.
+- Preserve the existing supported API v1 compatibility path while making API v2 the recommended and templated contract for new plugins.
+
+### 21.3 Explicit Non-Goals
+
+- Editing source code inside WDS Optimizer.
+- Full read-only code viewer implementation; assigned to G3.
+- Full source Refresh/change-detection workflow; assigned to G3. G1 records the source path and exposes the manager entry point needed by that workflow.
+- Arbitrary dependency installation, virtual-environment creation, package installation, or execution of setup scripts.
+- ZIP/archive plugin packages or remote plugin marketplaces.
+- Custom constraint-policy plugins.
+- Changing the API v2 execution contract, Worker protocol, or sandbox security boundary.
+
+### 21.4 Lifecycle and Security Rules
+
+1. Importing a file is not equivalent to trusting or executing it.
+2. Metadata and entrypoint inspection must use the existing Worker-based inspection mechanism.
+3. The exact source bytes are identified by SHA-256; execution remains pinned to the inspected digest.
+4. Trust remains explicit and hash-bound. A new source digest never inherits trust from an older digest.
+5. The Host must not import plugin source to populate GUI fields.
+6. Removing a custom registration removes only WDS registration state; it never deletes or modifies the user's file.
+7. Built-in source is read-only and must be exported from the exact installed application version.
+8. The persistent manifest must use a versioned schema and safe/atomic persistence. A corrupt manifest must produce a recoverable diagnostic rather than loss of unrelated registrations.
+9. Duplicate `short_id` values and conflicting source registrations must be reported explicitly; they must not silently overwrite another plugin.
+10. A source file that is missing or inaccessible remains represented in the manager with a diagnostic status so the user can repair or remove the registration.
+
+### 21.5 Acceptance Criteria
+
+| ID | Acceptance criterion |
+|---|---|
+| G1-AC01 | The main window has a compact Manage entry point while retaining the normal algorithm selector. |
+| G1-AC02 | The manager distinguishes built-in and custom algorithms and displays their status. |
+| G1-AC03 | A user can select and import a single `.py` file from an arbitrary path. |
+| G1-AC04 | Import inspection uses the Worker path and does not import plugin source in the Host. |
+| G1-AC05 | Metadata shown in the GUI is extracted from validated `ALGORITHM_META`; the GUI does not maintain a conflicting editable copy of identity/description fields. |
+| G1-AC06 | The registered source path refers to the original user file; the import flow does not copy, move, or rewrite it. |
+| G1-AC07 | A versioned persistent manifest restores registrations after application restart. |
+| G1-AC08 | Missing, inaccessible, invalid, incompatible, malformed-manifest, and duplicate-registration conditions are reported without crashing the application. |
+| G1-AC09 | Import/registration does not grant execution consent; the existing hash-bound trust flow remains required. |
+| G1-AC10 | A changed source digest cannot inherit the prior digest's trust. |
+| G1-AC11 | Users can download the API v2 template and the installed built-in source files. |
+| G1-AC12 | Custom export preserves the exact original source bytes. |
+| G1-AC13 | Removing a custom registration does not delete or modify its source file. |
+| G1-AC14 | Built-in algorithms cannot be removed or overwritten through the manager. |
+| G1-AC15 | Existing API v1 plugin compatibility is not unintentionally broken; new-plugin guidance and template use API v2. |
+| G1-AC16 | Registry/manifest, import, persistence, removal, and failure cases have focused automated tests. |
+| G1-AC17 | Relevant plugin, sandbox, API v2, GUI, and persistence regression tests pass, followed by the full suite. |
+| G1-AC18 | `git diff --check` passes and Windows and Ubuntu CI pass. |
+
+### 21.6 Implementation and Verification Constraints
+
+Before implementation, inspect the current plugin discovery directory, loader, consent/inspection stores, algorithm Registry, and Streamlit state lifecycle. Reuse existing Worker inspection and trust mechanisms. Do not duplicate metadata validation or create a second execution path.
+
+The persistent source manifest is a new GUI-level lifecycle concern; it must not be confused with the in-memory algorithm Registry or with the hash-based consent store. Define its schema and recovery behavior before coding.
+
+G1 is complete only after every acceptance criterion is implemented, tested, documented, and verified on Windows and Ubuntu. Do not mark completion based only on a working import dialog.
+
+---
+
+## 22. G2 — Constraint Handling Manager
+
+**Architecture status: ACCEPTED**  
+**Implementation status: NOT STARTED**  
+**Priority: Second GUI work package**
+
+### 22.1 Objective
+
+Move the existing constraint-comparison policy selector into a dedicated, understandable Constraint Handling dialog. The dialog must explain the effect of each supported policy while preserving current optimization semantics.
+
+### 22.2 Scope
+
+The initial public scope contains exactly the three currently supported built-in policies:
+
+- `deb_prefers` — feasibility-first comparison: feasible candidates are preferred; infeasible candidates are compared by violation; feasible candidates are compared by cost.
+- `fixed_penalty_prefers` — comparison using the existing fixed-penalty policy and its current penalty factor.
+- `simple_cost_only_prefers` — comparison by cost only, without an independent feasibility preference.
+
+The dialog must:
+
+- Show the three policies with readable names and descriptions.
+- Explain the comparison rule and provide a small illustrative feasible/infeasible comparison.
+- Indicate the currently selected policy.
+- Allow the user to select one policy for the current experiment.
+- Preserve the current global scope: the selected policy applies to all algorithms in that experiment.
+- Preserve current defaults and serialized configuration behavior unless a separate compatibility-reviewed change is approved.
+- Keep the existing Pmin, Pmax, Vmin, Vmax, and fixed-pipe controls separate; these are physical/network constraint inputs, not constraint-comparison policies.
+- Reuse the current policy metadata/source of truth and avoid duplicating policy logic in the GUI.
+
+### 22.3 Explicit Non-Goals
+
+- User-defined or third-party Python constraint policies.
+- Per-algorithm policy overrides.
+- Changes to mathematical policy semantics, penalty constants, or Evaluator comparison behavior.
+- Replacing or redesigning physical network constraint inputs.
+- A plugin registry or source-file manager for policies.
+
+### 22.4 Acceptance Criteria
+
+| ID | Acceptance criterion |
+|---|---|
+| G2-AC01 | The existing inline policy selector is replaced by a dedicated Constraint Handling dialog entry point. |
+| G2-AC02 | Exactly the three supported built-in policy identifiers are presented. |
+| G2-AC03 | Each policy has a clear description and an accurate explanation/example of its comparison behavior. |
+| G2-AC04 | The active policy is visibly indicated and can be changed for the current experiment. |
+| G2-AC05 | The selected policy retains its current global-to-experiment scope across all selected algorithms. |
+| G2-AC06 | Existing default, configuration serialization, snapshots, and experiment behavior remain compatible. |
+| G2-AC07 | Pmin/Pmax/Vmin/Vmax/fixed-pipe inputs remain separate and continue to behave as before. |
+| G2-AC08 | Policy metadata and comparison semantics have a single source of truth; GUI code does not reimplement comparison logic. |
+| G2-AC09 | Focused GUI/configuration/runner tests and relevant regression tests pass. |
+| G2-AC10 | Full test suite, `git diff --check`, Windows CI, and Ubuntu CI pass. |
+
+### 22.5 Implementation Constraints
+
+Inspect the existing `CONSTRAINT_POLICIES`, `POLICY_META`, configuration builder, experiment serialization, and Runner wiring before implementation. The dialog is a presentation and selection workflow over existing behavior, not a new constraint engine.
+
+G2 is complete only when the GUI selection is proven to reach the Host Evaluator and preserve the documented global scope.
+
+---
+
+## 23. G3 — Read-only Source Viewer, Refresh, and Validation
+
+**Architecture status: ACCEPTED**  
+**Implementation status: NOT STARTED**  
+**Priority: Third GUI work package**
+
+### 23.1 Objective
+
+Provide a professional read-only source-inspection experience and a safe refresh lifecycle for custom algorithms that remain at their original user-selected paths.
+
+Users continue editing code in an external IDE such as VS Code. WDS Optimizer displays the source and detects/revalidates changes; it is not a source editor.
+
+### 23.2 Read-only Viewer Requirements
+
+The viewer should provide:
+
+- Python syntax highlighting.
+- Line numbers.
+- Search within the source.
+- Text selection and copy.
+- Smooth scrolling and a usable viewing area.
+- Clear display of source filename and full path.
+- Display of the currently inspected SHA-256 and last inspection/refresh time.
+- Read-only behavior with no editing or save capability.
+
+Monaco Editor is the preferred candidate, not a mandatory dependency. A focused technical spike must evaluate Streamlit compatibility, packaging, accessibility, keyboard behavior, security, and long-term maintenance. Select the simplest reliable component that satisfies the viewer requirements. Do not introduce a fragile frontend integration solely for visual similarity.
+
+### 23.3 Refresh and Revalidation Workflow
+
+Refresh re-reads the exact registered source path and computes SHA-256 before inspection.
+
+- If the digest is unchanged and the registered source remains valid, report that it is up to date.
+- If the digest changes, inspect the new bytes in the Worker and validate metadata and the API entrypoint before offering the new revision for registration.
+- If the source path no longer exists or cannot be read, report `Source missing` or `Source unavailable` and require the user to explicitly locate/re-register a replacement. Never silently search for a similarly named file or change the registered path.
+- If changed source is invalid, report `Update failed` with actionable diagnostics. Preserve the last-known valid metadata for display/history where safe, but do not execute the changed file through a stale source pin or stale consent.
+- If `short_id` changes, treat it as an identity change requiring explicit re-registration; do not silently mutate the identity of an existing registration.
+- A valid changed digest is a new code revision. The prior hash's trust/consent must not transfer. The user must review and explicitly approve the new exact source before execution.
+- The worker must verify that the bytes it imports match the expected digest, preserving the existing TOCTOU/source-pinning protection.
+- Syntax and metadata errors should be displayed with the most precise available location and context. Do not fabricate line numbers when the validator does not provide them.
+
+The GUI must distinguish at least these states: `Ready`, `Up to date`, `Update available`, `Source missing`, `Source unavailable`, `Validation failed`, and `Trust required`.
+
+### 23.4 Explicit Non-Goals
+
+- Editing or saving Python source inside WDS Optimizer.
+- Automatic code formatting or refactoring.
+- Automatic dependency installation.
+- Automatically trusting or executing changed source.
+- Custom constraint-policy source viewing or loading.
+- Weakening or bypassing Worker inspection, SHA-256 pinning, consent, or sandbox execution.
+
+### 23.5 Acceptance Criteria
+
+| ID | Acceptance criterion |
+|---|---|
+| G3-AC01 | A professional Python source viewer is integrated and is strictly read-only. |
+| G3-AC02 | The viewer supports line numbers, syntax highlighting, search, selection/copy, and scrolling. |
+| G3-AC03 | The viewer identifies the original source path, current inspected hash, and refresh time. |
+| G3-AC04 | Refresh reads only the registered original path and computes the current SHA-256. |
+| G3-AC05 | Unchanged source is recognized without unnecessary re-registration. |
+| G3-AC06 | Changed source is inspected and validated in the Worker before the new revision can be registered. |
+| G3-AC07 | Missing or inaccessible source is reported and requires explicit user path repair; no silent path substitution occurs. |
+| G3-AC08 | Invalid changed source produces actionable diagnostics and is not executed under stale source pinning or consent. |
+| G3-AC09 | A changed `short_id` requires explicit re-registration. |
+| G3-AC10 | Trust is bound to the exact new SHA-256 and never inherited from the prior revision. |
+| G3-AC11 | The worker verifies the imported source digest against the expected digest. |
+| G3-AC12 | The viewer and refresh lifecycle have focused tests for unchanged, changed-valid, changed-invalid, missing, inaccessible, identity-changed, and trust-required cases. |
+| G3-AC13 | Existing P2/P3 consent, sandbox, timeout, cancellation, and source-pinning regressions pass. |
+| G3-AC14 | Full test suite, `git diff --check`, Windows CI, and Ubuntu CI pass. |
+
+### 23.6 Implementation Constraints
+
+G3 must reuse the persistent original-path registration introduced by G1 and the existing Worker inspection, SHA-256, consent, and sandbox mechanisms. It must not create a second plugin loader or trust store.
+
+The viewer technology must be selected through a documented integration spike. Keep the viewer isolated from execution controls: displaying source must never execute it.
+
+G3 is complete only when all acceptance criteria and security regressions pass on Windows and Ubuntu.
