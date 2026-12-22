@@ -2670,9 +2670,6 @@ def _build_base_cfg(selected_algos=None):
             value = st.session_state.get(widget_key, p["default"])
             _apply_param_to_config(cfg, short_id, p, value)
 
-    # Restart is disabled in the GUI (see CHANGELOG v0.2.1).
-    cfg.Restart.Enabled = False
-
     # SADE-specific validation (Fmin/Fmax, CRmin/CRmax).
     if "SADE" in selected:
         if cfg.SADE.Fmin > cfg.SADE.Fmax:
@@ -2719,10 +2716,6 @@ def _start_run(algo_label: str, run_name: str = ""):
         f"**{len(problem['FixedPipes'])}** fixed  |  "
         f"Algorithms: **{', '.join(algos)}** × **{n_runs}** runs, "
         f"NS={st.session_state.ns}, MaxGen={st.session_state.max_gen}"
-        + (f"  |  Restart ({base_cfg.Restart.Mode}): patience "
-           f"**{base_cfg.Restart.Patience}**, "
-           f"max **{base_cfg.Restart.MaxRestarts}**"
-           if base_cfg.Restart.Enabled else "")
     )
 
     def target(progress_cb, cancel_cb):
@@ -2739,7 +2732,6 @@ def _start_run(algo_label: str, run_name: str = ""):
         "run", label="Experiment",
         context={"problem": problem, "units": units, "wn": wn,
                  "algos": algos, "n_runs": n_runs, "summary": summary,
-                 "restart_on": bool(base_cfg.Restart.Enabled),
                  "run_name": run_name},
     )
     job.start(target)
@@ -2793,8 +2785,6 @@ def _job_panel():
             + f"NFE: **{prog.get('NFE', 0):,}** | "
             + (f"Cv: **{prog['Cv']:.2e}** | "
                if prog.get("Algorithm") == "SADE" and "Cv" in prog else "")
-            + (f"Restarts: **{prog.get('Restarts', 0)}** | "
-               if ctx.get("restart_on") else "")
             + f"elapsed {job.elapsed:.0f} s"
         )
         conv = prog["Convergence"]
@@ -2804,9 +2794,6 @@ def _job_panel():
             x=np.arange(1, len(conv) + 1), y=conv, mode="lines",
             line=dict(color=color, width=2), name=prog["RunLabel"],
         ))
-        for g in prog.get("RestartGens", []):
-            fig.add_vline(x=g, line_dash="dot", line_color="gray",
-                          opacity=0.7)
         fig.update_layout(
             height=280, margin=dict(l=20, r=20, t=30, b=20),
             xaxis_title="Generation / Iteration", yaxis_title="Best cost",
@@ -4287,11 +4274,6 @@ def _render_all_runs_tab():
                 "NFE": getattr(r, "nfe", 0) or None,
                 "Simulations": getattr(r, "n_sim", 0) or None,
                 "NFE to best": getattr(r, "nfe_to_best", 0) or None,
-                "Restarts": len(getattr(r, "restart_gens", [])),
-                "Epoch bests": " | ".join(
-                    f"{c:,.0f}" if np.isfinite(c) else "–"
-                    for c in getattr(r, "epoch_bests", [])
-                ),
                 "Cost": (
                     f"{r.score:,.0f}" if np.isfinite(r.score) else "—"
                 ),
