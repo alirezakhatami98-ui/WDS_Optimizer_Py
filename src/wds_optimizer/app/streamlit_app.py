@@ -990,13 +990,13 @@ def _algorithm_manager_dialog() -> None:
             source = Path(item["source_path"])
             sid = item["short_id"]
             meta = item.get("metadata_snapshot") or {}
-            display = item.get("display_name", sid)
+            display = meta.get("display_name", sid)
             with st.expander(f"{display} ({sid})", expanded=False):
                 st.caption(f"Original source: {source}")
                 st.caption("Metadata shown below is the last validated inspection snapshot.")
-                st.write(item.get("description", ""))
+                st.write(meta.get("description", ""))
                 st.caption(
-                    f"API version: {item.get('api_version', '?')} · "
+                    f"API version: {meta.get('api_version', '?')} · "
                     f"Registered SHA-256: {item.get('sha256', '')}"
                 )
                 if meta.get("author") or meta.get("version"):
