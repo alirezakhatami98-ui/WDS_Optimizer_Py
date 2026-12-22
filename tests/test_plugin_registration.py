@@ -7,6 +7,19 @@ from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
 from wds_optimizer import plugins
 
 
+META = {
+    "short_id": "RegisteredAlgo",
+    "display_name": "Registered Algorithm",
+    "category": "Custom",
+    "paper_faithful": False,
+    "description": "A registration test algorithm.",
+    "references": ["-"],
+    "params": [],
+    "constraint_policy": "deb_prefers",
+    "api_version": 1,
+}
+
+
 SOURCE = """\
 ALGORITHM_META = {
     "short_id": "RegisteredAlgo",
