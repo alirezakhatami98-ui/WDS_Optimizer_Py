@@ -881,10 +881,9 @@ def _algorithm_manager_dialog() -> None:
             "I understand the risks of inspecting and running Python plugins.",
             key="plugins_security_ack_widget",
         )
-        if acknowledged:
-            st.session_state._plugins_security_ack = True
-            st.rerun()
-        return
+        if not acknowledged:
+            return
+        st.session_state._plugins_security_ack = True
 
     builtin_tab, custom_tab = st.tabs(["Built-in algorithms", "Custom algorithms"])
 
