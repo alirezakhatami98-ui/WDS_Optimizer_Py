@@ -63,7 +63,12 @@ def main():
         full_lengths=lengths, initial_D=initial_D,
         fixed_pipes=[],
         variable_pipes=list(range(len(pipe_names))),
-        Pmin=30.0, Vmax=2.5,
+        constraints={
+            "Pmin": {"enabled": True, "value": 30.0},
+            "Pmax": {"enabled": False, "value": 100.0},
+            "Vmin": {"enabled": False, "value": 0.0},
+            "Vmax": {"enabled": True, "value": 2.5},
+        },
         pipe_names=pipe_names, junction_names=junction_names,
         units=units,
     )
