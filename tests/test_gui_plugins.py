@@ -1,8 +1,8 @@
 """Tests for the GUI-integration helpers of the plugin system.
 
-Does not exercise Streamlit rendering.  Covers:
+Does not exercise Streamlit rendering. Covers:
 - _algo_display_label for built-in and plugin algorithms
-- _discover_plugins_if_needed sets the flag and calls discover once
+- manifest restoration runs once per Streamlit session
 """
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def test_algo_label_unknown_id():
 
 
 # ---------------------------------------------------------------------
-#  _discover_plugins_if_needed
+#  _restore_registered_plugins_if_needed
 # ---------------------------------------------------------------------
 
 def test_restore_runs_once(monkeypatch):
