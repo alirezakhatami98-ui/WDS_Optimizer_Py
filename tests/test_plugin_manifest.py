@@ -106,9 +106,11 @@ def test_corrupt_manifest_is_reported_and_not_overwritten(data_dir, tmp_path):
 
     with pytest.raises(manifest.PluginManifestError, match="Cannot read"):
         manifest.list_registered_plugins()
+    source = tmp_path / "algo.py"
+    source.write_text("pass\\n", encoding="utf-8")
     with pytest.raises(manifest.PluginManifestError):
         manifest.register_plugin_source(
-            tmp_path / "algo.py", metadata=_metadata(), sha256="2" * 64
+            source, metadata=_metadata(), sha256="2" * 64
         )
     assert path.read_text(encoding="utf-8") == original
 
