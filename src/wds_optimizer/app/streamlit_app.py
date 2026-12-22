@@ -964,6 +964,12 @@ def _algorithm_manager_dialog() -> None:
 
         if st.session_state.get("_plugins_error"):
             st.error(st.session_state["_plugins_error"])
+        restore_report = st.session_state.get("_plugins_report")
+        if restore_report:
+            for failed_path, error in restore_report.failed:
+                st.error(f"Could not restore {failed_path}: {error}")
+            for skipped_path, reason in restore_report.skipped:
+                st.warning(f"Skipped {skipped_path}: {reason}")
 
         try:
             registrations = list_registered_plugins()
@@ -981,6 +987,7 @@ def _algorithm_manager_dialog() -> None:
             display = item.get("display_name", sid)
             with st.expander(f"{display} ({sid})", expanded=False):
                 st.caption(f"Original source: {source}")
+                st.caption("Metadata shown below is the last validated inspection snapshot.")
                 st.write(item.get("description", ""))
                 st.caption(
                     f"API version: {item.get('api_version', '?')} · "
