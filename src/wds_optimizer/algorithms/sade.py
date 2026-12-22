@@ -37,9 +37,28 @@ convergence triggers a restart instead of ending the run.
 
 import numpy as np
 
-from .de import _best_index, _discretize
+from .de import _discretize
 from ..optimization.evaluate import evaluate_population
 from ..optimization.policies import get_policy
+
+
+def _best_index(cost, violation, policy):
+    """Return the first strictly best SADE member under its policy.
+
+    Keep this helper local: SADE still uses the legacy evaluator contract,
+    while DE's API v2 helper operates on public EvaluationResult objects.
+    """
+    if len(cost) == 0:
+        raise ValueError("Cannot select the best member of an empty population.")
+
+    best = 0
+    for index in range(1, len(cost)):
+        if policy(
+            cost[index], violation[index],
+            cost[best], violation[best],
+        ):
+            best = index
+    return best
 
 
 class SADECancelled(Exception):
