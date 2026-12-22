@@ -102,19 +102,34 @@ def main():
         print(f"  diameters : "
               f"{(run.position[problem['VariablePipes']] / 0.0254).round(1).tolist()} in")
 
-    # ---- 6. Verify final hydraulics ----
-    print("\nFinal hydraulic check (GA solution):")
-    Pj2, Vp2, ok2 = run_hydraulic_simulation(
-        wn, ga_run.position, pipe_names, junction_names
-    )
-    if Pj2 is None:
-        print("ERROR: final hydraulic simulation failed.")
-        return
-    print(f"  pressures (m)   : "
-          f"{dict(zip(junction_names, Pj2.round(3)))}")
-    print(f"  min pressure    : {Pj2.min():.3f} m  (Pmin = 30)")
-    print(f"  max velocity    : {Vp2.max():.3f} m/s (Vmax = 2.5)")
-    print(f"  Converged       : {ok2}")
+    # ---- 6. Verify final hydraulics for both algorithms ----
+    for label, run in (("GA", ga_run), ("PSO", pso_run)):
+        print(f"\\nFinal hydraulic check ({label} solution):")
+        P_final, V_final, converged = run_hydraulic_simulation(
+            wn, run.position, pipe_names, junction_names
+        )
+        if P_final is None or V_final is None:
+            raise RuntimeError(
+                f"{label} final hydraulic simulation failed."
+            )
+
+        min_pressure = float(np.min(P_final))
+        max_velocity = float(np.max(V_final))
+        print(f"  pressures (m)   : "
+              f"{dict(zip(junction_names, P_final.round(3)))}")
+        print(f"  min pressure    : {min_pressure:.3f} m  (Pmin = 30)")
+        print(f"  max velocity    : {max_velocity:.3f} m/s (Vmax = 2.5)")
+        print(f"  Converged       : {converged}")
+        print(f"  Constraints     : "
+              f"{min_pressure >= 30.0 and max_velocity <= 2.5}")
+        if not converged:
+            raise RuntimeError(
+                f"{label} final hydraulic simulation did not converge."
+            )
+        if min_pressure < 30.0 or max_velocity > 2.5:
+            raise RuntimeError(
+                f"{label} returned a design violating hydraulic constraints."
+            )
 
 
 if __name__ == "__main__":
