@@ -482,7 +482,10 @@ def register_plugin(path: str | Path, *, verbose: bool = False) -> LoadResult:
     # A prior approval for the identical SHA-256 remains valid. This
     # reuses existing consent; registration itself never creates consent.
     if is_plugin_trusted(path):
-        return load_plugin_from_file(path, verbose=verbose, trust=False)
+        return load_plugin_from_file(
+            path, verbose=verbose, trust=False,
+            expected_sha256=inspected.sha256,
+        )
     return LoadResult(
         "pending", short_id=inspected.short_id,
         error="Registered. Explicit approval is required before execution.",
@@ -523,7 +526,10 @@ def approve_registered_plugin(path: str | Path, *,
             "pending", short_id=entry.get("short_id", ""),
             error=f"Source changed before approval could be recorded: {exc}",
         )
-    return load_plugin_from_file(source, verbose=verbose, trust=False)
+    return load_plugin_from_file(
+        source, verbose=verbose, trust=False,
+        expected_sha256=entry["sha256"],
+    )
 
 
 def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
@@ -549,7 +555,10 @@ def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
         if short_id in _PLUGIN_SHORT_IDS:
             report.loaded.append(short_id)
             continue
-        result = load_plugin_from_file(source, verbose=verbose, trust=False)
+        result = load_plugin_from_file(
+            source, verbose=verbose, trust=False,
+            expected_sha256=entry["sha256"],
+        )
         if result.status == "loaded":
             report.loaded.append(result.short_id)
         elif result.status == "pending":
@@ -612,23 +621,34 @@ def revoke_plugin(path: str | Path) -> bool:
     return ConsentStore(_state_dir()).revoke(file_sha256(path))
 
 
-def load_plugin_from_file(path: str | Path, *, verbose: bool = False,
-                          trust: bool = False) -> LoadResult:
+def load_plugin_from_file(
+    path: str | Path,
+    *,
+    verbose: bool = False,
+    trust: bool = False,
+    expected_sha256: Optional[str] = None,
+) -> LoadResult:
     """Load, validate, and register one plugin file.
 
-    Never raises on file-level problems; returns a LoadResult with
-    status "loaded" / "skipped" / "failed" / "pending" and a
-    human-readable error.  With the sandbox on (default) an unapproved
-    file is "pending" and is not executed in any way; pass
-    ``trust=True`` only after the user explicitly approved this file.
+    When expected_sha256 is supplied, loading is restricted to that exact
+    inspected revision. With the sandbox enabled (default), an unapproved
+    file is pending and is not imported.
     """
     path = Path(path)
     if sandbox_enabled():
-        return _load_sandboxed(path, verbose=verbose, trust=trust)
-    return _load_in_process(path, verbose=verbose)
+        return _load_sandboxed(
+            path, verbose=verbose, trust=trust,
+            expected_sha256=expected_sha256,
+        )
+    return _load_in_process(
+        path, verbose=verbose, expected_sha256=expected_sha256
+    )
 
 
-def _load_sandboxed(path: Path, *, verbose: bool, trust: bool) -> LoadResult:
+def _load_sandboxed(
+    path: Path, *, verbose: bool, trust: bool,
+    expected_sha256: Optional[str] = None,
+) -> LoadResult:
     name = path.name
     try:
         sha = file_sha256(path)
@@ -636,6 +656,10 @@ def _load_sandboxed(path: Path, *, verbose: bool, trust: bool) -> LoadResult:
         msg = f"{type(e).__name__}: {e}"
         _note(name, msg, verbose)
         return LoadResult("failed", error=msg)
+    if expected_sha256 is not None and sha != expected_sha256:
+        msg = "source SHA-256 does not match the registered inspection digest"
+        _note(name, msg, verbose)
+        return LoadResult("pending", error=msg, sha256=sha)
 
     store = ConsentStore(_state_dir())
     if not store.is_trusted(sha):
@@ -735,9 +759,21 @@ def _load_sandboxed(path: Path, *, verbose: bool, trust: bool) -> LoadResult:
     return result
 
 
-def _load_in_process(path: Path, *, verbose: bool) -> LoadResult:
-    """Legacy path (``WDS_PLUGIN_SANDBOX=0``): import in this process."""
+def _load_in_process(
+    path: Path, *, verbose: bool,
+    expected_sha256: Optional[str] = None,
+) -> LoadResult:
+    """Legacy opt-out path: import in this process."""
     name = path.name
+    if expected_sha256 is not None:
+        try:
+            if file_sha256(path) != expected_sha256:
+                return LoadResult(
+                    "pending",
+                    error="source SHA-256 does not match the registered inspection digest",
+                )
+        except OSError as exc:
+            return LoadResult("failed", error=f"{type(exc).__name__}: {exc}")
     try:
         module = _import_module_from_path(path)
     except SyntaxError as e:
