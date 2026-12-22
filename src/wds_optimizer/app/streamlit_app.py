@@ -857,6 +857,13 @@ def _algorithm_manager_dialog() -> None:
     """Manage immutable built-ins and registered custom source files."""
     if st.session_state.pop("_plugin_clear_candidate", False):
         st.session_state["_plugin_candidate_path"] = ""
+    clear_remove_sid = st.session_state.pop(
+        "_plugin_clear_remove_confirmation", None
+    )
+    if clear_remove_sid:
+        st.session_state.pop(
+            f"plugin_remove_confirm_{clear_remove_sid}", None
+        )
     st.caption(
         "Custom algorithms stay at their original filesystem paths. "
         "WDS Optimizer records the path; it does not copy or modify source files."
@@ -1076,7 +1083,7 @@ def _algorithm_manager_dialog() -> None:
 
                 confirmed_remove = st.checkbox(
                     "Confirm removal of this registration",
-                    key=f"plugin_remove_confirm_{index}",
+                    key=f"plugin_remove_confirm_{sid}",
                 )
                 if st.button(
                     "Remove registration",
@@ -1085,6 +1092,7 @@ def _algorithm_manager_dialog() -> None:
                 ):
                     try:
                         remove_registered_plugin(source)
+                        st.session_state["_plugin_clear_remove_confirmation"] = sid
                         st.session_state["_plugins_discovered"] = False
                         st.rerun()
                     except Exception as exc:
