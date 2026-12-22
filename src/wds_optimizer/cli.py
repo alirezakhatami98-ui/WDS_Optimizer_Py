@@ -713,6 +713,10 @@ def cmd_plugins_load(args) -> int:
         print(f"Error: source file not found: {source}", file=sys.stderr)
         return EXIT_INVALID_INPUT
     result = register_plugin(source, verbose=True)
+    if result.status == "loaded":
+        print(f"Registered and loaded {result.short_id!r} from {source}")
+        print("An existing approval for this exact SHA-256 was reused.")
+        return EXIT_OK
     if result.status == "pending":
         print(f"Registered {result.short_id!r} from {source}")
         print("The source file was not copied or modified.")
