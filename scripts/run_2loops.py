@@ -19,8 +19,8 @@ from wds_optimizer.optimization.problem import build_optimization_problem
 
 
 def main():
-    net_dir = Path(__file__).resolve().parent.parent / "networks" / "2loops"
-    inp = str(net_dir / "2Loops.inp")
+    net_dir = Path(__file__).resolve().parent.parent / "benchmarks" / "twoloop"
+    inp = str(net_dir / "twoloop.inp")
     d_file = str(net_dir / "D.txt")
     cost_file = str(net_dir / "Cost.txt")
 
