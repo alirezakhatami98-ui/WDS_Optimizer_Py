@@ -2369,7 +2369,8 @@ Deliver a dedicated Algorithm Manager that allows users to register, inspect, se
 
 - Add a dedicated Algorithm Manager dialog opened from the main algorithm-selection area.
 - List built-in and custom algorithms with clear type and lifecycle status.
-- Import a single `.py` file from an arbitrary user-selected filesystem path.
+- Import a single `.py` file from an arbitrary user-selected filesystem path through a native file picker (with an absolute-path entry fallback).
+- Permanently disable the former fixed plugin-folder workflow: do not scan `~/.wds_optimizer/plugins/`, do not honor `WDS_OPTIMIZER_PLUGINS_DIR`, and do not copy files into an application-managed plugin folder.
 - Inspect and validate the plugin through the existing Worker-based loader path; do not import plugin source in the Host.
 - Display metadata extracted from `ALGORITHM_META`, including identifier, display name, description, API version, author/version when supplied, parameters, and constraint policy.
 - Register the original absolute source path; do not copy, move, rewrite, or delete the user's source.
@@ -2392,11 +2393,11 @@ Deliver a dedicated Algorithm Manager that allows users to register, inspect, se
 
 ### 21.4 Lifecycle and Security Rules
 
-1. Importing a file is not equivalent to trusting or executing it.
-2. Metadata and entrypoint inspection must use the existing Worker-based inspection mechanism.
+1. Registering a file is not equivalent to approving its algorithm for optimization. Inspection imports the module inside the restricted Worker, so module-level statements execute there; the algorithm's `run()` entrypoint is not called during inspection. The UI must explain this distinction.
+2. Metadata and entrypoint inspection must use the existing Worker-based inspection mechanism; the Host must never import plugin source to populate GUI fields.
 3. The exact source bytes are identified by SHA-256; execution remains pinned to the inspected digest.
 4. Trust remains explicit and hash-bound. A new source digest never inherits trust from an older digest.
-5. The Host must not import plugin source to populate GUI fields.
+5. The legacy fixed plugin directory is permanently inactive. Files placed there are ignored, and the old directory environment override is ignored. CLI and GUI registration both require an explicit source path.
 6. Removing a custom registration removes only WDS registration state; it never deletes or modifies the user's file.
 7. Built-in source is read-only and must be exported from the exact installed application version.
 8. The persistent manifest must use a versioned schema and safe/atomic persistence. A corrupt manifest must produce a recoverable diagnostic rather than loss of unrelated registrations.
@@ -2425,12 +2426,13 @@ Deliver a dedicated Algorithm Manager that allows users to register, inspect, se
 | G1-AC16 | Registry/manifest, import, persistence, removal, and failure cases have focused automated tests. |
 | G1-AC17 | Relevant plugin, sandbox, API v2, GUI, and persistence regression tests pass, followed by the full suite. |
 | G1-AC18 | `git diff --check` passes and Windows and Ubuntu CI pass. |
+| G1-AC19 | The former fixed plugin folder is not scanned or created; `WDS_OPTIMIZER_PLUGINS_DIR` has no effect, and CLI/GUI registration both use explicit original source paths. |
 
 ### 21.6 Implementation and Verification Constraints
 
 Before implementation, inspect the current plugin discovery directory, loader, consent/inspection stores, algorithm Registry, and Streamlit state lifecycle. Reuse existing Worker inspection and trust mechanisms. Do not duplicate metadata validation or create a second execution path.
 
-The persistent source manifest is a new GUI-level lifecycle concern; it must not be confused with the in-memory algorithm Registry or with the hash-based consent store. Define its schema and recovery behavior before coding.
+The persistent source manifest is a new lifecycle concern; it must not be confused with the in-memory algorithm Registry or with the hash-based consent store. Its schema and recovery behavior are defined in the implementation. Do not retain the old upload-and-copy or fixed-folder discovery route as a hidden fallback.
 
 G1 is complete only after every acceptance criterion is implemented, tested, documented, and verified on Windows and Ubuntu. Do not mark completion based only on a working import dialog.
 
