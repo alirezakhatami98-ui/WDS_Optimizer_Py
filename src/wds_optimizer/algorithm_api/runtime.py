@@ -98,9 +98,9 @@ class _EvaluationRuntime:
             )
 
         wn = legacy_problem["wn"]
-        if wn is None:
-            raise ValueError("legacy_problem['wn'] must not be None.")
-
+        # A missing network is valid only when every requested design is
+        # served by the precomputed scalar-result cache.  The backend
+        # property rejects cache misses when no network is available.
         pipe_names = tuple(legacy_problem["pipe_names"])
         junction_names = tuple(legacy_problem["junction_names"])
 
@@ -226,6 +226,12 @@ class _EvaluationRuntime:
         self._ensure_open()
 
         if self._backend is None:
+            if self._wn is None:
+                raise RuntimeError(
+                    "Hydraulic evaluation requires a WNTR network; "
+                    "the precomputed evaluation cache had no entry "
+                    "for this candidate."
+                )
             from ..hydraulics.backend import HydraulicBackend
 
             self._backend = HydraulicBackend(self)
