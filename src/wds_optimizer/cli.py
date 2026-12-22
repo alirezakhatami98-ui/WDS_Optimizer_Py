@@ -44,10 +44,9 @@ import numpy as np
 from wds_optimizer.algorithms.registry import (
     ALGORITHM_REGISTRY, list_algorithms,
 )
-from wds_optimizer.plugin_sandbox import sandbox_enabled
 from wds_optimizer.plugins import (
-    discover_plugins, get_plugin_short_ids, last_report,
-    load_plugin_from_file, plugins_dir,
+    approve_registered_plugin, list_registered_plugins,
+    register_plugin, remove_registered_plugin, restore_registered_plugins,
 )
 from wds_optimizer.optimization.policies import CONSTRAINT_POLICIES
 from wds_optimizer.api import (
@@ -632,124 +631,113 @@ def cmd_benchmark(args) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_plugins_list(args) -> int:
-    """List loaded plugins and any errors."""
-    report = discover_plugins(verbose=False)
-    pdir = plugins_dir()
+    """List manifest-registered plugins and their execution state."""
+    report = restore_registered_plugins()
+    try:
+        entries = list_registered_plugins()
+    except Exception as exc:
+        print(f"Plugin registry error: {exc}", file=sys.stderr)
+        return EXIT_UNEXPECTED
 
-    print(f"Plugins directory: {pdir}")
-    if not report.enabled:
-        print("Plugins are disabled via WDS_OPTIMIZER_DISABLE_PLUGINS=1.")
+    if not entries:
+        print("No custom algorithms are registered.")
+        print("Use 'wds-optimize plugins load <path-to-file.py>'.")
         return EXIT_OK
 
-    if report.loaded:
-        print(f"\nLoaded plugins ({len(report.loaded)}):")
-        for short_id in report.loaded:
-            meta = ALGORITHM_REGISTRY.get(short_id, {}).get("meta", {})
-            display = meta.get("display_name", "?")
-            print(f"  {short_id}  -  {display}")
-    else:
-        print("\nNo plugins loaded.")
+    loaded = set(report.loaded)
+    pending = {Path(path): message for path, message in report.pending}
+    failed = {Path(path): message for path, message in report.failed}
+    print(f"Registered custom algorithms ({len(entries)}):")
+    for entry in entries:
+        source = Path(entry["source_path"])
+        sid = entry["short_id"]
+        display = entry.get("display_name", sid)
+        if sid in loaded:
+            status = "loaded"
+        elif source in pending:
+            status = "approval required"
+        elif source in failed:
+            status = "unavailable / failed"
+        else:
+            status = "not loaded"
+        print(f"  {sid} — {display} [{status}]")
+        print(f"    Source: {source}")
+        if source in pending:
+            print(f"    {pending[source]}")
+            print(f'    Approve with: wds-optimize plugins trust "{source}"')
+        if source in failed:
+            print(f"    {failed[source]}")
 
-    if report.pending:
-        print(f"\nAwaiting approval ({len(report.pending)}) - not executed:")
-        for path, _msg in report.pending:
-            print(f"  {path}")
-            print(f"    Approve with: wds-optimize plugins trust "
-                  f"{Path(path).name}")
-
-    if report.failed:
-        print(f"\nFailed ({len(report.failed)}):")
-        for path, err in report.failed:
-            print(f"  {path}")
-            print(f"    {err}")
-
-    if report.skipped:
-        print(f"\nSkipped ({len(report.skipped)}):")
-        for path, reason in report.skipped:
-            print(f"  {path}")
-            print(f"    {reason}")
-
-    for w in report.warnings:
-        print(f"\nWarning: {w}")
-
+    for warning in report.warnings:
+        print(f"Warning: {warning}")
     return EXIT_OK
 
 
 def _confirm_plugin_trust(path: Path, assume_yes: bool) -> bool:
-    """Ask the user to approve this exact plugin file."""
+    """Ask the user to approve this exact plugin file revision."""
     print(f"\nPlugin file: {path}")
-    print("A plugin is Python code.  It runs in a separate, limited "
-          "process, but still with your\naccount's permissions.  Only "
-          "approve plugins from sources you trust.")
+    print("A plugin is Python code. It runs in a separate, limited process, "
+          "but still has your account's permissions. Only approve source "
+          "code you have reviewed and trust.")
     if assume_yes:
         return True
     if not sys.stdin.isatty():
-        print("Not approved: this is a non-interactive session.  "
-              "Re-run with --yes to approve.", file=sys.stderr)
+        print("Not approved: this is a non-interactive session. Re-run "
+              "with --yes to approve.", file=sys.stderr)
         return False
-    answer = input("Approve and run this exact file? [y/N] ")
+    answer = input("Approve and enable this exact source revision? [y/N] ")
     return answer.strip().lower() in ("y", "yes")
 
 
 def cmd_plugins_trust(args) -> int:
-    """Approve a plugin file that is waiting for approval."""
-    path = Path(args.path)
-    if not path.exists():
-        for cand in (plugins_dir() / args.path,
-                     plugins_dir() / f"{args.path}.py"):
-            if cand.exists():
-                path = cand
-                break
-        else:
-            print(f"Error: {args.path} not found", file=sys.stderr)
-            return EXIT_INVALID_INPUT
+    """Approve a registered plugin's exact current source revision."""
+    path = Path(args.path).expanduser().resolve()
+    if not path.is_file():
+        print(f"Error: source file not found: {path}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
     if not _confirm_plugin_trust(path, args.yes):
         return EXIT_INVALID_INPUT
-    result = load_plugin_from_file(path, verbose=True, trust=True)
+    result = approve_registered_plugin(path, verbose=True)
     if result.status == "loaded":
         print(f"Approved and loaded {result.short_id!r}")
-        return EXIT_OK
-    print(f"{result.status.capitalize()}: {result.error}", file=sys.stderr)
-    return (EXIT_INVALID_INPUT if result.status == "skipped"
-            else EXIT_UNEXPECTED)
-
-
-def cmd_plugins_load(args) -> int:
-    """Copy a plugin file into the plugins directory and load it."""
-    import shutil
-    src = Path(args.path)
-    if not src.exists():
-        print(f"Error: {src} not found", file=sys.stderr)
-        return EXIT_INVALID_INPUT
-    if src.suffix != ".py":
-        print(f"Error: {src} is not a .py file", file=sys.stderr)
-        return EXIT_INVALID_INPUT
-
-    pdir = plugins_dir()
-    pdir.mkdir(parents=True, exist_ok=True)
-    dst = pdir / src.name
-    if dst.exists() and not args.force:
-        print(
-            f"Error: {dst} already exists.  Use --force to overwrite.",
-            file=sys.stderr,
-        )
-        return EXIT_INVALID_INPUT
-
-    shutil.copy2(src, dst)
-    print(f"Copied {src.name} -> {dst}")
-
-    trust = False
-    if sandbox_enabled():
-        trust = _confirm_plugin_trust(dst, args.yes)
-    result = load_plugin_from_file(dst, verbose=True, trust=trust)
-    if result.status == "loaded":
-        print(f"Loaded {result.short_id!r}")
         return EXIT_OK
     print(f"{result.status.capitalize()}: {result.error}", file=sys.stderr)
     return (EXIT_INVALID_INPUT if result.status in ("skipped", "pending")
             else EXIT_UNEXPECTED)
 
-# ---------------------------------------------------------------------------
+
+def cmd_plugins_load(args) -> int:
+    """Inspect and register a plugin at its original path; do not approve it."""
+    source = Path(args.path).expanduser().resolve()
+    if not source.is_file():
+        print(f"Error: source file not found: {source}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    result = register_plugin(source, verbose=True)
+    if result.status == "pending":
+        print(f"Registered {result.short_id!r} from {source}")
+        print("The source file was not copied or modified.")
+        print("Execution is still disabled. Review and approve it with:")
+        print(f'  wds-optimize plugins trust "{source}"')
+        return EXIT_OK
+    print(f"{result.status.capitalize()}: {result.error}", file=sys.stderr)
+    return EXIT_INVALID_INPUT if result.status == "skipped" else EXIT_UNEXPECTED
+
+
+def cmd_plugins_remove(args) -> int:
+    """Remove a custom registration without deleting its source file."""
+    source = Path(args.path).expanduser().resolve()
+    try:
+        removed = remove_registered_plugin(source)
+    except Exception as exc:
+        print(f"Plugin registry error: {exc}", file=sys.stderr)
+        return EXIT_UNEXPECTED
+    if not removed:
+        print(f"Not registered: {source}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    print(f"Unregistered {source}; the source file was left untouched.")
+    return EXIT_OK
+
+
 #  Subcommand: sensitivity
 # ---------------------------------------------------------------------------
 
@@ -1067,25 +1055,24 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pl_list.set_defaults(func=cmd_plugins_list)
 
     p_pl_load = pl_sub.add_parser(
-        "load", help="Copy a plugin file into the plugins directory.",
+        "load", help="Inspect and register a .py file at its original path.",
     )
-    p_pl_load.add_argument("path", help="Path to a .py plugin file.")
-    p_pl_load.add_argument("--force", action="store_true",
-                           help="Overwrite if a plugin with the same "
-                                "filename exists.")
-    p_pl_load.add_argument("--yes", action="store_true",
-                           help="Approve the plugin without asking "
-                                "(required in non-interactive sessions).")
+    p_pl_load.add_argument("path", help="Absolute or relative path to a .py file.")
     p_pl_load.set_defaults(func=cmd_plugins_load)
 
     p_pl_trust = pl_sub.add_parser(
-        "trust", help="Approve a plugin that is awaiting approval.",
+        "trust", help="Approve a registered plugin source revision.",
     )
-    p_pl_trust.add_argument(
-        "path", help="Plugin file name (in the plugins directory) or path.")
+    p_pl_trust.add_argument("path", help="Exact source path shown by plugins list.")
     p_pl_trust.add_argument("--yes", action="store_true",
                             help="Approve without asking.")
     p_pl_trust.set_defaults(func=cmd_plugins_trust)
+
+    p_pl_remove = pl_sub.add_parser(
+        "remove", help="Remove a registration without deleting its source file.",
+    )
+    p_pl_remove.add_argument("path", help="Exact registered source path.")
+    p_pl_remove.set_defaults(func=cmd_plugins_remove)
 
     p_sens = sub.add_parser(
         "sensitivity",
@@ -1139,13 +1126,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    # Discover plugins BEFORE building the parser, so that
-    # `--algo choices` includes any plugin short_ids.  Failures are
-    # reported to stderr but do not abort the CLI.
+    # Restore only explicitly registered and hash-approved plugin sources
+    # before building the parser. The legacy plugins directory is ignored.
     try:
-        discover_plugins(verbose=False)
+        report = restore_registered_plugins(verbose=False)
+        for warning in report.warnings:
+            print(f"[plugins] {warning}", file=sys.stderr)
     except Exception as e:
-        print(f"[plugins] discovery error: {e}", file=sys.stderr)
+        print(f"[plugins] registry restore error: {e}", file=sys.stderr)
 
     parser = _build_parser()
     args = parser.parse_args(argv)
