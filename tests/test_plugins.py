@@ -72,8 +72,9 @@ def _write(pdir: Path, name: str, content: str) -> Path:
 #  Directory and enable/disable
 # ---------------------------------------------------------------------
 
-def test_plugins_dir_uses_env_var(isolated_plugins):
-    assert plugins_dir() == isolated_plugins.resolve()
+def test_legacy_plugins_dir_override_is_ignored(isolated_plugins):
+    assert plugins_dir() == Path.home() / ".wds_optimizer" / "plugins"
+    assert plugins_dir() != isolated_plugins.resolve()
 
 
 def test_plugins_dir_default(tmp_path, monkeypatch):
