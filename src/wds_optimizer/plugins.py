@@ -70,6 +70,10 @@ from .plugin_sandbox.api_v2 import (
 )
 from .plugin_sandbox.consent import ConsentStore, InspectCache, file_sha256
 from .plugin_sandbox.host import inspect_plugin
+from .plugin_manifest import (
+    PluginManifestError, list_registered_plugins, register_plugin_source,
+    unregister_plugin_source, user_data_dir,
+)
 
 
 CURRENT_API_VERSION = 2
@@ -84,6 +88,7 @@ class LoadResult:
     short_id: str = ""
     error: str = ""
     sha256: str = ""         # set for sandboxed loads
+    metadata: Optional[dict] = None  # validated worker metadata, if available
 
 
 @dataclass
@@ -369,8 +374,183 @@ def _register(name: str, short_id: str, run_fn, meta: dict,
 
 
 def _state_dir() -> Path:
-    """Consent and inspection caches live next to the plugin files."""
-    return plugins_dir()
+    """Consent, inspection cache, and registry live in per-user data."""
+    return user_data_dir()
+
+
+
+def inspect_plugin_file(path: str | Path, *, verbose: bool = False) -> LoadResult:
+    """Inspect and validate a source file in the Worker without trusting it.
+
+    Import-time module code runs only in the restricted inspection Worker.
+    The algorithm entrypoint is never called. This operation does not grant
+    execution consent and does not register the algorithm in the runtime.
+    """
+    source = Path(path).expanduser().resolve()
+    name = source.name
+    if source.suffix.lower() != ".py":
+        return LoadResult("failed", error="Plugin source must be a .py file")
+    try:
+        sha = file_sha256(source)
+    except OSError as exc:
+        return LoadResult("failed", error=f"{type(exc).__name__}: {exc}")
+
+    try:
+        info = inspect_plugin(source, expected_sha256=sha)
+        if (
+            not info.get("ok")
+            and "wds_optimizer.algorithm_api" in str(info.get("error", ""))
+        ):
+            info = inspect_sandboxed_api_v2_plugin(
+                source, expected_sha256=sha
+            )
+        elif (
+            info.get("ok")
+            and isinstance(info.get("meta"), dict)
+            and info["meta"].get("api_version") == 2
+            and info.get("inspection_api_version") != 2
+        ):
+            info = inspect_sandboxed_api_v2_plugin(
+                source, expected_sha256=sha
+            )
+    except SandboxError as exc:
+        return LoadResult(
+            "failed", error=f"could not inspect in the sandbox: {exc}",
+            sha256=sha,
+        )
+
+    if not info.get("ok"):
+        return LoadResult(
+            "failed", error=str(info.get("error", "plugin inspection failed")),
+            sha256=sha,
+        )
+    if not info.get("has_meta"):
+        return LoadResult("failed", error="missing ALGORITHM_META dictionary",
+                          sha256=sha)
+    meta = info.get("meta")
+    if not isinstance(meta, dict):
+        return LoadResult("failed", error="ALGORITHM_META must be a dictionary",
+                          sha256=sha)
+
+    version = meta.get("api_version")
+    signature_check = (
+        (lambda: _check_run_info_v2(info.get("run_info")))
+        if version == 2 else
+        (lambda: _check_run_info(info.get("run_info")))
+    )
+    problem = _validate_loaded(
+        name, meta, bool(info.get("has_run")), signature_check, verbose
+    )
+    if problem is not None:
+        problem.sha256 = sha
+        return problem
+
+    InspectCache(_state_dir()).put(sha, info)
+    return LoadResult(
+        "inspected", short_id=meta["short_id"], sha256=sha,
+        metadata=meta,
+    )
+
+
+def register_plugin(path: str | Path, *, verbose: bool = False) -> LoadResult:
+    """Inspect and persist an original source path without granting trust."""
+    inspected = inspect_plugin_file(path, verbose=verbose)
+    if inspected.status != "inspected":
+        return inspected
+    try:
+        register_plugin_source(
+            path, metadata=inspected.metadata or {}, sha256=inspected.sha256
+        )
+    except (OSError, ValueError, TypeError, PluginManifestError) as exc:
+        return LoadResult(
+            "failed", short_id=inspected.short_id,
+            error=f"Could not register plugin: {exc}",
+            sha256=inspected.sha256, metadata=inspected.metadata,
+        )
+    return LoadResult(
+        "pending", short_id=inspected.short_id,
+        error="Registered. Explicit approval is required before execution.",
+        sha256=inspected.sha256, metadata=inspected.metadata,
+    )
+
+
+def approve_registered_plugin(path: str | Path, *,
+                              verbose: bool = False) -> LoadResult:
+    """Approve the current exact file hash and load the registered plugin."""
+    source = Path(path).expanduser().resolve()
+    try:
+        entries = list_registered_plugins()
+    except PluginManifestError as exc:
+        return LoadResult("failed", error=str(exc))
+    entry = next(
+        (item for item in entries
+         if Path(item["source_path"]).resolve() == source),
+        None,
+    )
+    if entry is None:
+        return LoadResult("failed", error="Plugin source is not registered")
+    try:
+        current_sha = file_sha256(source)
+    except OSError as exc:
+        return LoadResult("failed", error=f"{type(exc).__name__}: {exc}")
+    if current_sha != entry.get("sha256"):
+        return LoadResult(
+            "pending", short_id=entry.get("short_id", ""),
+            error=("Source has changed since registration. Refresh and "
+                   "inspect the new version before approving it."),
+            sha256=current_sha,
+        )
+    trust_plugin(source)
+    return load_plugin_from_file(source, verbose=verbose, trust=False)
+
+
+def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
+    """Restore only manifest entries whose exact source hash is trusted.
+
+    The legacy plugins directory is intentionally never scanned.
+    """
+    report = PluginLoadReport(enabled=plugins_enabled())
+    if not report.enabled:
+        return report
+    try:
+        entries = list_registered_plugins()
+    except PluginManifestError as exc:
+        report.warnings.append(str(exc))
+        return report
+
+    for entry in entries:
+        source = Path(entry["source_path"])
+        result = load_plugin_from_file(source, verbose=verbose, trust=False)
+        if result.status == "loaded":
+            report.loaded.append(result.short_id)
+        elif result.status == "pending":
+            report.pending.append((str(source), result.error))
+        elif result.status == "skipped":
+            report.skipped.append((str(source), result.error))
+        else:
+            report.failed.append((str(source), result.error))
+    return report
+
+
+def remove_registered_plugin(path: str | Path) -> bool:
+    """Unregister a custom plugin without deleting or changing its file."""
+    source = Path(path).expanduser().resolve()
+    try:
+        entries = list_registered_plugins()
+    except PluginManifestError:
+        raise
+    entry = next(
+        (item for item in entries
+         if Path(item["source_path"]).resolve() == source),
+        None,
+    )
+    if entry is None:
+        return False
+    sid = entry["short_id"]
+    if sid in _PLUGIN_SHORT_IDS:
+        ALGORITHM_REGISTRY.pop(sid, None)
+        _PLUGIN_SHORT_IDS.discard(sid)
+    return unregister_plugin_source(source)
 
 
 def trust_plugin(path: str | Path) -> str:
@@ -564,64 +744,25 @@ def _load_in_process(path: Path, *, verbose: bool) -> LoadResult:
 # ---------------------------------------------------------------------
 
 def discover_plugins(*, verbose: bool = False) -> PluginLoadReport:
-    """Load every .py in the plugins directory.
+    """Deprecated compatibility shim; automatic folder discovery is disabled.
 
-    Safe to call multiple times: already-loaded plugins are skipped
-    (their files remain registered).  Returns a report of what
-    happened.  Stores the report for ``last_report()``.
+    Plugins are registered only from an explicit user-selected source path.
+    Files left in the legacy plugins directory are ignored.
     """
-    global _LAST_REPORT
-    report = PluginLoadReport()
-
-    if not plugins_enabled():
-        report.enabled = False
-        if verbose:
-            print("[plugins] discovery disabled via "
-                  "WDS_OPTIMIZER_DISABLE_PLUGINS=1")
-        _LAST_REPORT = report
-        return report
-
-    pdir = plugins_dir()
-    try:
-        pdir.mkdir(parents=True, exist_ok=True)
-    except Exception as e:
-        report.warnings.append(
-            f"could not create plugins directory {pdir}: {e}"
-        )
-        if verbose:
-            print(f"[plugins] {report.warnings[-1]}", file=sys.stderr)
-        _LAST_REPORT = report
-        return report
-
-    py_files = sorted(
-        p for p in pdir.glob("*.py") if p.name != "__init__.py"
+    report = PluginLoadReport(enabled=plugins_enabled())
+    report.warnings.append(
+        "Automatic plugin-directory discovery is disabled. "
+        "Register a source file through Algorithm Manager."
     )
-    if not py_files:
-        if verbose:
-            print(f"[plugins] no plugins in {pdir}")
-        _LAST_REPORT = report
-        return report
-
-    for py in py_files:
-        result = load_plugin_from_file(py, verbose=verbose)
-        if result.status == "loaded":
-            report.loaded.append(result.short_id)
-        elif result.status == "pending":
-            report.pending.append((str(py), result.error))
-        elif result.status == "skipped":
-            report.skipped.append((str(py), result.error))
-        else:
-            report.failed.append((str(py), result.error))
-
-    _LAST_REPORT = report
+    if verbose:
+        print(f"[plugins] {report.warnings[-1]}", file=sys.stderr)
     return report
 
 def reset_plugins() -> None:
     """Unregister all plugins and clear the last discovery report.
 
-    Used by the GUI's "Reload plugins" button: after reset, the next
-    ``discover_plugins()`` call rescans the directory from scratch.
-    Built-in algorithms (GA, PSO, DE, SADE) are never touched.
+    Used when refreshing the manifest-backed registry. The legacy plugin
+    directory is never scanned. Built-in algorithms are never touched.
 
     The CLI does not need this — each invocation runs in a fresh
     process.
