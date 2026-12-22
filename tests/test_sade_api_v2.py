@@ -7,7 +7,10 @@ import itertools
 import numpy as np
 import pytest
 
-from wds_optimizer.algorithm_api.context import AlgorithmContext, OptimizationCancelled
+from wds_optimizer.algorithm_api.context import (
+    AlgorithmContext,
+    OptimizationCancelled,
+)
 from wds_optimizer.algorithm_api.models import (
     AlgorithmConfig,
     EvaluationResult,
@@ -19,13 +22,14 @@ from wds_optimizer.algorithms.sade import run_sade
 
 
 class _CachedEvaluator:
-    def __init__(self, problem, *, policy="deb_prefers", cancel_after=None):
+    def __init__(self, problem, *, policy="deb_prefers", cancel_after=None, constant_cost=None):
         self.problem = problem
         self.constraint_policy = policy
         self.nfe = 0
         self.n_sim = 0
         self.closed = False
         self.cancel_after = cancel_after
+        self.constant_cost = constant_cost
 
     def evaluate_population(self, population):
         results = []
@@ -34,7 +38,8 @@ class _CachedEvaluator:
                 raise OptimizationCancelled()
             candidate = np.asarray(population[:, column], dtype=int)
             self.nfe += 1
-            cost = float(np.sum(candidate))
+            cost = (float(self.constant_cost) if self.constant_cost is not None
+                    else float(np.sum(candidate)))
             violation = 0.0
             results.append(EvaluationResult(
                 cost=cost, violation=violation, feasible=True, converged=True,
@@ -155,7 +160,7 @@ def test_sade_api_v2_reports_adaptation_and_stopping_diagnostics():
 
 def test_sade_api_v2_convergence_stop():
     problem = _problem()
-    evaluator = _CachedEvaluator(problem)
+    evaluator = _CachedEvaluator(problem, constant_cost=100.0)
     result = run_sade(
         problem,
         _api_config(
