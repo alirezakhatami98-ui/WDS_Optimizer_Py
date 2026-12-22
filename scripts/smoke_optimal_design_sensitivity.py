@@ -211,7 +211,6 @@ def run_smoke(network_ids: tuple[str, ...], output_root: Path, study_id: str) ->
         "max_generations": {name: BENCHMARKS[name]["max_generations"] for name in network_ids},
         "sade": asdict(SADEConfig()),
         "parallel_enabled": False,
-        "restart_enabled": False,
         "python": platform.python_version(),
         "platform": platform.platform(),
         "numpy": np.__version__,
