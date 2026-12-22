@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..algorithm_api.context import AlgorithmContext
+from ..algorithm_api.context import AlgorithmContext, OptimizationCancelled
 class GACancelled(Exception):
     """Backward-compatible legacy GA cancellation exception.
 
@@ -135,7 +135,26 @@ def run_ga(
     progress_interval = max(1, max_generations // 50)
 
     for generation_index in range(max_generations):
-        context.check_cancelled()
+        try:
+            context.check_cancelled()
+        except OptimizationCancelled as exc:
+            if best_evaluation is not None:
+                completed = generation_index
+                exc.partial_result = AlgorithmResult(
+                    best_candidate=best_candidate,
+                    best_evaluation=best_evaluation,
+                    convergence=ConvergenceHistory(
+                        best_cost=best_cost[:completed],
+                        best_violation=best_violation[:completed],
+                        best_feasible=best_feasible[:completed],
+                    ),
+                    diagnostics={
+                        "algorithm_specific": {
+                            "nfe_to_best": int(nfe_to_best),
+                        }
+                    },
+                )
+            raise
 
         if selection == "tournament":
             selected = _selection_tournament(

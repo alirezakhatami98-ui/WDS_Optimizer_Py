@@ -369,9 +369,48 @@ def run_experiment(
             except (GACancelled, PSOCancelled, DECancelled,
                     SADECancelled, SandboxCancelled,
                     OptimizationCancelled) as e:
-                # If the algorithm attached its best-so-far
-                # (score, position, convergence, feasible) keep it.
+                # Legacy algorithms attach a tuple; API v2 algorithms
+                # attach an immutable AlgorithmResult as partial_result.
                 partial = getattr(e, "partial", None)
+                partial_result = getattr(e, "partial_result", None)
+                if partial_result is not None:
+                    candidate = partial_result.best_candidate
+                    evaluation = partial_result.best_evaluation
+                    if candidate is not None and evaluation is not None:
+                        full_position = np.asarray(
+                            problem["InitialD"], dtype=float
+                        ).copy()
+                        full_position[problem["VariablePipes"]] = problem["D"][
+                            candidate
+                        ]
+                        specific = dict(
+                            partial_result.diagnostics.get(
+                                "algorithm_specific", {}
+                            )
+                        )
+                        runs.append(RunRecord(
+                            algorithm=algo, run_index=r + 1,
+                            seed=int(run_seeds[r]),
+                            score=float(evaluation.cost),
+                            position=full_position,
+                            feasible=bool(evaluation.feasible),
+                            execution_time=float(
+                                getattr(e, "runtime_seconds",
+                                        time.perf_counter() - t0)
+                            ),
+                            convergence=np.asarray(
+                                partial_result.convergence.best_cost,
+                                dtype=float,
+                            ).copy(),
+                            status="Partial",
+                            error_message="Stopped by user; best-so-far kept.",
+                            nfe=int(getattr(e, "nfe", 0)),
+                            n_sim=int(getattr(e, "n_sim", 0)),
+                            nfe_to_best=int(specific.get("nfe_to_best", 0)),
+                            extra=specific,
+                        ))
+                    else:
+                        partial = None
                 if partial is not None:
                     p_score, p_pos, p_conv, p_feas = partial
                     runs.append(RunRecord(
@@ -389,7 +428,7 @@ def run_experiment(
                         nfe_to_best=int(meta.get("nfe_to_best", 0)),
                         extra=dict(meta.get("extra", {})),
                     ))
-                else:
+                elif partial_result is None:
                     runs.append(RunRecord(
                         algorithm=algo, run_index=r + 1,
                         seed=int(run_seeds[r]),

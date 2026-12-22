@@ -157,12 +157,20 @@ def run_algorithm(
 
         start_time = time.perf_counter()
 
-        result = algorithm(
-            evaluator.problem,
-            config,
-            evaluator=evaluator,
-            context=context,
-        )
+        try:
+            result = algorithm(
+                evaluator.problem,
+                config,
+                evaluator=evaluator,
+                context=context,
+            )
+        except Exception as exc:
+            from .context import OptimizationCancelled
+            if isinstance(exc, OptimizationCancelled):
+                exc.nfe = int(evaluator.nfe)
+                exc.n_sim = int(evaluator.n_sim)
+                exc.runtime_seconds = float(time.perf_counter() - start_time)
+            raise
 
         runtime_seconds = time.perf_counter() - start_time
 
