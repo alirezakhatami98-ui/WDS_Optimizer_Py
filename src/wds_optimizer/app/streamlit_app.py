@@ -945,11 +945,17 @@ def _algorithm_manager_dialog() -> None:
             width="stretch",
         ):
             result = register_plugin(candidate, verbose=False)
-            if result.status == "pending":
-                st.success(
-                    f"Registered {result.short_id}. It is not enabled yet; "
-                    "review the metadata and explicitly approve execution below."
-                )
+            if result.status in ("pending", "loaded"):
+                if result.status == "loaded":
+                    st.success(
+                        f"Registered and enabled {result.short_id}; "
+                        "an existing approval for this exact SHA-256 was reused."
+                    )
+                else:
+                    st.success(
+                        f"Registered {result.short_id}. It is not enabled yet; "
+                        "review the metadata and explicitly approve execution below."
+                    )
                 st.session_state["_plugin_clear_candidate"] = True
                 st.session_state["_plugins_discovered"] = False
                 st.rerun()
