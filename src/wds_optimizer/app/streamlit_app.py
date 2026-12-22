@@ -92,9 +92,11 @@ from wds_optimizer.history import (
     history_to_dict, load_history, to_dict as history_entry_to_dict,
 )
 from wds_optimizer.plugins import (
-    discover_plugins, get_plugin_short_ids, last_report,
-    load_plugin_from_file, plugins_dir, reset_plugins, trust_plugin,
+    approve_registered_plugin, get_plugin_short_ids, is_plugin_trusted,
+    list_registered_plugins, register_plugin, remove_registered_plugin,
+    reset_plugins, restore_registered_plugins,
 )
+from wds_optimizer.plugin_sandbox.consent import file_sha256
 
 # =====================================================================
 #  Page config & cached resources
@@ -545,15 +547,22 @@ def _render_sidebar():
             if _policy_meta.get("notes"):
                 st.caption(f"Notes: {_policy_meta['notes']}")
 
-        # Then the existing algorithm multiselect
-        algo = st.multiselect(
-            "Algorithms to run",
-            options=list_algorithms(),
-            format_func=_algo_display_label,
-            key="algo_input",
-            help="Every selected algorithm runs with the same number "
-                 "of runs and seeds.  [P] marks user-installed plugins.",
-        )
+        # Keep algorithm selection separate from algorithm management.
+        _algo_col, _manage_col = st.columns([4, 1])
+        with _algo_col:
+            algo = st.multiselect(
+                "Algorithms to run",
+                options=list_algorithms(),
+                format_func=_algo_display_label,
+                key="algo_input",
+                help="Every selected algorithm runs with the same number "
+                     "of runs and seeds. [P] marks registered custom algorithms.",
+            )
+        with _manage_col:
+            st.write("")
+            if st.button("Manage", key="open_algorithm_manager",
+                         width="stretch"):
+                _algorithm_manager_dialog()
         if not algo:
             st.caption("Select at least one algorithm.")
 
@@ -574,15 +583,6 @@ def _render_sidebar():
                     with st.expander("View source code",
                                      expanded=False):
                         _render_plugin_source(entry["run"])
-
-        # Plugins management (below algorithm selection + params).
-        _loaded_ids = get_plugin_short_ids()
-        _plugins_header = (
-            f"🔌 Plugins ({len(_loaded_ids)} loaded)"
-            if _loaded_ids else "🔌 Plugins"
-        )
-        with st.expander(_plugins_header, expanded=False):
-            _render_plugins_panel()
 
         # ---- 4. Sensitivity Analysis ----
         st.divider()
@@ -794,172 +794,249 @@ def _algo_display_label(sid: str) -> str:
         return f"[P] {display}"
     return display
 
-def _discover_plugins_if_needed() -> None:
-    """Run plugin discovery once per session.
-
-    Subsequent reruns skip it (the ``_plugins_discovered`` flag is
-    set after the first call).  The "🔄 Reload" button in the
-    Plugins panel resets the flag to force a re-scan.
-    """
+def _restore_registered_plugins_if_needed() -> None:
+    """Restore explicitly registered, hash-approved plugin sources once."""
     if st.session_state.get("_plugins_discovered"):
         return
     try:
-        report = discover_plugins(verbose=False)
+        report = restore_registered_plugins(verbose=False)
         st.session_state._plugins_report = report
-        st.session_state._plugins_error = None
-    except Exception as e:
-        st.session_state._plugins_report = None
         st.session_state._plugins_error = (
-            f"{type(e).__name__}: {e}"
+            "; ".join(report.warnings) if report.warnings else None
         )
+    except Exception as exc:
+        st.session_state._plugins_report = None
+        st.session_state._plugins_error = f"{type(exc).__name__}: {exc}"
     st.session_state._plugins_discovered = True
 
-def _render_plugin_source(run_fn) -> None:
-    """Show the source code of a plugin's run() function, read-only."""
+
+# Kept as a private compatibility alias for existing integrations. It no
+# longer scans a directory; it restores only the persistent source manifest.
+def _restore_registered_plugins_if_needed() -> None:
+    _restore_registered_plugins_if_needed()
+
+
+def _choose_plugin_source() -> str:
+    """Open a native file picker so the original path can be registered."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
     try:
-        import inspect
-        plugin_file = getattr(run_fn, "_wds_plugin_path", None)
-        if plugin_file:   # sandboxed plugin: show the file, not the wrapper
-            from pathlib import Path as _Path
-            source = _Path(plugin_file).read_text(encoding="utf-8")
-        else:
-            source = inspect.getsource(run_fn)
-        st.code(source, language="python")
-    except (OSError, TypeError) as e:
-        st.caption(f"Source not available: {e}")
+        root.attributes("-topmost", True)
+    except Exception:
+        pass
+    try:
+        return filedialog.askopenfilename(
+            title="Select a Python algorithm file",
+            filetypes=[("Python files", "*.py")],
+        )
+    finally:
+        root.destroy()
 
-def _render_plugins_panel() -> None:
-    """Manage loaded plugins: reload, install from file, view errors."""
-    from pathlib import Path
 
-    report = (st.session_state.get("_plugins_report")
-              or last_report())
-    pdir = plugins_dir()
-    plugin_ids = get_plugin_short_ids()
+def _builtin_source_path(short_id: str) -> Path:
+    filenames = {"GA": "ga.py", "PSO": "pso.py", "DE": "de.py",
+                 "SADE": "sade.py"}
+    if short_id not in filenames:
+        raise KeyError(short_id)
+    return Path(__file__).resolve().parents[1] / "algorithms" / filenames[short_id]
 
-    # ---- First-time security warning ----
+
+@st.dialog("Algorithm Manager", width="large")
+def _algorithm_manager_dialog() -> None:
+    """Manage immutable built-ins and registered custom source files."""
+    st.caption(
+        "Custom algorithms stay at their original filesystem paths. "
+        "WDS Optimizer records the path; it does not copy or modify source files."
+    )
+
     if not st.session_state.get("_plugins_security_ack"):
         st.warning(
-            "⚠ Plugins are Python code. They run in a separate, limited "
-            "process and a plugin file only runs after you approve that "
-            "exact file, but it still has your account's permissions. "
-            "Only approve plugins from sources you trust."
+            "Python plugin files are untrusted code. During inspection, "
+            "module-level statements execute inside the restricted Worker; "
+            "the algorithm's run() entrypoint is not called. This is a "
+            "defense-in-depth guardrail, not a hard security boundary. "
+            "Execution requires a separate approval for the exact SHA-256."
         )
-        ack = st.checkbox(
-            "I understand and accept the risk.",
+        acknowledged = st.checkbox(
+            "I understand the risks of inspecting and running Python plugins.",
             key="plugins_security_ack_widget",
         )
-        if ack:
+        if acknowledged:
             st.session_state._plugins_security_ack = True
             st.rerun()
         return
 
-    # ---- Directory + actions ----
-    st.caption(f"Directory: `{pdir}`")
-    c1, c2 = st.columns(2)
-    with c1:
-        if st.button("🔄 Reload", width="stretch",
-                     key="plugins_reload",
-                     help="Re-scan the plugins directory."):
-            try:
-                reset_plugins()
-                new_report = discover_plugins(verbose=False)
-                st.session_state._plugins_report = new_report
-                st.session_state._plugins_error = None
-                st.rerun()
-            except Exception as e:
-                st.error(f"Reload failed: {type(e).__name__}: {e}")
-    with c2:
-        if st.button("📂 Open folder", width="stretch",
-                     key="plugins_open_folder"):
-            try:
-                pdir.mkdir(parents=True, exist_ok=True)
-                import subprocess
-                import sys as _sys
-                if _sys.platform == "win32":
-                    subprocess.Popen(["explorer", str(pdir)])
-                elif _sys.platform == "darwin":
-                    subprocess.Popen(["open", str(pdir)])
-                else:
-                    subprocess.Popen(["xdg-open", str(pdir)])
-            except Exception as e:
-                st.caption(f"Could not open folder: {e}")
+    builtin_tab, custom_tab = st.tabs(["Built-in algorithms", "Custom algorithms"])
 
-    # ---- Install from file ----
-    uploaded = st.file_uploader(
-        "Load plugin from file",
-        type=["py"], key="plugins_upload",
-        label_visibility="collapsed",
-    )
-    if uploaded is not None:
-        if st.button(
-            "Install & approve uploaded plugin",
-            key="plugins_install_upload", width="stretch",
-        ):
-            try:
-                pdir.mkdir(parents=True, exist_ok=True)
-                dst = pdir / uploaded.name
-                dst.write_bytes(uploaded.getvalue())
-                result = load_plugin_from_file(
-                    dst, verbose=False, trust=True)
-                if result.status == "loaded":
-                    st.success(f"Loaded {result.short_id}")
-                    # Refresh the cached report
-                    st.session_state._plugins_report = last_report()
-                    st.rerun()
-                else:
-                    st.error(
-                        f"{result.status.capitalize()}: {result.error}"
-                    )
-            except Exception as e:
-                st.error(f"Install failed: {type(e).__name__}: {e}")
-
-    # ---- Discovery error (if any) ----
-    if st.session_state.get("_plugins_error"):
-        st.error(f"Discovery error: {st.session_state._plugins_error}")
-
-    # ---- Loaded plugins ----
-    if plugin_ids:
-        st.markdown(f"**Loaded ({len(plugin_ids)})**")
-        for sid in sorted(plugin_ids):
-            meta = ALGORITHM_REGISTRY.get(sid, {}).get("meta", {})
-            display = meta.get("display_name", "?")
-            st.markdown(f"- `{sid}` — {display}")
-    else:
-        st.caption("No plugins loaded.")
-
-    # ---- Files waiting for the user's approval (never executed) ----
-    if report.pending:
-        st.markdown(f"**Awaiting approval ({len(report.pending)})**")
-        st.caption("These files have not been run. Approve a file only "
-                   "if you trust where it came from; editing a file "
-                   "asks again.")
-        for i, (path, _msg) in enumerate(report.pending):
-            pc1, pc2 = st.columns([3, 1])
-            pc1.caption(f"`{Path(path).name}`")
-            if pc2.button("Approve", key=f"plugins_approve_{i}"):
+    with builtin_tab:
+        st.caption("Built-in algorithms are immutable. Their installed source can be exported.")
+        for sid in ("GA", "PSO", "DE", "SADE"):
+            entry = ALGORITHM_REGISTRY[sid]
+            meta = entry["meta"]
+            with st.expander(f"{meta['display_name']} ({sid})"):
+                st.write(meta.get("description", ""))
+                source_path = _builtin_source_path(sid)
                 try:
-                    trust_plugin(path)
-                    reset_plugins()
-                    st.session_state._plugins_report = discover_plugins(
-                        verbose=False)
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Approval failed: {type(e).__name__}: {e}")
+                    source_bytes = source_path.read_bytes()
+                    st.download_button(
+                        "Download installed source",
+                        data=source_bytes,
+                        file_name=source_path.name,
+                        mime="text/x-python",
+                        key=f"plugin_builtin_download_{sid}",
+                        width="stretch",
+                    )
+                except OSError as exc:
+                    st.error(f"Could not read installed source: {exc}")
 
-    # ---- Errors from last discovery ----
-    if report.failed:
-        st.markdown(f"**Failed ({len(report.failed)})**")
-        for path, err in report.failed:
-            with st.expander(
-                f"❌ {Path(path).name}", expanded=False,
-            ):
-                st.caption(f"`{path}`")
-                st.code(err)
-    if report.skipped:
-        st.markdown(f"**Skipped ({len(report.skipped)})**")
-        for path, reason in report.skipped:
-            st.caption(f"`{Path(path).name}` — {reason}")
+        template_path = Path(__file__).resolve().parents[1] / "plugin_api_v2_template.py"
+        try:
+            st.download_button(
+                "Download API v2 plugin template",
+                data=template_path.read_bytes(),
+                file_name="plugin_api_v2_template.py",
+                mime="text/x-python",
+                key="plugin_api_v2_template_download",
+                width="stretch",
+            )
+        except OSError as exc:
+            st.error(f"Could not read the API v2 template: {exc}")
+
+    with custom_tab:
+        st.markdown("**Register a custom algorithm**")
+        st.caption(
+            "Choose a .py file anywhere on this computer. The selected file "
+            "remains in place. Inspection does not approve algorithm execution."
+        )
+        pick_col, path_col = st.columns([1, 3])
+        with pick_col:
+            if st.button("Browse for .py file", key="plugin_browse_source",
+                         width="stretch"):
+                try:
+                    selected = _choose_plugin_source()
+                    if selected:
+                        st.session_state["_plugin_candidate_path"] = selected
+                except Exception as exc:
+                    st.error(f"Could not open the native file picker: {exc}")
+        with path_col:
+            candidate = st.session_state.get("_plugin_candidate_path", "")
+            st.text_input(
+                "Selected source path",
+                value=candidate,
+                disabled=True,
+                label_visibility="collapsed",
+                key="plugin_candidate_path_display",
+            )
+
+        if candidate and st.button(
+            "Inspect and register source",
+            key="plugin_inspect_register",
+            type="primary",
+            width="stretch",
+        ):
+            result = register_plugin(candidate, verbose=False)
+            if result.status == "pending":
+                st.success(
+                    f"Registered {result.short_id}. It is not enabled yet; "
+                    "review the metadata and explicitly approve execution below."
+                )
+                st.session_state["_plugin_candidate_path"] = ""
+                st.session_state["_plugins_discovered"] = False
+                st.rerun()
+            else:
+                st.error(f"{result.status.capitalize()}: {result.error}")
+
+        if st.session_state.get("_plugins_error"):
+            st.error(st.session_state["_plugins_error"])
+
+        try:
+            registrations = list_registered_plugins()
+        except Exception as exc:
+            st.error(f"Plugin registry could not be read: {exc}")
+            registrations = []
+
+        if not registrations:
+            st.info("No custom algorithms are registered.")
+        plugin_ids = get_plugin_short_ids()
+        for index, item in enumerate(registrations):
+            source = Path(item["source_path"])
+            sid = item["short_id"]
+            meta = item.get("metadata_snapshot") or {}
+            display = item.get("display_name", sid)
+            with st.expander(f"{display} ({sid})", expanded=False):
+                st.caption(f"Original source: {source}")
+                st.write(item.get("description", ""))
+                st.caption(
+                    f"API version: {item.get('api_version', '?')} · "
+                    f"Registered SHA-256: {item.get('sha256', '')}"
+                )
+                if meta.get("params"):
+                    st.caption(f"Declared parameters: {len(meta['params'])}")
+
+                exists = source.is_file()
+                same_revision = False
+                if exists:
+                    try:
+                        same_revision = file_sha256(source) == item.get("sha256")
+                    except OSError:
+                        exists = False
+
+                if not exists:
+                    st.error("Source file is missing or inaccessible.")
+                elif not same_revision:
+                    st.warning(
+                        "Source has changed since registration. It cannot "
+                        "inherit the previous approval. Remove this registration "
+                        "and register the current file again; G3 will add Refresh."
+                    )
+                elif sid in plugin_ids:
+                    st.success("Enabled for this application session.")
+                elif is_plugin_trusted(source):
+                    st.warning(
+                        "This revision is approved but could not be loaded. "
+                        "See the application diagnostics."
+                    )
+                else:
+                    st.warning("Registered; execution approval is still required.")
+                    if st.button(
+                        "Approve and enable this exact revision",
+                        key=f"plugin_approve_{index}",
+                        type="primary",
+                    ):
+                        result = approve_registered_plugin(source, verbose=False)
+                        if result.status == "loaded":
+                            st.success(f"Enabled {result.short_id}.")
+                            st.session_state["_plugins_discovered"] = False
+                            st.rerun()
+                        else:
+                            st.error(f"{result.status.capitalize()}: {result.error}")
+
+                if exists:
+                    try:
+                        st.download_button(
+                            "Export exact custom source",
+                            data=source.read_bytes(),
+                            file_name=source.name,
+                            mime="text/x-python",
+                            key=f"plugin_export_{index}",
+                            width="stretch",
+                        )
+                    except OSError as exc:
+                        st.caption(f"Source export unavailable: {exc}")
+
+                if st.button(
+                    "Remove registration",
+                    key=f"plugin_remove_{index}",
+                ):
+                    try:
+                        remove_registered_plugin(source)
+                        st.session_state["_plugins_discovered"] = False
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Could not remove registration: {exc}")
 
 def _algorithm_params_from_sidebar(algorithms: list[str]) -> dict:
     """Read each algorithm's param values from widget keys.
