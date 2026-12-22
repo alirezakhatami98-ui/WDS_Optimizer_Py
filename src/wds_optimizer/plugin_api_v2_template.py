@@ -14,7 +14,7 @@ from wds_optimizer.algorithm_api import (
 
 
 ALGORITHM_META = {
-    "short_id": "MyAlgorithm",
+    "short_id": "MY_ALGORITHM",
     "display_name": "My Algorithm",
     "category": "Custom",
     "paper_faithful": False,
