@@ -36,7 +36,7 @@ def test_register_persists_original_absolute_path_and_metadata(data_dir, tmp_pat
     source.write_text("# user-owned source\n", encoding="utf-8")
 
     entry = manifest.register_plugin_source(
-        source, metadata=_metadata(), sha256="a" * 64
+        source, metadata=_metadata(), sha256=hashlib.sha256(source.read_bytes()).hexdigest()
     )
 
     assert entry["source_path"] == str(source.resolve())
@@ -52,7 +52,7 @@ def test_register_does_not_copy_or_rewrite_source(data_dir, tmp_path):
     source.write_bytes(original)
 
     manifest.register_plugin_source(
-        source, metadata=_metadata(), sha256="b" * 64
+        source, metadata=_metadata(), sha256=hashlib.sha256(source.read_bytes()).hexdigest()
     )
 
     assert source.read_bytes() == original
@@ -63,11 +63,11 @@ def test_duplicate_path_is_rejected(data_dir, tmp_path):
     source = tmp_path / "algo.py"
     source.write_text("pass\n", encoding="utf-8")
     manifest.register_plugin_source(
-        source, metadata=_metadata(), sha256="c" * 64
+        source, metadata=_metadata(), sha256=hashlib.sha256(source.read_bytes()).hexdigest()
     )
     with pytest.raises(ValueError, match="already registered"):
         manifest.register_plugin_source(
-            source, metadata=_metadata("OtherAlgo"), sha256="d" * 64
+            source, metadata=_metadata("OtherAlgo"), sha256=hashlib.sha256(source.read_bytes()).hexdigest()
         )
 
 
@@ -77,11 +77,11 @@ def test_duplicate_short_id_is_rejected(data_dir, tmp_path):
     first.write_text("pass\n", encoding="utf-8")
     second.write_text("pass\n", encoding="utf-8")
     manifest.register_plugin_source(
-        first, metadata=_metadata(), sha256="e" * 64
+        first, metadata=_metadata(), sha256=hashlib.sha256(first.read_bytes()).hexdigest()
     )
     with pytest.raises(ValueError, match="already registered"):
         manifest.register_plugin_source(
-            second, metadata=_metadata(), sha256="f" * 64
+            second, metadata=_metadata(), sha256=hashlib.sha256(second.read_bytes()).hexdigest()
         )
 
 
@@ -89,7 +89,7 @@ def test_unregister_removes_only_registration(data_dir, tmp_path):
     source = tmp_path / "user_algo.py"
     source.write_text("user_owned = True\n", encoding="utf-8")
     manifest.register_plugin_source(
-        source, metadata=_metadata(), sha256="1" * 64
+        source, metadata=_metadata(), sha256=hashlib.sha256(source.read_bytes()).hexdigest()
     )
 
     assert manifest.unregister_plugin_source(source) is True
@@ -110,7 +110,7 @@ def test_corrupt_manifest_is_reported_and_not_overwritten(data_dir, tmp_path):
     source.write_text("pass\\n", encoding="utf-8")
     with pytest.raises(manifest.PluginManifestError):
         manifest.register_plugin_source(
-            source, metadata=_metadata(), sha256="2" * 64
+            source, metadata=_metadata(), sha256=hashlib.sha256(source.read_bytes()).hexdigest()
         )
     assert path.read_text(encoding="utf-8") == original
 
