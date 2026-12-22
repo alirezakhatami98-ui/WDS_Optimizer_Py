@@ -3,7 +3,6 @@ import numpy as np
 from wds_optimizer.algorithms import sade
 from wds_optimizer.algorithms.config import (
     ParallelConfig,
-    RestartConfig,
     SADEConfig,
     build_algorithm_config,
 )
@@ -21,7 +20,6 @@ def test_progress_every_generation_reports_initial_feasibility(monkeypatch):
     config = build_algorithm_config(4, 4)
     config.Seed = 123
     config.SADE = SADEConfig(UseConvergence=False)
-    config.Restart = RestartConfig(Enabled=False)
     config.Parallel = ParallelConfig(Enabled=False)
     config.Cache = {}
     meta = {"progress_every_generation": True}
