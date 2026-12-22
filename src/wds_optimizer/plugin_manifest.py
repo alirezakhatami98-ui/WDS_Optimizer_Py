@@ -69,9 +69,13 @@ def _read_manifest() -> dict:
             )
         source = entry.get("source_path")
         short_id = entry.get("short_id")
-        if not isinstance(source, str) or not Path(source).is_absolute():
+        if (
+            not isinstance(source, str)
+            or not Path(source).is_absolute()
+            or Path(source).suffix.lower() != ".py"
+        ):
             raise PluginManifestError(
-                f"Plugin registry entry {index} has no absolute source_path"
+                f"Plugin registry entry {index} has no valid absolute .py source_path"
             )
         if not isinstance(short_id, str) or not short_id:
             raise PluginManifestError(
