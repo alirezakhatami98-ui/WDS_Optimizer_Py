@@ -168,7 +168,6 @@ def to_dict(entry: HistoryEntry, *, embed_inputs: bool = True) -> dict:
             "NS": entry.experiment.NS,
             "MaxGen": entry.experiment.MaxGen,
             "cancelled": bool(getattr(entry.experiment, "cancelled", False)),
-            "restart": dict(getattr(entry.experiment, "restart", {}) or {}),
             "constraint_policy": getattr(
                 entry.experiment, "constraint_policy", "deb_prefers"),
             "runs": {
@@ -197,7 +196,6 @@ def _experiment_from_entry_dict(exp_d: dict) -> ExperimentResult:
         Pmin=0.0, Vmax=0.0, NP=0,
         variable_pipes=[], fixed_pipes=[],
         cancelled=bool(exp_d.get("cancelled", False)),
-        restart=dict(exp_d.get("restart", {})),
         constraint_policy=exp_d.get("constraint_policy", "deb_prefers"),
     )
     for algo, runs in exp_d.get("runs", {}).items():
