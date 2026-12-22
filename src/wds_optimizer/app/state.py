@@ -46,6 +46,7 @@ _KEYS = {
     "_plugins_security_ack": False,  # user acknowledged plugin inspection warning
     "_plugins_error": None,          # registry restoration diagnostic
     "_plugin_candidate_path": "",    # original path selected in Algorithm Manager
+    "_plugin_clear_candidate": False, # clear path before next widget creation
     "network_units":      None,   # dict from detect_network_units
     "network_units_prev": None,   # previous units (for auto-convert on switch)
     "job":        None,           # BackgroundJob currently running (or None)
