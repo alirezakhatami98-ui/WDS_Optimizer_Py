@@ -1015,11 +1015,16 @@ def test_cli_load_requires_approval_and_trust_command(
 
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
     rc = cli.main(["plugins", "load", str(src)])
-    assert rc != 0 and "ALGORITHM_REGISTRY" not in capsys.readouterr().out
-    assert "CliP" not in ALGORITHM_REGISTRY            # copied, not run
+    load_output = capsys.readouterr().out
+    assert rc == 0
+    assert "Registered 'CliP'" in load_output
+    assert "Execution is still disabled" in load_output
+    assert "CliP" not in ALGORITHM_REGISTRY
 
     assert cli.main(["plugins", "list"]) == 0
-    assert "Awaiting approval" in capsys.readouterr().out
+    list_output = capsys.readouterr().out
+    assert "approval required" in list_output
+    assert str(src.resolve()) in list_output
 
-    assert cli.main(["plugins", "trust", "cli_plug.py", "--yes"]) == 0
+    assert cli.main(["plugins", "trust", str(src), "--yes"]) == 0
     assert "CliP" in ALGORITHM_REGISTRY
