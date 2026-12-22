@@ -5,6 +5,20 @@ from __future__ import annotations
 import numpy as np
 
 from ..algorithm_api.context import AlgorithmContext
+class GACancelled(Exception):
+    """Backward-compatible legacy GA cancellation exception.
+
+    API v2 algorithms use AlgorithmContext and raise OptimizationCancelled.
+    This exception remains available for legacy callers and integrations
+    that still import the historical GA cancellation type.
+    """
+
+    def __init__(self, message="GA execution was cancelled by the user.",
+                 partial=None):
+        super().__init__(message)
+        self.partial = partial
+
+
 from ..algorithm_api.models import (
     AlgorithmConfig,
     AlgorithmResult,
