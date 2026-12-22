@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 import pytest
+
+from wds_optimizer.experiments.runner import ExperimentResult, RunRecord
 
 from wds_optimizer.history import (
     HistoryEntry,
@@ -204,6 +207,58 @@ def test_sweep_fields_roundtrip(tmp_path):
     loaded = load_entry(path)
     assert loaded.sweep_group_id == "group-abc"
     assert loaded.sweep_meta == {"param": "Pmin", "value": 25.0}
+
+
+def test_history_omits_and_ignores_legacy_restart_fields(tmp_path):
+    """New history omits Restart; older history values are ignored."""
+    from wds_optimizer.history import from_dict
+
+    entry = _make_entry(tmp_path)
+    entry.experiment = ExperimentResult(
+        experiment_id="exp-1",
+        timestamp=datetime(2026, 1, 1),
+        number_of_runs=1,
+        algorithms=["GA"],
+        experiment_seed=42,
+        NS=10,
+        MaxGen=5,
+        Pmin=30.0,
+        Vmax=2.5,
+        NP=1,
+        variable_pipes=[0],
+        fixed_pipes=[],
+    )
+    entry.experiment.runs["GA"] = [RunRecord(
+        algorithm="GA",
+        run_index=1,
+        seed=7,
+        score=100.0,
+        position=[0.2],
+        feasible=True,
+        execution_time=0.1,
+        convergence=[100.0],
+        status="Success",
+    )]
+
+    saved = to_dict(entry, embed_inputs=False)
+    assert "restart" not in saved["experiment"]
+    saved_run = saved["experiment"]["runs"]["GA"][0]
+    assert "restart_gens" not in saved_run
+    assert "epoch_bests" not in saved_run
+
+    # Simulate a prior history file containing the removed keys.
+    legacy = json.loads(json.dumps(saved))
+    legacy["experiment"]["restart"] = {"enabled": True}
+    legacy_run = legacy["experiment"]["runs"]["GA"][0]
+    legacy_run["restart_gens"] = [3]
+    legacy_run["epoch_bests"] = [100.0]
+
+    restored = from_dict(legacy)
+    assert restored.experiment is not None
+    assert not hasattr(restored.experiment, "restart")
+    run = restored.experiment.runs["GA"][0]
+    assert not hasattr(run, "restart_gens")
+    assert not hasattr(run, "epoch_bests")
 
 
 def test_old_entry_without_sweep_fields_loads():
