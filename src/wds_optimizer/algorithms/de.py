@@ -307,7 +307,7 @@ ALGORITHM_META = {
         "NOT a faithful reproduction of Suribabu (2010). Uses the Host "
         "constraint policy rather than the paper's fixed penalty; redraw "
         "boundary handling rather than clipping; and supports three "
-        "mutation strategies. Restart-on-stagnation is not used."
+        "mutation strategies."
     ),
     "constraint_policy": "deb_prefers",
     "params": [
