@@ -258,7 +258,6 @@ def _configuration() -> dict[str, Any]:
             }
             for name in NETWORK_IDS
         },
-        "restart_enabled": False,
         "parallel_enabled": False,
         "scenario_matrix": (
             "baseline plus demand 0.90/1.10, Hazen-Williams C 117/143, "
