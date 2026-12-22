@@ -1,0 +1,158 @@
+"""Tests for explicit source registration and separate execution approval."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
+from wds_optimizer import plugins
+
+
+META = {
+    "short_id": "RegisteredAlgo",
+    "display_name": "Registered Algorithm",
+    "category": "Custom",
+    "paper_faithful": False,
+    "description": "A registration test algorithm.",
+    "references": ["-"],
+    "params": [],
+    "constraint_policy": "deb_prefers",
+    "api_version": 1,
+}
+
+SOURCE = """\
+ALGORITHM_META = {
+    "short_id": "RegisteredAlgo",
+    "display_name": "Registered Algorithm",
+    "category": "Custom",
+    "paper_faithful": False,
+    "description": "A registration test algorithm.",
+    "references": ["-"],
+    "params": [],
+    "constraint_policy": "deb_prefers",
+    "api_version": 1,
+}
+def run(problem, config, **kwargs):
+    return 0.0, None, None, True
+"""
+
+
+@pytest.fixture
+def plugin_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "user-data"))
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
+    plugins._reset_for_tests()
+    yield tmp_path
+    plugins._reset_for_tests()
+
+
+def _fake_inspection(monkeypatch):
+    monkeypatch.setattr(
+        plugins,
+        "inspect_plugin",
+        lambda path, **kwargs: {
+            "ok": True,
+            "has_meta": True,
+            "meta": dict(META),
+            "has_run": True,
+            "run_info": {
+                "introspectable": True,
+                "positional": 2,
+                "has_var_kw": True,
+                "names": ["problem", "config", "kwargs"],
+                "positional_only": [],
+            },
+            "inspection_api_version": 1,
+        },
+    )
+
+
+def test_registration_inspects_and_persists_without_execution_consent(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "outside-plugins-folder" / "custom.py"
+    source.parent.mkdir()
+    original = SOURCE.encode("utf-8")
+    source.write_bytes(original)
+
+    result = plugins.register_plugin(source)
+
+    assert result.status == "pending"
+    assert result.short_id == "RegisteredAlgo"
+    assert result.metadata["short_id"] == "RegisteredAlgo"
+    assert not plugins.is_plugin_trusted(source)
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+    assert source.read_bytes() == original
+
+    entries = plugins.list_registered_plugins()
+    assert len(entries) == 1
+    assert entries[0]["source_path"] == str(source.resolve())
+
+
+def test_approval_is_a_separate_explicit_step(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "external.py"
+    source.write_text(SOURCE, encoding="utf-8")
+
+    registered = plugins.register_plugin(source)
+    assert registered.status == "pending"
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+
+    approved = plugins.approve_registered_plugin(source)
+
+    assert approved.status == "loaded"
+    assert approved.short_id == "RegisteredAlgo"
+    assert plugins.is_plugin_trusted(source)
+    assert "RegisteredAlgo" in ALGORITHM_REGISTRY
+
+
+def test_changed_source_cannot_inherit_registered_approval(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "external.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+
+    source.write_text(SOURCE + "\n# changed revision\n", encoding="utf-8")
+    result = plugins.approve_registered_plugin(source)
+
+    assert result.status == "pending"
+    assert "changed since registration" in result.error
+    assert not plugins.is_plugin_trusted(source)
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+
+
+def test_restore_loads_only_explicitly_registered_sources(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    legacy_dir = plugin_env / "legacy-plugins"
+    legacy_dir.mkdir()
+    legacy_file = legacy_dir / "ignored.py"
+    legacy_file.write_text(SOURCE.replace(
+        "RegisteredAlgo", "LegacyFolderAlgo"
+    ), encoding="utf-8")
+    source = plugin_env / "registered.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+
+    report = plugins.restore_registered_plugins()
+
+    assert report.loaded == []
+    assert len(report.pending) == 1
+    assert report.pending[0][0] == str(source.resolve())
+    assert "LegacyFolderAlgo" not in ALGORITHM_REGISTRY
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+
+
+def test_remove_registration_never_deletes_user_source(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "external.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+
+    assert plugins.remove_registered_plugin(source) is True
+    assert plugins.list_registered_plugins() == []
+    assert source.read_text(encoding="utf-8") == SOURCE
