@@ -2618,7 +2618,22 @@ def _apply_param_to_config(
     """
     maps_to = param_meta.get("maps_to")
     if maps_to is not None:
-        family, field_name = maps_to
+        if isinstance(maps_to, str):
+            parts = maps_to.split(".")
+            if len(parts) != 2 or not all(parts):
+                raise ValueError(
+                    f"META param {param_meta['key']!r} has invalid "
+                    f"maps_to value {maps_to!r}; expected 'Family.Field'."
+                )
+            family, field_name = parts
+        else:
+            try:
+                family, field_name = maps_to
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"META param {param_meta['key']!r} has invalid "
+                    f"maps_to value {maps_to!r}."
+                ) from None
         family_cfg = getattr(cfg, family, None)
         if family_cfg is None or not hasattr(family_cfg, field_name):
             raise ValueError(

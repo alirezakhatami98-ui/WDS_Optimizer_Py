@@ -51,7 +51,7 @@ def test_run_experiment_propagates_policy():
             })
         return 100.0, np.zeros(problem["NP"]), np.array([100.0]), True
 
-    patched = {k: {"run": fake, "meta": v["meta"]}
+    patched = {k: {"run": fake, "meta": {k: value for k, value in v["meta"].items() if k != "api_version"}}
                for k, v in ALGORITHM_REGISTRY.items()}
     with patch.dict(ALGORITHM_REGISTRY, patched, clear=False):
         run_experiment(
@@ -74,7 +74,7 @@ def test_experiment_result_records_policy():
             })
         return 100.0, np.zeros(problem["NP"]), np.array([100.0]), True
 
-    patched = {k: {"run": fake, "meta": v["meta"]}
+    patched = {k: {"run": fake, "meta": {k: value for k, value in v["meta"].items() if k != "api_version"}}
                for k, v in ALGORITHM_REGISTRY.items()}
     with patch.dict(ALGORITHM_REGISTRY, patched, clear=False):
         result = run_experiment(

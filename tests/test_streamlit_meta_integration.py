@@ -61,6 +61,13 @@ def test_apply_maps_to_family_field():
     assert cfg.GA.Pc == 0.55
 
 
+def test_apply_maps_to_api_v2_dotted_path():
+    cfg = build_algorithm_config(NS=10, MaxGen=10)
+    p = {"key": "ga_tournament_size", "maps_to": "GA.TournamentSize"}
+    _apply_param_to_config(cfg, "GA", p, 5)
+    assert cfg.GA.TournamentSize == 5
+
+
 def test_apply_stores_in_extra_when_no_maps_to():
     cfg = build_algorithm_config(NS=10, MaxGen=10)
     p = {"key": "my_param"}          # no maps_to
