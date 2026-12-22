@@ -28,11 +28,8 @@ Choices where the paper is silent (documented, same as ``run_de``)
 * ``MaxGen`` acts as an upper cap on the generations (the paper has none);
   disable ``UseConvergence`` to always run the full MaxGen like GA/PSO/DE.
 
-Same interface as the other algorithms: progress/cancel callbacks, ``meta``
-(restart generations, epoch bests, NFE counters, adaptation diagnostics)
-and the shared restart-on-stagnation mechanism. When the population
-converges (Cv < Tol) and restarts are enabled and still available, the
-convergence triggers a restart instead of ending the run.
+Same interface as the other algorithms: progress/cancel callbacks and
+``meta`` diagnostics for NFE counters and self-adaptation history.
 """
 
 import numpy as np
@@ -116,16 +113,6 @@ def _run_sade_legacy(problem, config,
     n_evals = 0
     nfe_best = 0
 
-    # ---- restart-on-stagnation (disabled => no extra RNG use) ----
-    rs = getattr(config, "Restart", None)
-    rs_on = bool(rs is not None and rs.Enabled)
-    patience = int(rs.Patience) if rs_on else 0
-    max_restarts = int(rs.MaxRestarts) if rs_on else 0
-    keep_best = bool(rs_on and rs.KeepBest)
-    perturb = bool(rs_on and rs.Mode == "perturb")
-    perturb_rate = float(rs.PerturbRate) if rs_on else 0.0
-    restart_gens = []
-    epoch_bests = []
     stall = 0
 
     # ---- adaptation diagnostics (paper Fig. 3-style Cv curve etc.) ----
@@ -146,10 +133,6 @@ def _run_sade_legacy(problem, config,
                 "generations": len(cv_hist),
             }
 
-    if meta is not None:
-        meta["restart_gens"] = restart_gens
-        meta["epoch_bests"] = epoch_bests
-
     Conv = np.zeros(MaxGen)
     # Study runners may request every-generation progress to capture exact
     # first-feasible generation without changing the normal UI callback rate.
@@ -168,9 +151,8 @@ def _run_sade_legacy(problem, config,
     n_evals += NP
 
     ib = _best_index(cost, viol, policy)
-    EpochCost, EpochViol = float(cost[ib]), float(viol[ib])
     GlobalSol = _discretize(X[:, ib], ND)
-    GlobalCost, GlobalViol = EpochCost, EpochViol
+    GlobalCost, GlobalViol = float(cost[ib]), float(viol[ib])
     nfe_best = n_evals
     initial_feasible = bool(GlobalViol == 0.0)
 
@@ -187,8 +169,6 @@ def _run_sade_legacy(problem, config,
     for G in range(MaxGen):
         # ---- cancellation check ----
         if cancel_callback is not None and cancel_callback():
-            epoch_bests.append(
-                float(EpochCost) if EpochViol == 0.0 else float("inf"))
             _record_meta()
             raise SADECancelled(
                 "SADE execution was cancelled by the user.",
@@ -259,54 +239,21 @@ def _run_sade_legacy(problem, config,
         cr_hist.append(float(np.mean(CRvec)))
 
         # ---- update epoch / global bests ----
-        epoch_improved = False
         ib = _best_index(cost, viol, policy)
-        if policy(cost[ib], viol[ib], EpochCost, EpochViol):
-            EpochCost, EpochViol = float(cost[ib]), float(viol[ib])
-            epoch_improved = True
-            if policy(EpochCost, EpochViol,
-                                  GlobalCost, GlobalViol):
-                GlobalCost, GlobalViol = EpochCost, EpochViol
-                GlobalSol = _discretize(X[:, ib], ND)
-                nfe_best = n_evals
+        improved = policy(
+            cost[ib], viol[ib], GlobalCost, GlobalViol
+        )
+        if improved:
+            GlobalCost, GlobalViol = float(cost[ib]), float(viol[ib])
+            GlobalSol = _discretize(X[:, ib], ND)
+            nfe_best = n_evals
 
         Conv[G] = GlobalCost
         last_G = G
 
-        # ---- restart: stagnation (as GA/PSO/DE) or convergence ----
-        stall = 0 if epoch_improved else stall + 1
+        stall = 0 if improved else stall + 1
         converged = use_conv and cv < tol
-        stagnated = (stag_max > 0 and stall >= stag_max)
-        can_restart = (rs_on and len(restart_gens) < max_restarts
-                       and (MaxGen - (G + 1)) > patience)
-        if can_restart and (stall >= patience or converged):
-            restart_gens.append(G + 1)
-            epoch_bests.append(
-                float(EpochCost) if EpochViol == 0.0 else float("inf"))
-            if perturb:
-                X = np.tile(GlobalSol[:, None].astype(float), (1, NP))
-                m = rng.random((NVar, NP)) < perturb_rate
-                X[m] = rng.integers(0, ND, size=int(m.sum()))
-                X[:, 0] = GlobalSol
-            else:
-                X = rng.integers(0, ND, size=(NVar, NP)).astype(float)
-                if keep_best:
-                    X[:, 0] = GlobalSol
-            Fvec, CRvec = _draw_params(NP)
-            cost, viol, feas = evaluate_population(
-                _discretize(X, ND), problem, cache
-            )
-            n_evals += NP
-            ib = _best_index(cost, viol, policy)
-            EpochCost, EpochViol = float(cost[ib]), float(viol[ib])
-            if policy(EpochCost, EpochViol,
-                                  GlobalCost, GlobalViol):
-                GlobalCost, GlobalViol = EpochCost, EpochViol
-                GlobalSol = _discretize(X[:, ib], ND)
-                nfe_best = n_evals
-            stall = 0
-            converged = False          # a restart consumed the convergence
-            stagnated = False          # restart resets the stall counter
+        stagnated = stag_max > 0 and stall >= stag_max
 
         if progress_callback is not None and not ProgressFailed:
             if (G == 0) or ((G % ProgressInterval) == 0) \
@@ -328,8 +275,6 @@ def _run_sade_legacy(problem, config,
                         ),
                         "NFE": n_evals,
                         "Cv": cv,
-                        "Restarts": len(restart_gens),
-                        "RestartGens": list(restart_gens),
                     })
                 except Exception as e:
                     print(f"[run_sade] progress_callback error: {e}")
@@ -343,8 +288,6 @@ def _run_sade_legacy(problem, config,
             state["stopped_by_stagnation"] = True
             break
 
-    epoch_bests.append(
-        float(EpochCost) if EpochViol == 0.0 else float("inf"))
     _record_meta()
 
     full_position = problem["InitialD"].copy()
@@ -390,23 +333,9 @@ def _run_sade_api_v2(problem, config, *, evaluator, context):
     if tol < 0 or stag_max < 0:
         raise ValueError("SADE Tol and StagnationMax must be non-negative.")
 
-    # Restart remains supported during this migration; its configuration
-    # is carried through API metadata rather than silently discarded.
-    restart_on = bool(p["sade_restart_enabled"])
-    patience = int(p["sade_restart_patience"]) if restart_on else 0
-    max_restarts = int(p["sade_restart_max"]) if restart_on else 0
-    mode = str(p["sade_restart_mode"]) if restart_on else "random"
-    keep_best = bool(p["sade_restart_keep_best"]) if restart_on else False
-    perturb_rate = float(p["sade_restart_perturb_rate"]) if restart_on else 0.0
-    if restart_on and patience < 1:
-        raise ValueError("Restart patience must be at least 1.")
-    if mode not in ("random", "perturb") or not 0 <= perturb_rate <= 1:
-        raise ValueError("Invalid restart mode or perturbation rate.")
-
     rng = context.rng
     idx = np.arange(npop)
     cv_hist, f_hist, cr_hist = [], [], []
-    restart_gens, epoch_bests = [], []
     stall = 0
     converged = stopped = False
     nfe_to_best = 0
@@ -434,8 +363,6 @@ def _run_sade_api_v2(problem, config, *, evaluator, context):
                 "cr_mean": list(cr_hist), "converged": bool(converged),
                 "stopped_by_stagnation": bool(stopped),
                 "generations": len(cv_hist),
-                "restart_gens": list(restart_gens),
-                "epoch_bests": list(epoch_bests),
             }},
         )
 
@@ -449,7 +376,6 @@ def _run_sade_api_v2(problem, config, *, evaluator, context):
     ib = _best_api_index(evaluations, evaluator)
     best_candidate = candidates[:, ib].copy()
     best_eval = evaluations[ib]
-    epoch_eval = best_eval
     nfe_to_best = int(evaluator.nfe)
 
     for g in range(maxgen):
@@ -496,13 +422,11 @@ def _run_sade_api_v2(problem, config, *, evaluator, context):
 
         ib = _best_api_index(evaluations, evaluator)
         gen_eval = evaluations[ib]
-        improved = evaluator.prefers(gen_eval, epoch_eval)
+        improved = evaluator.prefers(gen_eval, best_eval)
         if improved:
-            epoch_eval = gen_eval
-            if evaluator.prefers(gen_eval, best_eval):
-                best_candidate = _discretize(x[:, ib:ib + 1], nd)[:, 0]
-                best_eval = gen_eval
-                nfe_to_best = int(evaluator.nfe)
+            best_candidate = _discretize(x[:, ib:ib + 1], nd)[:, 0]
+            best_eval = gen_eval
+            nfe_to_best = int(evaluator.nfe)
 
         best_cost[g] = best_eval.cost
         best_violation[g] = best_eval.violation
@@ -510,37 +434,6 @@ def _run_sade_api_v2(problem, config, *, evaluator, context):
         stall = 0 if improved else stall + 1
         cv_stop = use_conv and cv < tol
         stagnated = stag_max > 0 and stall >= stag_max
-
-        can_restart = (
-            restart_on and len(restart_gens) < max_restarts
-            and (maxgen - (g + 1)) > patience
-        )
-        if can_restart and (stall >= patience or cv_stop):
-            restart_gens.append(g + 1)
-            epoch_bests.append(epoch_eval.cost if epoch_eval.feasible else float("inf"))
-            if mode == "perturb":
-                x = np.tile(best_candidate[:, None].astype(float), (1, npop))
-                changed = rng.random((nvar, npop)) < perturb_rate
-                x[changed] = rng.integers(0, nd, int(changed.sum()))
-                x[:, 0] = best_candidate
-            else:
-                x = rng.integers(0, nd, size=(nvar, npop)).astype(float)
-                if keep_best:
-                    x[:, 0] = best_candidate
-            fvals, crvals = draw(npop)
-            candidates = _discretize(x, nd)
-            try:
-                evaluations = list(evaluator.evaluate_population(candidates))
-            except OptimizationCancelled as exc:
-                exc.partial_result = partial(g + 1)
-                raise
-            ib = _best_api_index(evaluations, evaluator)
-            epoch_eval = evaluations[ib]
-            if evaluator.prefers(epoch_eval, best_eval):
-                best_candidate = candidates[:, ib].copy()
-                best_eval = epoch_eval
-                nfe_to_best = int(evaluator.nfe)
-            stall, cv_stop, stagnated = 0, False, False
 
         generation = g + 1
         if generation == 1 or generation % max(1, maxgen // 50) == 0 or generation == maxgen or cv_stop:
@@ -553,7 +446,6 @@ def _run_sade_api_v2(problem, config, *, evaluator, context):
                         "feasible": bool(best_eval.feasible),
                         "nfe": int(evaluator.nfe), "cv": float(cv),
                         "convergence": best_cost[:generation].tolist(),
-                        "restart_gens": list(restart_gens),
                     },
                 )
             except Exception:
@@ -565,7 +457,6 @@ def _run_sade_api_v2(problem, config, *, evaluator, context):
             stopped = True
             break
 
-    epoch_bests.append(epoch_eval.cost if epoch_eval.feasible else float("inf"))
     completed = len(cv_hist)
     return AlgorithmResult(
         best_candidate=best_candidate,
@@ -580,8 +471,7 @@ def _run_sade_api_v2(problem, config, *, evaluator, context):
             "cv": list(cv_hist), "f_mean": list(f_hist),
             "cr_mean": list(cr_hist), "converged": bool(converged),
             "stopped_by_stagnation": bool(stopped),
-            "generations": completed, "restart_gens": list(restart_gens),
-            "epoch_bests": list(epoch_bests),
+            "generations": completed,
         }},
     )
 
@@ -626,47 +516,6 @@ ALGORITHM_META = {
     ),
     "constraint_policy": "deb_prefers",
     "params": [
-        {
-            "key": "sade_restart_enabled", "name": "Restart.Enabled",
-            "display_name": "Restart enabled", "type": "bool",
-            "default": False, "maps_to": "Restart.Enabled",
-            "description": "Shared restart compatibility setting.",
-        },
-        {
-            "key": "sade_restart_patience", "name": "Restart.Patience",
-            "display_name": "Restart patience", "type": "int",
-            "default": 30, "min": 1, "max": 100000,
-            "maps_to": "Restart.Patience",
-            "description": "Generations without epoch improvement before restart.",
-        },
-        {
-            "key": "sade_restart_max", "name": "Restart.MaxRestarts",
-            "display_name": "Maximum restarts", "type": "int",
-            "default": 3, "min": 0, "max": 10000,
-            "maps_to": "Restart.MaxRestarts",
-            "description": "Maximum restarts in one run.",
-        },
-        {
-            "key": "sade_restart_mode", "name": "Restart.Mode",
-            "display_name": "Restart mode", "type": "choice",
-            "default": "perturb", "choices": ["random", "perturb"],
-            "maps_to": "Restart.Mode",
-            "description": "Population initialization strategy after restart.",
-        },
-        {
-            "key": "sade_restart_keep_best", "name": "Restart.KeepBest",
-            "display_name": "Keep best on random restart", "type": "bool",
-            "default": False, "maps_to": "Restart.KeepBest",
-            "description": "Retain incumbent during random restart.",
-        },
-        {
-            "key": "sade_restart_perturb_rate", "name": "Restart.PerturbRate",
-            "display_name": "Restart perturbation rate", "type": "float",
-            "default": 0.3, "min": 0.0, "max": 1.0,
-            "maps_to": "Restart.PerturbRate",
-            "description": "Fraction of genes redrawn in perturb restart mode.",
-        },
-
         {
             "key": "sade_fmin",
             "name": "Fmin",
