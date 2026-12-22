@@ -27,47 +27,46 @@ ALGORITHM_META = {
 
 
 def run(problem, config, *, evaluator, context) -> AlgorithmResult:
-    """Implement the algorithm using only the public API v2 objects."""
+    """A minimal random-search example using only the public API v2."""
     rng = context.rng
-    population_size = config.population_size
-    max_generations = config.max_generations
-    n_variables = problem.n_variable_pipes
-    n_diameters = problem.n_diameters
+    best_candidate = None
+    best_evaluation = None
 
-    population = rng.integers(
-        0, n_diameters, size=(population_size, n_variables)
-    )
-    evaluations = evaluator.evaluate_population(population.T)
+    best_cost = []
+    best_violation = []
+    best_feasible = []
 
-    best_index = min(
-        range(population_size),
-        key=lambda i: (
-            not evaluations[i].feasible,
-            evaluations[i].violation,
-            evaluations[i].cost,
-        ),
-    )
-    best_candidate = population[best_index].copy()
-    best_evaluation = evaluations[best_index]
-    history = [best_evaluation.cost]
-
-    for generation in range(max_generations):
+    for generation in range(config.max_generations):
         context.check_cancelled()
-        candidate = rng.integers(0, n_diameters, size=n_variables)
+        candidate = rng.integers(
+            0, problem.n_diameters, size=problem.n_variable_pipes
+        )
         evaluation = evaluator.evaluate(candidate)
-        if evaluator.prefers(evaluation, best_evaluation):
+
+        if (
+            best_evaluation is None
+            or evaluator.prefers(evaluation, best_evaluation)
+        ):
             best_candidate = candidate.copy()
             best_evaluation = evaluation
-        history.append(best_evaluation.cost)
+
+        best_cost.append(float(best_evaluation.cost))
+        best_violation.append(float(best_evaluation.violation))
+        best_feasible.append(bool(best_evaluation.feasible))
+
         context.report_progress(
             generation=generation + 1,
-            max_generations=max_generations,
+            max_generations=config.max_generations,
             metrics={"best_cost": float(best_evaluation.cost)},
         )
 
     return AlgorithmResult(
         best_candidate=best_candidate,
         best_evaluation=best_evaluation,
-        convergence=ConvergenceHistory(cost=np.asarray(history, dtype=float)),
+        convergence=ConvergenceHistory(
+            best_cost=np.asarray(best_cost, dtype=float),
+            best_violation=np.asarray(best_violation, dtype=float),
+            best_feasible=np.asarray(best_feasible, dtype=bool),
+        ),
         diagnostics={"algorithm_specific": {"template": True}},
     )
