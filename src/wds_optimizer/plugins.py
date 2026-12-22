@@ -27,21 +27,22 @@ Plugins are arbitrary Python code. The worker applies resource and
 audit-hook guardrails, but this is not an OS security boundary. Only
 install plugins from sources you trust.
 
-Since M3 of the plugin sandbox (``WDS_PLUGIN_SANDBOX=0`` turns it off):
+The explicit registration flow has two distinct operations:
 
-* a plugin file is neither imported nor run until the user approved that
-  exact file (SHA-256 of its content, see ``plugin_sandbox.consent``);
-  an unapproved file is reported as *pending*;
-* the file is imported only inside a worker process, never in the app;
-* ``run()`` executes in that worker, which cannot report results (the
-  app evaluates every candidate itself), runs under a Windows Job Object
-  with memory/process limits and a soft audit-hook guard.
+* Inspection imports the selected module inside a restricted Worker to
+  read ALGORITHM_META and the run() signature. Module-level statements
+  execute during this import, but the algorithm run() entrypoint is not
+  called. Inspection does not grant execution consent.
+* Execution requires a separate approval bound to the exact SHA-256.
+  The algorithm runs in a Worker and cannot report trusted hydraulic
+  results; the Host evaluates every candidate itself.
 
-This is a guardrail, not a hard security boundary.
+The Worker uses resource limits and a soft audit-hook guard. This is
+defense in depth, not a hard OS security boundary. Setting
+WDS_PLUGIN_SANDBOX=0 explicitly opts out of process isolation for legacy
+compatibility; it should not be used with untrusted plugins.
 
-A malformed or failing plugin never crashes the app: every step
-(import, META validation, signature check, register) is wrapped in
-try/except, and failures are reported in the PluginLoadReport.
+Malformed or failing plugins are reported without crashing the app.
 """
 from __future__ import annotations
 
@@ -92,7 +93,7 @@ class LoadResult:
 
 @dataclass
 class PluginLoadReport:
-    """Summary of one discovery pass."""
+    """Summary of restoring explicitly registered plugin sources."""
     enabled: bool = True
     loaded: list[str] = field(default_factory=list)
     failed: list[tuple[str, str]] = field(default_factory=list)
@@ -131,7 +132,7 @@ def get_plugin_short_ids() -> set[str]:
 
 
 def last_report() -> PluginLoadReport:
-    """Return the most recent discovery report (empty if none yet)."""
+    """Return the most recent compatibility report (empty if none yet)."""
     return _LAST_REPORT or PluginLoadReport()
 
 
