@@ -651,7 +651,8 @@ def cmd_plugins_list(args) -> int:
     for entry in entries:
         source = Path(entry["source_path"])
         sid = entry["short_id"]
-        display = entry.get("display_name", sid)
+        metadata = entry.get("metadata_snapshot") or {}
+        display = metadata.get("display_name", sid)
         if sid in loaded:
             status = "loaded"
         elif source in pending:
