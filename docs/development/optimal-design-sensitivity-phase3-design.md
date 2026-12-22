@@ -109,7 +109,6 @@ The current `run_experiment` implementation generates a deterministic run-seed l
 Freeze the following before the pilot:
 - SADE population size and maximum generations;
 - all SADE-specific parameters, including F/CR ranges and convergence policy;
-- restart configuration;
 - constraint policy;
 - enabled constraint families and their SI thresholds;
 - diameter candidate set, unit costs, lengths, and variable/fixed pipe partition;
