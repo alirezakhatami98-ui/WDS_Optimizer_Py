@@ -77,12 +77,6 @@ def _api_config(seed=7, population=20, generations=40, **overrides):
         "sade_conv": False,
         "sade_tol": 1e-6,
         "sade_stag": 0,
-        "sade_restart_enabled": False,
-        "sade_restart_patience": 30,
-        "sade_restart_max": 3,
-        "sade_restart_mode": "perturb",
-        "sade_restart_keep_best": False,
-        "sade_restart_perturb_rate": 0.3,
     }
     params.update(overrides)
     return AlgorithmConfig(
