@@ -36,5 +36,5 @@ def test_pilot_freezes_network_specific_sade_budgets():
     assert config["pilot_seed_count"] == 10
     assert config["total_seed_schedule_count"] == 30
     assert config["backend"] == "fast_epanet_strict"
-    assert config["restart_enabled"] is False
+    assert "restart_enabled" not in config
     assert config["parallel_enabled"] is False
