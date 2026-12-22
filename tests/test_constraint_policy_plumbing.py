@@ -25,6 +25,15 @@ from wds_optimizer.algorithms.config import (
 from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
 from wds_optimizer.experiments.runner import run_experiment
 from wds_optimizer.api import OptimizationRequest
+from wds_optimizer.algorithm_api import (
+    AlgorithmConfig as APIAlgorithmConfig,
+    AlgorithmContext,
+    EvaluationResult,
+    OptimizationProblem,
+    PipeInfo,
+)
+from wds_optimizer.algorithm_api.comparison import prefers as api_prefers
+from wds_optimizer.algorithms.de import run_de
 
 
 # ---------------------------------------------------------------------
@@ -141,39 +150,85 @@ def _cache_feasible_cheap_vs_infeasible_cheapest():
     return cache
 
 
+class _PolicyTestEvaluator:
+    """Cache-backed API v2 evaluator for deterministic policy testing."""
+
+    def __init__(self, problem, constraint_policy):
+        self.problem = problem
+        self.constraint_policy = constraint_policy
+        self.nfe = 0
+        self.n_sim = 0
+
+    def evaluate_population(self, population):
+        results = []
+        for column in range(population.shape[1]):
+            design = np.asarray(population[:, column], dtype=int)
+            cost = float(sum(100.0 * [1.0, 10.0, 100.0][i] for i in design))
+            feasible = bool(sum(design) >= 2)
+            results.append(EvaluationResult(
+                cost=cost,
+                violation=0.0 if feasible else 1.0,
+                feasible=feasible,
+                converged=True,
+            ))
+            self.nfe += 1
+        return tuple(results)
+
+    def prefers(self, left, right):
+        return api_prefers(left, right, self.constraint_policy)
+
+    def close(self):
+        pass
+
+
 def test_policy_actually_affects_de():
-    """simple_cost_only_prefers returns infeasible cheapest;
-       deb_prefers returns cheapest feasible."""
-    from wds_optimizer.algorithms.de import run_de
+    """API v2 DE honors Host constraint policies during selection."""
+    problem = OptimizationProblem(
+        pipes=(
+            PipeInfo("P1", True),
+            PipeInfo("P2", True),
+            PipeInfo("P3", True),
+        ),
+        diameters=np.array([0.1, 0.2, 0.3]),
+        junction_names=("J1", "J2", "J3"),
+        units="m",
+    )
 
-    problem = _problem()
-    cache = _cache_feasible_cheap_vs_infeasible_cheapest()
+    def run_with_policy(policy):
+        config = APIAlgorithmConfig(
+            seed=0,
+            population_size=20,
+            max_generations=100,
+            params={
+                "de_f": 0.5,
+                "de_cr": 0.3,
+                "de_strategy": "rand/1/bin",
+            },
+        )
+        evaluator = _PolicyTestEvaluator(problem, policy)
+        context = AlgorithmContext(
+            rng=np.random.default_rng(config.seed),
+        )
+        result = run_de(
+            problem,
+            config,
+            evaluator=evaluator,
+            context=context,
+        )
+        return result.best_evaluation
 
-    # deb_prefers
-    cfg_a = build_algorithm_config(NS=20, MaxGen=100)
-    cfg_a.Seed = 7
-    cfg_a.DE.F = 0.5
-    cfg_a.DE.CR = 0.3
-    cfg_a.constraint_policy = "deb_prefers"
-    cfg_a.Cache = cache
-    score_a, _, _, feas_a = run_de(problem, cfg_a)
-    assert feas_a is True
-    assert score_a == pytest.approx(2100.0)
+    # The deterministic initial population for seed 0 contains both
+    # the all-zero infeasible design and feasible designs, including the
+    # cheapest feasible design (indices [0, 1, 1]).
+    deb_result = run_with_policy("deb_prefers")
+    assert deb_result.feasible is True
+    assert deb_result.cost == pytest.approx(2100.0)
 
-    # simple_cost_only_prefers — should still find cheap solutions,
-    # potentially infeasible.  We only assert the run completes.
-    cfg_b = build_algorithm_config(NS=20, MaxGen=100)
-    cfg_b.Seed = 7
-    cfg_b.DE.F = 0.5
-    cfg_b.DE.CR = 0.3
-    cfg_b.constraint_policy = "simple_cost_only_prefers"
-    cfg_b.Cache = cache
-    score_b, _, _, feas_b = run_de(problem, cfg_b)
-    assert score_b > 0
-    # (exact outcome depends on RNG, but the run completing with a
-    # different result is expected; the key test is that DE reads the
-    # policy without error and produces a coherent result)
-
+    # Cost-only comparison is allowed to prefer the cheaper infeasible
+    # all-zero design (cost 300) over every feasible design.
+    cost_only_result = run_with_policy("simple_cost_only_prefers")
+    assert cost_only_result.feasible is False
+    assert cost_only_result.cost == pytest.approx(300.0)
 
 def _minimal_inp() -> str:
     return """\
