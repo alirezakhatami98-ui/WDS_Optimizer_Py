@@ -230,6 +230,7 @@ def test_policy_actually_affects_de():
     assert cost_only_result.feasible is False
     assert cost_only_result.cost == pytest.approx(300.0)
 
+
 def _minimal_inp() -> str:
     return """\
 [TITLE]
