@@ -260,7 +260,7 @@ def run_single_sweep(
 
 def _clone_config(base: AlgorithmConfig) -> AlgorithmConfig:
     from ..algorithms.config import (
-        DEConfig, GAConfig, PSOConfig, RestartConfig, SADEConfig,
+        DEConfig, GAConfig, PSOConfig, SADEConfig,
     )
     return AlgorithmConfig(
         NS=base.NS, MaxGen=base.MaxGen, Seed=base.Seed,
@@ -269,7 +269,6 @@ def _clone_config(base: AlgorithmConfig) -> AlgorithmConfig:
         PSO=copy.deepcopy(base.PSO),
         DE=copy.deepcopy(base.DE),
         SADE=copy.deepcopy(base.SADE),
-        Restart=copy.deepcopy(base.Restart),
         Parallel=copy.deepcopy(base.Parallel),
         extra=copy.deepcopy(base.extra),
         constraint_policy=base.constraint_policy,
