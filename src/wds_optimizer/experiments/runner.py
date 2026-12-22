@@ -34,8 +34,6 @@ class RunRecord:
     # Success | Partial (stopped, best-so-far kept) | Failed | Cancelled | NotStarted
     status: str = "NotStarted"
     error_message: str = ""
-    restart_gens: list = field(default_factory=list)   # 1-based generations
-    epoch_bests: list = field(default_factory=list)    # best cost per epoch
     nfe: int = 0            # candidate evaluations requested (pop x gens ...)
     n_sim: int = 0          # hydraulic simulations actually run (cache misses)
     nfe_to_best: int = 0    # NFE when the final best was first found
@@ -58,7 +56,6 @@ class ExperimentResult:
     fixed_pipes: np.ndarray
     runs: dict = field(default_factory=dict)   # {algo: [RunRecord, ...]}
     cancelled: bool = False                    # True if stopped by the user
-    restart: dict = field(default_factory=dict)
     constraint_policy: str = "deb_prefers"  # ← NEW
     # Extended constraint set (added alongside Pmax/Vmin support).  The
     # pre-Pmax/Vmin behaviour is preserved by the defaults: Pmin and
@@ -210,7 +207,6 @@ def run_experiment(
         NP=problem["NP"],
         variable_pipes=np.asarray(problem["VariablePipes"]),
         fixed_pipes=np.asarray(problem["FixedPipes"]),
-        restart=_restart_dict(base_config),
         constraint_policy=str(base_config.constraint_policy),
         Pmax=float(_constraints["Pmax"]["value"]),
         Vmin=float(_constraints["Vmin"]["value"]),
@@ -245,8 +241,6 @@ def run_experiment(
                 cfg.DE = replace(base_config.DE)
             if getattr(base_config, "SADE", None) is not None:
                 cfg.SADE = replace(base_config.SADE)
-            if getattr(base_config, "Restart", None) is not None:
-                cfg.Restart = replace(base_config.Restart)
             cfg.Seed = int(run_seeds[r])
             cfg.constraint_policy = base_config.constraint_policy
             # Cache and extra are non-family fields that must be
@@ -349,8 +343,6 @@ def run_experiment(
                         "nfe": int(v2_result.diagnostics["nfe"]),
                         "n_sim": int(v2_result.diagnostics["n_sim"]),
                         "nfe_to_best": int(specific.get("nfe_to_best", 0)),
-                        "restart_gens": list(specific.get("restart_gens", [])),
-                        "epoch_bests": list(specific.get("epoch_bests", [])),
                         "extra": specific,
                     }
                 else:
@@ -365,8 +357,6 @@ def run_experiment(
                     algorithm=algo, run_index=r + 1, seed=int(run_seeds[r]),
                     score=float(score), position=pos, feasible=bool(feas),
                     execution_time=dt, convergence=conv, status="Success",
-                    restart_gens=list(meta.get("restart_gens", [])),
-                    epoch_bests=list(meta.get("epoch_bests", [])),
                     nfe=int(meta.get("nfe", 0)),
                     n_sim=int(meta.get("n_sim", 0)),
                     nfe_to_best=int(meta.get("nfe_to_best", 0)),
@@ -427,8 +417,6 @@ def run_experiment(
                         execution_time=time.perf_counter() - t0,
                         convergence=p_conv, status="Partial",
                         error_message="Stopped by user; best-so-far kept.",
-                        restart_gens=list(meta.get("restart_gens", [])),
-                        epoch_bests=list(meta.get("epoch_bests", [])),
                         nfe=int(meta.get("nfe", 0)),
                         n_sim=int(meta.get("n_sim", 0)),
                         nfe_to_best=int(meta.get("nfe_to_best", 0)),
@@ -463,20 +451,6 @@ def run_experiment(
         for runs in result.runs.values() for r in runs
     )
     return result
-
-
-def _restart_dict(base_config) -> dict:
-    rs = getattr(base_config, "Restart", None)
-    if rs is None:
-        return {"enabled": False}
-    return {
-        "enabled": bool(rs.Enabled),
-        "patience": int(rs.Patience),
-        "max_restarts": int(rs.MaxRestarts),
-        "mode": str(rs.Mode),
-        "keep_best": bool(rs.KeepBest),
-        "perturb_rate": float(rs.PerturbRate),
-    }
 
 
 def summarize_experiment(result: ExperimentResult) -> dict:
