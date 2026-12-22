@@ -959,9 +959,10 @@ The current GA, PSO, and DE implementations are not claimed to be paper-faithful
 
 The goal is to migrate built-in algorithms to the same API v2 contract used by custom plugins.
 
-Public restart-on-stagnation functionality has been removed from the intended v1.0.0 design.
-
-Custom algorithms may implement their own restart mechanisms internally if desired.
+The shared public restart-on-stagnation feature has been removed from
+the built-in configuration/API and experiment, persistence, and reporting
+contracts. Custom algorithms may implement private restart strategies
+internally, but these are not shared controls or public restart diagnostics.
 
 ---
 
