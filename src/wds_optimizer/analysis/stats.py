@@ -158,10 +158,6 @@ def describe_runs(runs, reference_cost=None, tol_pct=1.0) -> dict:
     times = [r.execution_time for r in succ if np.isfinite(r.execution_time)]
     d["time_mean"] = float(np.mean(times)) if times else nan
     d["time_std"] = float(np.std(times, ddof=1)) if len(times) > 1 else nan
-    d["restarts_mean"] = (
-        float(np.mean([len(getattr(r, "restart_gens", [])) for r in succ]))
-        if succ else nan
-    )
 
     # Evaluation budget (runs from files saved before NFE existed have 0)
     nfes = [getattr(r, "nfe", 0) for r in succ if getattr(r, "nfe", 0) > 0]
@@ -540,7 +536,7 @@ def methods_text(alpha=ALPHA) -> str:
         "counts every candidate design the algorithm submitted for "
         "evaluation (population size x generations, plus the initial "
         "population for GA and DE and the re-evaluation of the new "
-        "population after each GA/DE restart); "
+        "population after each GA/DE generation); "
         "'hydraulic simulations' counts the EPANET runs actually executed, "
         "because repeated designs are served from a cache. NFE to best is "
         "the NFE at which the final best design was first found."
