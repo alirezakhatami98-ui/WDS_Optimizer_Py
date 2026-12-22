@@ -132,7 +132,9 @@ def run_de(
     # Initial population is the first complete evaluation batch.
     try:
         initial_candidates = _discretize(positions, n_diameters)
-        evaluations = evaluator.evaluate_population(initial_candidates)
+        evaluations = list(
+            evaluator.evaluate_population(initial_candidates)
+        )
     except OptimizationCancelled as exc:
         partial = _partial_result(0)
         if partial is not None:
@@ -213,7 +215,9 @@ def run_de(
 
         trial_candidates = _discretize(trials, n_diameters)
         try:
-            trial_evaluations = evaluator.evaluate_population(trial_candidates)
+            trial_evaluations = list(
+                evaluator.evaluate_population(trial_candidates)
+            )
         except OptimizationCancelled as exc:
             partial = _partial_result(generation_index)
             if partial is not None:
@@ -228,11 +232,7 @@ def run_de(
                 trial_evaluations[target_index],
             ):
                 positions[:, target_index] = trials[:, target_index]
-                evaluations = (
-                    evaluations[:target_index]
-                    + (trial_evaluations[target_index],)
-                    + evaluations[target_index + 1:]
-                )
+                evaluations[target_index] = trial_evaluations[target_index]
 
         generation_best_index = _best_index(evaluations, evaluator)
         generation_best_evaluation = evaluations[generation_best_index]
