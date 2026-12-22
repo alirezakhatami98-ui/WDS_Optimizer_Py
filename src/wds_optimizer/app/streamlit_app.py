@@ -855,6 +855,8 @@ def _builtin_source_path(short_id: str) -> Path:
 @st.dialog("Algorithm Manager", width="large")
 def _algorithm_manager_dialog() -> None:
     """Manage immutable built-ins and registered custom source files."""
+    if st.session_state.pop("_plugin_clear_candidate", False):
+        st.session_state["_plugin_candidate_path"] = ""
     st.caption(
         "Custom algorithms stay at their original filesystem paths. "
         "WDS Optimizer records the path; it does not copy or modify source files."
@@ -948,7 +950,7 @@ def _algorithm_manager_dialog() -> None:
                     f"Registered {result.short_id}. It is not enabled yet; "
                     "review the metadata and explicitly approve execution below."
                 )
-                st.session_state["_plugin_candidate_path"] = ""
+                st.session_state["_plugin_clear_candidate"] = True
                 st.session_state["_plugins_discovered"] = False
                 st.rerun()
             else:
