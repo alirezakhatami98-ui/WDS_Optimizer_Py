@@ -810,6 +810,20 @@ def _restore_registered_plugins_if_needed() -> None:
     st.session_state._plugins_discovered = True
 
 
+def _render_plugin_source(run_fn) -> None:
+    """Legacy compact read-only source preview; G3 will replace the viewer."""
+    try:
+        import inspect
+        source_path = getattr(run_fn, "_wds_plugin_path", None)
+        if source_path:
+            source = Path(source_path).read_text(encoding="utf-8")
+        else:
+            source = inspect.getsource(run_fn)
+        st.code(source, language="python")
+    except (OSError, TypeError) as exc:
+        st.caption(f"Source not available: {exc}")
+
+
 def _choose_plugin_source() -> str:
     """Open a native file picker so the original path can be registered."""
     import tkinter as tk
