@@ -94,7 +94,7 @@ from wds_optimizer.history import (
 from wds_optimizer.plugins import (
     approve_registered_plugin, get_plugin_short_ids, is_plugin_trusted,
     list_registered_plugins, register_plugin, remove_registered_plugin,
-    reset_plugins, restore_registered_plugins,
+    restore_registered_plugins,
 )
 from wds_optimizer.plugin_sandbox.consent import file_sha256
 
@@ -917,13 +917,10 @@ def _algorithm_manager_dialog() -> None:
                     st.error(f"Could not open the native file picker: {exc}")
         with path_col:
             candidate = st.session_state.get("_plugin_candidate_path", "")
-            st.text_input(
-                "Selected source path",
-                value=candidate,
-                disabled=True,
-                label_visibility="collapsed",
-                key="plugin_candidate_path_display",
-            )
+            if candidate:
+                st.caption(f"Selected source: `{candidate}`")
+            else:
+                st.caption("No source file selected.")
 
         if candidate and st.button(
             "Inspect and register source",
