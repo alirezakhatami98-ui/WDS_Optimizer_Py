@@ -83,8 +83,8 @@ _REQUIRED_RUN_KWARGS = ("progress_callback", "cancel_callback", "meta")
 
 @dataclass
 class LoadResult:
-    """Result of loading one plugin file."""
-    status: str              # "loaded" | "skipped" | "failed" | "pending"
+    """Result of inspecting, registering, or loading one plugin file."""
+    status: str              # "inspected" | "loaded" | "skipped" | "failed" | "pending"
     short_id: str = ""
     error: str = ""
     sha256: str = ""         # set for sandboxed loads
