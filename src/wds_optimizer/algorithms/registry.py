@@ -1,10 +1,10 @@
 """Algorithm registry — single source of truth for available algorithms.
 
-Each algorithm module exports:
-
-    run_<name>(problem, config, *, progress_callback, cancel_callback,
-               meta) -> (score, position, convergence, feasible)
-    ALGORITHM_META = {...}
+Each algorithm module exports ALGORITHM_META and a run function.
+Legacy algorithms use the callback/meta tuple contract; API v2 algorithms
+use run(problem, config, *, evaluator, context) -> AlgorithmResult.
+The registry remains a plain lookup table; the shared experiment runner
+owns API-version dispatch and evaluator construction.
 
 This registry collects them and provides lookup by short_id or
 display_name.  Adding a new algorithm (including user plugins in v0.5)
