@@ -15,14 +15,14 @@ import pytest
 from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
 from wds_optimizer import plugins as plugins_mod
 from wds_optimizer.plugins import (
-    _reset_for_tests, discover_plugins,
+    PluginLoadReport, _reset_for_tests, load_plugin_from_file,
 )
 
 
 with patch("streamlit.set_page_config"):
     from wds_optimizer.app import streamlit_app
     from wds_optimizer.app.streamlit_app import (
-        _algo_display_label, _discover_plugins_if_needed,
+        _algo_display_label, _restore_registered_plugins_if_needed,
     )
 
 
@@ -58,7 +58,8 @@ class FakeSessionState(dict):
 def isolated_plugins(tmp_path, monkeypatch):
     pdir = tmp_path / "plugins"
     pdir.mkdir()
-    monkeypatch.setenv("WDS_OPTIMIZER_PLUGINS_DIR", str(pdir))
+    monkeypatch.setenv("WDS_OPTIMIZER_PLUGINS_DIR", str(pdir))  # ignored legacy path
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "wds-data"))
     monkeypatch.delenv("WDS_OPTIMIZER_DISABLE_PLUGINS", raising=False)
     _reset_for_tests()
     yield pdir
@@ -79,7 +80,8 @@ def test_algo_label_builtin():
 def test_algo_label_plugin(isolated_plugins):
     p = isolated_plugins / "gui.py"
     p.write_text(VALID_PLUGIN, encoding="utf-8")
-    discover_plugins()
+    result = load_plugin_from_file(p)
+    assert result.status == "loaded"
 
     label = _algo_display_label("GuiTestAlgo")
     assert label.startswith("[P]")
@@ -95,40 +97,37 @@ def test_algo_label_unknown_id():
 #  _discover_plugins_if_needed
 # ---------------------------------------------------------------------
 
-def test_discover_runs_once(isolated_plugins, monkeypatch):
+def test_restore_runs_once(monkeypatch):
     fake = FakeSessionState()
     monkeypatch.setattr("streamlit.session_state", fake)
 
     call_count = {"n": 0}
-    original = streamlit_app.discover_plugins
 
-    def counting_discover(*args, **kwargs):
+    def counting_restore(*args, **kwargs):
         call_count["n"] += 1
-        return original(*args, **kwargs)
+        return PluginLoadReport()
 
     monkeypatch.setattr(
-        streamlit_app, "discover_plugins", counting_discover,
+        streamlit_app, "restore_registered_plugins", counting_restore,
     )
 
-    _discover_plugins_if_needed()
+    _restore_registered_plugins_if_needed()
     assert fake["_plugins_discovered"] is True
     assert call_count["n"] == 1
 
-    # Second call should skip
-    _discover_plugins_if_needed()
+    _restore_registered_plugins_if_needed()
     assert call_count["n"] == 1
 
 
-def test_discover_survives_exception(isolated_plugins, monkeypatch):
-    """If discover_plugins raises, the flag is still set and an error is stored."""
+def test_restore_survives_exception(monkeypatch):
     fake = FakeSessionState()
     monkeypatch.setattr("streamlit.session_state", fake)
 
-    def boom(*a, **k):
-        raise RuntimeError("simulated discovery failure")
+    def boom(*args, **kwargs):
+        raise RuntimeError("simulated registry failure")
 
-    monkeypatch.setattr(streamlit_app, "discover_plugins", boom)
+    monkeypatch.setattr(streamlit_app, "restore_registered_plugins", boom)
 
-    _discover_plugins_if_needed()
+    _restore_registered_plugins_if_needed()
     assert fake["_plugins_discovered"] is True
-    assert "simulated discovery failure" in fake["_plugins_error"]
+    assert "simulated registry failure" in fake["_plugins_error"]
