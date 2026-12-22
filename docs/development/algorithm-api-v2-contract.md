@@ -2189,79 +2189,144 @@ P2 remains responsible for sandbox architecture and enforceable process/resource
 
 ## 19. Current Development Position
 
-**Baseline verified against GitHub `main`: 2026-12-21**  
-**P3 implementation status on `feature/p3-api-v2-plugin-execution`: 2026-12-22**
+**Last verified: 2026-12-22**  
+**Verification branch:** `feature/b1-builtin-algorithms-api-v2`  
+**Verified implementation baseline before this status update:** `0f2f9cd9023972040457e7444b6035b1f59160a2`
 
-This section is the authoritative current-status summary. Earlier implementation records remain as historical evidence and must not override the status recorded here.
+This section supersedes earlier roadmap status statements in this document. Historical implementation records remain for traceability; they are not the current status.
 
 ### 19.1 Completed Work Packages
 
-| Work package | Current status | Evidence / scope |
+| Work package | Status | Current result |
 |---|---|---|
-| E1–E7 | **COMPLETED** | Public API v2 models, runtime, hydraulic backend, Evaluator, cache, cancellation, construction factory, standard Runner, and end-to-end regression integration are present in `main`. |
-| P1 | **COMPLETED** | `algorithm_api/registry.py` and `tests/test_algorithm_api_registry.py` are present in `main`. The in-memory metadata Registry is implemented. |
-| P2 | **COMPLETED** | The separate `docs/development/plugin-sandbox-spec.md` records M1–M3 as implemented. The current sandbox includes worker-process isolation, Windows Job Object controls, process-tree termination, guard hooks, plugin consent, worker inspection, and default-on execution. |
+| E1–E7 | **COMPLETED** | Public API v2 models, runtime, hydraulic backend, Evaluator, cache, cancellation, construction factory, standard Runner, and regression integration. |
+| P1 | **COMPLETED** | Instance-based metadata Registry with validation, duplicate protection, deep-copy isolation, and ordered lifecycle operations. |
+| P2 | **COMPLETED** | Plugin worker isolation, Windows Job Object resource controls, process-tree termination, guard hooks, consent/trust workflow, and worker-side inspection. |
+| P3 | **COMPLETED** | API v2 plugin inspection, registration, parameter resolution, strict wire protocol, Host-side evaluation, and execution through the standard API v2 Runner. |
+| B1 | **COMPLETED** | GA, PSO, DE, and SADE migrated to API v2; shared Restart functionality removed; backward reading of legacy snapshot/history data retained. |
 
-E1–E7 are complete. Their detailed historical implementation and verification records are retained in the preceding sections.
-
-P1 is complete in the current mainline repository. Its original implementation record's “final review pending” wording is historical and is superseded by its presence in the consolidated main branch.
-
-P2 is complete according to the current sandbox specification and the implementation present in `main`. The sandbox is enabled by default; `WDS_PLUGIN_SANDBOX=0` disables it. Its security boundary and non-goals are defined in `docs/development/plugin-sandbox-spec.md`.
+P2 sandbox execution is enabled by default; `WDS_PLUGIN_SANDBOX=0` is the explicit opt-out. The sandbox is a defense-in-depth boundary, not a claim that arbitrary Python code is absolutely contained.
 
 ### 19.2 Remaining Work Packages
 
-| ID | Work package | Current status | What remains |
+| ID | Work package | Status | What remains |
 |---|---|---|---|
-| P3 | Standard execution of custom plugins through the API v2 Runner | **IN PROGRESS — verification pending** | The feature branch now contains the wire layer, Worker/Host adapter, API v2 plugin inspection/registration, parameter resolution, and `run_experiment()` dispatch. Focused tests are added but have not yet been run locally; Windows and full regression verification remain. |
-| B1 | Migration of GA, PSO, DE, and SADE to API v2 | **NOT COMPLETED** | Migrate all four built-in algorithms to the public models, Evaluator, AlgorithmContext, and standard Runner; preserve algorithm-specific behavior and verify regression compatibility. |
-| G1 | Algorithm management dialog | **NOT COMPLETED** | Design and implement the dedicated GUI workflow for selecting, importing, and managing built-in and custom algorithms. |
-| G2 | Constraint Handling dialog | **NOT COMPLETED** | Design and implement the dedicated constraint-policy management workflow. The initial public scope remains limited to built-in policies. |
-| G3 | Code editor, source management, and validation | **NOT COMPLETED** | Implement source viewing/editing, persistence, validation, and error presentation in the GUI. Select the editor technology only after evaluating Streamlit integration. |
+| G1 | Algorithm management dialog | **NOT STARTED** | Design and implement the dedicated GUI workflow for selecting, importing, and managing built-in and custom algorithms. |
+| G2 | Constraint Handling dialog | **NOT STARTED** | Design and implement the constraint-policy workflow. Initial public scope remains limited to supported built-in policies. |
+| G3 | Code editor, source management, and validation | **NOT STARTED** | Define source viewing/editing, persistence, validation, and error presentation; evaluate Streamlit editor integration before selecting technology. |
 
-### 19.3 Important Boundary: P2 Is Not P3
+G1–G3 remain separate packages. No GUI implementation is implied or approved by completion of P3 or B1. The next package should be selected only after the intended GUI direction and acceptance criteria are agreed.
 
-The current sandbox implementation executes plugins through the legacy plugin interface. Its host adapter exposes a legacy-style `run(problem, config, progress_callback, cancel_callback, meta)` execution path.
+### 19.3 Current API and Execution Boundaries
 
-The API v2 Standard Runner in `src/wds_optimizer/algorithm_api/runner.py` exposes `run_algorithm()` and invokes algorithms using the API v2 entrypoint:
+The API v2 execution contract is shared by built-in algorithms and API v2 plugins:
 
 ```python
-run(problem, config, *, evaluator, context)
+def run(problem, config, *, evaluator, context):
+    ...
+    return AlgorithmResult(...)
 ```
 
-The presence of both implementations does not establish that they are integrated.
+- The Host owns the real Evaluator, hydraulic execution, cache, evaluation counters, constraint-policy comparisons, and final result validation.
+- Algorithms use `Evaluator` for candidate evaluation/comparison and `AlgorithmContext` for RNG, progress, and cancellation.
+- API v2 plugins execute in the sandbox Worker; the Worker cannot supply trusted evaluation results or generic counters.
+- API v1 plugin compatibility remains supported through its separate compatibility path.
+- Built-in GA, PSO, DE, and SADE use the API v2 contract and standard execution path; their legacy entrypoints remain only where required for compatibility and regression support.
 
-In particular, the current built-in algorithms in `src/wds_optimizer/algorithms/ga.py`, `pso.py`, `de.py`, and `sade.py` still expose their legacy execution interfaces. Their presence and continued operation do not mean that B1 has been completed.
+### 19.4 Verification and Evidence Policy
 
-Therefore:
+The completion claims below are tied to recorded local commands, benchmark comparisons, and GitHub Actions runs. Historical results from earlier work packages remain historical and must not be represented as fresh verification of a later commit.
 
-- P2 provides the sandbox execution and process/resource-control foundation.
-- P3 must integrate custom plugin execution with the API v2 Runner without weakening the sandbox boundary or allowing plugins to report trusted evaluation results.
-- B1 must migrate the four built-in algorithms to API v2.
-- G1–G3 are separate GUI work packages and must not be started until their design and dependencies are agreed.
+For future work packages:
 
-### 19.4 Recommended Implementation Sequence
-
-The recommended sequence is:
-
-1. **P3 — API v2 custom-plugin execution.** Reconcile the legacy sandbox protocol with the API v2 Evaluator and Runner. Define how candidate evaluation, cancellation, progress, diagnostics, and final results cross the process boundary.
-2. **B1 — Built-in algorithm migration.** Migrate GA, PSO, DE, and SADE to the same public API and Runner used by custom algorithms.
-3. **G1–G3 — GUI work.** Begin only after the user has presented and approved the intended GUI direction. The three GUI packages require separate design and acceptance criteria.
-
-This sequence is a recommendation, not an approval to begin GUI implementation. Any architectural change to the accepted public API or sandbox contract requires explicit review.
-
-### 19.5 Verification and Evidence Policy
-
-The repository contains historical test results from earlier work packages. Those results are implementation history, not a claim that the complete test suite was rerun on 2026-12-21.
-
-For every remaining work package:
-
-- Inspect the current `main` implementation before changing code.
+- Inspect the current branch implementation before editing.
 - Define acceptance criteria before implementation.
-- Add focused tests for the new behavior.
-- Run relevant API v2 and regression tests.
-- Run the complete test suite when appropriate.
+- Add focused tests for new behavior and compatibility boundaries.
+- Run relevant API v2 and regression tests, followed by the full suite when appropriate.
 - Run `git diff --check`.
-- Record actual command output, commit SHA, and the verified branch.
-- Do not mark a package complete based only on the existence of code or a passing isolated test.
+- Record the actual command output, commit SHA, and verified branch.
+- Do not mark work complete based only on code presence or isolated tests.
 
-The current next implementation package is **P3**. GUI work remains on hold pending the user's design direction.
+---
+
+## 20. B1 Completion Record — Built-in Algorithms on API v2
+
+**Status: COMPLETED**  
+**Implementation branch:** `feature/b1-builtin-algorithms-api-v2`  
+**Restart-removal implementation commit:** `0f2f9cd9023972040457e7444b6035b1f59160a2`  
+**Completion verification date:** 2026-12-22
+
+### 20.1 Scope Delivered
+
+B1 migrated all four built-in optimizers to the public Algorithm API v2 execution model:
+
+- **GA:** API v2 entrypoint, Host-owned Evaluator, context-provided RNG/progress/cancellation, and API v2 regression coverage.
+- **PSO:** API v2 entrypoint and metadata; public Evaluator and AlgorithmContext integration; legacy cancellation compatibility retained.
+- **DE:** API v2 entrypoint and metadata; public Evaluator and AlgorithmContext integration; deterministic candidate behavior and cancellation coverage.
+- **SADE:** API v2 entrypoint and metadata; adaptive per-individual F/CR behavior, Deb selection, clipping, convergence behavior, and the independent stagnation safeguard retained.
+
+All four algorithms use the standard API v2 execution boundary. The Host, not an algorithm, owns hydraulic evaluation and generic evaluation counters.
+
+### 20.2 Shared Restart Removal
+
+The shared Restart-on-stagnation feature was removed from the product and execution contract:
+
+- Removed `RestartConfig` and `AlgorithmConfig.Restart`.
+- Removed shared restart branches from GA, PSO, DE, and SADE.
+- Removed restart controls from the public API, GUI, experiment configuration/results, sensitivity runners, statistics, reports, and sandbox result metadata.
+- Removed `restart_gens` and `epoch_bests` from current result/reporting output.
+- New snapshots and history entries omit obsolete restart settings and restart-history fields.
+- Legacy snapshots and history files containing those keys remain readable; the obsolete values are ignored.
+- SADE's `StagnationMax` remains supported. It is an independent stagnation safeguard, not the removed shared Restart feature.
+- The migration benchmark scripts no longer assign the deleted configuration field or emit a current `restart_enabled` setting.
+
+Historical changelog entries, compatibility tests/fixtures, and the explicit statement that generic restart diagnostics are outside the API contract may still contain the word “restart”. These are historical or compatibility references, not active configuration or execution features. In particular, legacy snapshot/history test fixtures intentionally retain old keys to verify backward compatibility.
+
+### 20.3 Behavioral Equivalence Evidence
+
+Controlled migration benchmarks compared legacy and API v2 execution using paired seeds on the Two-loop and Hanoi networks. The comparisons were run with the shared Restart feature disabled in the pre-removal baseline. The compared result fields included seed, status, cost, feasibility, NFE, N_SIM, NFE-to-best, selected diameters, convergence/algorithm diagnostics, and independent hydraulic validation. Runtime was excluded from exact-equivalence assertions because it is environment-sensitive.
+
+| Algorithm | Networks | Paired runs | Exact behavioral comparison |
+|---|---|---:|---|
+| PSO | Two-loop and Hanoi | 10 | **PASS** — all compared fields matched for all paired seeds. |
+| DE | Two-loop and Hanoi | 10 | **PASS** — zero mismatches across the paired records. |
+| SADE | Two-loop and Hanoi | 10 | **PASS** — exact equivalence on all compared fields. |
+| GA | API v2 regression and integration tests | Covered by test suite | Full test suite and API v2 regression tests pass; no separate paired migration benchmark is claimed in this record. |
+
+For PSO, DE, and SADE, all benchmark runs also passed the independent hydraulic feasibility/convergence checks recorded by their benchmark procedures. These compact paired runs establish migration equivalence for the tested configurations; they are not publication-grade optimization studies and do not establish general performance superiority.
+
+The benchmark JSON artifacts generated during local verification are retained in the developer's local `artifacts/` directory. They are not part of the tracked source changes.
+
+### 20.4 Final Verification
+
+**Developer-reported local verification on Windows, 2026-12-22:**
+
+- `python -m py_compile` on the changed core API, algorithm, persistence, reporting, GUI, and sensitivity modules — passed.
+- `pytest -q` — **1074 passed, 1 skipped, 8 deselected** in **264.45 seconds**.
+- `git diff --check` — passed with no whitespace errors.
+- `git status --short --branch` — branch aligned with `origin/feature/b1-builtin-algorithms-api-v2`; the only untracked path reported was the intentionally retained local `artifacts/` directory.
+
+**GitHub Actions for the Restart-removal implementation commit `0f2f9cd`:**
+
+- Lint — success.
+- Full pytest on `windows-latest`, Python 3.12 — success.
+- Full pytest on `ubuntu-latest`, Python 3.12 — success.
+- Linux CLI smoke test — success.
+
+The benchmark-script cleanup following that verification only removes obsolete Restart assignments/metadata from the three migration scripts; the historical benchmark result files are left untouched. The final documentation and script-cleanup commits must still pass the branch's normal CI before the branch is treated as fully current.
+
+### 20.5 B1 Acceptance Summary
+
+| Acceptance area | Result |
+|---|---|
+| GA, PSO, DE, SADE migrated to API v2 | **PASS** |
+| Host-owned evaluation and API v2 context usage | **PASS** |
+| Shared Restart removed from active runtime/public configuration | **PASS** |
+| SADE `StagnationMax` preserved | **PASS** |
+| Legacy snapshot/history read compatibility | **PASS** |
+| New snapshot/history omit obsolete fields | **PASS** |
+| Paired behavioral equivalence for PSO, DE, and SADE | **PASS** |
+| Full local test suite | **PASS** |
+| Windows and Ubuntu CI plus Linux CLI smoke | **PASS** |
+
+B1 is complete. This record does not authorize GUI work packages G1–G3; those remain pending a separate design decision and acceptance criteria.
