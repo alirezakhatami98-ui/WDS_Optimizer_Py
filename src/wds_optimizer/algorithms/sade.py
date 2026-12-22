@@ -685,7 +685,7 @@ ALGORITHM_META = {
             "display_name": "F maximum",
             "type": "float",
             "default": 0.9,
-            "min": 0.0, "max": 2.0, "step": 0.05,
+            "min": 0.0, "max": 2.0,
             "maps_to": "SADE.Fmax",
             "description": (
                 "Upper bound of the mutation weighting factor range."
@@ -709,7 +709,7 @@ ALGORITHM_META = {
             "display_name": "CR maximum",
             "type": "float",
             "default": 0.9,
-            "min": 0.0, "max": 1.0, "step": 0.05,
+            "min": 0.0, "max": 1.0,
             "maps_to": "SADE.CRmax",
             "description": (
                 "Upper bound of the crossover rate range."
