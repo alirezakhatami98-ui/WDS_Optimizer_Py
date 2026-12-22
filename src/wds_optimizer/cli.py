@@ -660,7 +660,7 @@ def cmd_plugins_list(args) -> int:
             status = "unavailable / failed"
         else:
             status = "not loaded"
-        print(f"  {sid} — {display} [{status}]")
+        print(f"  {sid} - {display} [{status}]")
         print(f"    Source: {source}")
         if source in pending:
             print(f"    {pending[source]}")
