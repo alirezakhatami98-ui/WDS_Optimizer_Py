@@ -440,7 +440,8 @@ def test_sandbox_sources_never_use_pickle_or_multiprocessing():
 def clean_plugins(tmp_path, monkeypatch):
     pdir = tmp_path / "plugins"
     pdir.mkdir()
-    monkeypatch.setenv("WDS_OPTIMIZER_PLUGINS_DIR", str(pdir))
+    monkeypatch.setenv("WDS_OPTIMIZER_PLUGINS_DIR", str(pdir))  # legacy path: ignored
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "wds-data"))
     plugins_mod._reset_for_tests()
     yield pdir
     plugins_mod._reset_for_tests()
