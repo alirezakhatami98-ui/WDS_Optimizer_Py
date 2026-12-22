@@ -512,7 +512,13 @@ def approve_registered_plugin(path: str | Path, *,
                    "inspect the new version before approving it."),
             sha256=current_sha,
         )
-    trust_plugin(source)
+    try:
+        trust_plugin(source, expected_sha256=entry["sha256"])
+    except (OSError, ValueError) as exc:
+        return LoadResult(
+            "pending", short_id=entry.get("short_id", ""),
+            error=f"Source changed before approval could be recorded: {exc}",
+        )
     return load_plugin_from_file(source, verbose=verbose, trust=False)
 
 
@@ -573,14 +579,20 @@ def remove_registered_plugin(path: str | Path) -> bool:
     return unregister_plugin_source(source)
 
 
-def trust_plugin(path: str | Path) -> str:
-    """Record the user's approval of this exact file; returns its hash.
+def trust_plugin(
+    path: str | Path, *, expected_sha256: Optional[str] = None
+) -> str:
+    """Record approval for the current file hash, optionally requiring a pin.
 
     Callers must only use this after an explicit user action (CLI
-    confirmation, GUI button).
+    confirmation, GUI button). When expected_sha256 is supplied, the
+    source is re-hashed immediately before recording consent so a file
+    changed after inspection cannot be approved under a stale manifest pin.
     """
     path = Path(path)
     sha = file_sha256(path)
+    if expected_sha256 is not None and sha != expected_sha256:
+        raise ValueError("source SHA-256 no longer matches the inspected revision")
     ConsentStore(_state_dir()).trust(sha, path.name)
     return sha
 
