@@ -629,7 +629,7 @@ ALGORITHM_META = {
         {
             "key": "sade_restart_enabled", "name": "Restart.Enabled",
             "display_name": "Restart enabled", "type": "bool",
-            "default": false, "maps_to": "Restart.Enabled",
+            "default": False, "maps_to": "Restart.Enabled",
             "description": "Shared restart compatibility setting.",
         },
         {
@@ -656,7 +656,7 @@ ALGORITHM_META = {
         {
             "key": "sade_restart_keep_best", "name": "Restart.KeepBest",
             "display_name": "Keep best on random restart", "type": "bool",
-            "default": false, "maps_to": "Restart.KeepBest",
+            "default": False, "maps_to": "Restart.KeepBest",
             "description": "Retain incumbent during random restart.",
         },
         {
