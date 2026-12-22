@@ -106,8 +106,6 @@ def build_snapshot(
             "de_f", "de_cr", "de_strategy",
             "sade_fmin", "sade_fmax", "sade_crmin", "sade_crmax",
             "sade_conv", "sade_tol", "sade_stag",
-            "rs_enabled", "rs_patience", "rs_max", "rs_keep_best",
-            "rs_mode", "rs_perturb",
             "constraint_policy",   # ← NEW
         )},
         "problem": {
