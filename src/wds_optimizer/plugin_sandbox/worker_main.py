@@ -466,7 +466,7 @@ def _run(chan: _Channel):
     except (TypeError, ValueError):
         score_val = None
     safe_meta = {}
-    for key in ("restart_gens", "epoch_bests", "extra"):
+    for key in ("extra",):
         if key in meta:
             safe_meta[key] = _clean(meta[key])
     chan.send({"t": "done", "npos": npos, "score": score_val,
