@@ -137,7 +137,6 @@ as a paper-reproduction of Suribabu 2006.
 - No velocity clamping
 - No inertia decay
 - Deb's constraint tournament with ties accepted
-- Restart on stagnation (not in any reference)
 
 **Verified performance.**
 
@@ -184,7 +183,6 @@ without that caveat.
   not an adjacent-diameter step)
 - Elitism of one individual
 - No fitness scaling, no Gray codes, no adjacency mutation
-- Restart on stagnation (not in any reference)
 
 **Verified performance.**
 
