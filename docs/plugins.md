@@ -27,7 +27,10 @@ hash-based execution-consent store.
 **The previous plugin-folder workflow is disabled.** Files placed in
 `~/.wds_optimizer/plugins/` are ignored. The environment variable
 `WDS_OPTIMIZER_PLUGINS_DIR` is no longer used. There is no automatic folder
-scan, copy-to-folder installation, or folder-based trust lookup.
+scan, copy-to-folder installation, or folder-based trust lookup. Existing
+files in that folder may still be selected manually by their original path.
+Old folder-local trust/cache files are not migrated; re-register and approve
+the exact current source revision through the new workflow.
 
 ## Inspection and execution approval are separate
 
