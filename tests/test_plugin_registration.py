@@ -142,3 +142,13 @@ def test_remove_registration_never_deletes_user_source(
     assert plugins.remove_registered_plugin(source) is True
     assert plugins.list_registered_plugins() == []
     assert source.read_text(encoding="utf-8") == SOURCE
+
+
+
+def test_trust_refuses_a_digest_that_does_not_match_current_source(
+        plugin_env):
+    source = plugin_env / "external.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    with pytest.raises(ValueError, match="no longer matches"):
+        plugins.trust_plugin(source, expected_sha256="0" * 64)
+    assert not plugins.is_plugin_trusted(source)
