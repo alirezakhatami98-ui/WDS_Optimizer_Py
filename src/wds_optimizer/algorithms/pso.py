@@ -33,7 +33,6 @@ def run_pso(
 
     Particle positions and velocities remain continuous; positions are
     rounded to the nearest available diameter index only for evaluation.
-    Restart-on-stagnation is intentionally not part of this algorithm.
     """
     if not isinstance(problem, OptimizationProblem):
         raise TypeError("problem must be an OptimizationProblem.")
@@ -205,7 +204,7 @@ ALGORITHM_META = {
     "notes": (
         "NOT a faithful reproduction of Suribabu & Neelakantan (2006), "
         "which uses decreasing inertia weight and velocity clamping. "
-        "Restart-on-stagnation is not used."
+
     ),
     "constraint_policy": "deb_prefers",
     "params": [
