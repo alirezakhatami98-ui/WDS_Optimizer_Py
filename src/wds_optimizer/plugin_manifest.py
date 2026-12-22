@@ -92,9 +92,24 @@ def _read_manifest() -> dict:
                 f"Plugin registry entry {index} has an invalid SHA-256 digest"
             )
         snapshot = entry.get("metadata_snapshot")
-        if not isinstance(snapshot, dict) or snapshot.get("short_id") != short_id:
+        if (
+            not isinstance(snapshot, dict)
+            or snapshot.get("short_id") != short_id
+            or not isinstance(snapshot.get("params"), list)
+            or any(not isinstance(parameter, dict)
+                   for parameter in snapshot.get("params", []))
+        ):
             raise PluginManifestError(
                 f"Plugin registry entry {index} has an invalid metadata snapshot"
+            )
+        if (
+            not isinstance(entry.get("display_name"), str)
+            or not isinstance(entry.get("description"), str)
+            or isinstance(entry.get("api_version"), bool)
+            or not isinstance(entry.get("api_version"), int)
+        ):
+            raise PluginManifestError(
+                f"Plugin registry entry {index} has invalid display metadata"
             )
         key = _path_key(source)
         if key in seen_paths:
