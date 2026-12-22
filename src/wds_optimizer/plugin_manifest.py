@@ -53,7 +53,7 @@ def _read_manifest() -> dict:
         ) from exc
     if not isinstance(data, dict):
         raise PluginManifestError("Plugin registry root must be an object")
-    if data.get("version") != MANIFEST_VERSION:
+    if type(data.get("version")) is not int or data["version"] != MANIFEST_VERSION:
         raise PluginManifestError(
             f"Unsupported plugin registry version: {data.get('version')!r}"
         )
@@ -76,6 +76,20 @@ def _read_manifest() -> dict:
         if not isinstance(short_id, str) or not short_id:
             raise PluginManifestError(
                 f"Plugin registry entry {index} has no valid short_id"
+            )
+        digest = entry.get("sha256")
+        if (
+            not isinstance(digest, str)
+            or len(digest) != 64
+            or any(character not in "0123456789abcdef" for character in digest.lower())
+        ):
+            raise PluginManifestError(
+                f"Plugin registry entry {index} has an invalid SHA-256 digest"
+            )
+        snapshot = entry.get("metadata_snapshot")
+        if not isinstance(snapshot, dict) or snapshot.get("short_id") != short_id:
+            raise PluginManifestError(
+                f"Plugin registry entry {index} has an invalid metadata snapshot"
             )
         key = _path_key(source)
         if key in seen_paths:
@@ -142,7 +156,11 @@ def register_plugin_source(
     short_id = metadata.get("short_id")
     if not isinstance(short_id, str) or not short_id:
         raise ValueError("Plugin metadata has no valid short_id")
-    if not isinstance(sha256, str) or len(sha256) != 64:
+    if (
+        not isinstance(sha256, str)
+        or len(sha256) != 64
+        or any(character not in "0123456789abcdef" for character in sha256.lower())
+    ):
         raise ValueError("A valid SHA-256 digest is required")
 
     data = _read_manifest()
