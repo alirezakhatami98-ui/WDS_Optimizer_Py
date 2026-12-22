@@ -6,6 +6,7 @@ Execution consent remains in the separate hash-bound ConsentStore.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -166,6 +167,12 @@ def register_plugin_source(
         or any(character not in "0123456789abcdef" for character in sha256.lower())
     ):
         raise ValueError("A valid SHA-256 digest is required")
+    current_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    if current_digest != sha256.lower():
+        raise ValueError(
+            "Source changed after Worker inspection; inspect the current "
+            "file revision again before registering it"
+        )
 
     data = _read_manifest()
     source_key = _path_key(source)
