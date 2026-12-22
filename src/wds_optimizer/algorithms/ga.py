@@ -201,6 +201,7 @@ def run_ga(
                         "best_violation": float(best_evaluation.violation),
                         "feasible": bool(best_evaluation.feasible),
                         "nfe": int(evaluator.nfe),
+                        "convergence": best_cost[:generation].tolist(),
                     },
                 )
             except Exception:

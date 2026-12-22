@@ -261,6 +261,28 @@ def run_experiment(
             if progress_callback is not None:
                 def per_run_cb(info, _r=r, _a=algo):
                     info = dict(info)
+                    # Adapt the public API v2 progress envelope to the
+                    # established application/CLI progress fields. Keep the
+                    # original lowercase fields for API v2 consumers.
+                    if "generation" in info:
+                        metrics = info.get("metrics", {})
+                        if not isinstance(metrics, dict):
+                            metrics = {}
+                        best_cost = float(metrics.get("best_cost", np.inf))
+                        info.setdefault("Algorithm", _a)
+                        info.setdefault("Generation", int(info["generation"]))
+                        info.setdefault(
+                            "MaxGenerations", int(info["max_generations"])
+                        )
+                        info.setdefault("BestCost", best_cost)
+                        info.setdefault(
+                            "Feasible", bool(metrics.get("feasible", False))
+                        )
+                        info.setdefault("NFE", int(metrics.get("nfe", 0)))
+                        info.setdefault(
+                            "Convergence",
+                            list(metrics.get("convergence", [best_cost])),
+                        )
                     info["RunIndex"] = _r + 1
                     info["NumberOfRuns"] = number_of_runs
                     info["RunLabel"] = f"{_a} run {_r+1}/{number_of_runs}"
