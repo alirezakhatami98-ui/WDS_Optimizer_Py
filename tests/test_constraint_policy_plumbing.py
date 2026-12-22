@@ -56,7 +56,7 @@ def test_run_experiment_propagates_policy():
         if kw.get("meta") is not None:
             kw["meta"].update({
                 "nfe": 0, "n_sim": 0, "nfe_to_best": 0,
-                "restart_gens": [], "epoch_bests": [100.0], "extra": {},
+                "extra": {},
             })
         return 100.0, np.zeros(problem["NP"]), np.array([100.0]), True
 
@@ -79,7 +79,7 @@ def test_experiment_result_records_policy():
         if kw.get("meta") is not None:
             kw["meta"].update({
                 "nfe": 0, "n_sim": 0, "nfe_to_best": 0,
-                "restart_gens": [], "epoch_bests": [100.0], "extra": {},
+                "extra": {},
             })
         return 100.0, np.zeros(problem["NP"]), np.array([100.0]), True
 
