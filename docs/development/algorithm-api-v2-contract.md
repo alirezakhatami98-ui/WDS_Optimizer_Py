@@ -12,22 +12,20 @@
 
 ### 1.1 Primary Product Goal
 
-The primary goal of this development effort is to provide a secure, transparent, and user-friendly plugin system that allows WDS Optimizer users to create, import, inspect, edit, validate, and execute their own optimization algorithms without modifying the application's core code.
-
-Users should be able to work with optimization code directly through the GUI.
+The primary goal of this development effort is to provide a secure, transparent, and user-friendly plugin system that allows WDS Optimizer users to create algorithms in their preferred external IDE, import and inspect them, validate them, and execute them without modifying the application's core code.
 
 The intended user experience includes:
 
-- Importing a custom algorithm from a file.
-- Giving the algorithm a name and a meaningful description.
-- Viewing and editing algorithm source code through an integrated code editor.
-- Managing built-in and custom algorithms through clear, dedicated GUI dialogs.
-- Validating custom algorithms before execution.
-- Executing custom code in an isolated environment with appropriate security restrictions.
-- Receiving meaningful validation errors, execution errors, and progress information.
-- Reusing built-in algorithms as reference templates when developing custom algorithms.
+- Importing a custom algorithm from its original Python source-file path.
+- Displaying the algorithm identity and description from its validated `ALGORITHM_META`.
+- Managing built-in and custom algorithms through a dedicated Algorithm Manager.
+- Viewing source code in an integrated, professional, strictly read-only viewer; editing and saving remain in the user's external IDE.
+- Refreshing a registered source path to detect and validate changes.
+- Executing custom code in the existing isolated, hash-pinned plugin environment with explicit consent for each source revision.
+- Receiving meaningful validation errors, execution errors, lifecycle status, and progress information.
+- Reusing downloadable built-in source files and an API v2 template as references when developing custom algorithms.
 
-The code editor should provide a professional editing experience, preferably similar to Monaco Editor, subject to Streamlit integration and implementation feasibility.
+The preferred source-viewer candidate is Monaco Editor in read-only mode, subject to the G3 integration assessment. No integrated source editor is part of the accepted GUI scope.
 
 ### 1.2 Constraint Handling Is Also Part of the Product Goal
 
@@ -35,12 +33,12 @@ The system must not make optimization algorithms the only user-visible extension
 
 Constraint handling is another important part of the optimization process. Users should be able to understand how constraints and penalties influence the optimization process.
 
-The GUI should therefore provide a clear and separate workflow for:
+The GUI should therefore provide clear and separate workflows for:
 
-- Selecting and configuring constraint handling.
 - Selecting and managing optimization algorithms.
-- Inspecting the relevant source code and descriptions.
-- Understanding how algorithms interact with constraint handling.
+- Selecting and understanding the built-in constraint-comparison policy.
+- Configuring physical network constraints such as pressure and velocity limits.
+- Inspecting algorithm source and policy explanations without conflating these distinct concepts.
 
 Custom constraint policies are not part of the v1.0.0 public plugin scope. The initial implementation uses the supported built-in constraint policies.
 
@@ -967,7 +965,7 @@ The viewer technology is not finalized until the G3 integration spike confirms c
 
 ## 12. Built-in Algorithms
 
-**Status: ACCEPTED as a direction — migration pending**
+**Status: IMPLEMENTED — B1 migration and verification recorded in Section 20**
 
 The current built-in algorithms are:
 
@@ -1019,14 +1017,14 @@ Historical verification results (before E7):
 These results are historical and predate E7. They are retained
 for implementation history; the latest verification results are
 recorded in Section 19.
-### 13.2 Accepted but Implementation Not Yet Verified
+### 13.2 Accepted GUI Work — Implementation Not Yet Started
 
-- Built-in algorithm migration.
-- Plugin Registry and lifecycle.
-- Isolated plugin execution.
-- GUI plugin management dialogs.
-- Integrated code editor.
-- Reference template experience.
+- G1 Algorithm Manager, persistent original-source registration, import/export, and custom-plugin lifecycle.
+- G2 Constraint Handling Manager for the three supported built-in comparison policies.
+- G3 strictly read-only source viewer, source refresh, change detection, and re-validation.
+- API v2 template and built-in source download experience.
+
+The Plugin Registry, isolated execution, and built-in algorithm migration are implemented; their verified status is recorded in Sections 19 and 20.
 
 ### 13.3 Known Legacy Areas Requiring Migration
 
@@ -1054,10 +1052,10 @@ The following topics must not be treated as finalized until explicitly resolved.
 | Plugin timeout and memory limits | OPEN | Define enforceable limits |
 | Plugin process communication | OPEN | Design serialization and IPC |
 | Partial result behavior on cancellation | OPEN | Define ownership and lifecycle |
-| Code editor integration | OPEN | Evaluate Streamlit-compatible editor options |
-| Plugin storage and persistence | OPEN | Define source and metadata storage |
-| Plugin validation workflow | OPEN | Define static and runtime validation |
-| Built-in algorithm migration sequence | OPEN | Plan after API and Runner integration |
+| Read-only source viewer technology | ACCEPTED ARCHITECTURE; G3 SPIKE PENDING | Evaluate Streamlit-compatible read-only viewer options; no editing capability |
+| Original source-path persistence | ACCEPTED ARCHITECTURE; G1 IMPLEMENTATION PENDING | Implement versioned user-level registration manifest |
+| Plugin import and validation workflow | ACCEPTED ARCHITECTURE; G1 IMPLEMENTATION PENDING | Reuse Worker-based inspection, metadata validation, and explicit hash-bound trust |
+| Built-in algorithm migration | IMPLEMENTED | See B1 completion record in Section 20 |
 
 ---
 
@@ -1124,7 +1122,7 @@ Priorities:
 4. Reliable cancellation and progress reporting.
 5. Secure and controlled custom algorithm execution.
 6. Clear GUI workflow for algorithm and constraint handling.
-7. Practical source-code editing and plugin management.
+7. Practical external-IDE source development, read-only inspection, refresh, and plugin management.
 8. Built-in algorithms migrated to the same public contract.
 
 Avoid unnecessary complexity, premature extensibility, and features that do not materially improve the v1.0.0 product.
