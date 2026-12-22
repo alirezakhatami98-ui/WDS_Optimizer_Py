@@ -964,8 +964,35 @@ def _algorithm_manager_dialog() -> None:
                     f"API version: {item.get('api_version', '?')} · "
                     f"Registered SHA-256: {item.get('sha256', '')}"
                 )
-                if meta.get("params"):
-                    st.caption(f"Declared parameters: {len(meta['params'])}")
+                if meta.get("author") or meta.get("version"):
+                    st.caption(
+                        " · ".join(
+                            value for value in (
+                                f"Author: {meta['author']}" if meta.get("author") else "",
+                                f"Version: {meta['version']}" if meta.get("version") else "",
+                            ) if value
+                        )
+                    )
+                st.caption(
+                    f"Constraint policy: {meta.get('constraint_policy', 'not declared')}"
+                )
+                references = meta.get("references") or []
+                if references:
+                    st.caption("References: " + "; ".join(map(str, references)))
+                params = meta.get("params") or []
+                if params:
+                    st.markdown("**Declared parameters**")
+                    for parameter in params:
+                        label = parameter.get(
+                            "display_name", parameter.get("key", "Parameter")
+                        )
+                        st.caption(
+                            f"{label} ({parameter.get('key', '?')}) - "
+                            f"type: {parameter.get('type', '?')}; "
+                            f"default: {parameter.get('default', '—')}"
+                        )
+                        if parameter.get("description"):
+                            st.caption(parameter["description"])
 
                 exists = source.is_file()
                 same_revision = False
