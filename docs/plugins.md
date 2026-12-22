@@ -18,7 +18,7 @@ The selected source file remains at its original path. WDS Optimizer does
 not copy, move, rewrite, or delete it. The original absolute path and a
 metadata/hash snapshot are stored in the per-user registry:
 
-- Windows: `%USERPROFILE%\\.wds_optimizer\\plugin_registry.json`
+- Windows: `%USERPROFILE%\.wds_optimizer\plugin_registry.json`
 - Linux/macOS: `~/.wds_optimizer/plugin_registry.json`
 
 The registry is separate from the in-memory algorithm registry and the
@@ -56,7 +56,7 @@ folder or copy files.
 Register and inspect:
 
 ```powershell
-wds-optimize plugins load "C:\\Users\\you\\Documents\\my_algorithm.py"
+wds-optimize plugins load "C:\Users\you\Documents\my_algorithm.py"
 ```
 
 List registered algorithms and their status:
