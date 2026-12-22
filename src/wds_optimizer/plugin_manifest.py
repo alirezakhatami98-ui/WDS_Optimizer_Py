@@ -103,13 +103,13 @@ def _read_manifest() -> dict:
                 f"Plugin registry entry {index} has an invalid metadata snapshot"
             )
         if (
-            not isinstance(entry.get("display_name"), str)
-            or not isinstance(entry.get("description"), str)
-            or isinstance(entry.get("api_version"), bool)
-            or not isinstance(entry.get("api_version"), int)
+            not isinstance(snapshot.get("display_name"), str)
+            or not isinstance(snapshot.get("description"), str)
+            or isinstance(snapshot.get("api_version"), bool)
+            or not isinstance(snapshot.get("api_version"), int)
         ):
             raise PluginManifestError(
-                f"Plugin registry entry {index} has invalid display metadata"
+                f"Plugin registry entry {index} has invalid metadata snapshot fields"
             )
         key = _path_key(source)
         if key in seen_paths:
@@ -206,9 +206,6 @@ def register_plugin_source(
     entry = {
         "source_path": str(source),
         "short_id": short_id,
-        "display_name": str(metadata.get("display_name", short_id)),
-        "description": str(metadata.get("description", "")),
-        "api_version": int(metadata.get("api_version", 0)),
         "sha256": sha256.lower(),
         "metadata_snapshot": safe_meta,
         "registered_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
