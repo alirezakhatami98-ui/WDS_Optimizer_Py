@@ -1,19 +1,18 @@
-"""Plugin discovery, loading, and validation.
+"""Explicit plugin source registration, Worker inspection, and loading.
 
-Discovers Python files in a user-configurable directory, inspects
-them in a worker process, validates their ALGORITHM_META and run()
-signature, and registers them with the algorithm registry.
+Custom algorithms are selected by an explicit filesystem path and
+registered in the versioned per-user plugin manifest. The legacy
+~/.wds_optimizer/plugins directory and WDS_OPTIMIZER_PLUGINS_DIR override
+are never scanned.
 
-Directory
----------
-Default:  ~/.wds_optimizer/plugins/
-Override: WDS_OPTIMIZER_PLUGINS_DIR environment variable
-Disable:  WDS_OPTIMIZER_DISABLE_PLUGINS=1 (discovery is a no-op)
+Plugin registration does not grant execution consent. The selected file
+is inspected in a restricted Worker; its module-level code runs during
+Python import, but its algorithm run() entrypoint is not called.
+Execution requires a separate SHA-256-bound approval.
 
 Plugin file
 -----------
-A single .py file at the top level of the plugins directory.
-It must export:
+A single user-selected .py file. It must export:
 
     ALGORITHM_META : dict    — API v1 legacy or API v2 metadata schema
     run(...)       : callable — API v1 legacy or API v2 Standard Runner entrypoint
@@ -113,10 +112,11 @@ _LAST_REPORT: Optional[PluginLoadReport] = None
 # ---------------------------------------------------------------------
 
 def plugins_dir() -> Path:
-    """Return the plugin directory (env override or default)."""
-    override = os.environ.get("WDS_OPTIMIZER_PLUGINS_DIR")
-    if override:
-        return Path(override).expanduser().resolve()
+    """Return the legacy directory path for diagnostics only.
+
+    This directory is no longer scanned, created, or used to register
+    algorithms. WDS_OPTIMIZER_PLUGINS_DIR is intentionally ignored.
+    """
     return Path.home() / ".wds_optimizer" / "plugins"
 
 
