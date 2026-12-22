@@ -901,8 +901,9 @@ def test_unapproved_plugin_is_pending_and_never_executed(
     assert result.status == "pending" and result.sha256
     assert not marker.exists()
     assert "Sbx" not in ALGORITHM_REGISTRY
-    report = plugins_mod.discover_plugins()
-    assert [Path(p).name for p, _ in report.pending] == ["p.py"]
+    report = plugins_mod.restore_registered_plugins()
+    assert report.pending == []
+    assert report.loaded == []
     assert not marker.exists()
 
 
@@ -935,13 +936,18 @@ def test_inspection_is_cached_and_edit_requires_new_approval(
     assert plugins_mod.load_plugin_from_file(f).status == "pending"
 
 
-def test_discovery_after_trust_loads_the_plugin(sandboxed):
+def test_manifest_restore_after_approval_loads_the_plugin(sandboxed):
     f = sandboxed / "p.py"
     f.write_text(VALID_META + VALID_RUN)
-    assert plugins_mod.discover_plugins().pending
-    plugins_mod.trust_plugin(f)
+    registered = plugins_mod.register_plugin(f)
+    assert registered.status == "pending"
+    assert "Sbx" not in ALGORITHM_REGISTRY
+
+    approved = plugins_mod.approve_registered_plugin(f)
+    assert approved.status == "loaded"
+
     plugins_mod.reset_plugins()
-    report = plugins_mod.discover_plugins()
+    report = plugins_mod.restore_registered_plugins()
     assert report.loaded == ["Sbx"] and not report.pending
 
 
