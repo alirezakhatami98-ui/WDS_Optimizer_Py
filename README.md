@@ -144,7 +144,6 @@ streamlit run src/wds_optimizer/app/streamlit_app.py
 | Self-adaptive DE (SADE, Zheng et al. 2013) | ✅ |
 | Four optional constraints (Pmin/Pmax/Vmin/Vmax) | ✅ |
 | Deb's constraint tournament | ✅ |
-| Restart on stagnation | ✅ |
 | Snapshot save/load | ✅ |
 | Reproducibility report (ZIP) | ✅ |
 | CLI (`wds-optimize`) | ✅ |
