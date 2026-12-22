@@ -222,6 +222,7 @@ def _build_evaluator(
     *,
     constraint_policy: str = "deb_prefers",
     cancellation_check: Callable[[], None] | None = None,
+    result_cache: dict | None = None,
 ) -> Evaluator:
     """Build the public API v2 problem and its private Evaluator.
 
@@ -256,6 +257,7 @@ def _build_evaluator(
             runtime,
             constraint_policy=constraint_policy,
             cancellation_check=cancellation_check,
+            result_cache=result_cache,
         )
 
     except BaseException:
