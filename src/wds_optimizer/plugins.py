@@ -87,7 +87,7 @@ class LoadResult:
     status: str              # "inspected" | "loaded" | "skipped" | "failed" | "pending"
     short_id: str = ""
     error: str = ""
-    sha256: str = ""         # set for sandboxed loads
+    sha256: str = ""         # inspected or loaded source digest
     metadata: Optional[dict] = None  # validated worker metadata, if available
 
 
@@ -431,11 +431,6 @@ def inspect_plugin_file(path: str | Path, *, verbose: bool = False) -> LoadResul
             sha256=sha,
         )
 
-    if not isinstance(info, dict):
-        return LoadResult(
-            "failed", error="Worker returned malformed inspection data",
-            sha256=sha,
-        )
     if not info.get("ok"):
         return LoadResult(
             "failed", error=str(info.get("error", "plugin inspection failed")),
