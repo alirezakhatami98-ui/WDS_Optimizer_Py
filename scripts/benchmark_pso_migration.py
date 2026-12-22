@@ -112,13 +112,12 @@ def main() -> int:
 
     problem, wn, pipe_names, junction_names = _build_problem(args.network)
     config = build_algorithm_config(NS=ns, MaxGen=max_gen)
-    config.Restart.Enabled = False
     config.constraint_policy = "deb_prefers"
 
     print(
         f"PSO migration benchmark | {args.network} | {args.label}\n"
         f"commit={_git_commit()} runs={args.runs} experiment_seed={args.seed} "
-        f"NS={ns} MaxGen={max_gen} Restart=OFF Pmin=30m only",
+        f"NS={ns} MaxGen={max_gen} Restart=REMOVED Pmin=30m only",
         flush=True,
     )
 
@@ -220,7 +219,6 @@ def main() -> int:
         "runs": args.runs,
         "population_size": ns,
         "max_generations": max_gen,
-        "restart_enabled": False,
         "constraints": {"Pmin": {"enabled": True, "value": 30.0}},
         "summary": summary,
         "records": records,
