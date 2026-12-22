@@ -16,7 +16,6 @@ import numpy as np
 from ...algorithms.config import (
     AlgorithmConfig,
     ParallelConfig,
-    RestartConfig,
     SADEConfig,
     build_algorithm_config,
 )
@@ -191,7 +190,6 @@ def run_sade_once(
         config.Seed = int(seed)
         config.Cache = {}
         config.SADE = replace(sade_config) if sade_config is not None else SADEConfig()
-        config.Restart = RestartConfig(Enabled=False)
         config.Parallel = ParallelConfig(Enabled=False)
         config.constraint_policy = "deb_prefers"
 
