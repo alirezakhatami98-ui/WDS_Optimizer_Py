@@ -321,7 +321,7 @@ Approved direction:
 
 Design tasks still open before the main experiment:
 - [ ] Select and justify network-specific lower/upper engineering scenario values; do not reuse Phase 1 finite-difference steps as physical uncertainty ranges.
-- [ ] Freeze SADE population/generation/restart/convergence settings and constraint policy.
+- [ ] Freeze SADE population/generation/convergence settings and constraint policy.
 - [ ] Select one explicit hydraulic backend and define fail/fallback handling; do not silently mix backend results.
 - [ ] Finalize paired uncertainty intervals and multiple-comparison handling.
 - [ ] Implement and test a private per-seed scenario runner with fresh network/problem/cache/solver state.
