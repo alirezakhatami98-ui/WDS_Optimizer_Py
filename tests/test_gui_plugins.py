@@ -142,6 +142,7 @@ def test_algorithm_manager_exposes_read_only_source_viewer_and_refresh():
     assert 'language="python"' in app_text
     assert "line_numbers=True" in app_text
     assert "Read-only Python source" in app_text
+    assert "tokenize.detect_encoding" in app_text
     assert "Update available" in app_text
     assert "Validation failed" in app_text
     assert "Source missing" in app_text
