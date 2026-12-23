@@ -950,7 +950,6 @@ def _algorithm_manager_dialog() -> None:
                     )
                 st.session_state["_plugin_clear_candidate"] = True
                 st.session_state["_plugins_discovered"] = False
-                st.rerun()
             else:
                 st.error(f"{result.status.capitalize()}: {result.error}")
 
@@ -1053,8 +1052,7 @@ def _algorithm_manager_dialog() -> None:
                         "sha256": result.sha256,
                         "error": result.error,
                     }
-                    st.rerun()
-
+    
                 if source_problem:
                     if source_problem == "Source missing":
                         st.error("Source missing. Restore the original file or remove this registration and register its replacement path.")
@@ -1128,8 +1126,7 @@ def _algorithm_manager_dialog() -> None:
                         if result.status == "loaded":
                             st.success(f"Enabled {result.short_id}.")
                             st.session_state["_plugins_discovered"] = False
-                            st.rerun()
-                        else:
+                                    else:
                             st.error(f"{result.status.capitalize()}: {result.error}")
 
                 confirmed_remove = st.checkbox(
@@ -1145,8 +1142,7 @@ def _algorithm_manager_dialog() -> None:
                         remove_registered_plugin(source)
                         st.session_state["_plugin_clear_remove_confirmation"] = sid
                         st.session_state["_plugins_discovered"] = False
-                        st.rerun()
-                    except Exception as exc:
+                            except Exception as exc:
                         st.error(f"Could not remove registration: {exc}")
 
 def _policy_example_prefers(
@@ -1178,6 +1174,13 @@ def _policy_example_prefers(
     return bool(prefers(result_a, result_b, policy_name))
 
 
+def _persist_constraint_policy_selection() -> None:
+    """Copy the dialog widget value into durable, non-widget session state."""
+    selected = st.session_state.get("constraint_policy_dialog_widget", "deb_prefers")
+    if selected in CONSTRAINT_POLICIES:
+        st.session_state.constraint_policy_input = selected
+
+
 @st.dialog("Constraint Handling", width="large")
 def _constraint_handling_dialog() -> None:
     """Select and explain the experiment-wide constraint comparison policy."""
@@ -1186,6 +1189,12 @@ def _constraint_handling_dialog() -> None:
         st.session_state.constraint_policy_input = "deb_prefers"
     if st.session_state.constraint_policy_input not in policy_names:
         st.session_state.constraint_policy_input = "deb_prefers"
+    # Dialog widget state is ephemeral; seed it from the durable selection
+    # whenever the dialog is opened after Streamlit has cleaned up its widgets.
+    if "constraint_policy_dialog_widget" not in st.session_state:
+        st.session_state.constraint_policy_dialog_widget = (
+            st.session_state.constraint_policy_input
+        )
 
     st.caption(
         "This setting controls how the optimizer compares candidate designs. "
@@ -1195,7 +1204,8 @@ def _constraint_handling_dialog() -> None:
         "Comparison policy",
         options=policy_names,
         format_func=lambda name: POLICY_META[name]["display_name"],
-        key="constraint_policy_input",
+        key="constraint_policy_dialog_widget",
+        on_change=_persist_constraint_policy_selection,
     )
     meta = POLICY_META[selected]
     st.markdown(f"**{meta['description']}**")
