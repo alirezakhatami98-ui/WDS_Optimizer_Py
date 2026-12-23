@@ -215,6 +215,73 @@ def register_plugin_source(
     return dict(entry)
 
 
+
+def update_registered_plugin_source(
+    source_path: str | os.PathLike,
+    *,
+    metadata: dict,
+    sha256: str,
+    expected_old_sha256: str,
+) -> dict:
+    """Atomically update a registered source revision after Worker inspection.
+
+    The original path and short_id are immutable in this operation. The
+    caller must explicitly re-register if the plugin identity changes.
+    """
+    source = Path(source_path).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(source)
+    if not isinstance(metadata, dict):
+        raise TypeError("Plugin metadata must be a dictionary")
+    short_id = metadata.get("short_id")
+    if not isinstance(short_id, str) or not short_id:
+        raise ValueError("Plugin metadata has no valid short_id")
+    if (
+        not isinstance(sha256, str)
+        or len(sha256) != 64
+        or any(character not in "0123456789abcdef" for character in sha256.lower())
+    ):
+        raise ValueError("A valid SHA-256 digest is required")
+    current_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    if current_digest != sha256.lower():
+        raise ValueError(
+            "Source changed after Worker inspection; inspect the current "
+            "file revision again before updating the registration"
+        )
+
+    data = _read_manifest()
+    source_key = _path_key(source)
+    target = next(
+        (entry for entry in data["plugins"]
+         if _path_key(entry["source_path"]) == source_key),
+        None,
+    )
+    if target is None:
+        raise ValueError(f"Plugin source is not registered: {source}")
+    if target["sha256"] != expected_old_sha256:
+        raise ValueError(
+            "Plugin registration changed during refresh; reload the registry "
+            "and retry"
+        )
+    if short_id != target["short_id"]:
+        raise ValueError(
+            "Plugin short_id changed; remove the old registration and "
+            "register the source again explicitly"
+        )
+    for entry in data["plugins"]:
+        if entry is not target and entry["short_id"] == short_id:
+            raise ValueError(
+                f"Plugin short_id {short_id!r} is already registered "
+                f"from {entry['source_path']}"
+            )
+
+    safe_meta = json.loads(json.dumps(metadata, ensure_ascii=False))
+    target["sha256"] = sha256.lower()
+    target["metadata_snapshot"] = safe_meta
+    target["last_refreshed_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    _write_manifest(data)
+    return dict(target)
+
 def unregister_plugin_source(source_path: str | os.PathLike) -> bool:
     """Remove only a registry entry; never touch the user's source file."""
     key = _path_key(source_path)
