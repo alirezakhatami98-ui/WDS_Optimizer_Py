@@ -1030,8 +1030,8 @@ def _algorithm_manager_dialog() -> None:
                     source_problem = "Source missing"
                 except PermissionError as exc:
                     source_problem = f"Source unavailable: {exc}"
-                except UnicodeDecodeError as exc:
-                    source_problem = f"Source unavailable: file is not valid UTF-8 ({exc})"
+                except (UnicodeDecodeError, SyntaxError, LookupError) as exc:
+                    source_problem = f"Source unavailable: Python source encoding could not be decoded ({exc})"
                 except OSError as exc:
                     source_problem = f"Source unavailable: {type(exc).__name__}: {exc}"
 
