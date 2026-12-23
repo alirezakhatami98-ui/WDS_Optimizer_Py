@@ -1052,7 +1052,7 @@ def _algorithm_manager_dialog() -> None:
                         "sha256": result.sha256,
                         "error": result.error,
                     }
-    
+
                 if source_problem:
                     if source_problem == "Source missing":
                         st.error("Source missing. Restore the original file or remove this registration and register its replacement path.")
@@ -1126,7 +1126,7 @@ def _algorithm_manager_dialog() -> None:
                         if result.status == "loaded":
                             st.success(f"Enabled {result.short_id}.")
                             st.session_state["_plugins_discovered"] = False
-                                    else:
+                        else:
                             st.error(f"{result.status.capitalize()}: {result.error}")
 
                 confirmed_remove = st.checkbox(
@@ -1142,7 +1142,7 @@ def _algorithm_manager_dialog() -> None:
                         remove_registered_plugin(source)
                         st.session_state["_plugin_clear_remove_confirmation"] = sid
                         st.session_state["_plugins_discovered"] = False
-                            except Exception as exc:
+                    except Exception as exc:
                         st.error(f"Could not remove registration: {exc}")
 
 def _policy_example_prefers(
