@@ -2565,6 +2565,8 @@ The viewer should provide:
 
 Monaco Editor is the preferred candidate, not a mandatory dependency. A focused technical spike must evaluate Streamlit compatibility, packaging, accessibility, keyboard behavior, security, and long-term maintenance. Select the simplest reliable component that satisfies the viewer requirements. Do not introduce a fragile frontend integration solely for visual similarity.
 
+**G3 viewer spike decision:** use Streamlit's native `st.code(..., language="python", line_numbers=True)` as the read-only source surface, with a separate search input that reports matching source lines. The native component provides Python syntax highlighting, line numbers, text selection/copy, and normal page scrolling. It is available well below the project's supported Streamlit minimum, so no additional frontend package or minimum-version increase is required. Monaco/ACE and custom components are rejected for this work package because they add packaging and maintenance cost without supplying a required capability that the native viewer lacks.
+
 ### 23.3 Refresh and Revalidation Workflow
 
 Refresh re-reads the exact registered source path and computes SHA-256 before inspection.
@@ -2576,6 +2578,8 @@ Refresh re-reads the exact registered source path and computes SHA-256 before in
 - If `short_id` changes, treat it as an identity change requiring explicit re-registration; do not silently mutate the identity of an existing registration.
 - A valid changed digest is a new code revision. The prior hash's trust/consent must not transfer. The user must review and explicitly approve the new exact source before execution.
 - The worker must verify that the bytes it imports match the expected digest, preserving the existing TOCTOU/source-pinning protection.
+
+After successful Worker inspection, a changed source revision may update the existing manifest entry only if the original path and `short_id` remain unchanged and the file still matches the inspected SHA-256. The old runtime registration is unloaded as soon as a changed digest is detected. Invalid revisions leave the last-known manifest metadata/hash intact and remain unavailable for execution. A successful refresh never loads or trusts the new revision; the user must explicitly approve it.
 - Syntax and metadata errors should be displayed with the most precise available location and context. Do not fabricate line numbers when the validator does not provide them.
 
 The GUI must distinguish at least these states: `Ready`, `Up to date`, `Update available`, `Source missing`, `Source unavailable`, `Validation failed`, and `Trust required`.
@@ -2613,5 +2617,18 @@ The GUI must distinguish at least these states: `Ready`, `Up to date`, `Update a
 G3 must reuse the persistent original-path registration introduced by G1 and the existing Worker inspection, SHA-256, consent, and sandbox mechanisms. It must not create a second plugin loader or trust store.
 
 The viewer technology must be selected through a documented integration spike. Keep the viewer isolated from execution controls: displaying source must never execute it.
+
+### 23.7 Implementation Record — Initial Viewer and Refresh Lifecycle
+
+The initial implementation is being developed on `feature/g3-plugin-source-viewer`.
+
+- The viewer uses Streamlit's native read-only code block with Python syntax highlighting and line numbers; search results include exact source line numbers.
+- Refresh reads only the registered original path, compares SHA-256, and reuses the existing restricted Worker inspection path.
+- A changed valid revision updates the existing manifest entry only after Worker validation and a second digest check; `short_id` and original path remain immutable.
+- The previous runtime registration is unloaded when a changed digest is detected. A failed validation does not replace the last-known valid manifest snapshot.
+- Refresh never grants consent or executes the new revision. Approval remains a separate explicit action tied to the new SHA-256.
+- No third-party code-viewer dependency is added.
+
+**Verification remains in progress:** focused tests, full suite, Windows desktop smoke test, `git diff --check`, and Windows/Ubuntu CI must pass before G3 is closed.
 
 G3 is complete only when all acceptance criteria and security regressions pass on Windows and Ubuntu.
