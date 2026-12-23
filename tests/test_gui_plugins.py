@@ -147,3 +147,20 @@ def test_algorithm_manager_exposes_read_only_source_viewer_and_refresh():
     assert "Validation failed" in app_text
     assert "Source missing" in app_text
     assert "Trust required" in app_text
+
+
+
+def test_algorithm_manager_actions_do_not_force_full_app_reruns():
+    app_text = __import__("pathlib").Path(streamlit_app.__file__).read_text(
+        encoding="utf-8"
+    )
+    start = app_text.index('@st.dialog("Algorithm Manager"')
+    end = app_text.index('@st.dialog("Constraint Handling"', start)
+    dialog_source = app_text[start:end]
+
+    # Dialog widgets already trigger a dialog-fragment rerun. A full app
+    # rerun here closes the modal and loses its local interaction context.
+    assert "st.rerun(" not in dialog_source
+    assert 'key=f"plugin_refresh_{index}"' in dialog_source
+    assert 'key=f"plugin_source_search_{sid}"' in dialog_source
+    assert 'key="plugin_inspect_register"' in dialog_source
