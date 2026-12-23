@@ -508,6 +508,13 @@ def register_plugin(path: str | Path, *, verbose: bool = False) -> LoadResult:
     )
 
 
+def _unload_registered_plugin(short_id: str) -> None:
+    """Remove a stale registered plugin from the current runtime registry."""
+    if short_id in _PLUGIN_SHORT_IDS:
+        ALGORITHM_REGISTRY.pop(short_id, None)
+        _PLUGIN_SHORT_IDS.discard(short_id)
+
+
 def refresh_registered_plugin(
     path: str | Path, *, verbose: bool = False
 ) -> LoadResult:
@@ -529,8 +536,10 @@ def refresh_registered_plugin(
     try:
         current_sha = file_sha256(source)
     except FileNotFoundError as exc:
+        _unload_registered_plugin(entry["short_id"])
         return LoadResult("missing", short_id=entry["short_id"], error=str(exc))
     except OSError as exc:
+        _unload_registered_plugin(entry["short_id"])
         return LoadResult(
             "unavailable", short_id=entry["short_id"],
             error=f"{type(exc).__name__}: {exc}",
@@ -545,9 +554,7 @@ def refresh_registered_plugin(
     short_id = entry["short_id"]
     # A loaded worker callable is pinned to the old digest. It must not
     # remain selectable once the source at its registered path has changed.
-    if short_id in _PLUGIN_SHORT_IDS:
-        ALGORITHM_REGISTRY.pop(short_id, None)
-        _PLUGIN_SHORT_IDS.discard(short_id)
+    _unload_registered_plugin(short_id)
 
     inspected = inspect_plugin_file(
         source, verbose=verbose, allow_existing_short_id=short_id
