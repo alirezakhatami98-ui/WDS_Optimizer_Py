@@ -71,8 +71,9 @@ from .plugin_sandbox.api_v2 import (
 from .plugin_sandbox.consent import ConsentStore, InspectCache, file_sha256
 from .plugin_sandbox.host import inspect_plugin
 from .plugin_manifest import (
-    PluginManifestError, list_registered_plugins, register_plugin_source,
-    unregister_plugin_source, user_data_dir,
+    PluginManifestError, get_registered_plugin, list_registered_plugins,
+    register_plugin_source, unregister_plugin_source,
+    update_registered_plugin_source, user_data_dir,
 )
 
 
@@ -297,8 +298,10 @@ def _check_run_signature_v2(run_callable) -> None:
         )
 
 
-def _validate_loaded(name: str, meta, has_run: bool, check_signature,
-                     verbose: bool) -> Optional[LoadResult]:
+def _validate_loaded(
+    name: str, meta, has_run, check_signature, verbose: bool,
+    *, allow_existing_short_id: Optional[str] = None,
+) -> Optional[LoadResult]:
     """Validate metadata and entrypoint for API v1 or API v2."""
     if not isinstance(meta, dict):
         msg = "ALGORITHM_META must be a dictionary"
@@ -330,12 +333,20 @@ def _validate_loaded(name: str, meta, has_run: bool, check_signature,
         return LoadResult("skipped", short_id=short_id, error=msg)
 
     if short_id in ALGORITHM_REGISTRY:
-        if short_id in _PLUGIN_SHORT_IDS:
-            msg = f"already loaded as {short_id!r}"
+        if (
+            short_id in _PLUGIN_SHORT_IDS
+            and short_id == allow_existing_short_id
+        ):
+            # Refresh is validating a new revision of this same registered
+            # identity. It is not registering or executing the new revision.
+            pass
         else:
-            msg = f"short_id {short_id!r} collides with an existing algorithm"
-        _note(name, msg, verbose)
-        return LoadResult("skipped", short_id=short_id, error=msg)
+            if short_id in _PLUGIN_SHORT_IDS:
+                msg = f"already loaded as {short_id!r}"
+            else:
+                msg = f"short_id {short_id!r} collides with an existing algorithm"
+            _note(name, msg, verbose)
+            return LoadResult("skipped", short_id=short_id, error=msg)
 
     try:
         if version == 1:
@@ -380,7 +391,10 @@ def _state_dir() -> Path:
 
 
 
-def inspect_plugin_file(path: str | Path, *, verbose: bool = False) -> LoadResult:
+def inspect_plugin_file(
+    path: str | Path, *, verbose: bool = False,
+    allow_existing_short_id: Optional[str] = None,
+) -> LoadResult:
     """Inspect and validate a source file in the Worker without trusting it.
 
     Import-time module code runs only in the restricted inspection Worker.
@@ -451,7 +465,8 @@ def inspect_plugin_file(path: str | Path, *, verbose: bool = False) -> LoadResul
         (lambda: _check_run_info(info.get("run_info")))
     )
     problem = _validate_loaded(
-        name, meta, bool(info.get("has_run")), signature_check, verbose
+        name, meta, bool(info.get("has_run")), signature_check, verbose,
+        allow_existing_short_id=allow_existing_short_id,
     )
     if problem is not None:
         problem.sha256 = sha
@@ -490,6 +505,91 @@ def register_plugin(path: str | Path, *, verbose: bool = False) -> LoadResult:
         "pending", short_id=inspected.short_id,
         error="Registered. Explicit approval is required before execution.",
         sha256=inspected.sha256, metadata=inspected.metadata,
+    )
+
+
+def refresh_registered_plugin(
+    path: str | Path, *, verbose: bool = False
+) -> LoadResult:
+    """Re-inspect a changed registered source without granting execution trust.
+
+    An unchanged digest is a no-op. A changed revision is Worker-inspected,
+    must preserve short_id, and is atomically recorded only after validation.
+    Any previously loaded callable for the old revision is unloaded as soon
+    as a changed digest is observed, including when the new source is invalid.
+    """
+    source = Path(path).expanduser().resolve()
+    try:
+        entry = get_registered_plugin(source)
+    except PluginManifestError as exc:
+        return LoadResult("failed", error=str(exc))
+    if entry is None:
+        return LoadResult("failed", error="Plugin source is not registered")
+
+    try:
+        current_sha = file_sha256(source)
+    except FileNotFoundError as exc:
+        return LoadResult("missing", short_id=entry["short_id"], error=str(exc))
+    except OSError as exc:
+        return LoadResult(
+            "unavailable", short_id=entry["short_id"],
+            error=f"{type(exc).__name__}: {exc}",
+        )
+
+    if current_sha == entry["sha256"]:
+        return LoadResult(
+            "unchanged", short_id=entry["short_id"], sha256=current_sha,
+            metadata=entry.get("metadata_snapshot"),
+        )
+
+    short_id = entry["short_id"]
+    # A loaded worker callable is pinned to the old digest. It must not
+    # remain selectable once the source at its registered path has changed.
+    if short_id in _PLUGIN_SHORT_IDS:
+        ALGORITHM_REGISTRY.pop(short_id, None)
+        _PLUGIN_SHORT_IDS.discard(short_id)
+
+    inspected = inspect_plugin_file(
+        source, verbose=verbose, allow_existing_short_id=short_id
+    )
+    if inspected.status != "inspected":
+        return LoadResult(
+            "failed", short_id=short_id,
+            error=inspected.error or "Updated source failed validation",
+            sha256=current_sha,
+        )
+    if inspected.short_id != short_id:
+        return LoadResult(
+            "identity_changed", short_id=short_id,
+            error=(
+                f"Source now declares short_id {inspected.short_id!r}; "
+                f"the registered identity is {short_id!r}. Remove this "
+                "registration and register the source again explicitly."
+            ),
+            sha256=inspected.sha256, metadata=inspected.metadata,
+        )
+
+    try:
+        updated = update_registered_plugin_source(
+            source,
+            metadata=inspected.metadata or {},
+            sha256=inspected.sha256,
+            expected_old_sha256=entry["sha256"],
+        )
+    except (OSError, ValueError, TypeError, PluginManifestError) as exc:
+        return LoadResult(
+            "failed", short_id=short_id,
+            error=f"Could not update plugin registration: {exc}",
+            sha256=inspected.sha256, metadata=inspected.metadata,
+        )
+
+    return LoadResult(
+        "updated", short_id=short_id, sha256=updated["sha256"],
+        metadata=updated.get("metadata_snapshot"),
+        error=(
+            "Source revision validated and registered. Review it and "
+            "explicitly approve this exact SHA-256 before execution."
+        ),
     )
 
 
