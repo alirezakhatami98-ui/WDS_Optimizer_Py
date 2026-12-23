@@ -118,24 +118,27 @@ def test_no_widgets_with_both_default_and_key(app_source):
 
 
 def test_constraint_policy_dialog_widget_has_no_index(app_source):
-    """The policy radio lives in the Constraint Handling dialog, not the sidebar."""
+    """The policy radio uses a transient widget key and persists to experiment state."""
     import re
 
     # The sidebar button must open the dedicated policy dialog.
     assert 'key="open_constraint_handling"' in app_source
     assert "_constraint_handling_dialog()" in app_source
 
-    # The dialog's radio widget owns the existing session-state key.
+    # The radio uses a dedicated widget key; it must not own the durable
+    # experiment configuration key because Streamlit cleans up dialog widgets.
     pattern = re.compile(
-        r"st\.radio\([^)]*key\s*=\s*[\"']constraint_policy_input[\"'][^)]*\)",
+        r"st\\.radio\\([^)]*key\\s*=\\s*[\\\"']constraint_policy_dialog_widget[\\\"'][^)]*\\)",
         re.DOTALL,
     )
     match = pattern.search(app_source)
     assert match is not None, "constraint_policy dialog radio not found"
-    assert "index=" not in match.group(0), (
-        "constraint_policy radio must not pass index=; "
-        "seed st.session_state.constraint_policy_input before the widget instead."
-    )
+    assert "index=" not in match.group(0)
+
+    # The callback copies the selected value into durable experiment state.
+    assert "def _persist_constraint_policy_selection()" in app_source
+    assert 'st.session_state["constraint_policy_input"] = selected' in app_source
+    assert "on_change=_persist_constraint_policy_selection" in match.group(0)
 
 
 def test_diam_unit_widget_has_no_index(app_source):
