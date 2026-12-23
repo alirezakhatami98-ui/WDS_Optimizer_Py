@@ -25,7 +25,7 @@ The intended user experience includes:
 - Receiving meaningful validation errors, execution errors, lifecycle status, and progress information.
 - Reusing downloadable built-in source files and an API v2 template as references when developing custom algorithms.
 
-The preferred source-viewer candidate is Monaco Editor in read-only mode, subject to the G3 integration assessment. No integrated source editor is part of the accepted GUI scope.
+The source viewer is implemented with Streamlit's native read-only code block, providing Python syntax highlighting, line numbers, selection/copy, and scrolling without an additional frontend dependency. No integrated source editor is part of the accepted GUI scope.
 
 ### 1.2 Constraint Handling Is Also Part of the Product Goal
 
@@ -2212,7 +2212,7 @@ P2 remains responsible for sandbox architecture and enforceable process/resource
 
 **Last verified: 2026-12-23**  
 **Verification branch:** `feature/g3-plugin-source-viewer`  
-**Verified implementation baseline:** G1 `27787e9`; G2 `272ca72` / `c03df36`, with follow-up test correction `f747090`.
+**Verified implementation baseline:** G3 `1fe9459` (including viewer/refresh implementation `cfc607f`), with final documentation closeout recorded on this branch.
 
 This section supersedes earlier roadmap status statements in this document. Historical implementation records remain for traceability; they are not the current status.
 
@@ -2227,16 +2227,15 @@ This section supersedes earlier roadmap status statements in this document. Hist
 | B1 | **COMPLETED** | GA, PSO, DE, and SADE migrated to API v2; shared Restart functionality removed; backward reading of legacy snapshot/history data retained. |
 | G1 | **COMPLETED** | Algorithm Manager with original-path registration, Worker inspection, hash-bound approval, and safe unregister/export workflow. |
 | G2 | **COMPLETED** | Constraint Handling dialog for the three built-in policies; global experiment scope and existing configuration/runner semantics preserved. |
+| G3 | **COMPLETED** | Read-only source viewer, source search, original-path refresh, Worker re-inspection, SHA-256 change detection, validation diagnostics, and explicit approval of changed revisions. |
 
 P2 sandbox execution is enabled by default; `WDS_PLUGIN_SANDBOX=0` is the explicit opt-out. The sandbox is a defense-in-depth boundary, not a claim that arbitrary Python code is absolutely contained.
 
 ### 19.2 Remaining Work Packages
 
-| ID | Work package | Status | What remains |
-|---|---|---|---|
-| G3 | Read-only Source Viewer, Refresh, and Validation | **IN PROGRESS** | Integrate a read-only source viewer; implement original-path refresh, SHA-256 change detection, Worker-side re-inspection, validation diagnostics, and explicit approval of changed revisions. |
+There are no remaining work packages in the E1–E7, P1–P3, B1, G1–G3 scope covered by this roadmap. Future work requires a separately approved scope and acceptance criteria.
 
-G1 and G2 are complete and separately verified. G1's original-path registration and G2's policy dialog are the foundations for G3. G3 is being implemented on `feature/g3-plugin-source-viewer`; no G3 behavior is considered complete until its focused tests, full suite, GUI smoke test, and Windows/Ubuntu CI pass.
+G1, G2, and G3 are complete. The integrated implementation is on `feature/g3-plugin-source-viewer`, which contains the completed B1, G1, and G2 work in its ancestry; the G3 branch is the single integration candidate for merging this completed work into `main`.
 
 ### 19.3 Current API and Execution Boundaries
 
@@ -2350,7 +2349,7 @@ The benchmark-script cleanup following that verification only removes obsolete R
 | Full local test suite | **PASS** |
 | Windows and Ubuntu CI plus Linux CLI smoke | **PASS** |
 
-B1 is complete. The GUI work-package architecture and scope for G1–G3 are accepted in Sections 11 and 21–23. Their implementations remain pending and must be completed and verified as separate work packages.
+B1 and the G1–G3 GUI work packages are complete. Their implementation and verification records are documented in Sections 20–23. The completed sequence is ready for integration into `main` after the final merge checks.
 
 
 ---
@@ -2540,7 +2539,7 @@ The dialog displays the three existing built-in policy names and descriptions fr
 ## 23. G3 — Read-only Source Viewer, Refresh, and Validation
 
 **Architecture status: ACCEPTED**  
-**Implementation status: IN PROGRESS**  
+**Implementation status: COMPLETE — implementation, focused/full tests, desktop GUI smoke test, and Windows/Ubuntu CI verified**  
 **Implementation branch: `feature/g3-plugin-source-viewer`**  
 **Priority: Third GUI work package**
 
@@ -2620,7 +2619,7 @@ The viewer technology must be selected through a documented integration spike. K
 
 ### 23.7 Implementation Record — Initial Viewer and Refresh Lifecycle
 
-The initial implementation is being developed on `feature/g3-plugin-source-viewer`.
+The implementation was completed on `feature/g3-plugin-source-viewer`.
 
 - The viewer uses Streamlit's native read-only code block with Python syntax highlighting and line numbers; search results include exact source line numbers.
 - Refresh reads only the registered original path, compares SHA-256, and reuses the existing restricted Worker inspection path.
@@ -2629,6 +2628,36 @@ The initial implementation is being developed on `feature/g3-plugin-source-viewe
 - Refresh never grants consent or executes the new revision. Approval remains a separate explicit action tied to the new SHA-256.
 - No third-party code-viewer dependency is added.
 
-**Verification remains in progress:** focused tests, full suite, Windows desktop smoke test, `git diff --check`, and Windows/Ubuntu CI must pass before G3 is closed.
+### 23.8 Final Implementation and Verification Record — G3 Complete
 
-G3 is complete only when all acceptance criteria and security regressions pass on Windows and Ubuntu.
+The G3 implementation and acceptance criteria are complete. The final implementation includes:
+
+- A native Streamlit read-only Python source viewer with syntax highlighting, line numbers, text selection/copy, scrolling, and source search with line-numbered matches. The focused integration spike selected this native component over Monaco/ACE/custom components to avoid an unnecessary frontend dependency and packaging burden.
+- Original source path, registered/current SHA-256, and refresh metadata displayed in the Algorithm Manager.
+- Refresh reads only the registered original path, checks the digest, and uses the existing restricted Worker inspection/validation path for changed bytes. The original path and `short_id` remain stable; identity changes require explicit re-registration.
+- Changed source unloads the old runtime revision before it can be used. Invalid, missing, or inaccessible source is reported without silently substituting another path or executing the changed file under stale metadata/trust.
+- A valid changed revision updates the manifest only after Worker validation and a second digest check. Refresh never approves or loads the changed revision; explicit hash-bound approval remains mandatory.
+- Algorithm Manager is opened through a one-shot session-state trigger consumed by `main()`, so fragment reruns caused by source search, Inspect, and Refresh do not close the dialog. The unchanged-source status is evaluated before the enabled-state status, so `Up to date` remains visible for an already enabled plugin.
+- Constraint Handling uses a separate ephemeral radio-widget key and persists selection to the durable experiment configuration key, preventing dialog widget cleanup from resetting the selected policy.
+
+**Developer-reported local Windows verification, 2026-12-23:**
+
+- `git show --check --oneline HEAD` and `git diff --check` — completed without reported errors.
+- `python -m py_compile` for the Streamlit application and focused GUI tests — passed.
+- `pytest tests/test_gui_plugins.py tests/test_gui_constraint_handling.py -q` — **18 passed in 14.31 seconds** on final implementation commit `1fe9459`.
+- Desktop smoke test — passed. The user confirmed that repeated source searches keep Algorithm Manager open and Refresh on an unchanged file displays `Up to date`.
+
+**GitHub Actions for final implementation commit `1fe9459d67fd29a848748c3b0c4a72529f7d5ea8`:**
+
+| Workflow/job | Result |
+|---|---|
+| Lint | **SUCCESS** |
+| Ubuntu / Python 3.12 full pytest | **SUCCESS** |
+| Windows / Python 3.12 full pytest | **SUCCESS** |
+| Linux CLI smoke test | **SUCCESS** |
+
+The corresponding GitHub Actions runs were lint run `51236663232` and test run `51236663189`. The test workflow completed all three jobs successfully. Together with the focused local tests and the confirmed Windows desktop smoke test, G3 satisfies its acceptance criteria and is formally closed.
+
+**Integration note:** `feature/g3-plugin-source-viewer` is 191 commits ahead of `main` and contains the completed B1, G1, and G2 branches in its ancestry. It is the single integration branch for the completed work; merge this branch to `main` once the documentation-closeout commit also passes CI. Do not separately merge the older work-package branches.
+
+**Generated benchmark artifacts:** the local `artifacts/` directory contains generated benchmark result files used as verification evidence. The benchmark scripts and summarized results are tracked in source/documentation; generated local JSON outputs are intentionally not committed as application source files. Preserve the local directory during branch cleanup.
