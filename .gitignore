@@ -51,6 +51,9 @@ temp*/
 *.bin
 temp.inp
 temp.rpt
+# Local generated benchmark JSON outputs (keep them out of source control)
+/artifacts/*.json
+
 # Optimal-design sensitivity study artifacts
 artifacts/optimal_design_sensitivity/
 
