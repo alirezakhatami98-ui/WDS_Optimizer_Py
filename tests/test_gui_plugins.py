@@ -150,7 +150,7 @@ def test_algorithm_manager_exposes_read_only_source_viewer_and_refresh():
 
 
 
-def test_algorithm_manager_actions_do_not_force_full_app_reruns():
+def test_algorithm_manager_dialog_survives_fragment_reruns():
     app_text = __import__("pathlib").Path(streamlit_app.__file__).read_text(
         encoding="utf-8"
     )
@@ -158,9 +158,30 @@ def test_algorithm_manager_actions_do_not_force_full_app_reruns():
     end = app_text.index('@st.dialog("Constraint Handling"', start)
     dialog_source = app_text[start:end]
 
-    # Dialog widgets already trigger a dialog-fragment rerun. A full app
-    # rerun here closes the modal and loses its local interaction context.
+    # The Manage button sets a one-shot flag; main consumes it before
+    # invoking the dialog. Search and other widgets can then rerun the
+    # dialog fragment without depending on the button's transient value.
+    sidebar_start = app_text.index('key="open_algorithm_manager"')
+    sidebar_end = app_text.index('if not algo:', sidebar_start)
+    sidebar_source = app_text[sidebar_start:sidebar_end]
+    assert 'st.session_state["algorithm_manager_dialog_open"] = True' in sidebar_source
+    assert "_algorithm_manager_dialog()" not in sidebar_source
+    main_source = app_text[app_text.index("def main():"):]
+    assert 'st.session_state.pop("algorithm_manager_dialog_open", False)' in main_source
+    assert "_algorithm_manager_dialog()" in main_source
+
+    # Dialog widgets must not force a full-app rerun.
     assert "st.rerun(" not in dialog_source
     assert 'key=f"plugin_refresh_{index}"' in dialog_source
     assert 'key=f"plugin_source_search_{sid}"' in dialog_source
     assert 'key="plugin_inspect_register"' in dialog_source
+
+
+def test_refresh_unchanged_status_is_not_hidden_by_enabled_state():
+    app_text = __import__("pathlib").Path(streamlit_app.__file__).read_text(
+        encoding="utf-8"
+    )
+    unchanged_pos = app_text.index('refresh_state.get("status") == "unchanged"')
+    enabled_pos = app_text.index('elif sid in plugin_ids:', unchanged_pos)
+    assert unchanged_pos < enabled_pos
+    assert "This exact revision is also enabled for the current session." in app_text
