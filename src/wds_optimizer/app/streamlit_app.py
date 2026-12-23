@@ -29,6 +29,7 @@ import hashlib
 import io
 import tempfile
 import time
+import tokenize
 from datetime import datetime
 from pathlib import Path
 
@@ -1023,7 +1024,8 @@ def _algorithm_manager_dialog() -> None:
                 try:
                     source_bytes = source.read_bytes()
                     current_sha = hashlib.sha256(source_bytes).hexdigest()
-                    source_text = source_bytes.decode("utf-8-sig")
+                    source_encoding, _ = tokenize.detect_encoding(io.BytesIO(source_bytes).readline)
+                    source_text = source_bytes.decode(source_encoding)
                 except FileNotFoundError:
                     source_problem = "Source missing"
                 except PermissionError as exc:
