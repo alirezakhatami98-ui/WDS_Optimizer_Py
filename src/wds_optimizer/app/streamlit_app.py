@@ -25,6 +25,7 @@ logging.getLogger("asyncio").addFilter(_SuppressWinError10054())
 
 
 import copy
+import hashlib
 import io
 import tempfile
 import time
@@ -93,8 +94,8 @@ from wds_optimizer.history import (
 )
 from wds_optimizer.plugins import (
     approve_registered_plugin, get_plugin_short_ids, is_plugin_trusted,
-    list_registered_plugins, register_plugin, remove_registered_plugin,
-    restore_registered_plugins,
+    list_registered_plugins, register_plugin, refresh_registered_plugin,
+    remove_registered_plugin, restore_registered_plugins,
 )
 from wds_optimizer.plugin_sandbox.consent import file_sha256
 
@@ -1015,31 +1016,111 @@ def _algorithm_manager_dialog() -> None:
                         if parameter.get("description"):
                             st.caption(parameter["description"])
 
-                exists = source.is_file()
-                same_revision = False
-                if exists:
-                    try:
-                        same_revision = file_sha256(source) == item.get("sha256")
-                    except OSError:
-                        exists = False
+                refresh_state_key = f"_plugin_refresh_result_{sid}"
+                refresh_state = st.session_state.get(refresh_state_key, {})
+                source_bytes = None
+                source_text = None
+                current_sha = None
+                source_problem = None
+                try:
+                    source_bytes = source.read_bytes()
+                    current_sha = hashlib.sha256(source_bytes).hexdigest()
+                    source_text = source_bytes.decode("utf-8-sig")
+                except FileNotFoundError:
+                    source_problem = "Source missing"
+                except PermissionError as exc:
+                    source_problem = f"Source unavailable: {exc}"
+                except UnicodeDecodeError as exc:
+                    source_problem = f"Source unavailable: file is not valid UTF-8 ({exc})"
+                except OSError as exc:
+                    source_problem = f"Source unavailable: {type(exc).__name__}: {exc}"
 
-                if not exists:
-                    st.error("Source file is missing or inaccessible.")
-                elif not same_revision:
-                    st.warning(
-                        "Source has changed since registration. It cannot "
-                        "inherit the previous approval. Remove this registration "
-                        "and register the current file again; G3 will add Refresh."
-                    )
+                st.caption(
+                    f"Last validated: {item.get('last_refreshed_at') or item.get('registered_at', 'unknown')}"
+                )
+                st.caption(f"Registered SHA-256: {item.get('sha256', '')}")
+                if current_sha:
+                    st.caption(f"Current SHA-256: {current_sha}")
+
+                if st.button(
+                    "Refresh source",
+                    key=f"plugin_refresh_{index}",
+                    width="stretch",
+                ):
+                    result = refresh_registered_plugin(source, verbose=False)
+                    st.session_state[refresh_state_key] = {
+                        "status": result.status,
+                        "sha256": result.sha256,
+                        "error": result.error,
+                    }
+                    st.rerun()
+
+                if source_problem:
+                    if source_problem == "Source missing":
+                        st.error("Source missing. Restore the original file or remove this registration and register its replacement path.")
+                    else:
+                        st.error(source_problem)
+                elif current_sha != item.get("sha256"):
+                    if (
+                        refresh_state.get("sha256") == current_sha
+                        and refresh_state.get("status") in ("failed", "identity_changed")
+                    ):
+                        st.error("Validation failed. The changed source is not registered or executable under the previous SHA-256.")
+                        if refresh_state.get("error"):
+                            st.code(refresh_state["error"])
+                        if refresh_state.get("status") == "identity_changed":
+                            st.info("The plugin identity changed. Remove this registration and register the source again explicitly.")
+                    else:
+                        st.warning("Update available. The current file differs from the last validated revision. Refresh it before approval or execution.")
                 elif sid in plugin_ids:
-                    st.success("Enabled for this application session.")
+                    st.success("Ready — this exact registered revision is enabled for the current application session.")
+                elif refresh_state.get("status") == "unchanged" and refresh_state.get("sha256") == current_sha:
+                    st.success("Up to date — the original source matches the registered SHA-256.")
                 elif is_plugin_trusted(source):
-                    st.warning(
-                        "This revision is approved but could not be loaded. "
-                        "See the application diagnostics."
-                    )
+                    st.info("Ready — this exact SHA-256 has a prior approval. Select Enable to load it in this session.")
                 else:
-                    st.warning("Registered; execution approval is still required.")
+                    st.warning("Trust required — this revision has been validated but has not been approved for execution.")
+
+                if source_text is not None:
+                    search_query = st.text_input(
+                        "Search within source",
+                        key=f"plugin_source_search_{sid}",
+                        placeholder="Find text in this Python file",
+                    )
+                    if search_query:
+                        matches = [
+                            (line_number, line)
+                            for line_number, line in enumerate(source_text.splitlines(), start=1)
+                            if search_query.casefold() in line.casefold()
+                        ]
+                        st.caption(f"{len(matches)} matching line(s)")
+                        for line_number, line in matches[:100]:
+                            st.text(f"{line_number}: {line}")
+                        if len(matches) > 100:
+                            st.caption("Showing the first 100 matches.")
+                    st.markdown("**Read-only Python source**")
+                    st.code(
+                        source_text,
+                        language="python",
+                        line_numbers=True,
+                        wrap_lines=False,
+                        height=520,
+                    )
+                    st.download_button(
+                        "Export exact custom source",
+                        data=source_bytes,
+                        file_name=source.name,
+                        mime="text/x-python",
+                        key=f"plugin_export_{index}",
+                        width="stretch",
+                    )
+                elif source_problem:
+                    st.caption("Source preview and export are unavailable until the original file can be read.")
+
+                if (
+                    current_sha == item.get("sha256")
+                    and sid not in plugin_ids
+                ):
                     if st.button(
                         "Approve and enable this exact revision",
                         key=f"plugin_approve_{index}",
@@ -1052,19 +1133,6 @@ def _algorithm_manager_dialog() -> None:
                             st.rerun()
                         else:
                             st.error(f"{result.status.capitalize()}: {result.error}")
-
-                if exists:
-                    try:
-                        st.download_button(
-                            "Export exact custom source",
-                            data=source.read_bytes(),
-                            file_name=source.name,
-                            mime="text/x-python",
-                            key=f"plugin_export_{index}",
-                            width="stretch",
-                        )
-                    except OSError as exc:
-                        st.caption(f"Source export unavailable: {exc}")
 
                 confirmed_remove = st.checkbox(
                     "Confirm removal of this registration",
