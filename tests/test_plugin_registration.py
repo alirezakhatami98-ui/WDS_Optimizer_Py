@@ -302,6 +302,7 @@ def test_refresh_missing_source_is_reported(plugin_env, monkeypatch):
     source = plugin_env / "refresh.py"
     source.write_text(SOURCE, encoding="utf-8")
     assert plugins.register_plugin(source).status == "pending"
+    assert plugins.approve_registered_plugin(source).status == "loaded"
     source.unlink()
 
     result = plugins.refresh_registered_plugin(source)
@@ -316,6 +317,7 @@ def test_refresh_inaccessible_source_is_reported(
     source = plugin_env / "refresh.py"
     source.write_text(SOURCE, encoding="utf-8")
     assert plugins.register_plugin(source).status == "pending"
+    assert plugins.approve_registered_plugin(source).status == "loaded"
     monkeypatch.setattr(
         plugins, "file_sha256",
         lambda path: (_ for _ in ()).throw(PermissionError("access denied")),
