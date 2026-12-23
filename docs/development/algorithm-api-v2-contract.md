@@ -1017,14 +1017,14 @@ Historical verification results (before E7):
 These results are historical and predate E7. They are retained
 for implementation history; the latest verification results are
 recorded in Section 19.
-### 13.2 Accepted GUI Work — Implementation Not Yet Started
+### 13.2 Accepted GUI Work — G1 Implemented; G2/G3 Pending
 
-- G1 Algorithm Manager, persistent original-source registration, import/export, and custom-plugin lifecycle.
-- G2 Constraint Handling Manager for the three supported built-in comparison policies.
-- G3 strictly read-only source viewer, source refresh, change detection, and re-validation.
-- API v2 template and built-in source download experience.
+- G1 Algorithm Manager, persistent original-source registration, Worker inspection, explicit approval, import/export, and custom-plugin registration lifecycle — IMPLEMENTED; Windows desktop smoke test pending.
+- G2 Constraint Handling Manager for the three supported built-in comparison policies — NOT STARTED.
+- G3 strictly read-only source viewer, source refresh, change detection, and re-validation — NOT STARTED.
+- API v2 template and built-in source download experience — IMPLEMENTED as part of G1.
 
-The Plugin Registry, isolated execution, and built-in algorithm migration are implemented; their verified status is recorded in Sections 19 and 20.
+The Plugin Registry, isolated execution, built-in algorithm migration, and G1 source-registration workflow are implemented. Their verified status is recorded in Sections 19–21.
 
 ### 13.3 Known Legacy Areas Requiring Migration
 
@@ -2210,9 +2210,9 @@ P2 remains responsible for sandbox architecture and enforceable process/resource
 
 ## 19. Current Development Position
 
-**Last verified: 2026-12-22**  
-**Verification branch:** `feature/b1-builtin-algorithms-api-v2`  
-**Verified implementation baseline before this status update:** `0f2f9cd9023972040457e7444b6035b1f59160a2`
+**Last verified: 2026-12-23**  
+**Verification branch:** `feature/g1-algorithm-manager`  
+**Verified implementation commit:** `27787e9896db8d5d5e81ace88a46a916e675d3c1`
 
 This section supersedes earlier roadmap status statements in this document. Historical implementation records remain for traceability; they are not the current status.
 
@@ -2232,11 +2232,11 @@ P2 sandbox execution is enabled by default; `WDS_PLUGIN_SANDBOX=0` is the explic
 
 | ID | Work package | Status | What remains |
 |---|---|---|---|
-| G1 | Algorithm Manager | **DESIGN ACCEPTED; IMPLEMENTATION NOT STARTED** | Implement persistent registration of original source paths, Worker-based import/inspection, built-in/custom listing, metadata display, export/template download, and safe custom-registration removal. |
+| G1 | Algorithm Manager | **IMPLEMENTED; AUTOMATED VERIFICATION PASSED; LOCAL DESKTOP SMOKE PENDING** | Persistent original-path manifest, Worker-based inspection, separate SHA-256 approval, built-in/custom listing, metadata display, source/template downloads, custom export/removal, and retirement of the legacy folder workflow. |
 | G2 | Constraint Handling Manager | **DESIGN ACCEPTED; IMPLEMENTATION NOT STARTED** | Move the existing global comparison-policy selector into a dedicated dialog; explain and select only the three supported built-in policies. Physical network constraints remain separate. |
 | G3 | Read-only Source Viewer, Refresh, and Validation | **DESIGN ACCEPTED; IMPLEMENTATION NOT STARTED** | Implement a read-only Python viewer, original-path refresh, SHA-256 change detection, Worker-side re-inspection, error/status presentation, and fresh trust for changed source. |
 
-G1–G3 have an accepted architecture and scope, but no GUI implementation is authorized by this design update alone. Each package retains its own implementation branch, detailed task plan, acceptance tests, and verification record. G1 is the next implementation package; G2 and G3 follow in that order.
+G1–G3 retain separate implementation scopes and acceptance tests. G1 is implemented on `feature/g1-algorithm-manager`; its automated verification is green, while the local Windows GUI/file-picker smoke test remains pending. G2 and G3 have not started and must not be inferred as implemented from G1.
 
 ### 19.3 Current API and Execution Boundaries
 
@@ -2358,7 +2358,8 @@ B1 is complete. The GUI work-package architecture and scope for G1–G3 are acce
 ## 21. G1 — Algorithm Manager and Plugin Source Registration
 
 **Architecture status: ACCEPTED**  
-**Implementation status: NOT STARTED**  
+**Implementation status: IMPLEMENTED — automated CI passed; local Windows desktop smoke test pending**  
+**Implementation branch: `feature/g1-algorithm-manager`**  
 **Priority: First GUI work package**
 
 ### 21.1 Objective
@@ -2435,6 +2436,30 @@ Before implementation, inspect the current plugin discovery directory, loader, c
 The persistent source manifest is a new lifecycle concern; it must not be confused with the in-memory algorithm Registry or with the hash-based consent store. Its schema and recovery behavior are defined in the implementation. Do not retain the old upload-and-copy or fixed-folder discovery route as a hidden fallback.
 
 G1 is complete only after every acceptance criterion is implemented, tested, documented, and verified on Windows and Ubuntu. Do not mark completion based only on a working import dialog.
+
+
+### 21.7 G1 Implementation and Verification Record
+
+The G1 implementation is committed on `feature/g1-algorithm-manager`. It includes:
+
+- A versioned, atomically written per-user manifest at `~/.wds_optimizer/plugin_registry.json` (Windows: `%USERPROFILE%\\.wds_optimizer\\plugin_registry.json`). The manifest stores the original absolute source path, the last validated metadata snapshot, the inspected SHA-256, and registration time. It does not duplicate editable display-name or description fields.
+- Worker-based inspection through the existing sandbox inspection path. Module-level Python statements execute during import inside the restricted Worker; the algorithm `run()` entrypoint is not called. Inspection and registration do not grant execution consent.
+- Separate approval tied to the manifest's exact SHA-256. The digest is checked after inspection, immediately before recording approval, during manifest-based restoration, and again by the Worker loader. Changed source cannot inherit approval from an older revision.
+- Manifest-based restoration in the GUI and CLI. Only explicitly registered, hash-approved revisions are loaded.
+- A dedicated Algorithm Manager dialog with Built-in and Custom tabs, metadata/status display, original-path selection, custom source export, built-in source downloads, API v2 template download, and confirmed registration removal.
+- CLI commands `plugins load <path>`, `plugins trust <path> [--yes]`, `plugins list`, and `plugins remove <path>`.
+- The former `~/.wds_optimizer/plugins/` auto-discovery workflow is disabled. The folder is not scanned or created; `WDS_OPTIMIZER_PLUGINS_DIR` is ignored. Existing files can still be selected manually by their original paths. Old folder-local trust/cache files are not migrated and must be re-approved through the new workflow.
+
+**Automated verification for commit `27787e9`:**
+
+| Check | Result |
+|---|---|
+| Lint | PASS |
+| Ubuntu / Python 3.12 full test suite | 1088 passed, 5 skipped, 8 deselected |
+| Windows / Python 3.12 full test suite | 1092 passed, 1 skipped, 8 deselected |
+| Linux CLI smoke test | PASS |
+
+The local Windows desktop smoke test must still verify the native file picker, original-path persistence across application restart, explicit approval, and that files left only in the legacy plugin folder are not loaded. G1 must not be declared fully signed off until that check is completed.
 
 ---
 
