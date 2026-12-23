@@ -147,3 +147,70 @@ def test_registration_rejects_digest_if_source_changed_after_inspection(
             source, metadata=_metadata(), sha256=inspected_digest
         )
     assert manifest.list_registered_plugins() == []
+
+
+
+def test_update_registered_source_preserves_path_and_identity(data_dir, tmp_path):
+    source = tmp_path / "external.py"
+    source.write_text("revision = 1\n", encoding="utf-8")
+    first_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    original = manifest.register_plugin_source(
+        source, metadata=_metadata(), sha256=first_sha
+    )
+
+    source.write_text("revision = 2\n", encoding="utf-8")
+    second_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    updated_meta = _metadata()
+    updated_meta["description"] = "Updated description"
+    updated = manifest.update_registered_plugin_source(
+        source,
+        metadata=updated_meta,
+        sha256=second_sha,
+        expected_old_sha256=first_sha,
+    )
+
+    assert updated["source_path"] == original["source_path"]
+    assert updated["short_id"] == original["short_id"]
+    assert updated["sha256"] == second_sha
+    assert updated["metadata_snapshot"] == updated_meta
+    assert updated["last_refreshed_at"]
+    assert manifest.list_registered_plugins() == [updated]
+
+
+def test_update_registered_source_rejects_identity_change(data_dir, tmp_path):
+    source = tmp_path / "external.py"
+    source.write_text("revision = 1\n", encoding="utf-8")
+    first_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    manifest.register_plugin_source(
+        source, metadata=_metadata(), sha256=first_sha
+    )
+    source.write_text("revision = 2\n", encoding="utf-8")
+    second_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    with pytest.raises(ValueError, match="short_id changed"):
+        manifest.update_registered_plugin_source(
+            source,
+            metadata=_metadata("DifferentIdentity"),
+            sha256=second_sha,
+            expected_old_sha256=first_sha,
+        )
+    assert manifest.list_registered_plugins()[0]["sha256"] == first_sha
+
+
+def test_update_registered_source_rejects_stale_manifest_digest(data_dir, tmp_path):
+    source = tmp_path / "external.py"
+    source.write_text("revision = 1\n", encoding="utf-8")
+    first_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    manifest.register_plugin_source(
+        source, metadata=_metadata(), sha256=first_sha
+    )
+    source.write_text("revision = 2\n", encoding="utf-8")
+    second_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    with pytest.raises(ValueError, match="changed during refresh"):
+        manifest.update_registered_plugin_source(
+            source,
+            metadata=_metadata(),
+            sha256=second_sha,
+            expected_old_sha256="0" * 64,
+        )
