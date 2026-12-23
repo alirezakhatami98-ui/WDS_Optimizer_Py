@@ -2442,7 +2442,7 @@ G1 is complete only after every acceptance criterion is implemented, tested, doc
 
 The G1 implementation is committed on `feature/g1-algorithm-manager`. It includes:
 
-- A versioned, atomically written per-user manifest at `~/.wds_optimizer/plugin_registry.json` (Windows: `%USERPROFILE%\\.wds_optimizer\\plugin_registry.json`). The manifest stores the original absolute source path, the last validated metadata snapshot, the inspected SHA-256, and registration time. It does not duplicate editable display-name or description fields.
+- A versioned, atomically written per-user manifest at `~/.wds_optimizer/plugin_registry.json` (Windows: `%USERPROFILE%\.wds_optimizer\plugin_registry.json`). The manifest stores the original absolute source path, the last validated metadata snapshot, the inspected SHA-256, and registration time. It does not duplicate editable display-name or description fields.
 - Worker-based inspection through the existing sandbox inspection path. Module-level Python statements execute during import inside the restricted Worker; the algorithm `run()` entrypoint is not called. Inspection and registration do not grant execution consent.
 - Separate approval tied to the manifest's exact SHA-256. The digest is checked after inspection, immediately before recording approval, during manifest-based restoration, and again by the Worker loader. Changed source cannot inherit approval from an older revision.
 - Manifest-based restoration in the GUI and CLI. Only explicitly registered, hash-approved revisions are loaded.
