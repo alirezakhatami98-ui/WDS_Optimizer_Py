@@ -514,38 +514,24 @@ def _render_sidebar():
         st.divider()
         st.header("3. Algorithm")
 
-        # Constraint-handling policy (applies to every selected algorithm)
-        st.subheader("Constraint handling")
-        _policy_names = list(CONSTRAINT_POLICIES)
-        # Ensure session_state holds a valid value BEFORE the widget is
-        # created.  Modifying a widget's key *before* creation is the
-        # supported pattern; modifying it after (or passing both
-        # `index=` and `key=`) triggers Streamlit's warning about a
-        # widget created with a default and also set via the Session
-        # State API.
+        # Constraint-comparison policy is configured in its own dialog.
+        # It remains one experiment-wide setting shared by all algorithms.
+        _policy_names = tuple(CONSTRAINT_POLICIES)
         if "constraint_policy_input" not in st.session_state:
             st.session_state.constraint_policy_input = "deb_prefers"
         if st.session_state.constraint_policy_input not in _policy_names:
-            # Defensive: a policy was removed from CONSTRAINT_POLICIES
-            # between sessions (very unlikely; the set is closed).
-            st.session_state.constraint_policy_input = (
-                _policy_names[0] if _policy_names else "deb_prefers"
-            )
-        _selected_policy = st.selectbox(
-            "How should the optimiser compare infeasible designs?",
-            options=_policy_names,
-            format_func=lambda n: POLICY_META[n]["display_name"],
-            key="constraint_policy_input",
-            help="This setting applies globally to every algorithm "
-                 "in this experiment.",
-        )
-        _policy_meta = POLICY_META[_selected_policy]
-        st.caption(_policy_meta["description"])
-        with st.expander("View code and reference", expanded=False):
-            st.code(_policy_meta["code"], language="python")
-            st.caption(f"Reference: {_policy_meta['reference']}")
-            if _policy_meta.get("notes"):
-                st.caption(f"Notes: {_policy_meta['notes']}")
+            st.session_state.constraint_policy_input = "deb_prefers"
+        _selected_policy = st.session_state.constraint_policy_input
+        _policy_display_name = POLICY_META[_selected_policy]["display_name"]
+        if st.button(
+            f"Constraint handling: {_policy_display_name}",
+            key="open_constraint_handling",
+            width="stretch",
+            help="Choose how candidate designs are compared. "
+                 "The selected policy applies to every algorithm in this experiment.",
+        ):
+            _constraint_handling_dialog()
+        st.caption("One comparison policy applies globally to all selected algorithms.")
 
         # Keep algorithm selection separate from algorithm management.
         _algo_col, _manage_col = st.columns([4, 1])
@@ -1096,6 +1082,118 @@ def _algorithm_manager_dialog() -> None:
                         st.rerun()
                     except Exception as exc:
                         st.error(f"Could not remove registration: {exc}")
+
+def _policy_example_prefers(
+    policy_name: str,
+    *,
+    cost_a: float,
+    violation_a: float,
+    cost_b: float,
+    violation_b: float,
+) -> bool:
+    """Evaluate a GUI illustration through the actual API v2 Host comparator."""
+    if policy_name not in CONSTRAINT_POLICIES:
+        raise ValueError(f"Unsupported constraint policy: {policy_name!r}")
+    from wds_optimizer.algorithm_api.comparison import prefers
+    from wds_optimizer.algorithm_api.models import EvaluationResult
+
+    result_a = EvaluationResult(
+        cost=cost_a,
+        violation=violation_a,
+        feasible=(violation_a == 0),
+        converged=True,
+    )
+    result_b = EvaluationResult(
+        cost=cost_b,
+        violation=violation_b,
+        feasible=(violation_b == 0),
+        converged=True,
+    )
+    return bool(prefers(result_a, result_b, policy_name))
+
+
+@st.dialog("Constraint Handling", width="large")
+def _constraint_handling_dialog() -> None:
+    """Select and explain the experiment-wide constraint comparison policy."""
+    policy_names = tuple(CONSTRAINT_POLICIES)
+    if "constraint_policy_input" not in st.session_state:
+        st.session_state.constraint_policy_input = "deb_prefers"
+    if st.session_state.constraint_policy_input not in policy_names:
+        st.session_state.constraint_policy_input = "deb_prefers"
+
+    st.caption(
+        "This setting controls how the optimizer compares candidate designs. "
+        "It is shared by every algorithm in the current experiment."
+    )
+    selected = st.radio(
+        "Comparison policy",
+        options=policy_names,
+        format_func=lambda name: POLICY_META[name]["display_name"],
+        key="constraint_policy_input",
+    )
+    meta = POLICY_META[selected]
+    st.markdown(f"**{meta['description']}**")
+    if meta.get("notes"):
+        st.caption(meta["notes"])
+
+    st.markdown("#### Illustrative comparisons")
+    st.caption(
+        "The outcomes below are calculated by the Host's actual comparison "
+        "function; they are examples, not optimizer results."
+    )
+
+    examples = (
+        {
+            "title": "Feasible versus cheaper infeasible design",
+            "a": {"cost": 1200.0, "violation": 0.0},
+            "b": {"cost": 900.0, "violation": 0.25},
+            "a_text": "A: feasible, cost 1,200",
+            "b_text": "B: infeasible, cost 900, violation 0.25",
+        },
+        {
+            "title": "Two infeasible designs",
+            "a": {"cost": 700.0, "violation": 0.40},
+            "b": {"cost": 950.0, "violation": 0.10},
+            "a_text": "A: cost 700, violation 0.40",
+            "b_text": "B: cost 950, violation 0.10",
+        },
+    )
+    for example in examples:
+        prefers_a = _policy_example_prefers(
+            selected,
+            cost_a=example["a"]["cost"],
+            violation_a=example["a"]["violation"],
+            cost_b=example["b"]["cost"],
+            violation_b=example["b"]["violation"],
+        )
+        st.markdown(f"**{example['title']}**")
+        st.write(example["a_text"])
+        st.write(example["b_text"])
+        if prefers_a:
+            st.success("Policy outcome: Candidate A is preferred.")
+        else:
+            prefers_b = _policy_example_prefers(
+                selected,
+                cost_a=example["b"]["cost"],
+                violation_a=example["b"]["violation"],
+                cost_b=example["a"]["cost"],
+                violation_b=example["a"]["violation"],
+            )
+            if prefers_b:
+                st.success("Policy outcome: Candidate B is preferred.")
+            else:
+                st.info(
+                    "Policy outcome: neither candidate is strictly preferred; "
+                    "the comparison is a tie."
+                )
+
+    with st.expander("Implementation and reference", expanded=False):
+        st.code(meta["code"], language="python")
+        st.caption(f"Reference: {meta['reference']}")
+
+    if st.button("Done", key="close_constraint_handling", type="primary"):
+        st.rerun()
+
 
 def _algorithm_params_from_sidebar(algorithms: list[str]) -> dict:
     """Read each algorithm's param values from widget keys.
