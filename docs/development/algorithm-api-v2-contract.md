@@ -1017,14 +1017,14 @@ Historical verification results (before E7):
 These results are historical and predate E7. They are retained
 for implementation history; the latest verification results are
 recorded in Section 19.
-### 13.2 Accepted GUI Work — G1 Complete; G2 In Progress; G3 Pending
+### 13.2 Accepted GUI Work — G1 and G2 Complete; G3 In Progress
 
 - G1 Algorithm Manager, persistent original-source registration, Worker inspection, explicit approval, import/export, and custom-plugin registration lifecycle — COMPLETE; automated CI and local Windows desktop smoke verified.
-- G2 Constraint Handling Manager for the three supported built-in comparison policies — IN PROGRESS; initial dialog and policy examples committed, verification pending.
-- G3 strictly read-only source viewer, source refresh, change detection, and re-validation — NOT STARTED.
+- G2 Constraint Handling Manager for the three supported built-in comparison policies — COMPLETE; dialog, policy examples, focused/full tests, local GUI smoke, and CI verified.
+- G3 strictly read-only source viewer, source refresh, change detection, and re-validation — IN PROGRESS on `feature/g3-plugin-source-viewer`.
 - API v2 template and built-in source download experience — IMPLEMENTED as part of G1.
 
-The Plugin Registry, isolated execution, built-in algorithm migration, and G1 source-registration workflow are implemented and verified. G2 verification is in progress; G3 remains pending.
+The Plugin Registry, isolated execution, built-in algorithm migration, G1 source-registration workflow, and G2 Constraint Handling dialog are implemented and verified. G3 source viewing and refresh are in progress.
 
 ### 13.3 Known Legacy Areas Requiring Migration
 
