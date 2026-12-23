@@ -2358,7 +2358,7 @@ B1 is complete. The GUI work-package architecture and scope for G1–G3 are acce
 ## 21. G1 — Algorithm Manager and Plugin Source Registration
 
 **Architecture status: ACCEPTED**  
-**Implementation status: IMPLEMENTED — automated CI passed; local Windows desktop smoke test pending**  
+**Implementation status: COMPLETE — automated CI and local Windows desktop smoke verified**  
 **Implementation branch: `feature/g1-algorithm-manager`**  
 **Priority: First GUI work package**
 
@@ -2459,14 +2459,15 @@ The G1 implementation is committed on `feature/g1-algorithm-manager`. It include
 | Windows / Python 3.12 full test suite | 1092 passed, 1 skipped, 8 deselected |
 | Linux CLI smoke test | PASS |
 
-The local Windows desktop smoke test must still verify the native file picker, original-path persistence across application restart, explicit approval, and that files left only in the legacy plugin folder are not loaded. G1 must not be declared fully signed off until that check is completed.
+Developer-reported local Windows desktop smoke test passed: the Algorithm Manager opened, original-path registration and explicit approval worked, registrations survived application restart, removal left the source file intact, and files present only in the retired legacy plugin folder were not auto-loaded. Together with the Windows/Ubuntu CI and local full-suite results, G1 is fully signed off.
 
 ---
 
 ## 22. G2 — Constraint Handling Manager
 
 **Architecture status: ACCEPTED**  
-**Implementation status: NOT STARTED**  
+**Implementation status: IN PROGRESS — initial dialog and policy-example implementation committed; verification pending**  
+**Implementation branch: `feature/g2-constraint-handling-manager`**  
 **Priority: Second GUI work package**
 
 ### 22.1 Objective
@@ -2520,6 +2521,19 @@ The dialog must:
 Inspect the existing `CONSTRAINT_POLICIES`, `POLICY_META`, configuration builder, experiment serialization, and Runner wiring before implementation. The dialog is a presentation and selection workflow over existing behavior, not a new constraint engine.
 
 G2 is complete only when the GUI selection is proven to reach the Host Evaluator and preserve the documented global scope.
+
+### 22.6 Implementation Record — Initial Dialog
+
+The initial G2 implementation is committed on `feature/g2-constraint-handling-manager`:
+
+- `272ca72` — replaces the inline policy selector with a dedicated Constraint Handling dialog entry point.
+- `c03df36` — adds focused tests for the three policy choices and their illustrative comparison outcomes.
+
+The dialog retains the existing `constraint_policy_input` session-state key and `deb_prefers` default. The selected policy is still passed through the existing configuration/history/snapshot/runner plumbing; no configuration schema or serialization format is changed. The selector applies globally to all algorithms in the current experiment.
+
+The dialog displays the three existing built-in policy names and descriptions from `POLICY_META`, plus implementation notes and reference. Its examples cover (1) a feasible but more expensive design versus a cheaper infeasible design and (2) two infeasible designs with different costs and violations. Example outcomes are computed with the API v2 Host comparator itself, not reimplemented in GUI code. The physical Pmin/Pmax/Vmin/Vmax and fixed-pipe controls remain in their existing sidebar section and are not moved into this dialog.
+
+**Verification status:** focused tests, full Windows test suite, GUI smoke test, `git diff --check`, and Windows/Ubuntu CI are pending. Do not mark G2 complete until those checks pass and the selected value is verified end-to-end through the Host Evaluator.
 
 ---
 
