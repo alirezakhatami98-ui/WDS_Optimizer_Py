@@ -1017,14 +1017,14 @@ Historical verification results (before E7):
 These results are historical and predate E7. They are retained
 for implementation history; the latest verification results are
 recorded in Section 19.
-### 13.2 Accepted GUI Work — G1 Implemented; G2/G3 Pending
+### 13.2 Accepted GUI Work — G1 Complete; G2 In Progress; G3 Pending
 
-- G1 Algorithm Manager, persistent original-source registration, Worker inspection, explicit approval, import/export, and custom-plugin registration lifecycle — IMPLEMENTED; Windows desktop smoke test pending.
-- G2 Constraint Handling Manager for the three supported built-in comparison policies — NOT STARTED.
+- G1 Algorithm Manager, persistent original-source registration, Worker inspection, explicit approval, import/export, and custom-plugin registration lifecycle — COMPLETE; automated CI and local Windows desktop smoke verified.
+- G2 Constraint Handling Manager for the three supported built-in comparison policies — IN PROGRESS; initial dialog and policy examples committed, verification pending.
 - G3 strictly read-only source viewer, source refresh, change detection, and re-validation — NOT STARTED.
 - API v2 template and built-in source download experience — IMPLEMENTED as part of G1.
 
-The Plugin Registry, isolated execution, built-in algorithm migration, and G1 source-registration workflow are implemented. Their verified status is recorded in Sections 19–21.
+The Plugin Registry, isolated execution, built-in algorithm migration, and G1 source-registration workflow are implemented and verified. G2 verification is in progress; G3 remains pending.
 
 ### 13.3 Known Legacy Areas Requiring Migration
 
@@ -1053,8 +1053,8 @@ The following topics must not be treated as finalized until explicitly resolved.
 | Plugin process communication | OPEN | Design serialization and IPC |
 | Partial result behavior on cancellation | OPEN | Define ownership and lifecycle |
 | Read-only source viewer technology | ACCEPTED ARCHITECTURE; G3 SPIKE PENDING | Evaluate Streamlit-compatible read-only viewer options; no editing capability |
-| Original source-path persistence | ACCEPTED ARCHITECTURE; G1 IMPLEMENTATION PENDING | Implement versioned user-level registration manifest |
-| Plugin import and validation workflow | ACCEPTED ARCHITECTURE; G1 IMPLEMENTATION PENDING | Reuse Worker-based inspection, metadata validation, and explicit hash-bound trust |
+| Original source-path persistence | IMPLEMENTED AND VERIFIED — G1 COMPLETE | Versioned user-level registration manifest; see Section 21 |
+| Plugin import and validation workflow | IMPLEMENTED AND VERIFIED — G1 COMPLETE | Worker-based inspection, metadata validation, and explicit hash-bound trust; see Section 21 |
 | Built-in algorithm migration | IMPLEMENTED | See B1 completion record in Section 20 |
 
 ---
