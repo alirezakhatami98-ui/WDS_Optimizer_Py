@@ -200,3 +200,148 @@ def test_manifest_loader_rejects_a_source_changed_after_inspection(
     assert result.status == "pending"
     assert "does not match" in result.error
     assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+
+
+
+def _refresh_inspection(path, **kwargs):
+    source = path.read_text(encoding="utf-8")
+    if "INVALID_SOURCE" in source:
+        return {"ok": False, "error": "Syntax error at line 1"}
+    meta = dict(META)
+    if "CHANGED_IDENTITY" in source:
+        meta["short_id"] = "DifferentRegisteredAlgo"
+    return {
+        "ok": True,
+        "has_meta": True,
+        "meta": meta,
+        "has_run": True,
+        "run_info": {
+            "introspectable": True,
+            "positional": 2,
+            "has_var_kw": True,
+            "names": ["problem", "config", "kwargs"],
+            "positional_only": [],
+        },
+        "inspection_api_version": 1,
+    }
+
+
+def test_refresh_unchanged_source_is_noop(plugin_env, monkeypatch):
+    monkeypatch.setattr(plugins, "inspect_plugin", _refresh_inspection)
+    source = plugin_env / "refresh.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+
+    result = plugins.refresh_registered_plugin(source)
+
+    assert result.status == "unchanged"
+    assert result.sha256 == plugins.list_registered_plugins()[0]["sha256"]
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+
+
+def test_refresh_changed_valid_source_updates_manifest_without_trust(
+        plugin_env, monkeypatch):
+    monkeypatch.setattr(plugins, "inspect_plugin", _refresh_inspection)
+    source = plugin_env / "refresh.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+    assert plugins.approve_registered_plugin(source).status == "loaded"
+    old_sha = plugins.list_registered_plugins()[0]["sha256"]
+
+    source.write_text(SOURCE + "\n# valid revision 2\n", encoding="utf-8")
+    new_sha = plugins.file_sha256(source)
+    result = plugins.refresh_registered_plugin(source)
+
+    entry = plugins.list_registered_plugins()[0]
+    assert result.status == "updated"
+    assert result.sha256 == new_sha
+    assert entry["source_path"] == str(source.resolve())
+    assert entry["sha256"] == new_sha
+    assert entry["sha256"] != old_sha
+    assert entry["last_refreshed_at"]
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+    assert not plugins.is_plugin_trusted(source)
+
+
+def test_refresh_invalid_revision_unloads_old_plugin_and_keeps_old_manifest(
+        plugin_env, monkeypatch):
+    monkeypatch.setattr(plugins, "inspect_plugin", _refresh_inspection)
+    source = plugin_env / "refresh.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+    assert plugins.approve_registered_plugin(source).status == "loaded"
+    old_sha = plugins.list_registered_plugins()[0]["sha256"]
+
+    source.write_text("INVALID_SOURCE\n", encoding="utf-8")
+    result = plugins.refresh_registered_plugin(source)
+
+    assert result.status == "failed"
+    assert "Syntax error" in result.error
+    assert plugins.list_registered_plugins()[0]["sha256"] == old_sha
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+
+
+def test_refresh_identity_change_requires_explicit_reregistration(
+        plugin_env, monkeypatch):
+    monkeypatch.setattr(plugins, "inspect_plugin", _refresh_inspection)
+    source = plugin_env / "refresh.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+    old_sha = plugins.list_registered_plugins()[0]["sha256"]
+
+    source.write_text(SOURCE + "\n# CHANGED_IDENTITY\n", encoding="utf-8")
+    result = plugins.refresh_registered_plugin(source)
+
+    assert result.status == "identity_changed"
+    assert "DifferentRegisteredAlgo" in result.error
+    assert plugins.list_registered_plugins()[0]["sha256"] == old_sha
+
+
+def test_refresh_missing_source_is_reported(plugin_env, monkeypatch):
+    monkeypatch.setattr(plugins, "inspect_plugin", _refresh_inspection)
+    source = plugin_env / "refresh.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+    source.unlink()
+
+    result = plugins.refresh_registered_plugin(source)
+
+    assert result.status == "missing"
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+
+
+def test_refresh_inaccessible_source_is_reported(
+        plugin_env, monkeypatch):
+    monkeypatch.setattr(plugins, "inspect_plugin", _refresh_inspection)
+    source = plugin_env / "refresh.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+    monkeypatch.setattr(
+        plugins, "file_sha256",
+        lambda path: (_ for _ in ()).throw(PermissionError("access denied")),
+    )
+
+    result = plugins.refresh_registered_plugin(source)
+
+    assert result.status == "unavailable"
+    assert "access denied" in result.error
+
+
+def test_changed_revision_requires_explicit_approval_after_refresh(
+        plugin_env, monkeypatch):
+    monkeypatch.setattr(plugins, "inspect_plugin", _refresh_inspection)
+    source = plugin_env / "refresh.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+
+    source.write_text(SOURCE + "\n# revision requiring approval\n", encoding="utf-8")
+    refreshed = plugins.refresh_registered_plugin(source)
+    assert refreshed.status == "updated"
+    assert not plugins.is_plugin_trusted(source)
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+
+    approved = plugins.approve_registered_plugin(source)
+
+    assert approved.status == "loaded"
+    assert plugins.is_plugin_trusted(source)
+    assert "RegisteredAlgo" in ALGORITHM_REGISTRY
