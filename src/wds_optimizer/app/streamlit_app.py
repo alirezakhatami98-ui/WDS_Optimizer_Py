@@ -97,8 +97,6 @@ from wds_optimizer.plugins import (
     list_registered_plugins, register_plugin, refresh_registered_plugin,
     remove_registered_plugin, restore_registered_plugins,
 )
-from wds_optimizer.plugin_sandbox.consent import file_sha256
-
 # =====================================================================
 #  Page config & cached resources
 # =====================================================================
