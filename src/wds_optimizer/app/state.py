@@ -41,10 +41,13 @@ _KEYS = {
     "history_rename_id": None,    # entry_id being renamed
     "history_delete_id": None,    # entry_id pending delete
     "_clear_run_name": False,     # sentinel: clear run_name_input next run
-    "_plugins_discovered": False,    # discovery runs once per session
-    "_plugins_report": None,         # PluginLoadReport from last discovery
-    "_plugins_security_ack": False,  # user acknowledged plugin warning
-    "_plugins_error": None,          # str if discovery raised
+    "_plugins_discovered": False,    # manifest restoration runs once per session
+    "_plugins_report": None,         # status report from manifest restoration
+    "_plugins_security_ack": False,  # user acknowledged plugin inspection warning
+    "_plugins_error": None,          # registry restoration diagnostic
+    "_plugin_candidate_path": "",    # original path selected in Algorithm Manager
+    "_plugin_clear_candidate": False, # clear path before next widget creation
+    "_plugin_clear_remove_confirmation": None, # clear stale confirmation state
     "network_units":      None,   # dict from detect_network_units
     "network_units_prev": None,   # previous units (for auto-convert on switch)
     "job":        None,           # BackgroundJob currently running (or None)

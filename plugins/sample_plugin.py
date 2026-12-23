@@ -172,8 +172,6 @@ def run(problem, config, *, progress_callback=None,
         meta["nfe"] = n_evals
         meta["n_sim"] = n_evals
         meta["nfe_to_best"] = nfe_best
-        meta["restart_gens"] = []
-        meta["epoch_bests"] = []
 
     if best_sol is None:
         best_sol = np.zeros(NVar, dtype=int)

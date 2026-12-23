@@ -165,6 +165,16 @@ def test_run_experiment_dispatches_registered_api_v2_plugin(
             population = np.array([[0, 1], [1, 1]], dtype=np.int64)
             evaluations = evaluator.evaluate_population(population)
             assert evaluator.prefers(evaluations[0], evaluations[1])
+            context.report_progress(
+                generation=1,
+                max_generations=config.max_generations,
+                metrics={
+                    "best_cost": evaluations[0].cost,
+                    "feasible": evaluations[0].feasible,
+                    "nfe": evaluator.nfe,
+                    "convergence": [evaluations[0].cost],
+                },
+            )
             return AlgorithmResult(
                 best_candidate=population[:, 0],
                 best_evaluation=evaluations[0],
@@ -217,12 +227,14 @@ def test_run_experiment_dispatches_registered_api_v2_plugin(
     }
     base = build_algorithm_config(4, 3)
 
+    progress = []
     result = run_experiment(
         legacy_problem,
         base,
         number_of_runs=1,
         algorithms=["P3_EXPERIMENT_V2"],
         experiment_seed=123,
+        progress_callback=progress.append,
     )
 
     record = result.runs["P3_EXPERIMENT_V2"][0]
@@ -233,3 +245,12 @@ def test_run_experiment_dispatches_registered_api_v2_plugin(
     assert record.n_sim == 2
     assert record.extra["proof"] == "api-v2"
     assert fake_evaluators[0].closed
+    assert len(progress) == 1
+    assert progress[0]["Algorithm"] == "P3_EXPERIMENT_V2"
+    assert progress[0]["Generation"] == 1
+    assert progress[0]["MaxGenerations"] == 3
+    assert progress[0]["BestCost"] == 2.0
+    assert progress[0]["Feasible"] is True
+    assert progress[0]["NFE"] == 2
+    assert progress[0]["Convergence"] == [2.0]
+    assert progress[0]["RunIndex"] == 1

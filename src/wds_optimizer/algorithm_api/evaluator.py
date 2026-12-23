@@ -132,6 +132,7 @@ class Evaluator:
         "_constraint_policy",
         "_cancellation_check",
         "_cache",
+        "_result_cache",
         "_nfe",
         "_n_sim",
         "_closed",
@@ -144,6 +145,7 @@ class Evaluator:
         *,
         constraint_policy: str = "deb_prefers",
         cancellation_check=None,
+        result_cache=None,
     ) -> None:
         _validate_problem(problem)
 
@@ -225,6 +227,9 @@ class Evaluator:
         self._runtime = runtime
         self._constraint_policy = constraint_policy
         self._cancellation_check = cancellation_check
+        if result_cache is not None and not isinstance(result_cache, dict):
+            raise TypeError("result_cache must be a dict or None.")
+        self._result_cache = result_cache
         self._cache = {}
         self._nfe = 0
         self._n_sim = 0
@@ -275,6 +280,30 @@ class Evaluator:
 
         # Every valid evaluation request counts, including cache hits.
         self._nfe += 1
+
+        # The legacy optimizer cache stores scalar evaluation triples,
+        # not hydraulic states.  It can therefore serve synthetic,
+        # precomputed, or otherwise network-free runs without constructing
+        # a WNTR backend.  Cache keys are the same integer-gene tuples used
+        # by the legacy evaluator.
+        if (
+            self._result_cache is not None
+            and not return_hydraulics
+            and cache_key in self._result_cache
+        ):
+            cached = self._result_cache[cache_key]
+            if not isinstance(cached, (tuple, list)) or len(cached) != 3:
+                raise ValueError(
+                    "Cached evaluation entries must be "
+                    "(cost, violation, feasible) triples."
+                )
+            cost, violation, feasible = cached
+            return EvaluationResult(
+                cost=float(cost),
+                violation=float(violation),
+                feasible=bool(feasible),
+                converged=True,
+            )
 
         hydraulic_result = self._cache.get(cache_key)
 
@@ -342,6 +371,12 @@ class Evaluator:
         # Unexpected exceptions must not leave a cache entry.
         if cache_key not in self._cache:
             self._cache[cache_key] = hydraulic_result
+        if self._result_cache is not None and not return_hydraulics:
+            self._result_cache[cache_key] = (
+                float(result.cost),
+                float(result.violation),
+                bool(result.feasible),
+            )
 
         return result
 

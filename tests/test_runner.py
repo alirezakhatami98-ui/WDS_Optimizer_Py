@@ -81,8 +81,6 @@ def _make_fake_algo(*, cost: float = 1000.0, feasible: bool = True,
             meta["nfe"] = nfe
             meta["n_sim"] = n_sim
             meta["nfe_to_best"] = nfe_to_best
-            meta["restart_gens"] = []
-            meta["epoch_bests"] = [cost]
             meta["extra"] = {}
         position = np.zeros(problem["NP"])
         convergence = np.array([cost, cost, cost])
@@ -107,7 +105,7 @@ def _run(problem, base_config, *, algorithms=("GA",), n_runs=1, seed=1,
     """
     fake = fake or _make_fake_algo()
     patched = {
-        k: {"run": fake, "meta": v["meta"]}
+        k: {"run": fake, "meta": {k: value for k, value in v["meta"].items() if k != "api_version"}}
         for k, v in ALGORITHM_REGISTRY.items()
     }
     with patch.dict(ALGORITHM_REGISTRY, patched, clear=False):
@@ -284,8 +282,6 @@ def test_cancel_during_run_keeps_partial_result():
             meta["nfe"] = 50
             meta["n_sim"] = 50
             meta["nfe_to_best"] = 30
-            meta["restart_gens"] = []
-            meta["epoch_bests"] = [1000.0]
             meta["extra"] = {}
         partial = (1000.0, np.zeros(problem["NP"]),
                    np.array([1000.0]), True)
@@ -331,11 +327,11 @@ def test_cache_is_propagated_to_per_run_config():
         if kw.get("meta") is not None:
             kw["meta"].update({
                 "nfe": 0, "n_sim": 0, "nfe_to_best": 0,
-                "restart_gens": [], "epoch_bests": [100.0], "extra": {},
+                "extra": {},
             })
         return 100.0, np.zeros(problem["NP"]), np.array([100.0]), True
 
-    patched = {k: {"run": fake, "meta": v["meta"]}
+    patched = {k: {"run": fake, "meta": {k: value for k, value in v["meta"].items() if k != "api_version"}}
                for k, v in ALGORITHM_REGISTRY.items()}
     with patch.dict(ALGORITHM_REGISTRY, patched, clear=False):
         run_experiment(
@@ -358,11 +354,11 @@ def test_extra_is_propagated_to_per_run_config():
         if kw.get("meta") is not None:
             kw["meta"].update({
                 "nfe": 0, "n_sim": 0, "nfe_to_best": 0,
-                "restart_gens": [], "epoch_bests": [100.0], "extra": {},
+                "extra": {},
             })
         return 100.0, np.zeros(problem["NP"]), np.array([100.0]), True
 
-    patched = {k: {"run": fake, "meta": v["meta"]}
+    patched = {k: {"run": fake, "meta": {k: value for k, value in v["meta"].items() if k != "api_version"}}
                for k, v in ALGORITHM_REGISTRY.items()}
     with patch.dict(ALGORITHM_REGISTRY, patched, clear=False):
         run_experiment(

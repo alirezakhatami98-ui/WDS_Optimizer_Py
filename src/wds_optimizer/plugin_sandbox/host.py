@@ -202,20 +202,6 @@ def _stderr_drain(stream, tail: bytearray, keep: int):
         pass
 
 
-def _int_list(value):
-    if not isinstance(value, list):
-        return []
-    return [int(x) for x in value if isinstance(x, (int, float))
-            and not isinstance(x, bool) and math.isfinite(x)]
-
-
-def _float_list(value):
-    if not isinstance(value, list):
-        return []
-    return [float(x) for x in value if isinstance(x, (int, float))
-            and not isinstance(x, bool)]
-
-
 # ---------------------------------------------------------------------
 #  One worker process (shared by run and inspect)
 # ---------------------------------------------------------------------
@@ -504,8 +490,6 @@ def run_plugin_sandboxed(
         meta["nfe"] = tracker.nfe
         meta["n_sim"] = len(cache) - cache0
         meta["nfe_to_best"] = tracker.nfe_to_best
-        meta["restart_gens"] = _int_list(plugin_meta.get("restart_gens"))
-        meta["epoch_bests"] = _float_list(plugin_meta.get("epoch_bests"))
         extra = plugin_meta.get("extra")
         extra = dict(extra) if isinstance(extra, dict) else {}
         peak = None

@@ -9,12 +9,9 @@ import pytest
 from wds_optimizer.algorithms.registry import (
     ALGORITHM_REGISTRY, list_algorithms,
 )
-from wds_optimizer import plugins as plugins_mod
 from wds_optimizer.plugins import (
-    LoadResult, PluginLoadReport,
-    discover_plugins, get_plugin_short_ids,
-    last_report, load_plugin_from_file, plugins_dir, plugins_enabled,
-    _reset_for_tests,
+    discover_plugins, get_plugin_short_ids, load_plugin_from_file,
+    plugins_dir, plugins_enabled, _reset_for_tests,
 )
 
 
@@ -27,7 +24,8 @@ def isolated_plugins(tmp_path, monkeypatch):
     """Fresh plugins dir per test + automatic cleanup."""
     pdir = tmp_path / "plugins"
     pdir.mkdir()
-    monkeypatch.setenv("WDS_OPTIMIZER_PLUGINS_DIR", str(pdir))
+    monkeypatch.setenv("WDS_OPTIMIZER_PLUGINS_DIR", str(pdir))  # legacy path: ignored
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "wds-data"))
     monkeypatch.delenv("WDS_OPTIMIZER_DISABLE_PLUGINS", raising=False)
     _reset_for_tests()
     yield pdir
@@ -71,8 +69,9 @@ def _write(pdir: Path, name: str, content: str) -> Path:
 #  Directory and enable/disable
 # ---------------------------------------------------------------------
 
-def test_plugins_dir_uses_env_var(isolated_plugins):
-    assert plugins_dir() == isolated_plugins.resolve()
+def test_legacy_plugins_dir_override_is_ignored(isolated_plugins):
+    assert plugins_dir() == Path.home() / ".wds_optimizer" / "plugins"
+    assert plugins_dir() != isolated_plugins.resolve()
 
 
 def test_plugins_dir_default(tmp_path, monkeypatch):
@@ -183,62 +182,45 @@ def test_bad_run_signature_rejected(isolated_plugins):
 #  Discovery
 # ---------------------------------------------------------------------
 
-def test_discover_empty_dir(isolated_plugins):
-    report = discover_plugins()
+def test_legacy_directory_discovery_is_disabled(isolated_plugins):
+    _write(isolated_plugins, "legacy.py", VALID_PLUGIN)
+    report = discover_plugins(verbose=False)
     assert report.enabled is True
     assert report.loaded == []
     assert report.failed == []
+    assert report.warnings
+    assert "TestAlgo" not in ALGORITHM_REGISTRY
+    assert get_plugin_short_ids() == set()
 
 
-def test_discover_loads_all(isolated_plugins):
+def test_legacy_directory_files_are_never_loaded(isolated_plugins):
     _write(isolated_plugins, "a.py", VALID_PLUGIN)
     src_b = VALID_PLUGIN.replace('"short_id": "TestAlgo",',
                                  '"short_id": "AlgoB",')
     _write(isolated_plugins, "b.py", src_b)
 
     report = discover_plugins(verbose=False)
-    assert set(report.loaded) == {"TestAlgo", "AlgoB"}
-    assert "TestAlgo" in get_plugin_short_ids()
-    assert "AlgoB" in get_plugin_short_ids()
+    assert report.loaded == []
+    assert "TestAlgo" not in ALGORITHM_REGISTRY
+    assert "AlgoB" not in ALGORITHM_REGISTRY
 
 
-def test_discover_partial_failure(isolated_plugins):
-    _write(isolated_plugins, "good.py", VALID_PLUGIN)
-    _write(isolated_plugins, "bad.py", "def oops(:\n  pass")
-    report = discover_plugins()
-    assert len(report.loaded) == 1
-    assert len(report.failed) == 1
-    assert "Syntax" in report.failed[0][1]
-
-
-def test_discover_idempotent(isolated_plugins):
-    """Running discovery twice does not re-register (no duplicates)."""
-    _write(isolated_plugins, "a.py", VALID_PLUGIN)
+def test_discover_does_not_import_or_execute_legacy_files(
+        isolated_plugins, tmp_path):
+    marker = tmp_path / "should-not-exist.txt"
+    source = (
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('bad')\n"
+    )
+    _write(isolated_plugins, "side_effect.py", source)
     discover_plugins()
-    report2 = discover_plugins()
-
-    # Second run should report the plugin as skipped (already loaded).
-    # The error message includes the short_id so `plugins list` output
-    # is informative.
-    assert report2.loaded == []
-    assert len(report2.skipped) == 1
-    assert "TestAlgo" in report2.skipped[0][1]
-
-    # The real invariant: exactly one registration in the registry.
-    count = sum(1 for k in ALGORITHM_REGISTRY if k == "TestAlgo")
-    assert count == 1
-
-
-def test_last_report_after_discovery(isolated_plugins):
-    _write(isolated_plugins, "a.py", VALID_PLUGIN)
-    discover_plugins()
-    r = last_report()
-    assert "TestAlgo" in r.loaded
+    assert not marker.exists()
 
 
 def test_reset_for_tests(isolated_plugins):
-    _write(isolated_plugins, "a.py", VALID_PLUGIN)
-    discover_plugins()
+    p = _write(isolated_plugins, "a.py", VALID_PLUGIN)
+    result = load_plugin_from_file(p)
+    assert result.status == "loaded"
     assert "TestAlgo" in ALGORITHM_REGISTRY
 
     _reset_for_tests()

@@ -34,8 +34,6 @@ class RunRecord:
     # Success | Partial (stopped, best-so-far kept) | Failed | Cancelled | NotStarted
     status: str = "NotStarted"
     error_message: str = ""
-    restart_gens: list = field(default_factory=list)   # 1-based generations
-    epoch_bests: list = field(default_factory=list)    # best cost per epoch
     nfe: int = 0            # candidate evaluations requested (pop x gens ...)
     n_sim: int = 0          # hydraulic simulations actually run (cache misses)
     nfe_to_best: int = 0    # NFE when the final best was first found
@@ -58,7 +56,6 @@ class ExperimentResult:
     fixed_pipes: np.ndarray
     runs: dict = field(default_factory=dict)   # {algo: [RunRecord, ...]}
     cancelled: bool = False                    # True if stopped by the user
-    restart: dict = field(default_factory=dict)
     constraint_policy: str = "deb_prefers"  # ← NEW
     # Extended constraint set (added alongside Pmax/Vmin support).  The
     # pre-Pmax/Vmin behaviour is preserved by the defaults: Pmin and
@@ -93,7 +90,14 @@ def _build_api_v2_config(meta: dict, legacy_config, seed: int) -> APIv2Config:
     params = {}
     for spec in specs:
         key = spec["key"]
-        value = supplied.get(key, spec["default"])
+        if key in supplied:
+            value = supplied[key]
+        elif spec.get("maps_to"):
+            value = legacy_config
+            for attribute in spec["maps_to"].split("."):
+                value = getattr(value, attribute)
+        else:
+            value = spec["default"]
         kind = spec["type"]
         if kind == "int":
             if isinstance(value, bool) or not isinstance(value, Integral):
@@ -203,7 +207,6 @@ def run_experiment(
         NP=problem["NP"],
         variable_pipes=np.asarray(problem["VariablePipes"]),
         fixed_pipes=np.asarray(problem["FixedPipes"]),
-        restart=_restart_dict(base_config),
         constraint_policy=str(base_config.constraint_policy),
         Pmax=float(_constraints["Pmax"]["value"]),
         Vmin=float(_constraints["Vmin"]["value"]),
@@ -238,8 +241,6 @@ def run_experiment(
                 cfg.DE = replace(base_config.DE)
             if getattr(base_config, "SADE", None) is not None:
                 cfg.SADE = replace(base_config.SADE)
-            if getattr(base_config, "Restart", None) is not None:
-                cfg.Restart = replace(base_config.Restart)
             cfg.Seed = int(run_seeds[r])
             cfg.constraint_policy = base_config.constraint_policy
             # Cache and extra are non-family fields that must be
@@ -254,6 +255,28 @@ def run_experiment(
             if progress_callback is not None:
                 def per_run_cb(info, _r=r, _a=algo):
                     info = dict(info)
+                    # Adapt the public API v2 progress envelope to the
+                    # established application/CLI progress fields. Keep the
+                    # original lowercase fields for API v2 consumers.
+                    if "generation" in info:
+                        metrics = info.get("metrics", {})
+                        if not isinstance(metrics, dict):
+                            metrics = {}
+                        best_cost = float(metrics.get("best_cost", np.inf))
+                        info.setdefault("Algorithm", _a)
+                        info.setdefault("Generation", int(info["generation"]))
+                        info.setdefault(
+                            "MaxGenerations", int(info["max_generations"])
+                        )
+                        info.setdefault("BestCost", best_cost)
+                        info.setdefault(
+                            "Feasible", bool(metrics.get("feasible", False))
+                        )
+                        info.setdefault("NFE", int(metrics.get("nfe", 0)))
+                        info.setdefault(
+                            "Convergence",
+                            list(metrics.get("convergence", [best_cost])),
+                        )
                     info["RunIndex"] = _r + 1
                     info["NumberOfRuns"] = number_of_runs
                     info["RunLabel"] = f"{_a} run {_r+1}/{number_of_runs}"
@@ -278,16 +301,22 @@ def run_experiment(
                     from ..api import _build_evaluator
                     from ..algorithm_api.runner import run_algorithm
 
+                    def _make_v2_evaluator(*, cancellation_check):
+                        evaluator_kwargs = {
+                            "constraint_policy": cfg.constraint_policy,
+                            "cancellation_check": cancellation_check,
+                        }
+                        # Preserve compatibility with injected evaluator
+                        # factories that implement the pre-cache signature.
+                        # The cache argument is needed only when a cache exists.
+                        if cfg.Cache is not None:
+                            evaluator_kwargs["result_cache"] = cfg.Cache
+                        return _build_evaluator(problem, **evaluator_kwargs)
+
                     v2_result = run_algorithm(
                         algo_fn,
                         api_v2_config,
-                        evaluator_factory=lambda *, cancellation_check: (
-                            _build_evaluator(
-                                problem,
-                                constraint_policy=cfg.constraint_policy,
-                                cancellation_check=cancellation_check,
-                            )
-                        ),
+                        evaluator_factory=_make_v2_evaluator,
                         progress_callback=per_run_cb,
                         cancellation_check=cancel_callback,
                     )
@@ -314,8 +343,6 @@ def run_experiment(
                         "nfe": int(v2_result.diagnostics["nfe"]),
                         "n_sim": int(v2_result.diagnostics["n_sim"]),
                         "nfe_to_best": int(specific.get("nfe_to_best", 0)),
-                        "restart_gens": list(specific.get("restart_gens", [])),
-                        "epoch_bests": list(specific.get("epoch_bests", [])),
                         "extra": specific,
                     }
                 else:
@@ -330,8 +357,6 @@ def run_experiment(
                     algorithm=algo, run_index=r + 1, seed=int(run_seeds[r]),
                     score=float(score), position=pos, feasible=bool(feas),
                     execution_time=dt, convergence=conv, status="Success",
-                    restart_gens=list(meta.get("restart_gens", [])),
-                    epoch_bests=list(meta.get("epoch_bests", [])),
                     nfe=int(meta.get("nfe", 0)),
                     n_sim=int(meta.get("n_sim", 0)),
                     nfe_to_best=int(meta.get("nfe_to_best", 0)),
@@ -340,9 +365,48 @@ def run_experiment(
             except (GACancelled, PSOCancelled, DECancelled,
                     SADECancelled, SandboxCancelled,
                     OptimizationCancelled) as e:
-                # If the algorithm attached its best-so-far
-                # (score, position, convergence, feasible) keep it.
+                # Legacy algorithms attach a tuple; API v2 algorithms
+                # attach an immutable AlgorithmResult as partial_result.
                 partial = getattr(e, "partial", None)
+                partial_result = getattr(e, "partial_result", None)
+                if partial_result is not None:
+                    candidate = partial_result.best_candidate
+                    evaluation = partial_result.best_evaluation
+                    if candidate is not None and evaluation is not None:
+                        full_position = np.asarray(
+                            problem["InitialD"], dtype=float
+                        ).copy()
+                        full_position[problem["VariablePipes"]] = problem["D"][
+                            candidate
+                        ]
+                        specific = dict(
+                            partial_result.diagnostics.get(
+                                "algorithm_specific", {}
+                            )
+                        )
+                        runs.append(RunRecord(
+                            algorithm=algo, run_index=r + 1,
+                            seed=int(run_seeds[r]),
+                            score=float(evaluation.cost),
+                            position=full_position,
+                            feasible=bool(evaluation.feasible),
+                            execution_time=float(
+                                getattr(e, "runtime_seconds",
+                                        time.perf_counter() - t0)
+                            ),
+                            convergence=np.asarray(
+                                partial_result.convergence.best_cost,
+                                dtype=float,
+                            ).copy(),
+                            status="Partial",
+                            error_message="Stopped by user; best-so-far kept.",
+                            nfe=int(getattr(e, "nfe", 0)),
+                            n_sim=int(getattr(e, "n_sim", 0)),
+                            nfe_to_best=int(specific.get("nfe_to_best", 0)),
+                            extra=specific,
+                        ))
+                    else:
+                        partial = None
                 if partial is not None:
                     p_score, p_pos, p_conv, p_feas = partial
                     runs.append(RunRecord(
@@ -353,14 +417,12 @@ def run_experiment(
                         execution_time=time.perf_counter() - t0,
                         convergence=p_conv, status="Partial",
                         error_message="Stopped by user; best-so-far kept.",
-                        restart_gens=list(meta.get("restart_gens", [])),
-                        epoch_bests=list(meta.get("epoch_bests", [])),
                         nfe=int(meta.get("nfe", 0)),
                         n_sim=int(meta.get("n_sim", 0)),
                         nfe_to_best=int(meta.get("nfe_to_best", 0)),
                         extra=dict(meta.get("extra", {})),
                     ))
-                else:
+                elif partial_result is None:
                     runs.append(RunRecord(
                         algorithm=algo, run_index=r + 1,
                         seed=int(run_seeds[r]),
@@ -389,20 +451,6 @@ def run_experiment(
         for runs in result.runs.values() for r in runs
     )
     return result
-
-
-def _restart_dict(base_config) -> dict:
-    rs = getattr(base_config, "Restart", None)
-    if rs is None:
-        return {"enabled": False}
-    return {
-        "enabled": bool(rs.Enabled),
-        "patience": int(rs.Patience),
-        "max_restarts": int(rs.MaxRestarts),
-        "mode": str(rs.Mode),
-        "keep_best": bool(rs.KeepBest),
-        "perturb_rate": float(rs.PerturbRate),
-    }
 
 
 def summarize_experiment(result: ExperimentResult) -> dict:

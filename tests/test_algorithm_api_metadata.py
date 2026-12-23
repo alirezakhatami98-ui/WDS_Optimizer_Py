@@ -62,6 +62,7 @@ def test_optional_fields_are_preserved(valid_metadata):
             "author": "Example Author",
             "version": "1.0.0",
             "tags": ["discrete", "optimization"],
+            "notes": "Additional implementation and fidelity notes.",
         }
     )
 
@@ -70,6 +71,14 @@ def test_optional_fields_are_preserved(valid_metadata):
     assert result["author"] == "Example Author"
     assert result["version"] == "1.0.0"
     assert result["tags"] == ["discrete", "optimization"]
+    assert result["notes"] == "Additional implementation and fidelity notes."
+
+
+def test_notes_must_be_a_string(valid_metadata):
+    valid_metadata["notes"] = 123
+
+    with pytest.raises(TypeError, match="notes"):
+        validate_algorithm_metadata(valid_metadata)
 
 
 def test_missing_required_metadata_field_is_rejected(valid_metadata):

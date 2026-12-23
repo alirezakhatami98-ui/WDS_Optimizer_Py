@@ -129,7 +129,15 @@ def _apply_sensitivity_param(
                 maps_to = p.get("maps_to")
                 break
         if maps_to is not None:
-            fam_field, field_name = maps_to
+            if isinstance(maps_to, str):
+                path_parts = maps_to.split(".")
+            else:
+                path_parts = list(maps_to)
+            if len(path_parts) != 2:
+                raise ValueError(
+                    f"invalid maps_to path {maps_to!r} for sensitivity {key}"
+                )
+            fam_field, field_name = path_parts
             fam_cfg = getattr(cfg, fam_field, None)
             if fam_cfg is None or not hasattr(fam_cfg, field_name):
                 raise ValueError(
@@ -252,7 +260,7 @@ def run_single_sweep(
 
 def _clone_config(base: AlgorithmConfig) -> AlgorithmConfig:
     from ..algorithms.config import (
-        DEConfig, GAConfig, PSOConfig, RestartConfig, SADEConfig,
+        DEConfig, GAConfig, PSOConfig, SADEConfig,
     )
     return AlgorithmConfig(
         NS=base.NS, MaxGen=base.MaxGen, Seed=base.Seed,
@@ -261,7 +269,6 @@ def _clone_config(base: AlgorithmConfig) -> AlgorithmConfig:
         PSO=copy.deepcopy(base.PSO),
         DE=copy.deepcopy(base.DE),
         SADE=copy.deepcopy(base.SADE),
-        Restart=copy.deepcopy(base.Restart),
         Parallel=copy.deepcopy(base.Parallel),
         extra=copy.deepcopy(base.extra),
         constraint_policy=base.constraint_policy,

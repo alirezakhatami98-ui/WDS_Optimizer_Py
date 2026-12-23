@@ -87,7 +87,7 @@ def test_single_run_uses_fresh_problem_cache_solver_and_exact_seed(monkeypatch):
         assert problem["_solver"] is solvers[-1]
         assert config.Seed == 12345
         assert config.Cache == {}
-        assert config.Restart.Enabled is False
+        assert not hasattr(config, "Restart")
         assert config.Parallel.Enabled is False
         assert config.constraint_policy == "deb_prefers"
         return 500.0, np.array([0.1, 0.2]), np.array([500.0]), True

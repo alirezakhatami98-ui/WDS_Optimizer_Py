@@ -61,6 +61,13 @@ def test_apply_maps_to_family_field():
     assert cfg.GA.Pc == 0.55
 
 
+def test_apply_maps_to_api_v2_dotted_path():
+    cfg = build_algorithm_config(NS=10, MaxGen=10)
+    p = {"key": "ga_tournament_size", "maps_to": "GA.TournamentSize"}
+    _apply_param_to_config(cfg, "GA", p, 5)
+    assert cfg.GA.TournamentSize == 5
+
+
 def test_apply_stores_in_extra_when_no_maps_to():
     cfg = build_algorithm_config(NS=10, MaxGen=10)
     p = {"key": "my_param"}          # no maps_to
@@ -121,13 +128,13 @@ def test_build_base_cfg_validates_sade_fmin_le_fmax(fake_state):
         _build_base_cfg()
 
 
-def test_build_base_cfg_restart_always_disabled(fake_state):
-    """Restart is hard-disabled in the GUI (see CHANGELOG v0.2.1)."""
+def test_build_base_cfg_has_no_restart_setting(fake_state):
+    """Restart was removed from the shared algorithm configuration."""
     fake_state["ga_pc_input"] = 0.8
     fake_state["ga_pm_input"] = 0.03
     fake_state["ga_sel_input"] = "tournament"
     cfg = _build_base_cfg()
-    assert cfg.Restart.Enabled is False
+    assert not hasattr(cfg, "Restart")
 
 
 def test_build_base_cfg_only_selected_algorithms(fake_state):

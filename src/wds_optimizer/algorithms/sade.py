@@ -28,18 +28,37 @@ Choices where the paper is silent (documented, same as ``run_de``)
 * ``MaxGen`` acts as an upper cap on the generations (the paper has none);
   disable ``UseConvergence`` to always run the full MaxGen like GA/PSO/DE.
 
-Same interface as the other algorithms: progress/cancel callbacks, ``meta``
-(restart generations, epoch bests, NFE counters, adaptation diagnostics)
-and the shared restart-on-stagnation mechanism. When the population
-converges (Cv < Tol) and restarts are enabled and still available, the
-convergence triggers a restart instead of ending the run.
+Same interface as the other algorithms: progress/cancel callbacks and
+``meta`` diagnostics for NFE counters and self-adaptation history.
 """
 
 import numpy as np
 
-from .de import _best_index, _discretize
+from ..algorithm_api.context import AlgorithmContext, OptimizationCancelled
+from ..algorithm_api.models import AlgorithmConfig as APIAlgorithmConfig, AlgorithmResult, ConvergenceHistory, OptimizationProblem
+
+from .de import _discretize
 from ..optimization.evaluate import evaluate_population
 from ..optimization.policies import get_policy
+
+
+def _best_index(cost, violation, policy):
+    """Return the first strictly best SADE member under its policy.
+
+    Keep this helper local: SADE still uses the legacy evaluator contract,
+    while DE's API v2 helper operates on public EvaluationResult objects.
+    """
+    if len(cost) == 0:
+        raise ValueError("Cannot select the best member of an empty population.")
+
+    best = 0
+    for index in range(1, len(cost)):
+        if policy(
+            cost[index], violation[index],
+            cost[best], violation[best],
+        ):
+            best = index
+    return best
 
 
 class SADECancelled(Exception):
@@ -56,8 +75,8 @@ class SADECancelled(Exception):
         self.partial = partial
 
 
-def run_sade(problem, config,
-             progress_callback=None, cancel_callback=None, meta=None):
+def _run_sade_legacy(problem, config,
+                     progress_callback=None, cancel_callback=None, meta=None):
     """Run SADE and return (score, full_position_m, convergence, feasible).
 
     The returned convergence array is shorter than MaxGen when the run
@@ -94,16 +113,6 @@ def run_sade(problem, config,
     n_evals = 0
     nfe_best = 0
 
-    # ---- restart-on-stagnation (disabled => no extra RNG use) ----
-    rs = getattr(config, "Restart", None)
-    rs_on = bool(rs is not None and rs.Enabled)
-    patience = int(rs.Patience) if rs_on else 0
-    max_restarts = int(rs.MaxRestarts) if rs_on else 0
-    keep_best = bool(rs_on and rs.KeepBest)
-    perturb = bool(rs_on and rs.Mode == "perturb")
-    perturb_rate = float(rs.PerturbRate) if rs_on else 0.0
-    restart_gens = []
-    epoch_bests = []
     stall = 0
 
     # ---- adaptation diagnostics (paper Fig. 3-style Cv curve etc.) ----
@@ -124,10 +133,6 @@ def run_sade(problem, config,
                 "generations": len(cv_hist),
             }
 
-    if meta is not None:
-        meta["restart_gens"] = restart_gens
-        meta["epoch_bests"] = epoch_bests
-
     Conv = np.zeros(MaxGen)
     # Study runners may request every-generation progress to capture exact
     # first-feasible generation without changing the normal UI callback rate.
@@ -146,9 +151,8 @@ def run_sade(problem, config,
     n_evals += NP
 
     ib = _best_index(cost, viol, policy)
-    EpochCost, EpochViol = float(cost[ib]), float(viol[ib])
     GlobalSol = _discretize(X[:, ib], ND)
-    GlobalCost, GlobalViol = EpochCost, EpochViol
+    GlobalCost, GlobalViol = float(cost[ib]), float(viol[ib])
     nfe_best = n_evals
     initial_feasible = bool(GlobalViol == 0.0)
 
@@ -165,8 +169,6 @@ def run_sade(problem, config,
     for G in range(MaxGen):
         # ---- cancellation check ----
         if cancel_callback is not None and cancel_callback():
-            epoch_bests.append(
-                float(EpochCost) if EpochViol == 0.0 else float("inf"))
             _record_meta()
             raise SADECancelled(
                 "SADE execution was cancelled by the user.",
@@ -236,55 +238,22 @@ def run_sade(problem, config,
         f_hist.append(float(np.mean(Fvec)))
         cr_hist.append(float(np.mean(CRvec)))
 
-        # ---- update epoch / global bests ----
-        epoch_improved = False
+        # ---- update global best ----
         ib = _best_index(cost, viol, policy)
-        if policy(cost[ib], viol[ib], EpochCost, EpochViol):
-            EpochCost, EpochViol = float(cost[ib]), float(viol[ib])
-            epoch_improved = True
-            if policy(EpochCost, EpochViol,
-                                  GlobalCost, GlobalViol):
-                GlobalCost, GlobalViol = EpochCost, EpochViol
-                GlobalSol = _discretize(X[:, ib], ND)
-                nfe_best = n_evals
+        improved = policy(
+            cost[ib], viol[ib], GlobalCost, GlobalViol
+        )
+        if improved:
+            GlobalCost, GlobalViol = float(cost[ib]), float(viol[ib])
+            GlobalSol = _discretize(X[:, ib], ND)
+            nfe_best = n_evals
 
         Conv[G] = GlobalCost
         last_G = G
 
-        # ---- restart: stagnation (as GA/PSO/DE) or convergence ----
-        stall = 0 if epoch_improved else stall + 1
+        stall = 0 if improved else stall + 1
         converged = use_conv and cv < tol
-        stagnated = (stag_max > 0 and stall >= stag_max)
-        can_restart = (rs_on and len(restart_gens) < max_restarts
-                       and (MaxGen - (G + 1)) > patience)
-        if can_restart and (stall >= patience or converged):
-            restart_gens.append(G + 1)
-            epoch_bests.append(
-                float(EpochCost) if EpochViol == 0.0 else float("inf"))
-            if perturb:
-                X = np.tile(GlobalSol[:, None].astype(float), (1, NP))
-                m = rng.random((NVar, NP)) < perturb_rate
-                X[m] = rng.integers(0, ND, size=int(m.sum()))
-                X[:, 0] = GlobalSol
-            else:
-                X = rng.integers(0, ND, size=(NVar, NP)).astype(float)
-                if keep_best:
-                    X[:, 0] = GlobalSol
-            Fvec, CRvec = _draw_params(NP)
-            cost, viol, feas = evaluate_population(
-                _discretize(X, ND), problem, cache
-            )
-            n_evals += NP
-            ib = _best_index(cost, viol, policy)
-            EpochCost, EpochViol = float(cost[ib]), float(viol[ib])
-            if policy(EpochCost, EpochViol,
-                                  GlobalCost, GlobalViol):
-                GlobalCost, GlobalViol = EpochCost, EpochViol
-                GlobalSol = _discretize(X[:, ib], ND)
-                nfe_best = n_evals
-            stall = 0
-            converged = False          # a restart consumed the convergence
-            stagnated = False          # restart resets the stall counter
+        stagnated = stag_max > 0 and stall >= stag_max
 
         if progress_callback is not None and not ProgressFailed:
             if (G == 0) or ((G % ProgressInterval) == 0) \
@@ -306,8 +275,6 @@ def run_sade(problem, config,
                         ),
                         "NFE": n_evals,
                         "Cv": cv,
-                        "Restarts": len(restart_gens),
-                        "RestartGens": list(restart_gens),
                     })
                 except Exception as e:
                     print(f"[run_sade] progress_callback error: {e}")
@@ -321,8 +288,6 @@ def run_sade(problem, config,
             state["stopped_by_stagnation"] = True
             break
 
-    epoch_bests.append(
-        float(EpochCost) if EpochViol == 0.0 else float("inf"))
     _record_meta()
 
     full_position = problem["InitialD"].copy()
@@ -330,7 +295,203 @@ def run_sade(problem, config,
 
     return GlobalCost, full_position, Conv[: last_G + 1], GlobalViol == 0.0
 
+
+def _best_api_index(evaluations, evaluator):
+    if not evaluations:
+        raise ValueError("Cannot select the best member of an empty population.")
+    best = 0
+    for index in range(1, len(evaluations)):
+        if evaluator.prefers(evaluations[index], evaluations[best]):
+            best = index
+    return best
+
+
+def _run_sade_api_v2(problem, config, *, evaluator, context):
+    """API v2 implementation; the Host owns evaluation and policy decisions."""
+    if not isinstance(problem, OptimizationProblem):
+        raise TypeError("problem must be an OptimizationProblem.")
+    if not isinstance(config, APIAlgorithmConfig):
+        raise TypeError("config must be an AlgorithmConfig.")
+    if not isinstance(context, AlgorithmContext):
+        raise TypeError("context must be an AlgorithmContext.")
+
+    p = config.params
+    npop, maxgen = config.population_size, config.max_generations
+    nvar, nd = problem.n_variable_pipes, problem.n_diameters
+    fmin, fmax = float(p["sade_fmin"]), float(p["sade_fmax"])
+    crmin, crmax = float(p["sade_crmin"]), float(p["sade_crmax"])
+    use_conv, tol = bool(p["sade_conv"]), float(p["sade_tol"])
+    stag_max = int(p["sade_stag"])
+    if npop < 4:
+        raise ValueError("SADE needs a population of at least 4 members.")
+    if nvar < 1:
+        raise ValueError("SADE requires at least one variable pipe.")
+    if not (0 <= fmin <= fmax):
+        raise ValueError("SADE needs 0 <= Fmin <= Fmax.")
+    if not (0 <= crmin <= crmax <= 1):
+        raise ValueError("SADE needs 0 <= CRmin <= CRmax <= 1.")
+    if tol < 0 or stag_max < 0:
+        raise ValueError("SADE Tol and StagnationMax must be non-negative.")
+
+    rng = context.rng
+    idx = np.arange(npop)
+    cv_hist, f_hist, cr_hist = [], [], []
+    stall = 0
+    converged = stopped = False
+    nfe_to_best = 0
+    best_cost = np.full(maxgen, np.inf)
+    best_violation = np.full(maxgen, 1e8)
+    best_feasible = np.zeros(maxgen, dtype=bool)
+
+    def draw(count):
+        return rng.uniform(fmin, fmax, count), rng.uniform(crmin, crmax, count)
+
+    def partial(completed):
+        if best_candidate is None or best_eval is None:
+            return None
+        return AlgorithmResult(
+            best_candidate=best_candidate,
+            best_evaluation=best_eval,
+            convergence=ConvergenceHistory(
+                best_cost=best_cost[:completed],
+                best_violation=best_violation[:completed],
+                best_feasible=best_feasible[:completed],
+            ),
+            diagnostics={"algorithm_specific": {
+                "nfe_to_best": int(nfe_to_best),
+                "cv": list(cv_hist), "f_mean": list(f_hist),
+                "cr_mean": list(cr_hist), "converged": bool(converged),
+                "stopped_by_stagnation": bool(stopped),
+                "generations": len(cv_hist),
+            }},
+        )
+
+    x = rng.integers(0, nd, size=(nvar, npop)).astype(float)
+    fvals, crvals = draw(npop)
+    candidates = _discretize(x, nd)
+    try:
+        evaluations = list(evaluator.evaluate_population(candidates))
+    except OptimizationCancelled:
+        raise
+    ib = _best_api_index(evaluations, evaluator)
+    best_candidate = candidates[:, ib].copy()
+    best_eval = evaluations[ib]
+    nfe_to_best = int(evaluator.nfe)
+
+    for g in range(maxgen):
+        try:
+            context.check_cancelled()
+        except OptimizationCancelled as exc:
+            exc.partial_result = partial(g)
+            raise
+
+        mutants = np.empty_like(x)
+        for i in range(npop):
+            r1, r2, r3 = rng.choice(idx[idx != i], size=3, replace=False)
+            mutants[:, i] = x[:, r1] + fvals[i] * (x[:, r2] - x[:, r3])
+        mask = rng.random((nvar, npop)) <= crvals[None, :]
+        mask[rng.integers(0, nvar, size=npop), idx] = True
+        trials = np.clip(np.where(mask, mutants, x), 0.0, float(nd - 1))
+        trial_candidates = _discretize(trials, nd)
+        try:
+            trial_evals = list(evaluator.evaluate_population(trial_candidates))
+        except OptimizationCancelled as exc:
+            exc.partial_result = partial(g)
+            raise
+
+        success = np.zeros(npop, dtype=bool)
+        for i in range(npop):
+            success[i] = not evaluator.prefers(evaluations[i], trial_evals[i])
+        x[:, success] = trials[:, success]
+        for i in np.flatnonzero(success):
+            evaluations[int(i)] = trial_evals[int(i)]
+        failed = ~success
+        if failed.any():
+            fnew, crnew = draw(int(failed.sum()))
+            fvals[failed], crvals[failed] = fnew, crnew
+
+        feasible_costs = [e.cost for e in evaluations if e.feasible]
+        if len(feasible_costs) >= 2:
+            mean = float(np.mean(feasible_costs))
+            cv = float(np.std(feasible_costs, ddof=1) / abs(mean)) if mean else 0.0
+        else:
+            cv = float("inf")
+        cv_hist.append(cv)
+        f_hist.append(float(np.mean(fvals)))
+        cr_hist.append(float(np.mean(crvals)))
+
+        ib = _best_api_index(evaluations, evaluator)
+        gen_eval = evaluations[ib]
+        improved = evaluator.prefers(gen_eval, best_eval)
+        if improved:
+            best_candidate = _discretize(x[:, ib:ib + 1], nd)[:, 0]
+            best_eval = gen_eval
+            nfe_to_best = int(evaluator.nfe)
+
+        best_cost[g] = best_eval.cost
+        best_violation[g] = best_eval.violation
+        best_feasible[g] = best_eval.feasible
+        stall = 0 if improved else stall + 1
+        cv_stop = use_conv and cv < tol
+        stagnated = stag_max > 0 and stall >= stag_max
+
+        generation = g + 1
+        if generation == 1 or generation % max(1, maxgen // 50) == 0 or generation == maxgen or cv_stop:
+            try:
+                context.report_progress(
+                    generation=generation, max_generations=maxgen,
+                    metrics={
+                        "best_cost": float(best_eval.cost),
+                        "best_violation": float(best_eval.violation),
+                        "feasible": bool(best_eval.feasible),
+                        "nfe": int(evaluator.nfe), "cv": float(cv),
+                        "convergence": best_cost[:generation].tolist(),
+                    },
+                )
+            except Exception:
+                pass
+        if cv_stop:
+            converged = True
+            break
+        if stagnated:
+            stopped = True
+            break
+
+    completed = len(cv_hist)
+    return AlgorithmResult(
+        best_candidate=best_candidate,
+        best_evaluation=best_eval,
+        convergence=ConvergenceHistory(
+            best_cost=best_cost[:completed],
+            best_violation=best_violation[:completed],
+            best_feasible=best_feasible[:completed],
+        ),
+        diagnostics={"algorithm_specific": {
+            "nfe_to_best": int(nfe_to_best),
+            "cv": list(cv_hist), "f_mean": list(f_hist),
+            "cr_mean": list(cr_hist), "converged": bool(converged),
+            "stopped_by_stagnation": bool(stopped),
+            "generations": completed,
+        }},
+    )
+
+
+def run_sade(problem, config, progress_callback=None, cancel_callback=None,
+             meta=None, *, evaluator=None, context=None):
+    """API v2 entrypoint with a direct-call legacy compatibility adapter."""
+    if evaluator is not None or context is not None:
+        if evaluator is None or context is None:
+            raise TypeError("API v2 requires both evaluator and context.")
+        return _run_sade_api_v2(problem, config, evaluator=evaluator, context=context)
+    return _run_sade_legacy(
+        problem, config, progress_callback=progress_callback,
+        cancel_callback=cancel_callback, meta=meta,
+    )
+
+
+
 ALGORITHM_META = {
+    "api_version": 2,
     "short_id": "SADE",
     "display_name": "SADE",
     "category": "Differential Evolution",
@@ -361,8 +522,8 @@ ALGORITHM_META = {
             "display_name": "F minimum",
             "type": "float",
             "default": 0.1,
-            "min": 0.0, "max": 2.0, "step": 0.05,
-            "maps_to": ("SADE", "Fmin"),
+            "min": 0.0, "max": 2.0,
+            "maps_to": "SADE.Fmin",
             "description": (
                 "Lower bound of the mutation weighting factor range."
             ),
@@ -373,8 +534,8 @@ ALGORITHM_META = {
             "display_name": "F maximum",
             "type": "float",
             "default": 0.9,
-            "min": 0.0, "max": 2.0, "step": 0.05,
-            "maps_to": ("SADE", "Fmax"),
+            "min": 0.0, "max": 2.0,
+            "maps_to": "SADE.Fmax",
             "description": (
                 "Upper bound of the mutation weighting factor range."
             ),
@@ -385,8 +546,8 @@ ALGORITHM_META = {
             "display_name": "CR minimum",
             "type": "float",
             "default": 0.1,
-            "min": 0.0, "max": 1.0, "step": 0.05,
-            "maps_to": ("SADE", "CRmin"),
+            "min": 0.0, "max": 1.0,
+            "maps_to": "SADE.CRmin",
             "description": (
                 "Lower bound of the crossover rate range."
             ),
@@ -397,8 +558,8 @@ ALGORITHM_META = {
             "display_name": "CR maximum",
             "type": "float",
             "default": 0.9,
-            "min": 0.0, "max": 1.0, "step": 0.05,
-            "maps_to": ("SADE", "CRmax"),
+            "min": 0.0, "max": 1.0,
+            "maps_to": "SADE.CRmax",
             "description": (
                 "Upper bound of the crossover rate range."
             ),
@@ -409,7 +570,7 @@ ALGORITHM_META = {
             "display_name": "Convergence-based stop",
             "type": "bool",
             "default": True,
-            "maps_to": ("SADE", "UseConvergence"),
+            "maps_to": "SADE.UseConvergence",
             "description": (
                 "Stop the run when Cv falls below the tolerance."
             ),
@@ -420,11 +581,8 @@ ALGORITHM_META = {
             "display_name": "Cv tolerance",
             "type": "float",
             "default": 1e-6,
-            "min": 1e-9, "max": 1e-3, "step": 1e-7,
-            "widget": "select_slider",
-            "options": [1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3],
-            "depends_on": ["sade_conv_input", True],
-            "maps_to": ("SADE", "Tol"),
+            "min": 1e-9, "max": 1e-3,
+            "maps_to": "SADE.Tol",
             "description": (
                 "Coefficient-of-variation threshold for the "
                 "convergence stop.  Only used when 'Stop when the "
@@ -437,13 +595,12 @@ ALGORITHM_META = {
             "display_name": "Stagnation safeguard",
             "type": "int",
             "default": 300,
-            "min": 0, "max": 10000, "step": 10,
-            "maps_to": ("SADE", "StagnationMax"),
+            "min": 0, "max": 10000,
+            "maps_to": "SADE.StagnationMax",
             "description": (
                 "Stop after this many generations without "
                 "improvement (0 = off)."
             ),
-            "constraint_policy": "deb_prefers",
         },
     ],
 }

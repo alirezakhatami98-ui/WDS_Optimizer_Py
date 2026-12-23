@@ -117,22 +117,28 @@ def test_no_widgets_with_both_default_and_key(app_source):
     )
 
 
-def test_constraint_policy_widget_has_no_index(app_source):
-    """Specific guard for the historically-buggy constraint_policy widget."""
-    # Find the selectbox call for constraint_policy_input.
+def test_constraint_policy_dialog_widget_has_no_index(app_source):
+    """The policy radio uses a transient widget key and persists to experiment state."""
     import re
+
+    # The sidebar button must open the dedicated policy dialog.
+    assert 'key="open_constraint_handling"' in app_source
+    assert "_constraint_handling_dialog()" in app_source
+
+    # The radio uses a dedicated widget key; it must not own the durable
+    # experiment configuration key because Streamlit cleans up dialog widgets.
     pattern = re.compile(
-        r"selectbox\([^)]*key\s*=\s*[\"']constraint_policy_input[\"'][^)]*\)",
+        r"st\.radio\([^)]*key\s*=\s*[\"']constraint_policy_dialog_widget[\"'][^)]*\)",
         re.DOTALL,
     )
-    m = pattern.search(app_source)
-    assert m is not None, "constraint_policy selectbox not found"
-    call = m.group(0)
-    assert "index=" not in call, (
-        "constraint_policy selectbox must not pass index=; "
-        "seed st.session_state.constraint_policy_input before the "
-        "widget instead."
-    )
+    match = pattern.search(app_source)
+    assert match is not None, "constraint_policy dialog radio not found"
+    assert "index=" not in match.group(0)
+
+    # The callback copies the selected value into durable experiment state.
+    assert "def _persist_constraint_policy_selection()" in app_source
+    assert 'st.session_state["constraint_policy_input"] = selected' in app_source
+    assert "on_change=_persist_constraint_policy_selection" in match.group(0)
 
 
 def test_diam_unit_widget_has_no_index(app_source):

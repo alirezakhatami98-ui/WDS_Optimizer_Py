@@ -1,287 +1,313 @@
-"""Discrete Differential Evolution (DE) for pipe-diameter selection.
+"""Discrete Differential Evolution implemented through Algorithm API v2."""
 
-Classic DE works on real vectors.  As in the PSO of this project, the
-population is kept as continuous positions in [0, ND-1] and rounded to the
-nearest diameter index only when a design is evaluated.  Selection uses
-Deb's feasibility rules (``deb_prefers``): a trial replaces its
-target if it is not worse (ties are accepted, which lets the population
-drift across plateaus of equal-cost designs).
-
-Same interface as ``run_ga`` / ``run_pso``: progress/cancel callbacks,
-``meta`` (restart generations, epoch bests, NFE counters) and the shared
-restart-on-stagnation mechanism (``config.Restart``).
-"""
+from __future__ import annotations
 
 import numpy as np
 
-from ..optimization.evaluate import evaluate_population
-from ..optimization.policies import get_policy
+from ..algorithm_api.context import AlgorithmContext, OptimizationCancelled
+from ..algorithm_api.models import (
+    AlgorithmConfig,
+    AlgorithmResult,
+    ConvergenceHistory,
+    OptimizationProblem,
+)
 
-DE_STRATEGIES = ("rand/1/bin", "best/1/bin", "current-to-best/1/bin")
+
+DE_STRATEGIES = (
+    "rand/1/bin",
+    "best/1/bin",
+    "current-to-best/1/bin",
+)
 
 
 class DECancelled(Exception):
-    """Raised when DE is cancelled via cancel_callback.
+    """Backward-compatible legacy DE cancellation exception."""
 
-    ``partial`` is ``(score, full_position, convergence, feasible)`` with
-    the best-so-far design, or ``None`` if cancelled before the initial
-    population was evaluated.  ``convergence`` has length MaxGen, padded
-    with NaN for the generations that never ran.
-    """
-    def __init__(self, message="DE execution was cancelled by the user.",
-                 partial=None):
+    def __init__(
+        self,
+        message="DE execution was cancelled by the user.",
+        partial=None,
+    ):
         super().__init__(message)
         self.partial = partial
 
 
-def _discretize(X, ND):
-    return np.clip(np.floor(X + 0.5).astype(int), 0, ND - 1)
+def _discretize(positions: np.ndarray, n_diameters: int) -> np.ndarray:
+    """Map continuous DE positions to the nearest valid diameter indices."""
+    return np.clip(
+        np.floor(positions + 0.5).astype(np.int64),
+        0,
+        n_diameters - 1,
+    )
 
 
-def _best_index(cost, viol, policy=None):
-    """Index of the best member under the given policy.
+def _best_index(evaluations, evaluator) -> int:
+    """Return the first strictly best member under the active policy."""
+    if not evaluations:
+        raise ValueError("Cannot select the best member of an empty population.")
 
-    ``policy=None`` uses Deb's rules (backward-compatible default for
-    any external caller).  Algorithms pass the configured policy
-    explicitly.
-    """
-    if policy is None:
-        feasible = np.where(viol == 0.0)[0]
-        if feasible.size:
-            return int(feasible[np.argmin(cost[feasible])])
-        return int(np.argmin(viol))
-    n = len(cost)
-    if n == 0:
-        raise ValueError("_best_index called on empty population")
     best = 0
-    for i in range(1, n):
-        if policy(cost[i], viol[i], cost[best], viol[best]):
-            best = i
+    for index in range(1, len(evaluations)):
+        if evaluator.prefers(evaluations[index], evaluations[best]):
+            best = index
     return best
 
 
-def run_de(problem, config,
-           progress_callback=None, cancel_callback=None, meta=None):
-    """Run DE and return (score, full_position_m, convergence, feasible).
+def run_de(
+    problem: OptimizationProblem,
+    config: AlgorithmConfig,
+    *,
+    evaluator,
+    context: AlgorithmContext,
+) -> AlgorithmResult:
+    """Run continuous-state, discretely evaluated Differential Evolution.
 
-    ``meta`` (optional dict) receives restart generations, per-epoch best
-    costs and the NFE counters, exactly like ``run_ga`` / ``run_pso``.
+    The implementation preserves the legacy mutation, binomial crossover,
+    redraw boundary handling, and tie-accepting survivor selection. Hydraulic
+    evaluation and constraint comparisons are owned by the Host Evaluator.
     """
-    rng = (
-        np.random.default_rng(config.Seed)
-        if config.Seed is not None
-        else np.random.default_rng()
+    if not isinstance(problem, OptimizationProblem):
+        raise TypeError("problem must be an OptimizationProblem.")
+    if not isinstance(config, AlgorithmConfig):
+        raise TypeError("config must be an AlgorithmConfig.")
+    if not isinstance(context, AlgorithmContext):
+        raise TypeError("context must be an AlgorithmContext.")
+
+    params = config.params
+    differential_weight = float(params["de_f"])
+    crossover_rate = float(params["de_cr"])
+    strategy = params["de_strategy"]
+
+    if strategy not in DE_STRATEGIES:
+        raise ValueError(f"Unknown DE strategy: {strategy!r}.")
+
+    population_size = config.population_size
+    max_generations = config.max_generations
+    n_variables = problem.n_variable_pipes
+    n_diameters = problem.n_diameters
+
+    if population_size < 4:
+        raise ValueError("DE needs a population of at least 4 members.")
+    if n_variables < 1:
+        raise ValueError("DE requires at least one variable pipe.")
+
+    rng = context.rng
+    indices = np.arange(population_size)
+
+    # Keep continuous positions between generations. Only the evaluated
+    # representation is rounded to discrete diameter indices.
+    positions = rng.integers(
+        0,
+        n_diameters,
+        size=(n_variables, population_size),
+    ).astype(float)
+
+    best_candidate = None
+    best_evaluation = None
+    nfe_to_best = 0
+
+    best_cost = np.full(max_generations, np.inf, dtype=float)
+    best_violation = np.full(max_generations, 1e8, dtype=float)
+    best_feasible = np.zeros(max_generations, dtype=bool)
+    progress_interval = max(1, max_generations // 50)
+
+    def _partial_result(completed_generations: int):
+        if best_candidate is None or best_evaluation is None:
+            return None
+        return AlgorithmResult(
+            best_candidate=best_candidate.copy(),
+            best_evaluation=best_evaluation,
+            convergence=ConvergenceHistory(
+                best_cost=best_cost[:completed_generations],
+                best_violation=best_violation[:completed_generations],
+                best_feasible=best_feasible[:completed_generations],
+            ),
+            diagnostics={
+                "algorithm_specific": {
+                    "nfe_to_best": int(nfe_to_best),
+                }
+            },
+        )
+
+    # Initial population is the first complete evaluation batch.
+    try:
+        initial_candidates = _discretize(positions, n_diameters)
+        evaluations = list(
+            evaluator.evaluate_population(initial_candidates)
+        )
+    except OptimizationCancelled as exc:
+        partial = _partial_result(0)
+        if partial is not None:
+            exc.partial_result = partial
+        raise
+
+    initial_best = _best_index(evaluations, evaluator)
+    best_candidate = initial_candidates[:, initial_best].copy()
+    best_evaluation = evaluations[initial_best]
+    nfe_to_best = int(evaluator.nfe)
+
+    for generation_index in range(max_generations):
+        try:
+            context.check_cancelled()
+        except OptimizationCancelled as exc:
+            partial = _partial_result(generation_index)
+            if partial is not None:
+                exc.partial_result = partial
+            raise
+
+        best_member_index = _best_index(evaluations, evaluator)
+        best_position = positions[:, best_member_index]
+
+        # Mutation: preserve the exact per-target random draw order and
+        # sampling-without-replacement semantics of the legacy implementation.
+        mutants = np.empty_like(positions)
+        for target_index in range(population_size):
+            others = indices[indices != target_index]
+            if strategy == "rand/1/bin":
+                r1, r2, r3 = rng.choice(
+                    others, size=3, replace=False
+                )
+                mutants[:, target_index] = (
+                    positions[:, r1]
+                    + differential_weight
+                    * (positions[:, r2] - positions[:, r3])
+                )
+            elif strategy == "best/1/bin":
+                r1, r2 = rng.choice(
+                    others, size=2, replace=False
+                )
+                mutants[:, target_index] = (
+                    best_position
+                    + differential_weight
+                    * (positions[:, r1] - positions[:, r2])
+                )
+            else:  # current-to-best/1/bin
+                r1, r2 = rng.choice(
+                    others, size=2, replace=False
+                )
+                mutants[:, target_index] = (
+                    positions[:, target_index]
+                    + differential_weight
+                    * (best_position - positions[:, target_index])
+                    + differential_weight
+                    * (positions[:, r1] - positions[:, r2])
+                )
+
+        # Binomial crossover: force at least one mutant gene per target.
+        crossover_mask = rng.random(
+            (n_variables, population_size)
+        ) < crossover_rate
+        crossover_mask[
+            rng.integers(0, n_variables, size=population_size),
+            indices,
+        ] = True
+        trials = np.where(crossover_mask, mutants, positions)
+
+        # Legacy boundary handling redraws each out-of-range gene uniformly;
+        # it does not clip the continuous position.
+        out_of_bounds = (trials < 0.0) | (trials > n_diameters - 1)
+        if out_of_bounds.any():
+            trials[out_of_bounds] = rng.uniform(
+                0.0,
+                n_diameters - 1,
+                size=int(out_of_bounds.sum()),
+            )
+
+        trial_candidates = _discretize(trials, n_diameters)
+        try:
+            trial_evaluations = list(
+                evaluator.evaluate_population(trial_candidates)
+            )
+        except OptimizationCancelled as exc:
+            partial = _partial_result(generation_index)
+            if partial is not None:
+                exc.partial_result = partial
+            raise
+
+        # Survivor selection deliberately accepts ties: replace the target
+        # unless the incumbent is strictly preferred to the trial.
+        for target_index in range(population_size):
+            if not evaluator.prefers(
+                evaluations[target_index],
+                trial_evaluations[target_index],
+            ):
+                positions[:, target_index] = trials[:, target_index]
+                evaluations[target_index] = trial_evaluations[target_index]
+
+        generation_best_index = _best_index(evaluations, evaluator)
+        generation_best_evaluation = evaluations[generation_best_index]
+        if evaluator.prefers(generation_best_evaluation, best_evaluation):
+            best_candidate = _discretize(
+                positions[:, generation_best_index:generation_best_index + 1],
+                n_diameters,
+            )[:, 0]
+            best_evaluation = generation_best_evaluation
+            nfe_to_best = int(evaluator.nfe)
+
+        best_cost[generation_index] = float(best_evaluation.cost)
+        best_violation[generation_index] = float(best_evaluation.violation)
+        best_feasible[generation_index] = bool(best_evaluation.feasible)
+
+        generation = generation_index + 1
+        if (
+            generation == 1
+            or generation % progress_interval == 0
+            or generation == max_generations
+        ):
+            try:
+                context.report_progress(
+                    generation=generation,
+                    max_generations=max_generations,
+                    metrics={
+                        "best_cost": float(best_evaluation.cost),
+                        "best_violation": float(best_evaluation.violation),
+                        "feasible": bool(best_evaluation.feasible),
+                        "nfe": int(evaluator.nfe),
+                        "convergence": best_cost[:generation].tolist(),
+                    },
+                )
+            except Exception:
+                # Progress is observational and must not change DE semantics.
+                pass
+
+    return AlgorithmResult(
+        best_candidate=best_candidate,
+        best_evaluation=best_evaluation,
+        convergence=ConvergenceHistory(
+            best_cost=best_cost,
+            best_violation=best_violation,
+            best_feasible=best_feasible,
+        ),
+        diagnostics={
+            "algorithm_specific": {
+                "nfe_to_best": int(nfe_to_best),
+            }
+        },
     )
 
-    NP = config.NS
-    MaxGen = config.MaxGen
-    NVar = len(problem["VariablePipes"])
-    ND = len(problem["D"])
-    F = float(config.DE.F)
-    CR = float(config.DE.CR)
-    strategy = config.DE.Strategy
-    if strategy not in DE_STRATEGIES:
-        raise ValueError(f"Unknown DE strategy: {strategy!r}")
-    if NP < 4:
-        raise ValueError("DE needs a population of at least 4 members.")
-
-    policy = get_policy(config.constraint_policy)
-
-    cache = config.Cache if config.Cache is not None else {}
-
-    # ---- evaluation accounting (NFE) ----
-    cache0 = len(cache)
-    n_evals = 0
-    nfe_best = 0
-
-    # ---- restart-on-stagnation (disabled => no extra RNG use) ----
-    rs = getattr(config, "Restart", None)
-    rs_on = bool(rs is not None and rs.Enabled)
-    patience = int(rs.Patience) if rs_on else 0
-    max_restarts = int(rs.MaxRestarts) if rs_on else 0
-    keep_best = bool(rs_on and rs.KeepBest)
-    perturb = bool(rs_on and rs.Mode == "perturb")
-    perturb_rate = float(rs.PerturbRate) if rs_on else 0.0
-    restart_gens = []
-    epoch_bests = []
-    stall = 0
-
-    def _record_meta():
-        if meta is not None:
-            meta["nfe"] = n_evals
-            meta["n_sim"] = len(cache) - cache0
-            meta["nfe_to_best"] = nfe_best
-
-    if meta is not None:
-        meta["restart_gens"] = restart_gens
-        meta["epoch_bests"] = epoch_bests
-
-    Conv = np.zeros(MaxGen)
-    ProgressInterval = max(1, MaxGen // 50)
-    ProgressFailed = False
-
-    # ---- initial population (registered: it is real information) ----
-    X = rng.integers(0, ND, size=(NVar, NP)).astype(float)
-    cost, viol, feas = evaluate_population(_discretize(X, ND), problem, cache)
-    n_evals += NP
-
-    ib = _best_index(cost, viol, policy)
-    EpochCost, EpochViol = float(cost[ib]), float(viol[ib])
-    GlobalSol = _discretize(X[:, ib], ND)
-    GlobalCost, GlobalViol = EpochCost, EpochViol
-    nfe_best = n_evals
-
-    def _partial(G):
-        pos = problem["InitialD"].copy()
-        pos[problem["VariablePipes"]] = problem["D"][GlobalSol]
-        conv = np.full(MaxGen, np.nan)
-        conv[:G] = Conv[:G]
-        return (float(GlobalCost), pos, conv, bool(GlobalViol == 0.0))
-
-    idx_all = np.arange(NP)
-
-    for G in range(MaxGen):
-        # ---- cancellation check ----
-        if cancel_callback is not None and cancel_callback():
-            epoch_bests.append(
-                float(EpochCost) if EpochViol == 0.0 else float("inf"))
-            _record_meta()
-            raise DECancelled(
-                "DE execution was cancelled by the user.", partial=_partial(G)
-            )
-
-        ibest = _best_index(cost, viol, policy)
-        Xbest = X[:, ibest]
-
-        # ---- mutation ----
-        V = np.empty_like(X)
-        for i in range(NP):
-            others = idx_all[idx_all != i]
-            if strategy == "rand/1/bin":
-                r1, r2, r3 = rng.choice(others, size=3, replace=False)
-                V[:, i] = X[:, r1] + F * (X[:, r2] - X[:, r3])
-            elif strategy == "best/1/bin":
-                r1, r2 = rng.choice(others, size=2, replace=False)
-                V[:, i] = Xbest + F * (X[:, r1] - X[:, r2])
-            else:                                  # current-to-best/1/bin
-                r1, r2 = rng.choice(others, size=2, replace=False)
-                V[:, i] = (X[:, i] + F * (Xbest - X[:, i])
-                           + F * (X[:, r1] - X[:, r2]))
-
-        # ---- binomial crossover (>= 1 gene from the mutant) ----
-        mask = rng.random((NVar, NP)) < CR
-        mask[rng.integers(0, NVar, size=NP), idx_all] = True
-        U = np.where(mask, V, X)
-
-        # ---- bound handling: re-draw out-of-range genes uniformly ----
-        bad = (U < 0.0) | (U > ND - 1)
-        if bad.any():
-            U[bad] = rng.uniform(0.0, ND - 1, size=int(bad.sum()))
-
-        # ---- evaluate trials and select (Deb's rules, ties accepted) ----
-        cost_t, viol_t, _ = evaluate_population(
-            _discretize(U, ND), problem, cache
-        )
-        n_evals += NP
-        for i in range(NP):
-            if not policy(cost[i], viol[i], cost_t[i], viol_t[i]):
-                X[:, i] = U[:, i]
-                cost[i], viol[i] = cost_t[i], viol_t[i]
-
-        # ---- update epoch / global bests ----
-        epoch_improved = False
-        ib = _best_index(cost, viol, policy)
-        if policy(cost[ib], viol[ib], EpochCost, EpochViol):
-            EpochCost, EpochViol = float(cost[ib]), float(viol[ib])
-            epoch_improved = True
-            if policy(EpochCost, EpochViol,
-                                  GlobalCost, GlobalViol):
-                GlobalCost, GlobalViol = EpochCost, EpochViol
-                GlobalSol = _discretize(X[:, ib], ND)
-                nfe_best = n_evals
-
-        Conv[G] = GlobalCost
-
-        # ---- stagnation detection / restart ----
-        stall = 0 if epoch_improved else stall + 1
-        if (rs_on and stall >= patience
-                and len(restart_gens) < max_restarts
-                and (MaxGen - (G + 1)) > patience):
-            restart_gens.append(G + 1)
-            epoch_bests.append(
-                float(EpochCost) if EpochViol == 0.0 else float("inf"))
-            if perturb:
-                X = np.tile(GlobalSol[:, None].astype(float), (1, NP))
-                m = rng.random((NVar, NP)) < perturb_rate
-                X[m] = rng.integers(0, ND, size=int(m.sum()))
-                X[:, 0] = GlobalSol
-            else:
-                X = rng.integers(0, ND, size=(NVar, NP)).astype(float)
-                if keep_best:
-                    X[:, 0] = GlobalSol
-            cost, viol, feas = evaluate_population(
-                _discretize(X, ND), problem, cache
-            )
-            n_evals += NP
-            ib = _best_index(cost, viol, policy)
-            EpochCost, EpochViol = float(cost[ib]), float(viol[ib])
-            if policy(EpochCost, EpochViol,
-                                  GlobalCost, GlobalViol):
-                GlobalCost, GlobalViol = EpochCost, EpochViol
-                GlobalSol = _discretize(X[:, ib], ND)
-                nfe_best = n_evals
-            stall = 0
-
-        if progress_callback is not None and not ProgressFailed:
-            if (G == 0) or ((G % ProgressInterval) == 0) or (G == MaxGen - 1):
-                try:
-                    progress_callback({
-                        "Algorithm": "DE",
-                        "Generation": G + 1,
-                        "MaxGenerations": MaxGen,
-                        "BestCost": float(Conv[G]),
-                        "Feasible": bool(GlobalViol == 0.0),
-                        "Convergence": Conv[: G + 1].copy(),
-                        "NFE": n_evals,
-                        "Restarts": len(restart_gens),
-                        "RestartGens": list(restart_gens),
-                    })
-                except Exception as e:
-                    print(f"[run_de] progress_callback error: {e}")
-                    ProgressFailed = True
-
-    epoch_bests.append(
-        float(EpochCost) if EpochViol == 0.0 else float("inf"))
-    _record_meta()
-
-    full_position = problem["InitialD"].copy()
-    full_position[problem["VariablePipes"]] = problem["D"][GlobalSol]
-
-    return GlobalCost, full_position, Conv, GlobalViol == 0.0
 
 ALGORITHM_META = {
+    "api_version": 2,
     "short_id": "DE",
     "display_name": "DE",
     "category": "Differential Evolution",
     "paper_faithful": False,
     "description": (
-        "Standard DE/rand/1/bin with Deb's constraint tournament "
-        "(feasible-first, cost-second) and re-draw bound handling. "
-        "Three mutation strategies available."
+        "Standard differential evolution with three mutation strategies, "
+        "binomial crossover, redraw boundary handling, and the configured "
+        "constraint comparison policy."
     ),
     "references": [
-        "Storn, R., and Price, K. (1995). \"Differential Evolution - "
-        "A Simple and Efficient Adaptive Scheme for Global "
-        "Optimization over Continuous Space.\" Technical Report "
-        "TR-95-012, ICSI, Berkeley, CA.",
+        "Storn, R., and Price, K. (1995). Differential Evolution - "
+        "A Simple and Efficient Adaptive Scheme for Global Optimization "
+        "over Continuous Space. Technical Report TR-95-012, ICSI, Berkeley, CA.",
         "Suribabu (2010) informed parameter guidance (F=0.5, CR=0.3).",
     ],
     "notes": (
-        "NOT a faithful reproduction of Suribabu (2010).  Uses "
-        "Deb's constraint tournament instead of the paper's fixed "
-        "penalty; re-draw bound handling instead of clip; supports "
-        "three mutation strategies while the paper only uses "
-        "rand/1/bin."
+        "NOT a faithful reproduction of Suribabu (2010). Uses the Host "
+        "constraint policy rather than the paper's fixed penalty; redraw "
+        "boundary handling rather than clipping; and supports three "
+        "mutation strategies."
     ),
     "constraint_policy": "deb_prefers",
     "params": [
@@ -291,8 +317,9 @@ ALGORITHM_META = {
             "display_name": "Differential weight (F)",
             "type": "float",
             "default": 0.5,
-            "min": 0.0, "max": 2.0, "step": 0.05,
-            "maps_to": ("DE", "F"),
+            "min": 0.0,
+            "max": 2.0,
+            "maps_to": "DE.F",
             "description": (
                 "Scale applied to the differential vector in mutation."
             ),
@@ -303,12 +330,11 @@ ALGORITHM_META = {
             "display_name": "Crossover rate (CR)",
             "type": "float",
             "default": 0.3,
-            "min": 0.0, "max": 1.0, "step": 0.05,
-            "maps_to": ("DE", "CR"),
+            "min": 0.0,
+            "max": 1.0,
+            "maps_to": "DE.CR",
             "description": (
-                "Probability that each gene is taken from the mutant. "
-                "Low values suit separable problems such as pipe "
-                "sizing; try a DE_CR sweep."
+                "Probability that each gene is taken from the mutant."
             ),
         },
         {
@@ -317,11 +343,13 @@ ALGORITHM_META = {
             "display_name": "Mutation strategy",
             "type": "choice",
             "default": "rand/1/bin",
-            "choices": ["rand/1/bin", "best/1/bin",
-                        "current-to-best/1/bin"],
-            "maps_to": ("DE", "Strategy"),
-            "description": "DE mutation scheme.",
-            "constraint_policy": "deb_prefers",
+            "choices": [
+                "rand/1/bin",
+                "best/1/bin",
+                "current-to-best/1/bin",
+            ],
+            "maps_to": "DE.Strategy",
+            "description": "Differential Evolution mutation scheme.",
         },
     ],
 }

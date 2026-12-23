@@ -1,298 +1,273 @@
-"""Genetic algorithm – mirror of runGA.m (cache, callbacks omitted)."""
+"""Genetic algorithm implemented against the public Algorithm API v2."""
+
+from __future__ import annotations
 
 import numpy as np
 
-from ..optimization.evaluate import evaluate_population
-from ..optimization.policies import get_policy
-
-# =====================================================================
-#  GA-internal helpers (previously in separate modules)
-# =====================================================================
-
-def _selection_tournament(cost, viol, n, tournament_size, rng, policy):
-    chosen = []
-    for _ in range(n):
-        contestants = rng.integers(0, len(cost), size=tournament_size)
-        best = contestants[0]
-        for c in contestants[1:]:
-            if policy(cost[c], viol[c], cost[best], viol[best]):
-                best = c
-        chosen.append(int(best))
-    return np.asarray(chosen, dtype=int)
-
-
-def selection_roulette(fitness, n_select, rng):
-    """Standard roulette-wheel selection with replacement."""
-    prob = fitness / fitness.sum()
-    cum = np.cumsum(prob)
-    r = rng.random(n_select)
-    return np.clip(np.searchsorted(cum, r, side="left"), 0, len(cum) - 1)
-
-
-def _calculate_fitness(cost, viol):
-    """Violation-weighted fitness for roulette selection.
-
-    Feasible designs get 1/cost; infeasible get 1/((1+viol)*cost).
-    This is Deb's-style fitness shaping and is preserved verbatim for
-    backward compatibility.
-
-    **Known limitation:** this function is not parameterized by the
-    configured constraint policy.  If you select ``fixed_penalty_prefers``
-    or ``simple_cost_only_prefers`` **and** use roulette selection, the
-    fitness shaping here still applies a Deb's-style violation penalty.
-    For full policy sensitivity, use tournament selection (``ga_sel =
-    "tournament"``).  This is documented in ``docs/algorithms.md``.
-    """
-    scale = np.where(viol == 0, 1.0, 1.0 / (1.0 + viol))
-    return scale / np.maximum(cost, 1e-9)
-
+from ..algorithm_api.context import AlgorithmContext, OptimizationCancelled
 class GACancelled(Exception):
-    """Raised when the GA is cancelled via cancel_callback.
+    """Backward-compatible legacy GA cancellation exception.
 
-    ``partial`` is ``(score, full_position, convergence, feasible)`` with
-    the best-so-far design, or ``None`` if cancelled before the first
-    generation finished.  ``convergence`` has length MaxGen, padded with
-    NaN for the generations that never ran.
+    API v2 algorithms use AlgorithmContext and raise OptimizationCancelled.
+    This exception remains available for legacy callers and integrations
+    that still import the historical GA cancellation type.
     """
+
     def __init__(self, message="GA execution was cancelled by the user.",
                  partial=None):
         super().__init__(message)
         self.partial = partial
 
-def run_ga(problem, config,
-           progress_callback=None, cancel_callback=None, meta=None):
-    """Run GA.
 
-    progress_callback : callable(info_dict) or None
-        Called at selected generations with keys:
-        Algorithm, Generation, MaxGenerations, BestCost, Feasible,
-        Convergence (np.ndarray of length G+1)
-    meta : dict or None
-        If given, ``meta["restart_gens"]`` is filled with the generation
-        numbers (1-based) after which a restart happened.
-    cancel_callback : callable() -> bool or None
-        If it returns True, raises ``GACancelled`` (carrying the
-        best-so-far result in ``.partial`` when one exists).
+from ..algorithm_api.models import (
+    AlgorithmConfig,
+    AlgorithmResult,
+    ConvergenceHistory,
+    EvaluationResult,
+    OptimizationProblem,
+)
 
-    Returns
-    -------
-    score : float
-    full_position : np.ndarray
-    convergence : np.ndarray (length MaxGen)
-    feasible : bool
-    """
-    rng = (
-        np.random.default_rng(config.Seed)
-        if config.Seed is not None
-        else np.random.default_rng()
+
+def _selection_tournament(evaluations, n, tournament_size, rng, evaluator):
+    """Select population indices using the active evaluator policy."""
+    chosen = np.empty(n, dtype=np.int64)
+    for index in range(n):
+        contestants = rng.integers(0, len(evaluations), size=tournament_size)
+        best = int(contestants[0])
+        for candidate in contestants[1:]:
+            candidate = int(candidate)
+            if evaluator.prefers(evaluations[candidate], evaluations[best]):
+                best = candidate
+        chosen[index] = best
+    return chosen
+
+
+def selection_roulette(fitness, n_select, rng):
+    """Standard roulette-wheel selection with replacement."""
+    total = float(np.sum(fitness))
+    if not np.isfinite(total) or total <= 0:
+        return rng.integers(0, len(fitness), size=n_select)
+    probabilities = fitness / total
+    cumulative = np.cumsum(probabilities)
+    draws = rng.random(n_select)
+    return np.clip(
+        np.searchsorted(cumulative, draws, side="left"),
+        0,
+        len(cumulative) - 1,
     )
 
-    NS = config.NS
-    policy = get_policy(config.constraint_policy)
-    MaxGen = config.MaxGen
-    NVar = len(problem["VariablePipes"])
-    ND = len(problem["D"])
-    Pc = config.GA.Pc
-    Pm = config.GA.Pm
 
-    cache = config.Cache if config.Cache is not None else {}
+def _calculate_fitness(evaluations):
+    """Preserve the historical Deb-shaped roulette fitness."""
+    costs = np.asarray([item.cost for item in evaluations], dtype=float)
+    violations = np.asarray(
+        [item.violation for item in evaluations], dtype=float
+    )
+    scale = np.where(
+        violations == 0.0,
+        1.0,
+        1.0 / (1.0 + violations),
+    )
+    fitness = scale / np.maximum(costs, 1e-9)
+    fitness[~np.isfinite(fitness)] = 0.0
+    return fitness
 
-    # ---- evaluation accounting (NFE) ----
-    cache0 = len(cache)       # unique simulations = cache growth in this run
-    n_evals = 0               # candidate evaluations requested
-    nfe_best = 0              # NFE at which the final best was first found
 
-    def _record_meta():
-        if meta is not None:
-            meta["nfe"] = n_evals
-            meta["n_sim"] = len(cache) - cache0
-            meta["nfe_to_best"] = nfe_best
+def _best_index(evaluations, evaluator):
+    best = 0
+    for index in range(1, len(evaluations)):
+        if evaluator.prefers(evaluations[index], evaluations[best]):
+            best = index
+    return best
 
-    Pop = rng.integers(0, ND, size=(NVar, NS))
-    cost, viol, feas = evaluate_population(Pop, problem, cache)
-    n_evals += NS
 
-    Conv = np.zeros(MaxGen)
-    BestSolEver, BestCostEver, BestViolEver = None, np.inf, np.inf
-    BestUnfSol, BestUnfCost = None, np.inf
+def run_ga(
+    problem: OptimizationProblem,
+    config: AlgorithmConfig,
+    *,
+    evaluator,
+    context: AlgorithmContext,
+) -> AlgorithmResult:
+    """Run the integer-coded genetic algorithm through API v2.
 
-    GlobalSol, GlobalCost, GlobalViol = None, np.inf, np.inf
+    All hydraulic evaluation and candidate comparison are delegated to
+    the Host-owned Evaluator. Randomness, progress, and cancellation are
+    supplied by AlgorithmContext.
+    """
+    if not isinstance(problem, OptimizationProblem):
+        raise TypeError("problem must be an OptimizationProblem.")
+    if not isinstance(config, AlgorithmConfig):
+        raise TypeError("config must be an AlgorithmConfig.")
+    if not isinstance(context, AlgorithmContext):
+        raise TypeError("context must be an AlgorithmContext.")
 
-    ProgressInterval = max(1, MaxGen // 50)
-    ProgressFailed = False
+    params = config.params
+    population_size = config.population_size
+    max_generations = config.max_generations
+    n_variables = problem.n_variable_pipes
+    n_diameters = problem.n_diameters
 
-    # ---- restart-on-stagnation (disabled => no extra RNG use) ----
-    rs = getattr(config, "Restart", None)
-    rs_on = bool(rs is not None and rs.Enabled)
-    patience = int(rs.Patience) if rs_on else 0
-    max_restarts = int(rs.MaxRestarts) if rs_on else 0
-    keep_best = bool(rs_on and rs.KeepBest)
-    perturb = bool(rs_on and rs.Mode == "perturb")
-    perturb_rate = float(rs.PerturbRate) if rs_on else 0.0
-    restart_gens = []
-    epoch_bests = []          # best feasible cost of each epoch (inf = none)
-    stall = 0
-    if meta is not None:
-        meta["restart_gens"] = restart_gens
-        meta["epoch_bests"] = epoch_bests
+    crossover_probability = float(params["ga_pc"])
+    mutation_probability = float(params["ga_pm"])
+    selection = params["ga_sel"]
+    tournament_size = int(params["ga_tournament_size"])
 
-    for G in range(MaxGen):
-        # ---- cancellation check ----
-        if cancel_callback is not None and cancel_callback():
-            partial = None
-            epoch_bests.append(float(BestCostEver))
-            _record_meta()
-            if GlobalSol is not None:        # at least one generation done
-                pos = problem["InitialD"].copy()
-                pos[problem["VariablePipes"]] = problem["D"][GlobalSol]
-                conv = np.full(MaxGen, np.nan)
-                conv[:G] = Conv[:G]
-                partial = (float(GlobalCost), pos, conv,
-                           bool(GlobalViol == 0.0))
-            raise GACancelled(
-                "GA execution was cancelled by the user.", partial=partial
-            )
+    if selection not in ("tournament", "roulette"):
+        raise ValueError("ga_sel must be 'tournament' or 'roulette'.")
+    if tournament_size < 2:
+        raise ValueError("ga_tournament_size must be at least 2.")
 
-        # ---- selection ----
-        if config.GA.Selection == "tournament":
-            sel = _selection_tournament(
-                cost, viol, NS, config.GA.TournamentSize, rng, policy
+    rng = context.rng
+    population = rng.integers(
+        0, n_diameters, size=(n_variables, population_size),
+        dtype=np.int64,
+    )
+    evaluations = evaluator.evaluate_population(population)
+
+    best_candidate = None
+    best_evaluation = None
+    nfe_to_best = 0
+
+    best_cost = np.full(max_generations, np.inf, dtype=float)
+    best_violation = np.full(max_generations, 1e8, dtype=float)
+    best_feasible = np.zeros(max_generations, dtype=bool)
+
+    progress_interval = max(1, max_generations // 50)
+
+    for generation_index in range(max_generations):
+        try:
+            context.check_cancelled()
+        except OptimizationCancelled as exc:
+            if best_evaluation is not None:
+                completed = generation_index
+                exc.partial_result = AlgorithmResult(
+                    best_candidate=best_candidate,
+                    best_evaluation=best_evaluation,
+                    convergence=ConvergenceHistory(
+                        best_cost=best_cost[:completed],
+                        best_violation=best_violation[:completed],
+                        best_feasible=best_feasible[:completed],
+                    ),
+                    diagnostics={
+                        "algorithm_specific": {
+                            "nfe_to_best": int(nfe_to_best),
+                        }
+                    },
+                )
+            raise
+
+        if selection == "tournament":
+            selected = _selection_tournament(
+                evaluations,
+                population_size,
+                tournament_size,
+                rng,
+                evaluator,
             )
         else:
-            sel = selection_roulette(
-                _calculate_fitness(cost, viol), NS, rng
+            selected = selection_roulette(
+                _calculate_fitness(evaluations),
+                population_size,
+                rng,
             )
-        MatingPool = Pop[:, sel].copy()
 
-        # ---- single-point crossover on pairs ----
-        NewPop = MatingPool.copy()
-        for i in range(0, NS - 1, 2):
-            if rng.random() < Pc and NVar > 1:
-                cp = int(rng.integers(1, NVar))
-                NewPop[:cp, i], NewPop[:cp, i + 1] = (
-                    MatingPool[:cp, i].copy(),
-                    MatingPool[:cp, i + 1].copy(),
+        mating_pool = population[:, selected].copy()
+        offspring = mating_pool.copy()
+
+        # Single-point crossover on pairs.
+        for index in range(0, population_size - 1, 2):
+            if (
+                n_variables > 1
+                and rng.random() < crossover_probability
+            ):
+                crossover_point = int(rng.integers(1, n_variables))
+                left = mating_pool[:, index].copy()
+                right = mating_pool[:, index + 1].copy()
+                offspring[:crossover_point, index] = left[:crossover_point]
+                offspring[crossover_point:, index] = right[crossover_point:]
+                offspring[:crossover_point, index + 1] = right[:crossover_point]
+                offspring[crossover_point:, index + 1] = left[crossover_point:]
+
+        # Uniform-reset mutation.
+        mutation_mask = rng.random(offspring.shape) < mutation_probability
+        mutation_count = int(np.count_nonzero(mutation_mask))
+        if mutation_count:
+            offspring[mutation_mask] = rng.integers(
+                0, n_diameters, size=mutation_count,
+            )
+
+        # Preserve the global incumbent after the first completed generation.
+        if best_candidate is not None:
+            offspring[:, 0] = best_candidate
+
+        population = offspring
+        evaluations = evaluator.evaluate_population(population)
+
+        generation_best_index = _best_index(evaluations, evaluator)
+        generation_best_evaluation = evaluations[generation_best_index]
+        if (
+            best_evaluation is None
+            or evaluator.prefers(
+                generation_best_evaluation, best_evaluation
+            )
+        ):
+            best_candidate = population[:, generation_best_index].copy()
+            best_evaluation = generation_best_evaluation
+            nfe_to_best = int(evaluator.nfe)
+
+        best_cost[generation_index] = float(best_evaluation.cost)
+        best_violation[generation_index] = float(best_evaluation.violation)
+        best_feasible[generation_index] = bool(best_evaluation.feasible)
+
+        generation = generation_index + 1
+        if (
+            generation == 1
+            or generation % progress_interval == 0
+            or generation == max_generations
+        ):
+            try:
+                context.report_progress(
+                    generation=generation,
+                    max_generations=max_generations,
+                    metrics={
+                        "best_cost": float(best_evaluation.cost),
+                        "best_violation": float(best_evaluation.violation),
+                        "feasible": bool(best_evaluation.feasible),
+                        "nfe": int(evaluator.nfe),
+                        "convergence": best_cost[:generation].tolist(),
+                    },
                 )
-                NewPop[cp:, i], NewPop[cp:, i + 1] = (
-                    MatingPool[cp:, i + 1].copy(),
-                    MatingPool[cp:, i].copy(),
-                )
+            except Exception:
+                # Progress reporting is observational and must not alter
+                # optimization semantics.
+                pass
 
-        # ---- uniform mutation ----
-        for i in range(NS):
-            for j in range(NVar):
-                if rng.random() < Pm:
-                    NewPop[j, i] = int(rng.integers(0, ND))
+    return AlgorithmResult(
+        best_candidate=best_candidate,
+        best_evaluation=best_evaluation,
+        convergence=ConvergenceHistory(
+            best_cost=best_cost,
+            best_violation=best_violation,
+            best_feasible=best_feasible,
+        ),
+        diagnostics={
+            "algorithm_specific": {
+                "nfe_to_best": int(nfe_to_best),
+            }
+        },
+    )
 
-        # ---- elitism ----
-        if BestSolEver is not None:
-            NewPop[:, 0] = BestSolEver
-        elif BestUnfSol is not None:
-            NewPop[:, 0] = BestUnfSol
-
-        Pop = NewPop
-        cost, viol, feas = evaluate_population(Pop, problem, cache)
-        n_evals += NS
-
-        # ---- update epoch bests ----
-        epoch_improved = False
-        f_idx = np.where(feas)[0]
-        if f_idx.size:
-            k = int(f_idx[np.argmin(cost[f_idx])])
-            if cost[k] < BestCostEver:
-                BestCostEver, BestSolEver = cost[k], Pop[:, k].copy()
-                epoch_improved = True
-
-        iv = int(np.argmin(viol))
-        if viol[iv] < BestViolEver:
-            BestViolEver = viol[iv]
-            BestUnfSol = Pop[:, iv].copy()
-            BestUnfCost = cost[iv]
-            epoch_improved = True
-
-        if BestSolEver is not None:
-            eCost, eViol = BestCostEver, 0.0
-        else:
-            eCost, eViol = BestUnfCost, BestViolEver
-
-        if policy(eCost, eViol, GlobalCost, GlobalViol):
-            GlobalSol = (
-                BestSolEver if BestSolEver is not None else BestUnfSol
-            ).copy()
-            GlobalCost, GlobalViol = eCost, eViol
-            nfe_best = n_evals
-
-        Conv[G] = GlobalCost
-
-        # ---- stagnation detection / restart ----
-        stall = 0 if epoch_improved else stall + 1
-        if (rs_on and stall >= patience
-                and len(restart_gens) < max_restarts
-                and (MaxGen - (G + 1)) > patience):
-            restart_gens.append(G + 1)
-            epoch_bests.append(float(BestCostEver))
-            if perturb:
-                # copies of the best design, each gene re-drawn with
-                # probability `perturb_rate`; column 0 keeps the best intact
-                Pop = np.tile(GlobalSol[:, None], (1, NS))
-                mask = rng.random((NVar, NS)) < perturb_rate
-                Pop[mask] = rng.integers(0, ND, size=int(mask.sum()))
-                Pop[:, 0] = GlobalSol
-            else:
-                Pop = rng.integers(0, ND, size=(NVar, NS))
-            BestSolEver, BestCostEver, BestViolEver = None, np.inf, np.inf
-            BestUnfSol, BestUnfCost = None, np.inf
-            if keep_best or perturb:
-                Pop[:, 0] = GlobalSol
-                if GlobalViol == 0.0:
-                    BestSolEver = GlobalSol.copy()
-                    BestCostEver, BestViolEver = GlobalCost, 0.0
-                else:
-                    BestUnfSol = GlobalSol.copy()
-                    BestUnfCost, BestViolEver = GlobalCost, GlobalViol
-            cost, viol, feas = evaluate_population(Pop, problem, cache)
-            n_evals += NS
-            stall = 0
-
-        if progress_callback is not None and not ProgressFailed:
-            if (G == 0) or ((G % ProgressInterval) == 0) or (G == MaxGen - 1):
-                try:
-                    progress_callback({
-                        "Algorithm": "GA",
-                        "Generation": G + 1,
-                        "MaxGenerations": MaxGen,
-                        "BestCost": float(Conv[G]),
-                        "Feasible": bool(GlobalViol == 0.0),
-                        "Convergence": Conv[: G + 1].copy(),
-                        "NFE": n_evals,
-                        "Restarts": len(restart_gens),
-                        "RestartGens": list(restart_gens),
-                    })
-                except Exception as e:
-                    print(f"[run_ga] progress_callback error: {e}")
-                    ProgressFailed = True
-
-    epoch_bests.append(float(BestCostEver))
-    _record_meta()
-
-    full_position = problem["InitialD"].copy()
-    full_position[problem["VariablePipes"]] = problem["D"][GlobalSol]
-
-    return GlobalCost, full_position, Conv, GlobalViol == 0.0
-
-# =====================================================================
-#  Algorithm metadata (consumed by the GUI, CLI, and plugin system)
-# =====================================================================
 
 ALGORITHM_META = {
+    "api_version": 2,
     "short_id": "GA",
     "display_name": "GA",
     "category": "Genetic Algorithm",
     "paper_faithful": False,
     "description": (
-        "Standard integer-coded GA with tournament or roulette "
-        "selection, one-point crossover, uniform-reset mutation, "
-        "and one elite."
+        "Integer-coded genetic algorithm with tournament or roulette "
+        "selection, one-point crossover, uniform-reset mutation, and "
+        "one elite individual."
     ),
     "references": [
         "Holland, J. H. (1975). Adaptation in Natural and Artificial "
@@ -302,13 +277,6 @@ ALGORITHM_META = {
         "Simpson, Dandy & Murphy (1994) is the closest published "
         "Simple-GA benchmark reference; see docs/algorithms.md.",
     ],
-    "notes": (
-        "NOT a faithful reproduction of Simpson et al. (1994) "
-        "(binary coding + bitwise mutation) or Dandy et al. (1996) "
-        "(adds Gray codes + adjacency mutation + variable power "
-        "scaling).  Uses integer coding and uniform-reset mutation. "
-        "See docs/algorithms.md."
-    ),
     "constraint_policy": "deb_prefers",
     "params": [
         {
@@ -317,11 +285,10 @@ ALGORITHM_META = {
             "display_name": "Crossover probability (Pc)",
             "type": "float",
             "default": 0.8,
-            "min": 0.0, "max": 1.0, "step": 0.05,
-            "maps_to": ("GA", "Pc"),
-            "description": (
-                "Probability that a mating pair undergoes crossover."
-            ),
+            "min": 0.0,
+            "max": 1.0,
+            "maps_to": "GA.Pc",
+            "description": "Probability that a mating pair undergoes crossover.",
         },
         {
             "key": "ga_pm",
@@ -329,12 +296,10 @@ ALGORITHM_META = {
             "display_name": "Mutation probability (Pm)",
             "type": "float",
             "default": 0.03,
-            "min": 0.0, "max": 1.0, "step": 0.01,
-            "maps_to": ("GA", "Pm"),
-            "description": (
-                "Per-gene probability of resetting to a random "
-                "diameter index."
-            ),
+            "min": 0.0,
+            "max": 1.0,
+            "maps_to": "GA.Pm",
+            "description": "Per-gene probability of resetting to a random diameter index.",
         },
         {
             "key": "ga_sel",
@@ -343,8 +308,19 @@ ALGORITHM_META = {
             "type": "choice",
             "default": "tournament",
             "choices": ["tournament", "roulette"],
-            "maps_to": ("GA", "Selection"),
+            "maps_to": "GA.Selection",
             "description": "Parent selection operator.",
+        },
+        {
+            "key": "ga_tournament_size",
+            "name": "TournamentSize",
+            "display_name": "Tournament size",
+            "type": "int",
+            "default": 3,
+            "min": 2,
+            "max": 20,
+            "maps_to": "GA.TournamentSize",
+            "description": "Number of candidates competing in each tournament.",
         },
     ],
 }

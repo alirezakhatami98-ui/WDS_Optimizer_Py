@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- Removed the shared Restart-on-stagnation feature from built-in
+  algorithms, the public configuration/API, GUI, experiment results,
+  statistics, and reports. SADE's independent `StagnationMax`
+  safeguard remains available.
+- New snapshots and history entries no longer write restart settings or
+  restart-history fields. Older snapshots/history entries containing
+  those fields remain readable; the obsolete values are ignored.
+
 ### Added
 
 #### Plugin sandbox, M1 (opt-in)

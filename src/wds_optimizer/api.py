@@ -41,7 +41,6 @@ from wds_optimizer.algorithms.config import (
     DEConfig,
     GAConfig,
     PSOConfig,
-    RestartConfig,
     SADEConfig,
     build_algorithm_config,
 )
@@ -222,6 +221,7 @@ def _build_evaluator(
     *,
     constraint_policy: str = "deb_prefers",
     cancellation_check: Callable[[], None] | None = None,
+    result_cache: dict | None = None,
 ) -> Evaluator:
     """Build the public API v2 problem and its private Evaluator.
 
@@ -256,6 +256,7 @@ def _build_evaluator(
             runtime,
             constraint_policy=constraint_policy,
             cancellation_check=cancellation_check,
+            result_cache=result_cache,
         )
 
     except BaseException:
@@ -330,7 +331,6 @@ class OptimizationRequest:
     pso:     PSOConfig     | None = None
     de:      DEConfig      | None = None
     sade:    SADEConfig    | None = None
-    restart: RestartConfig | None = None
 
     # ---- Fixed pipes ----
     # Sequence[int] = 0-based indices (API form)
@@ -515,7 +515,6 @@ class OptimizationResult:
                     "NFE_to_best": r.nfe_to_best,
                     "Time_s": (f"{r.execution_time:.3f}"
                                if np.isfinite(r.execution_time) else ""),
-                    "Restarts": len(getattr(r, "restart_gens", [])),
                     "Error": r.error_message,
                 })
         buf = io.StringIO()
@@ -610,8 +609,6 @@ def _build_algorithm_config(request: OptimizationRequest) -> AlgorithmConfig:
         cfg.DE = replace(request.de)
     if request.sade is not None:
         cfg.SADE = replace(request.sade)
-    if request.restart is not None:
-        cfg.Restart = replace(request.restart)
     return cfg
 
 
@@ -640,12 +637,6 @@ def _request_to_config_dict(request: OptimizationRequest) -> dict:
         "sade_conv": cfg.SADE.UseConvergence,
         "sade_tol": cfg.SADE.Tol,
         "sade_stag": cfg.SADE.StagnationMax,
-        "rs_enabled": cfg.Restart.Enabled,
-        "rs_patience": cfg.Restart.Patience,
-        "rs_max": cfg.Restart.MaxRestarts,
-        "rs_keep_best": cfg.Restart.KeepBest,
-        "rs_mode": cfg.Restart.Mode,
-        "rs_perturb": cfg.Restart.PerturbRate,
         "constraint_policy": request.constraint_policy,  # ← NEW
     }
 

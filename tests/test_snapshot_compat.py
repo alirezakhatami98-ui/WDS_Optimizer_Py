@@ -105,8 +105,6 @@ def _config():
         "sade_fmin": 0.1, "sade_fmax": 0.9,
         "sade_crmin": 0.1, "sade_crmax": 0.9,
         "sade_conv": True, "sade_tol": 1e-6, "sade_stag": 300,
-        "rs_enabled": False, "rs_patience": 30, "rs_max": 3,
-        "rs_keep_best": False, "rs_mode": "perturb", "rs_perturb": 0.3,
     }
 
 def _old_shape_snapshot_dict() -> dict:
@@ -274,6 +272,10 @@ def test_old_snapshot_preserves_run_records():
     assert r.status == "Success"
     assert r.score == pytest.approx(100.0)
     assert r.feasible is True
+    # Legacy Restart keys are ignored; the current result model has no fields.
+    assert not hasattr(r, "restart_gens")
+    assert not hasattr(r, "epoch_bests")
+    assert not hasattr(restored, "restart")
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +287,13 @@ def test_new_snapshot_roundtrip_preserves_all_constraints():
     exp = _minimal_experiment(with_constraint_fields=True)
     snap = _problem_snapshot(with_pmax_vmin=True)
     data = _roundtrip_dict(_build_snapshot(exp, snap))
+
+    # New snapshots must not serialize removed Restart fields.
+    assert "restart" not in data["experiment"]
+    saved_run = data["experiment"]["runs"]["GA"][0]
+    assert "restart_gens" not in saved_run
+    assert "epoch_bests" not in saved_run
+    assert not any(key.startswith("rs_") for key in data["config"])
 
     # Spot-check the dict we just saved
     assert data["problem"]["Pmin"] == pytest.approx(30.0)

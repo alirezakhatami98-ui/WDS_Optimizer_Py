@@ -440,7 +440,8 @@ def test_sandbox_sources_never_use_pickle_or_multiprocessing():
 def clean_plugins(tmp_path, monkeypatch):
     pdir = tmp_path / "plugins"
     pdir.mkdir()
-    monkeypatch.setenv("WDS_OPTIMIZER_PLUGINS_DIR", str(pdir))
+    monkeypatch.setenv("WDS_OPTIMIZER_PLUGINS_DIR", str(pdir))  # legacy path: ignored
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "wds-data"))
     plugins_mod._reset_for_tests()
     yield pdir
     plugins_mod._reset_for_tests()
@@ -900,8 +901,9 @@ def test_unapproved_plugin_is_pending_and_never_executed(
     assert result.status == "pending" and result.sha256
     assert not marker.exists()
     assert "Sbx" not in ALGORITHM_REGISTRY
-    report = plugins_mod.discover_plugins()
-    assert [Path(p).name for p, _ in report.pending] == ["p.py"]
+    report = plugins_mod.restore_registered_plugins()
+    assert report.pending == []
+    assert report.loaded == []
     assert not marker.exists()
 
 
@@ -934,13 +936,18 @@ def test_inspection_is_cached_and_edit_requires_new_approval(
     assert plugins_mod.load_plugin_from_file(f).status == "pending"
 
 
-def test_discovery_after_trust_loads_the_plugin(sandboxed):
+def test_manifest_restore_after_approval_loads_the_plugin(sandboxed):
     f = sandboxed / "p.py"
     f.write_text(VALID_META + VALID_RUN)
-    assert plugins_mod.discover_plugins().pending
-    plugins_mod.trust_plugin(f)
+    registered = plugins_mod.register_plugin(f)
+    assert registered.status == "pending"
+    assert "Sbx" not in ALGORITHM_REGISTRY
+
+    approved = plugins_mod.approve_registered_plugin(f)
+    assert approved.status == "loaded"
+
     plugins_mod.reset_plugins()
-    report = plugins_mod.discover_plugins()
+    report = plugins_mod.restore_registered_plugins()
     assert report.loaded == ["Sbx"] and not report.pending
 
 
@@ -1008,11 +1015,16 @@ def test_cli_load_requires_approval_and_trust_command(
 
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
     rc = cli.main(["plugins", "load", str(src)])
-    assert rc != 0 and "ALGORITHM_REGISTRY" not in capsys.readouterr().out
-    assert "CliP" not in ALGORITHM_REGISTRY            # copied, not run
+    load_output = capsys.readouterr().out
+    assert rc == 0
+    assert "Registered 'CliP'" in load_output
+    assert "Execution is still disabled" in load_output
+    assert "CliP" not in ALGORITHM_REGISTRY
 
     assert cli.main(["plugins", "list"]) == 0
-    assert "Awaiting approval" in capsys.readouterr().out
+    list_output = capsys.readouterr().out
+    assert "approval required" in list_output
+    assert str(src.resolve()) in list_output
 
-    assert cli.main(["plugins", "trust", "cli_plug.py", "--yes"]) == 0
+    assert cli.main(["plugins", "trust", str(src), "--yes"]) == 0
     assert "CliP" in ALGORITHM_REGISTRY

@@ -99,7 +99,6 @@ paper-reproduction of Suribabu 2010.
 - Bound handling: **re-draw uniform** for out-of-range genes
   (not clip, not boundary reflection)
 - Deb's constraint tournament with ties accepted
-- Restart on stagnation (not in any reference)
 
 **Verified performance.**
 
@@ -138,7 +137,6 @@ as a paper-reproduction of Suribabu 2006.
 - No velocity clamping
 - No inertia decay
 - Deb's constraint tournament with ties accepted
-- Restart on stagnation (not in any reference)
 
 **Verified performance.**
 
@@ -185,7 +183,6 @@ without that caveat.
   not an adjacent-diameter step)
 - Elitism of one individual
 - No fitness scaling, no Gray codes, no adjacency mutation
-- Restart on stagnation (not in any reference)
 
 **Verified performance.**
 
@@ -203,20 +200,6 @@ performance range of a simple GA** and is not evidence of a bug.
 
 If you need the accuracy of an Improved GA, wait for v0.2 (see Roadmap
 below) or use SADE.
-
----
-
-## Restart on stagnation (all four algorithms)
-
-All four algorithms implement an optional restart-on-stagnation
-mechanism.  This is **not described in any of the reference papers**;
-it is an extension of this project.  When the best-so-far design has
-not improved for `Patience` generations, the population is
-re-initialized (either randomly, or by perturbing the current best).
-The all-time best is always preserved.
-
-This mechanism is **off by default**.  It is exposed in the GUI
-sidebar and in `RestartConfig` for CLI/API users.
 
 ---
 
