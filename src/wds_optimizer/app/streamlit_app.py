@@ -548,7 +548,7 @@ def _render_sidebar():
             st.write("")
             if st.button("Manage", key="open_algorithm_manager",
                          width="stretch"):
-                _algorithm_manager_dialog()
+                st.session_state["algorithm_manager_dialog_open"] = True
         if not algo:
             st.caption("Select at least one algorithm.")
 
@@ -1070,10 +1070,17 @@ def _algorithm_manager_dialog() -> None:
                             st.info("The plugin identity changed. Remove this registration and register the source again explicitly.")
                     else:
                         st.warning("Update available. The current file differs from the last validated revision. Refresh it before approval or execution.")
+                elif refresh_state.get("status") == "unchanged" and refresh_state.get("sha256") == current_sha:
+                    enabled_note = (
+                        " This exact revision is also enabled for the current session."
+                        if sid in plugin_ids else ""
+                    )
+                    st.success(
+                        "Up to date — the original source matches the registered SHA-256."
+                        + enabled_note
+                    )
                 elif sid in plugin_ids:
                     st.success("Ready — this exact registered revision is enabled for the current application session.")
-                elif refresh_state.get("status") == "unchanged" and refresh_state.get("sha256") == current_sha:
-                    st.success("Up to date — the original source matches the registered SHA-256.")
                 elif is_plugin_trusted(source):
                     st.info("Ready — this exact SHA-256 has a prior approval. Select Enable to load it in this session.")
                 else:
@@ -4667,6 +4674,12 @@ def main():
     _restore_registered_plugins_if_needed()
 
     actions = _render_sidebar()
+
+    # Consume the one-shot trigger before opening the dialog. Streamlit
+    # reruns dialog widgets as a fragment; the dialog must not depend on
+    # the Manage button remaining True during those fragment reruns.
+    if st.session_state.pop("algorithm_manager_dialog_open", False):
+        _algorithm_manager_dialog()
 
     if actions["run_clicked"]:
         try:
