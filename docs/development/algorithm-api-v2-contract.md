@@ -2211,8 +2211,8 @@ P2 remains responsible for sandbox architecture and enforceable process/resource
 ## 19. Current Development Position
 
 **Last verified: 2026-12-23**  
-**Verification branch:** `feature/g1-algorithm-manager`  
-**Verified implementation commit:** `27787e9896db8d5d5e81ace88a46a916e675d3c1`
+**Verification branch:** `feature/g3-plugin-source-viewer`  
+**Verified implementation baseline:** G1 `27787e9`; G2 `272ca72` / `c03df36`, with follow-up test correction `f747090`.
 
 This section supersedes earlier roadmap status statements in this document. Historical implementation records remain for traceability; they are not the current status.
 
@@ -2225,6 +2225,8 @@ This section supersedes earlier roadmap status statements in this document. Hist
 | P2 | **COMPLETED** | Plugin worker isolation, Windows Job Object resource controls, process-tree termination, guard hooks, consent/trust workflow, and worker-side inspection. |
 | P3 | **COMPLETED** | API v2 plugin inspection, registration, parameter resolution, strict wire protocol, Host-side evaluation, and execution through the standard API v2 Runner. |
 | B1 | **COMPLETED** | GA, PSO, DE, and SADE migrated to API v2; shared Restart functionality removed; backward reading of legacy snapshot/history data retained. |
+| G1 | **COMPLETED** | Algorithm Manager with original-path registration, Worker inspection, hash-bound approval, and safe unregister/export workflow. |
+| G2 | **COMPLETED** | Constraint Handling dialog for the three built-in policies; global experiment scope and existing configuration/runner semantics preserved. |
 
 P2 sandbox execution is enabled by default; `WDS_PLUGIN_SANDBOX=0` is the explicit opt-out. The sandbox is a defense-in-depth boundary, not a claim that arbitrary Python code is absolutely contained.
 
@@ -2232,11 +2234,9 @@ P2 sandbox execution is enabled by default; `WDS_PLUGIN_SANDBOX=0` is the explic
 
 | ID | Work package | Status | What remains |
 |---|---|---|---|
-| G1 | Algorithm Manager | **IMPLEMENTED; AUTOMATED VERIFICATION PASSED; LOCAL DESKTOP SMOKE PENDING** | Persistent original-path manifest, Worker-based inspection, separate SHA-256 approval, built-in/custom listing, metadata display, source/template downloads, custom export/removal, and retirement of the legacy folder workflow. |
-| G2 | Constraint Handling Manager | **DESIGN ACCEPTED; IMPLEMENTATION NOT STARTED** | Move the existing global comparison-policy selector into a dedicated dialog; explain and select only the three supported built-in policies. Physical network constraints remain separate. |
-| G3 | Read-only Source Viewer, Refresh, and Validation | **DESIGN ACCEPTED; IMPLEMENTATION NOT STARTED** | Implement a read-only Python viewer, original-path refresh, SHA-256 change detection, Worker-side re-inspection, error/status presentation, and fresh trust for changed source. |
+| G3 | Read-only Source Viewer, Refresh, and Validation | **IN PROGRESS** | Integrate a read-only source viewer; implement original-path refresh, SHA-256 change detection, Worker-side re-inspection, validation diagnostics, and explicit approval of changed revisions. |
 
-G1–G3 retain separate implementation scopes and acceptance tests. G1 is implemented on `feature/g1-algorithm-manager`; its automated verification is green, while the local Windows GUI/file-picker smoke test remains pending. G2 and G3 have not started and must not be inferred as implemented from G1.
+G1 and G2 are complete and separately verified. G1's original-path registration and G2's policy dialog are the foundations for G3. G3 is being implemented on `feature/g3-plugin-source-viewer`; no G3 behavior is considered complete until its focused tests, full suite, GUI smoke test, and Windows/Ubuntu CI pass.
 
 ### 19.3 Current API and Execution Boundaries
 
@@ -2466,7 +2466,7 @@ Developer-reported local Windows desktop smoke test passed: the Algorithm Manage
 ## 22. G2 — Constraint Handling Manager
 
 **Architecture status: ACCEPTED**  
-**Implementation status: IN PROGRESS — initial dialog and policy-example implementation committed; verification pending**  
+**Implementation status: COMPLETE — implementation, focused/full tests, GUI smoke test, and CI verified**  
 **Implementation branch: `feature/g2-constraint-handling-manager`**  
 **Priority: Second GUI work package**
 
@@ -2533,14 +2533,15 @@ The dialog retains the existing `constraint_policy_input` session-state key and 
 
 The dialog displays the three existing built-in policy names and descriptions from `POLICY_META`, plus implementation notes and reference. Its examples cover (1) a feasible but more expensive design versus a cheaper infeasible design and (2) two infeasible designs with different costs and violations. Example outcomes are computed with the API v2 Host comparator itself, not reimplemented in GUI code. The physical Pmin/Pmax/Vmin/Vmax and fixed-pipe controls remain in their existing sidebar section and are not moved into this dialog.
 
-**Verification status:** focused tests, full Windows test suite, GUI smoke test, `git diff --check`, and Windows/Ubuntu CI are pending. Do not mark G2 complete until those checks pass and the selected value is verified end-to-end through the Host Evaluator.
+**Verification record:** the user confirmed successful PowerShell validation, full test suite, desktop GUI smoke test, and CI for the completed G2 workflow. A stale UX source-presence assertion was corrected in follow-up commit `f747090` to target the new Constraint Handling dialog radio widget rather than the retired sidebar selectbox. The policy selection remains wired through the existing configuration and Host Evaluator path.
 
 ---
 
 ## 23. G3 — Read-only Source Viewer, Refresh, and Validation
 
 **Architecture status: ACCEPTED**  
-**Implementation status: NOT STARTED**  
+**Implementation status: IN PROGRESS**  
+**Implementation branch: `feature/g3-plugin-source-viewer`**  
 **Priority: Third GUI work package**
 
 ### 23.1 Objective
