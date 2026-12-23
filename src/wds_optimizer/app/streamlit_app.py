@@ -1103,8 +1103,6 @@ def _algorithm_manager_dialog() -> None:
                         source_text,
                         language="python",
                         line_numbers=True,
-                        wrap_lines=False,
-                        height=520,
                     )
                     st.download_button(
                         "Export exact custom source",
