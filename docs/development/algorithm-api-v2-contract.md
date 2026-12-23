@@ -2562,7 +2562,7 @@ The viewer should provide:
 - Display of the currently inspected SHA-256 and last inspection/refresh time.
 - Read-only behavior with no editing or save capability.
 
-Monaco Editor is the preferred candidate, not a mandatory dependency. A focused technical spike must evaluate Streamlit compatibility, packaging, accessibility, keyboard behavior, security, and long-term maintenance. Select the simplest reliable component that satisfies the viewer requirements. Do not introduce a fragile frontend integration solely for visual similarity.
+The viewer technology is selected through a focused integration spike. The implementation decision and rationale are recorded below; no additional frontend component is required.
 
 **G3 viewer spike decision:** use Streamlit's native `st.code(..., language="python", line_numbers=True)` as the read-only source surface, with a separate search input that reports matching source lines. The native component provides Python syntax highlighting, line numbers, text selection/copy, and normal page scrolling. It is available well below the project's supported Streamlit minimum, so no additional frontend package or minimum-version increase is required. Monaco/ACE and custom components are rejected for this work package because they add packaging and maintenance cost without supplying a required capability that the native viewer lacks.
 
@@ -2617,7 +2617,7 @@ G3 must reuse the persistent original-path registration introduced by G1 and the
 
 The viewer technology must be selected through a documented integration spike. Keep the viewer isolated from execution controls: displaying source must never execute it.
 
-### 23.7 Implementation Record — Initial Viewer and Refresh Lifecycle
+### 23.7 Implementation Summary — Viewer and Refresh Lifecycle
 
 The implementation was completed on `feature/g3-plugin-source-viewer`.
 
