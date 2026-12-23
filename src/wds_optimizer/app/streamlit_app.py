@@ -1178,7 +1178,7 @@ def _persist_constraint_policy_selection() -> None:
     """Copy the dialog widget value into durable, non-widget session state."""
     selected = st.session_state.get("constraint_policy_dialog_widget", "deb_prefers")
     if selected in CONSTRAINT_POLICIES:
-        st.session_state.constraint_policy_input = selected
+        st.session_state["constraint_policy_input"] = selected
 
 
 @st.dialog("Constraint Handling", width="large")
