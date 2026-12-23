@@ -128,7 +128,7 @@ def test_constraint_policy_dialog_widget_has_no_index(app_source):
     # The radio uses a dedicated widget key; it must not own the durable
     # experiment configuration key because Streamlit cleans up dialog widgets.
     pattern = re.compile(
-        r"st\.radio\([^)]*key\s*=\s*["']constraint_policy_dialog_widget["'][^)]*\)",
+        r"st\.radio\([^)]*key\s*=\s*[\"']constraint_policy_dialog_widget[\"'][^)]*\)",
         re.DOTALL,
     )
     match = pattern.search(app_source)
