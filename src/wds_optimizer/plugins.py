@@ -85,7 +85,7 @@ _REQUIRED_RUN_KWARGS = ("progress_callback", "cancel_callback", "meta")
 @dataclass
 class LoadResult:
     """Result of inspecting, registering, or loading one plugin file."""
-    status: str              # "inspected" | "loaded" | "skipped" | "failed" | "pending"
+    status: str              # inspection, load, refresh, and approval lifecycle state
     short_id: str = ""
     error: str = ""
     sha256: str = ""         # inspected or loaded source digest
@@ -553,10 +553,20 @@ def refresh_registered_plugin(
         source, verbose=verbose, allow_existing_short_id=short_id
     )
     if inspected.status != "inspected":
+        if inspected.short_id and inspected.short_id != short_id:
+            return LoadResult(
+                "identity_changed", short_id=short_id,
+                error=(
+                    f"Source now declares short_id {inspected.short_id!r}; "
+                    f"the registered identity is {short_id!r}. Remove this "
+                    "registration and register the source again explicitly."
+                ),
+                sha256=inspected.sha256 or current_sha,
+            )
         return LoadResult(
             "failed", short_id=short_id,
             error=inspected.error or "Updated source failed validation",
-            sha256=current_sha,
+            sha256=inspected.sha256 or current_sha,
         )
     if inspected.short_id != short_id:
         return LoadResult(
