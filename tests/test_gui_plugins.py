@@ -129,3 +129,20 @@ def test_restore_survives_exception(monkeypatch):
     _restore_registered_plugins_if_needed()
     assert fake["_plugins_discovered"] is True
     assert "simulated registry failure" in fake["_plugins_error"]
+
+
+
+def test_algorithm_manager_exposes_read_only_source_viewer_and_refresh():
+    source = streamlit_app.__file__
+    app_text = __import__("pathlib").Path(source).read_text(encoding="utf-8")
+
+    assert 'key=f"plugin_refresh_{index}"' in app_text
+    assert "refresh_registered_plugin(source" in app_text
+    assert 'st.text_input(\n                        "Search within source"' in app_text
+    assert 'language="python"' in app_text
+    assert "line_numbers=True" in app_text
+    assert "Read-only Python source" in app_text
+    assert "Update available" in app_text
+    assert "Validation failed" in app_text
+    assert "Source missing" in app_text
+    assert "Trust required" in app_text
