@@ -383,7 +383,7 @@ class Adapter:
                         self._cancel_event.set()
                 self._stopping = True
                 break
-            if len(raw) > MAX_FRAME_BYTES or not raw.endswith(b"\\n"):
+            if len(raw) > MAX_FRAME_BYTES or not raw.endswith(b"\n"):
                 self._dispatch({
                     "protocol_error": (
                         "IPC frame exceeds the configured size limit or is not newline-terminated."
