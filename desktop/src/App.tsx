@@ -2,12 +2,10 @@ import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 
-// Keep the editor engine out of the initial application bundle. It is loaded
-// only when the editor panel is rendered.
 const CodeEditor = lazy(() => import("./components/CodeEditor"));
-
+const NetworkMapPanel = lazy(() => import("./components/NetworkMapPanel"));
 const STORAGE_KEY = "wds.desktop.workspace.v1";
-const VERSION = 1;
+const VERSION = 2;
 
 const SAMPLE_PYTHON = `from math import sqrt
 
@@ -20,7 +18,6 @@ def calculate_example(value: float) -> float:
 function ProjectPanel(_props: IDockviewPanelProps) {
   return <section className="panel-content"><div className="eyebrow">PROJECT</div><h2>Water network project</h2><p className="muted">Project navigation will connect to existing Python services in a later milestone.</p><div className="tree-item active">▦ &nbsp; Current project</div><div className="tree-item">◇ &nbsp; Network model</div><div className="tree-item">⌁ &nbsp; Optimization runs</div><div className="tree-item">ƒ &nbsp; Algorithms</div></section>;
 }
-
 function EditorPanel(_props: IDockviewPanelProps) {
   const [code, setCode] = useState(SAMPLE_PYTHON);
   return <section className="editor-panel">
@@ -29,19 +26,19 @@ function EditorPanel(_props: IDockviewPanelProps) {
     <div className="editor-footer"><span>Python 3 · UTF-8</span><span>{code.split("\n").length} lines</span><span>Local editor preview</span></div>
   </section>;
 }
-
+function MapPanel(_props: IDockviewPanelProps) {
+  return <Suspense fallback={<div className="panel-loading">Loading network map…</div>}><NetworkMapPanel/></Suspense>;
+}
 function InspectorPanel(_props: IDockviewPanelProps) {
   return <section className="panel-content"><div className="eyebrow">INSPECTOR</div><h2>Properties</h2><p className="muted">Select a project item or map element to inspect its properties.</p><div className="empty">◎<span>No selection</span></div></section>;
 }
-
-const components = { project: ProjectPanel, editor: EditorPanel, inspector: InspectorPanel };
-
+const components = { project: ProjectPanel, editor: EditorPanel, map: MapPanel, inspector: InspectorPanel };
 function addDefaultPanels(api: DockviewApi) {
   api.addPanel({ id:"project-explorer", component:"project", title:"Project", minimumWidth:190, initialWidth:230 });
-  api.addPanel({ id:"python-editor", component:"editor", title:"sample_algorithm.py", position:{ referencePanel:"project-explorer", direction:"right" }, minimumWidth:480 });
+  api.addPanel({ id:"python-editor", component:"editor", title:"sample_algorithm.py", position:{ referencePanel:"project-explorer", direction:"right" }, minimumWidth:420 });
+  api.addPanel({ id:"network-map", component:"map", title:"Network Map", position:{ referencePanel:"python-editor", direction:"below" }, minimumWidth:420 });
   api.addPanel({ id:"inspector", component:"inspector", title:"Inspector", position:{ referencePanel:"python-editor", direction:"right" }, minimumWidth:220, initialWidth:270 });
 }
-
 function loadLayout(): {version:number; layout: ReturnType<DockviewApi["toJSON"]>} | null {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
@@ -49,35 +46,23 @@ function loadLayout(): {version:number; layout: ReturnType<DockviewApi["toJSON"]
     return value as {version:number; layout: ReturnType<DockviewApi["toJSON"]>};
   } catch { return null; }
 }
-
 export default function App() {
   const apiRef = useRef<DockviewApi | null>(null);
   const [saveStatus, setSaveStatus] = useState("Initializing workspace");
   const save = useCallback((api: DockviewApi) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({version:VERSION, layout:api.toJSON()}));
-      setSaveStatus("Layout saved locally");
-    } catch { setSaveStatus("Layout could not be saved"); }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({version:VERSION, layout:api.toJSON()})); setSaveStatus("Layout saved locally"); }
+    catch { setSaveStatus("Layout could not be saved"); }
   }, []);
   const onReady = useCallback((event: DockviewReadyEvent) => {
-    const api = event.api;
-    apiRef.current = api;
-    const saved = loadLayout();
-    let restored = false;
-    if (saved) {
-      try { api.fromJSON(saved.layout); restored = api.panels.length > 0; }
-      catch { localStorage.removeItem(STORAGE_KEY); }
-    }
+    const api = event.api; apiRef.current = api;
+    const saved = loadLayout(); let restored = false;
+    if (saved) { try { api.fromJSON(saved.layout); restored = api.panels.length > 0; } catch { localStorage.removeItem(STORAGE_KEY); } }
     if (!restored) addDefaultPanels(api);
-    api.onDidLayoutChange(() => save(api));
-    save(api);
+    api.onDidLayoutChange(() => save(api)); save(api);
   }, [save]);
   const reset = useCallback(() => {
-    const api = apiRef.current;
-    if (!api) return;
-    api.clear();
-    addDefaultPanels(api);
-    save(api);
+    const api = apiRef.current; if (!api) return;
+    api.clear(); addDefaultPanels(api); save(api);
   }, [save]);
   return <main className="shell">
     <header className="titlebar"><div className="brand"><div className="brand-mark">W</div><div><b>WDS Optimizer</b><small>DESKTOP PROTOTYPE</small></div></div><div className="title-center">Engineering workspace</div><div className="actions"><span>{saveStatus}</span><button onClick={reset}>Reset layout</button></div></header>
