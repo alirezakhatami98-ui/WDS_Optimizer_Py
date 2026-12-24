@@ -61,3 +61,13 @@ def test_decode_rejects_oversized_frame():
 def test_encode_normalizes_non_finite_numbers_to_null():
     decoded = decode_frame(encode_frame(envelope(payload={"value": float("nan")})).rstrip(b"\n"))
     assert decoded["payload"]["value"] is None
+
+
+def test_decode_rejects_non_string_request_type():
+    with pytest.raises(ProtocolError, match="request type"):
+        decode_frame(json.dumps(envelope(type=[])).encode())
+
+
+def test_decode_rejects_boolean_protocol_version():
+    with pytest.raises(ProtocolError, match="protocol version"):
+        decode_frame(json.dumps(envelope(protocol_version=True)).encode())
