@@ -17,6 +17,7 @@ def test_adapter_process_handshake_and_shutdown():
         stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
+        env=env,
     )
     try:
         ready = json.loads(process.stdout.readline())
