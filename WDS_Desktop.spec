@@ -11,6 +11,7 @@
 # importlib.resources.
 
 from pathlib import Path
+import sys
 
 from PyInstaller.utils.hooks import (
     collect_data_files,
@@ -20,6 +21,7 @@ from PyInstaller.utils.hooks import (
 
 ROOT = Path(SPECPATH).resolve()
 SRC = ROOT / "src"
+sys.path.insert(0, str(SRC))
 WORKER_SCRIPT = SRC / "wds_optimizer" / "plugin_sandbox" / "worker_main.py"
 
 if not WORKER_SCRIPT.is_file():
@@ -30,7 +32,7 @@ datas.append((str(WORKER_SCRIPT), "wds_optimizer/plugin_sandbox"))
 
 binaries = collect_dynamic_libs("wntr")
 
-hiddenimports = []
+hiddenimports = ["wds_optimizer.desktop_adapter"]
 for package in (
     "wntr.epanet",
     "wntr.sim",

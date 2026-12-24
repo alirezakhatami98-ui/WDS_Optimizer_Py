@@ -39,8 +39,8 @@ The WNTR EPANET toolkit loads this library with ctypes.
 The desktop spec deliberately excludes Streamlit, Plotly, Matplotlib,
 Tkinter, IPython, Jupyter and pytest. NumPy/SciPy/Pandas native dependencies
 are handled by PyInstaller's standard hooks. The spec explicitly collects
-WNTR's EPANET, simulation and network submodules, plus the WDS algorithm
-and plugin-sandbox submodules used through dynamic imports.
+WNTR's EPANET, simulation and network submodules, plus the WDS algorithm,
+desktop adapter and plugin-sandbox modules used through dynamic imports.
 
 ## Build
 
@@ -72,9 +72,8 @@ After npm run build:python, verify the executable and worker script exist:
     Test-Path "$runtime\_internal\wntr\epanet\libepanet\windows-x64\epanet22.dll"
 
 Then run the adapter handshake and clean shutdown through the frozen
-executable:
+executable. Run the following Python snippet from the repository root:
 
-    @'
     import subprocess
     from pathlib import Path
 
@@ -88,7 +87,6 @@ executable:
     print("stderr:", err.decode("utf-8", "replace"))
     if proc.returncode != 0 or b'"type":"ready"' not in out:
         raise SystemExit("Frozen adapter smoke test failed")
-    '@ | python -
 
 Finally, install and launch the NSIS installer on a clean Windows account
 or machine without the repository virtual environment. Verify network
