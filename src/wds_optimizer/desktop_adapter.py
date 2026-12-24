@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 PROTOCOL_VERSION = 1
-MAX_FRAME_BYTES = 4 * 1024 * 1024
+MAX_FRAME_BYTES = 16 * 1024 * 1024
 MAX_ERROR_CHARS = 4000
 SUPPORTED_REQUESTS = {"load_network", "run_optimization", "cancel", "shutdown"}
 
