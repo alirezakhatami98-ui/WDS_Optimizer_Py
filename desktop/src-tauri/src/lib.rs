@@ -200,7 +200,7 @@ pub fn run() {
             let state = handle.state::<AdapterState>();
             if let Ok(mut slot) = state.process.lock() {
                 let _ = stop_process(&mut slot);
-            }
+            };
         }
     });
 }
