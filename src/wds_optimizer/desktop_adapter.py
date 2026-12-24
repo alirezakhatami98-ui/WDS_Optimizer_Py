@@ -276,6 +276,9 @@ class Adapter:
                 self._worker = None
 
     def _dispatch(self, message: dict) -> None:
+        if "protocol_error" in message:
+            self.emit("protocol_error", None, {"message": message["protocol_error"]})
+            return
         request_id = message["request_id"]
         kind = message["type"]
         payload = message["payload"]
