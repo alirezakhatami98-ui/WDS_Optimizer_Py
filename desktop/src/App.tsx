@@ -1,7 +1,10 @@
-import { useCallback, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from "dockview-react";
-import CodeEditor from "./components/CodeEditor";
 import "dockview-react/dist/styles/dockview.css";
+
+// Keep the editor engine out of the initial application bundle. It is loaded
+// only when the editor panel is rendered.
+const CodeEditor = lazy(() => import("./components/CodeEditor"));
 
 const STORAGE_KEY = "wds.desktop.workspace.v1";
 const VERSION = 1;
@@ -22,7 +25,7 @@ function EditorPanel(_props: IDockviewPanelProps) {
   const [code, setCode] = useState(SAMPLE_PYTHON);
   return <section className="editor-panel">
     <div className="editor-toolbar"><div><span className="eyebrow">PYTHON EDITOR</span><strong>sample_algorithm.py</strong></div><span className="editor-file-state">Demonstration file · not saved</span></div>
-    <div className="editor-body"><CodeEditor value={code} onChange={setCode}/></div>
+    <div className="editor-body"><Suspense fallback={<div className="editor-loading">Loading Python editor…</div>}><CodeEditor value={code} onChange={setCode}/></Suspense></div>
     <div className="editor-footer"><span>Python 3 · UTF-8</span><span>{code.split("\n").length} lines</span><span>Local editor preview</span></div>
   </section>;
 }
