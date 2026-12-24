@@ -123,6 +123,7 @@ Initial codes include:
 - EXECUTION_FAILED
 - BUSY
 - NOT_RUNNING
+- CANCELLED
 
 ## 7. Compatibility policy
 
