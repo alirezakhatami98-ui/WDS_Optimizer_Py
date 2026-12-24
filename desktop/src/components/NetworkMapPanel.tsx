@@ -6,7 +6,7 @@ import "./NetworkMapPanel.css";
 type MapMode = "preview" | "pressure" | "velocity" | "diameter";
 type MapPayload = {
   schema_version: number; model_revision: string; view_revision: string;
-  coordinate_space: "model_xy"; units: Record<string, string>; run_label: string;
+  coordinate_space: "model_xy"; units: Record<string, string>; run_label: string | null;
   visualization: Record<string, unknown>; diagnostics: unknown[];
   nodes: Array<Record<string, unknown>>; links: Array<Record<string, unknown>>;
 };
@@ -84,11 +84,106 @@ const MODE_LABELS: Array<{ value: MapMode; label: string }> = [
   { value: "velocity", label: "Velocity" }, { value: "diameter", label: "Diameter" },
 ];
 
+function nestedValue(item: Record<string, unknown>, parent: string, key: string): number | null {
+  const group = item[parent];
+  if (!group || typeof group !== "object") return null;
+  const value = (group as Record<string, unknown>)[key];
+  if (!value || typeof value !== "object") return null;
+  const number = (value as Record<string, unknown>).value;
+  return typeof number === "number" && Number.isFinite(number) ? number : null;
+}
+
+function valuesFor(payload: MapPayload, mode: MapMode): number[] {
+  const values = mode === "pressure"
+    ? payload.nodes.map(item => nestedValue(item, "run", "pressure"))
+    : mode === "velocity"
+      ? payload.links.map(item => nestedValue(item, "run", "velocity"))
+      : payload.links.map(item => nestedValue(item, "run", "solution_diameter"));
+  return values.filter((value): value is number => value !== null);
+}
+
+function modePayload(payload: MapPayload, mode: MapMode): MapPayload {
+  if (mode === "preview") {
+    return { ...payload, visualization: {
+      mode: "preview", variable: null, unit: null, color_scale: null,
+      color_domain: null,
+      constraints: { pmin: null, pmax: null, vmin: null, vmax: null },
+      missing_value_style: "neutral",
+    }};
+  }
+
+  const values = valuesFor(payload, mode);
+  const low = values.length ? Math.min(...values) : 0;
+  const high = values.length ? Math.max(...values) : 1;
+  const unit = mode === "pressure" ? payload.units.PressureUnit
+    : mode === "velocity" ? payload.units.VelocityUnit : payload.units.DiameterUnit;
+  const previous = payload.visualization.constraints;
+  const constraints = previous && typeof previous === "object"
+    ? previous as Record<string, unknown>
+    : { pmin: null, pmax: null, vmin: null, vmax: null };
+  let colorScale: string | null = null;
+  let colorDomain: number[] | null = null;
+
+  if (mode === "diameter") {
+    colorScale = "Viridis";
+    colorDomain = [low, high <= low ? low + 1 : high];
+  } else {
+    const lowerKey = mode === "pressure" ? "pmin" : "vmin";
+    const upperKey = mode === "pressure" ? "pmax" : "vmax";
+    const lower = constraints[lowerKey] as { value?: number } | null;
+    const upper = constraints[upperKey] as { value?: number } | null;
+    if (lower && upper && typeof lower.value === "number" && typeof upper.value === "number") {
+      colorScale = "RdYlGn_r";
+      colorDomain = [0, 1];
+    } else if (lower && typeof lower.value === "number") {
+      colorScale = "RdYlGn";
+      colorDomain = [Math.min(low, lower.value), Math.max(high, lower.value * 2, lower.value + 1)];
+    } else if (upper && typeof upper.value === "number") {
+      colorScale = "RdYlGn_r";
+      colorDomain = [mode === "velocity" ? 0 : Math.min(0, low), Math.max(high, upper.value)];
+    } else {
+      colorDomain = [low, high <= low ? low + 1 : high];
+    }
+  }
+
+  return { ...payload, visualization: {
+    ...payload.visualization,
+    mode,
+    variable: mode,
+    unit,
+    color_scale: colorScale,
+    color_domain: colorDomain,
+    constraints,
+    missing_value_style: "neutral",
+  }};
+}
+
 export default function NetworkMapPanel() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<MapMode>("preview");
+  const [serverPayload, setServerPayload] = useState<MapPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const payload = useMemo<MapPayload>(() => ({ ...BASE_PAYLOAD, visualization: MODES[mode] }), [mode]);
+
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const detail = (event as CustomEvent<MapPayload>).detail;
+      if (!detail || detail.schema_version !== 1) return;
+      setServerPayload(detail);
+      const nextMode = detail.visualization?.mode;
+      if (nextMode === "preview" || nextMode === "pressure" || nextMode === "velocity" || nextMode === "diameter") {
+        setMode(nextMode);
+      } else {
+        setMode("preview");
+      }
+    };
+    window.addEventListener("wds-network-map-payload", receive);
+    return () => window.removeEventListener("wds-network-map-payload", receive);
+  }, []);
+
+  const payload = useMemo<MapPayload>(() => {
+    const source = serverPayload ?? { ...BASE_PAYLOAD, visualization: MODES.preview };
+    return serverPayload ? modePayload(source, mode) : { ...source, visualization: MODES[mode] };
+  }, [serverPayload, mode]);
 
   useEffect(() => {
     let disposed = false; let instance: MapInstance | null = null;
@@ -109,7 +204,7 @@ export default function NetworkMapPanel() {
 
   return <section className="network-map-panel">
     <div className="network-map-modebar">
-      <span>DEMONSTRATION DATA</span>
+      <span>{serverPayload ? "LIVE PYTHON DATA" : "DEMONSTRATION DATA"}</span>
       <div role="group" aria-label="Network map visualization mode">
         {MODE_LABELS.map(item => <button key={item.value} type="button" className={mode === item.value ? "active" : ""} aria-pressed={mode === item.value} onClick={() => setMode(item.value)}>{item.label}</button>)}
       </div>
