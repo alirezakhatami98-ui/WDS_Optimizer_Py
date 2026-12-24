@@ -243,7 +243,7 @@ class Adapter:
                                else np.full(len(junction_names), np.nan))
             velocity_vector = (result.pipe_velocities_ms if result.pipe_velocities_ms is not None
                                else np.full(len(pipe_names), np.nan))
-_validate_map_vector_lengths(
+            _validate_map_vector_lengths(
                 junction_names, pipe_names,
                 pressure_vector, velocity_vector, result.best_position_m,
             )
