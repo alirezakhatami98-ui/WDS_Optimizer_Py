@@ -47,6 +47,16 @@ The candidate desktop stack is:
 | Scientific engine | Existing Python / WNTR / EPANET / NumPy code | Hydraulic evaluation, optimization and analysis |
 | Plugin execution | Existing Python Host / Worker / Sandbox | Controlled execution of third-party Python algorithms |
 
+### 3.1 Code editor selection
+
+**Decision: use CodeMirror 6 instead of the initially proposed Monaco Editor.**
+
+The PoC needs a capable local Python source editor, not a browser-hosted or VS-Code-equivalent IDE. CodeMirror 6 provides the required editing foundation through a modular package set, with Python language support available as a separate MIT-licensed package. It is a better fit for this application's focused editing requirements, smaller frontend footprint, and dependency-control goals.
+
+The PoC will initially provide syntax highlighting, line numbers, indentation, folding, search, bracket matching, and basic completion. Project-aware semantic completion and diagnostics are separate future capabilities and should be provided through a Python language-server integration if user workflows justify that complexity.
+
+This decision is not a claim that CodeMirror is intrinsically vulnerability-free. Its exact dependency tree, advisories, licenses, and offline packaging must still be audited and pinned in the lockfile.
+
 ### 3.1 Rust boundary
 
 Rust is used only where Tauri requires desktop-shell or system-integration code. It must remain a small adapter layer.
