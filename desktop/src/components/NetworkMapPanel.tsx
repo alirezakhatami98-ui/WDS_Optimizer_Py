@@ -30,7 +30,7 @@ function loadRenderer(): Promise<void> {
 }
 
 function loadRendererStyles(): Promise<void> {
-  if (document.querySelector('link[data-wds-network-map-styles]')) return Promise.resolve();
+  if (document.querySelector('link[data-wds-network-map-styles]')) return stylesPromise ?? Promise.resolve();
   if (!stylesPromise) stylesPromise = new Promise((resolve, reject) => {
     const link = document.createElement("link");
     link.rel = "stylesheet"; link.href = rendererStylesUrl; link.dataset.wdsNetworkMapStyles = "true";
@@ -49,7 +49,7 @@ function loadRendererStyles(): Promise<void> {
       `;
       document.head.append(overrides); resolve();
     };
-    link.onerror = () => { stylesPromise = null; reject(new Error("The local network-map stylesheet could not be loaded.")); };
+    link.onerror = () => { stylesPromise = null; link.remove(); reject(new Error("The local network-map stylesheet could not be loaded.")); };
     document.head.append(link);
   });
   return stylesPromise;
