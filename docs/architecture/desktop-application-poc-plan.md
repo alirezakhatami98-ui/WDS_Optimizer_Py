@@ -1,9 +1,9 @@
 # Desktop Application Proof of Concept Plan
 
-**Status:** Approved direction for a time-boxed technical feasibility prototype  
-**Work branch:** `feature/tauri-react-poc`  
-**Base branch:** `main`  
-**Primary target for the prototype:** Windows 10/11  
+**Status:** Approved direction for a time-boxed technical feasibility prototype
+**Work branch:** `feature/tauri-react-poc`
+**Base branch:** `main`
+**Primary target for the prototype:** Windows 10/11
 **Decision rule:** Do not migrate the existing application until the prototype passes the acceptance gates in this document.
 
 ## 1. Purpose
