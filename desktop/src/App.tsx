@@ -4,6 +4,7 @@ import "dockview-react/dist/styles/dockview.css";
 
 const CodeEditor = lazy(() => import("./components/CodeEditor"));
 const NetworkMapPanel = lazy(() => import("./components/NetworkMapPanel"));
+const PythonIntegrationPanel = lazy(() => import("./components/PythonIntegrationPanel"));
 const STORAGE_KEY = "wds.desktop.workspace.v1";
 const VERSION = 2;
 
@@ -16,7 +17,7 @@ def calculate_example(value: float) -> float:
 `;
 
 function ProjectPanel(_props: IDockviewPanelProps) {
-  return <section className="panel-content"><div className="eyebrow">PROJECT</div><h2>Water network project</h2><p className="muted">Project navigation will connect to existing Python services in a later milestone.</p><div className="tree-item active">▦ &nbsp; Current project</div><div className="tree-item">◇ &nbsp; Network model</div><div className="tree-item">⌁ &nbsp; Optimization runs</div><div className="tree-item">ƒ &nbsp; Algorithms</div></section>;
+  return <Suspense fallback={<div className="panel-loading">Loading Python integration…</div>}><PythonIntegrationPanel/></Suspense>;
 }
 function EditorPanel(_props: IDockviewPanelProps) {
   const [code, setCode] = useState(SAMPLE_PYTHON);
@@ -34,7 +35,7 @@ function InspectorPanel(_props: IDockviewPanelProps) {
 }
 const components = { project: ProjectPanel, editor: EditorPanel, map: MapPanel, inspector: InspectorPanel };
 function addDefaultPanels(api: DockviewApi) {
-  api.addPanel({ id:"project-explorer", component:"project", title:"Project", minimumWidth:190, initialWidth:230 });
+  api.addPanel({ id:"project-explorer", component:"project", title:"Python Engine", minimumWidth:270, initialWidth:330 });
   api.addPanel({ id:"python-editor", component:"editor", title:"sample_algorithm.py", position:{ referencePanel:"project-explorer", direction:"right" }, minimumWidth:420 });
   api.addPanel({ id:"network-map", component:"map", title:"Network Map", position:{ referencePanel:"python-editor", direction:"below" }, minimumWidth:420 });
   api.addPanel({ id:"inspector", component:"inspector", title:"Inspector", position:{ referencePanel:"python-editor", direction:"right" }, minimumWidth:220, initialWidth:270 });
@@ -67,6 +68,6 @@ export default function App() {
   return <main className="shell">
     <header className="titlebar"><div className="brand"><div className="brand-mark">W</div><div><b>WDS Optimizer</b><small>DESKTOP PROTOTYPE</small></div></div><div className="title-center">Engineering workspace</div><div className="actions"><span>{saveStatus}</span><button onClick={reset}>Reset layout</button></div></header>
     <div className="dock-frame"><DockviewReact className="dockview-theme-abyss" components={components} dndStrategy="pointer" onReady={onReady}/></div>
-    <footer className="statusbar"><span>WDS OPTIMIZER</span><span>PoC · M2</span><span className="local"><i/>Local workspace</span></footer>
+    <footer className="statusbar"><span>WDS OPTIMIZER</span><span>PoC · M3</span><span className="local"><i/>Local workspace</span></footer>
   </main>;
 }
