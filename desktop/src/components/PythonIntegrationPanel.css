@@ -1,0 +1,21 @@
+.python-integration-panel{height:100%;overflow:auto;padding:16px 14px;color:#dce6f2;background:#101a27;font-size:12px}
+.python-integration-panel h2{margin:7px 0 4px;font-size:18px;font-weight:650;color:#f1f5f9}
+.python-integration-panel .engine-description{margin:0 0 13px;color:#91a2b8;font-size:11px;line-height:1.5}
+.engine-connect-row{display:flex;align-items:center;gap:8px;margin:10px 0 16px}
+.connection-indicator{width:8px;height:8px;border-radius:50%;background:#d69b45;box-shadow:0 0 0 3px #d69b4520}
+.connection-indicator.connected{background:#45c18a;box-shadow:0 0 0 3px #45c18a20}
+.python-integration-panel button{border:1px solid #477fbd;border-radius:5px;padding:7px 10px;background:#245b91;color:#fff;font-size:11px;font-weight:600;cursor:pointer}
+.python-integration-panel button:disabled{opacity:.42;cursor:not-allowed}
+.python-integration-panel button.secondary{background:#1b2a3c;border-color:#354a62;color:#c5d2e1}
+.engine-connect-row button{margin-left:auto}
+.python-integration-panel label{display:flex;flex-direction:column;gap:5px;margin:11px 0;color:#aebdd0;font-size:11px}
+.python-integration-panel input,.python-integration-panel select{width:100%;min-width:0;border:1px solid #33475e;border-radius:5px;padding:8px;background:#0b1420;color:#e5edf7;font:11px Consolas,monospace;outline:none}
+.python-integration-panel input:focus,.python-integration-panel select:focus{border-color:#5b9bd5}
+.python-integration-panel input::placeholder{color:#60748b}
+.engine-divider{height:1px;background:#29394d;margin:17px 0}
+.engine-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.engine-actions{display:flex;gap:8px;margin-top:12px}
+.engine-status{margin-top:14px;padding:9px;border:1px solid #34465b;border-radius:5px;background:#142234;color:#c5d2e1;line-height:1.5;overflow-wrap:anywhere}
+.engine-progress,.engine-result{display:flex;flex-direction:column;gap:5px;margin-top:12px;padding:10px;border-radius:5px;background:#0c1521;color:#9eafc3;line-height:1.5;overflow-wrap:anywhere}
+.engine-progress b,.engine-result b{color:#dbe7f4;font-size:11px}
+.engine-result strong{color:#eaf2fb;font-size:18px;font-variant-numeric:tabular-nums}
