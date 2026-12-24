@@ -39,7 +39,19 @@ openpyxl_datas, openpyxl_binaries, openpyxl_hidden = collect_all("openpyxl")
 datas += openpyxl_datas
 binaries += openpyxl_binaries
 
-hiddenimports = ["wds_optimizer.desktop_adapter", *openpyxl_hidden]
+# WNTR imports wntr.gis.geospatial from its package initializer, and that
+# module imports matplotlib during the ordinary "import wntr" path.
+# Although matplotlib is an optional WDS reporting extra, it is therefore
+# a runtime dependency of the currently supported WNTR import graph.
+matplotlib_datas, matplotlib_binaries, matplotlib_hidden = collect_all("matplotlib")
+datas += matplotlib_datas
+binaries += matplotlib_binaries
+
+hiddenimports = [
+    "wds_optimizer.desktop_adapter",
+    *openpyxl_hidden,
+    *matplotlib_hidden,
+]
 for package in (
     "wntr.epanet",
     "wntr.sim",
@@ -61,7 +73,6 @@ a = Analysis(
     excludes=[
         "streamlit",
         "plotly",
-        "matplotlib",
         "tkinter",
         "IPython",
         "jupyter",
