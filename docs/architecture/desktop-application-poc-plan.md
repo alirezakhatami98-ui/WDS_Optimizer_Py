@@ -1,7 +1,7 @@
 # Desktop Application Proof of Concept Plan
 
-**Status:** M1 verified by user; M2 implementation in progress. Editor decision: CodeMirror 6 (replacing the initial Monaco proposal).
-**Work branch:** `feature/tauri-react-poc`
+**Status:** M1 and M2 verified by user; M3 implementation in progress. Editor decision: CodeMirror 6 (replacing the initial Monaco proposal).
+**Work branch:** `feature/tauri-python-m3`
 **Base branch:** `main`
 **Primary target for the prototype:** Windows 10/11
 **Decision rule:** Do not migrate the existing application until the prototype passes the acceptance gates in this document.
@@ -229,6 +229,8 @@ The prototype should be deliberately small but exercise the architecture end-to-
 
 ### M2 — Editor and existing map
 
+**Status: completed and manually verified by the user on Windows.** CodeMirror 6, the existing SVG renderer, four visualization modes, map interactions, Dockview lifecycle, and local asset loading were confirmed. The map used demonstration data at this milestone.
+
 **Implementation direction:**
 - Use CodeMirror 6 with the `@codemirror/lang-python` package as locally bundled frontend dependencies. Integrate the editor through a small React lifecycle adapter; no CDN or remote asset loading.
 - Load the existing `network_map_renderer.js` and `network_map_renderer.css` from `src/wds_optimizer/app/static/` as local Vite assets. The React adapter must not reimplement SVG drawing, zoom, pan, fit, or map selection. Scope the demo page's body-level CSS so importing the renderer stylesheet cannot restyle the desktop shell.
@@ -241,17 +243,21 @@ The prototype should be deliberately small but exercise the architecture end-to-
 
 ### M3 — Python sidecar and real optimization
 
-- Start and supervise the Python adapter process.
-- Implement the versioned IPC protocol.
-- Submit one real API v2 optimization request.
-- Stream progress and return a structured result.
-- Exercise error handling and cancellation.
+**Implementation in progress.** The initial implementation adds a JSON-lines protocol v1, a Python adapter that delegates to the existing public API, narrow Tauri process commands, a React engine panel, and live WNTR map-payload delivery.
 
-**Exit condition:** a real optimization completes correctly and the UI remains responsive.
+- Launch the Python adapter as a supervised child process, preferring the repository virtual environment during development.
+- Use the documented protocol in `docs/architecture/desktop-python-ipc-v1.md` with request IDs, a protocol version, a 4 MiB frame limit, progress/result/error events, and cancellation.
+- Load a real INP file through WNTR and build a schema-v1 payload using the existing map-payload builder.
+- Submit one real OptimizationRequest through `run_optimization`, preserving API v2, the existing algorithms, and the plugin Host/Worker/Sandbox path.
+- Stream progress and return run summaries, the selected best result, and a real WNTR-derived map payload.
+- Validate input paths and request shapes; keep protocol output on stdout and diagnostics on stderr.
+- Exercise successful execution, invalid input, busy handling, cancellation, and adapter shutdown.
+
+**Exit condition:** a real optimization completes through the desktop UI, the returned map shows real WNTR data, the UI remains responsive, and cancellation/error behavior is verified.
 
 ### M4 — Lifecycle, offline run and packaging
 
-- Test normal close, forced close, cancellation and Python/worker process cleanup.
+- Test normal close, forced close, cancellation and Python/worker process cleanup, including Windows process-tree containment and orphan checks.
 - Test startup and optimization with network access unavailable.
 - Produce a reproducible Windows prototype package.
 - Record package size, startup behavior, known limitations and dependency licenses.
@@ -288,7 +294,7 @@ A failed acceptance criterion must be recorded as a blocker or an explicit desig
 
 ## 10. Working method and branch lifecycle
 
-All PoC work is isolated on `feature/tauri-react-poc`, created from `main`.
+All PoC work is isolated on `feature/tauri-python-m3`, created from the verified `feature/tauri-react-poc` M2 head.
 
 - Keep commits milestone-sized and reviewable.
 - Do not mix unrelated sensitivity-analysis, algorithm, plugin or map-renderer changes into this branch.
