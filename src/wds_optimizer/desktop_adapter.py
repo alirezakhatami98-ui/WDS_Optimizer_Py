@@ -156,6 +156,9 @@ class Adapter:
                 diameter_to_display,
             )
 
+            inp_path = self._required_path(payload, "inp_path")
+            d_path = self._required_path(payload, "d_path")
+            cost_path = self._required_path(payload, "cost_path")
             constraints = payload.get("constraints")
             if constraints is None:
                 constraints = {
@@ -179,10 +182,24 @@ class Adapter:
                     raise ProtocolError(f"{name} must be an integer >= {minimum}.")
                 return value
 
+            from wds_optimizer.hydraulics.units import pressure_to_si, velocity_to_si
+            constraint_units = payload.get("constraint_units", "network")
+            if constraint_units not in ("network", "si"):
+                raise ProtocolError("constraint_units must be 'network' or 'si'.")
+            if constraint_units == "network":
+                source_units = detect_network_units(load_network_isolated(inp_path))
+                constraints = {key: dict(value) for key, value in constraints.items()}
+                for key in ("Pmin", "Pmax"):
+                    if constraints[key]["enabled"]:
+                        constraints[key]["value"] = pressure_to_si(constraints[key]["value"], source_units)
+                for key in ("Vmin", "Vmax"):
+                    if constraints[key]["enabled"]:
+                        constraints[key]["value"] = velocity_to_si(constraints[key]["value"], source_units)
+
             request = OptimizationRequest(
-                inp_path=self._required_path(payload, "inp_path"),
-                d_path=self._required_path(payload, "d_path"),
-                cost_path=self._required_path(payload, "cost_path"),
+                inp_path=inp_path,
+                d_path=d_path,
+                cost_path=cost_path,
                 diam_unit=payload.get("diam_unit", "mm"),
                 algorithms=tuple(algorithms),
                 n_runs=integer("n_runs", 1, 1),
@@ -209,18 +226,22 @@ class Adapter:
             units = detect_network_units(wn)
             junction_names = list(wn.junction_name_list)
             pipe_names = list(wn.pipe_name_list)
+            import numpy as np
+            pressure_vector = (result.node_pressures_m if result.node_pressures_m is not None
+                               else np.full(len(junction_names), np.nan))
+            velocity_vector = (result.pipe_velocities_ms if result.pipe_velocities_ms is not None
+                               else np.full(len(pipe_names), np.nan))
             validate_map_result_alignment(
                 junction_names, pipe_names,
-                result.node_pressures_m, result.pipe_velocities_ms,
-                result.best_position_m,
+                pressure_vector, velocity_vector, result.best_position_m,
             )
             pressures = {
                 name: pressure_from_si(value, units)
-                for name, value in zip(junction_names, result.node_pressures_m)
+                for name, value in zip(junction_names, pressure_vector)
             }
             velocities = {
                 name: velocity_from_si(value, units)
-                for name, value in zip(pipe_names, result.pipe_velocities_ms)
+                for name, value in zip(pipe_names, velocity_vector)
             }
             diameters = {
                 name: diameter_to_display(value, units)
