@@ -3,7 +3,7 @@
 **Status:** Implemented for the Windows feasibility prototype; awaiting local validation.  
 **Protocol version:** 1  
 **Transport:** one UTF-8 JSON object per line over the Python process's stdin/stdout.  
-**Maximum frame:** 4 MiB, excluding the newline delimiter.
+**Maximum frame:** 16 MiB, excluding the newline delimiter.
 
 ## 1. Process boundary
 
@@ -40,7 +40,7 @@ Rules:
 - Request IDs are non-empty strings no longer than 128 characters. The unsolicited ready event uses a null request ID.
 - type must be a supported request/event type.
 - payload must be a JSON object.
-- Frames are UTF-8, newline-delimited, and limited to 4 MiB.
+- Frames are UTF-8, newline-delimited, and limited to 16 MiB.
 - Non-finite numeric values are normalized to JSON null.
 - Python stdout is reserved for protocol frames. Diagnostics go to stderr.
 
