@@ -51,6 +51,10 @@ fn start_python_adapter(
     let mut slot = state.process.lock().map_err(|_| "Adapter state is unavailable.")?;
     if let Some(existing) = slot.as_mut() {
         if existing.child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            let _ = app.emit(
+                "python-adapter-message",
+                r#"{"protocol_version":1,"request_id":null,"type":"ready","payload":{"protocol_version":1,"adapter":"wds_optimizer.desktop_adapter"}}"#,
+            );
             return Ok(());
         }
         *slot = None;
