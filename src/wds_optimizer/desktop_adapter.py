@@ -1,0 +1,375 @@
+"""JSON-lines IPC adapter for the Tauri desktop proof of concept.
+
+The adapter owns no scientific implementation. It translates a small,
+versioned desktop protocol into existing WDS Python API calls.
+"""
+from __future__ import annotations
+
+import json
+import math
+import queue
+import sys
+import threading
+import traceback
+from pathlib import Path
+from typing import Any
+
+PROTOCOL_VERSION = 1
+MAX_FRAME_BYTES = 4 * 1024 * 1024
+MAX_ERROR_CHARS = 4000
+SUPPORTED_REQUESTS = {"load_network", "run_optimization", "cancel", "shutdown"}
+
+
+class ProtocolError(ValueError):
+    """Invalid or unsupported desktop IPC message."""
+
+
+def _json_safe(value: Any) -> Any:
+    """Convert supported Python/numpy values to strict JSON values."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    item = getattr(value, "item", None)
+    if callable(item):
+        try:
+            return _json_safe(item())
+        except (TypeError, ValueError):
+            pass
+    if hasattr(value, "tolist"):
+        return _json_safe(value.tolist())
+    return str(value)
+
+
+def encode_frame(message: dict) -> bytes:
+    data = json.dumps(
+        _json_safe(message), ensure_ascii=False, allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    if len(data) > MAX_FRAME_BYTES:
+        raise ProtocolError("IPC frame exceeds the configured size limit.")
+    return data + b"\n"
+
+
+def decode_frame(data: bytes) -> dict:
+    if len(data) > MAX_FRAME_BYTES:
+        raise ProtocolError("IPC frame exceeds the configured size limit.")
+    try:
+        message = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ProtocolError(f"Invalid JSON frame: {exc}") from exc
+    if not isinstance(message, dict):
+        raise ProtocolError("IPC message must be a JSON object.")
+    if message.get("protocol_version") != PROTOCOL_VERSION:
+        raise ProtocolError(
+            f"Unsupported protocol version: {message.get('protocol_version')!r}"
+        )
+    request_id = message.get("request_id")
+    if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
+        raise ProtocolError("request_id must be a non-empty string of at most 128 characters.")
+    message_type = message.get("type")
+    if message_type not in SUPPORTED_REQUESTS:
+        raise ProtocolError(f"Unsupported request type: {message_type!r}")
+    payload = message.get("payload", {})
+    if not isinstance(payload, dict):
+        raise ProtocolError("payload must be a JSON object.")
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "request_id": request_id,
+        "type": message_type,
+        "payload": payload,
+    }
+
+
+class Adapter:
+    def __init__(self) -> None:
+        self._write_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._active_request_id: str | None = None
+        self._cancel_event: threading.Event | None = None
+        self._worker: threading.Thread | None = None
+        self._incoming: queue.Queue[dict | None] = queue.Queue()
+        self._stopping = False
+
+    def emit(self, message_type: str, request_id: str | None, payload: dict) -> None:
+        envelope = {
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": request_id,
+            "type": message_type,
+            "payload": _json_safe(payload),
+        }
+        frame = encode_frame(envelope)
+        with self._write_lock:
+            sys.stdout.buffer.write(frame)
+            sys.stdout.buffer.flush()
+
+    def _error(self, request_id: str, code: str, message: str) -> None:
+        self.emit("error", request_id, {
+            "code": code, "message": str(message)[:MAX_ERROR_CHARS],
+        })
+
+    def _load_network(self, request_id: str, payload: dict) -> None:
+        from wds_optimizer.api import load_network_isolated
+        from wds_optimizer.app.map_payload import build_network_map_payload
+        from wds_optimizer.hydraulics.units import detect_network_units
+
+        inp_path = self._required_path(payload, "inp_path")
+        wn = load_network_isolated(inp_path)
+        units = detect_network_units(wn)
+        map_payload = build_network_map_payload(
+            wn, units=units, run_label=Path(inp_path).name,
+        )
+        self.emit("result", request_id, {
+            "operation": "load_network",
+            "network_name": Path(inp_path).name,
+            "node_count": len(wn.node_name_list),
+            "pipe_count": len(wn.pipe_name_list),
+            "units": units,
+            "map_payload": map_payload,
+        })
+
+    @staticmethod
+    def _required_path(payload: dict, key: str) -> str:
+        value = payload.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ProtocolError(f"{key} must be a non-empty path string.")
+        if len(value) > 4096:
+            raise ProtocolError(f"{key} is too long.")
+        path = Path(value).expanduser().resolve()
+        if not path.is_file():
+            raise ProtocolError(f"Input file does not exist: {path}")
+        return str(path)
+
+    def _run_optimization(self, request_id: str, payload: dict,
+                          cancel_event: threading.Event) -> None:
+        try:
+            from wds_optimizer.api import OptimizationRequest, run_optimization
+            from wds_optimizer.app.map_payload import build_network_map_payload
+            from wds_optimizer.app.network_map import validate_map_result_alignment
+            from wds_optimizer.api import load_network_isolated
+            from wds_optimizer.hydraulics.units import (
+                detect_network_units, pressure_from_si, velocity_from_si,
+                diameter_to_display,
+            )
+
+            constraints = payload.get("constraints")
+            if constraints is None:
+                constraints = {
+                    "Pmin": {"enabled": True, "value": 30.0},
+                    "Pmax": {"enabled": False, "value": 100.0},
+                    "Vmin": {"enabled": False, "value": 0.0},
+                    "Vmax": {"enabled": True, "value": 2.5},
+                }
+            if not isinstance(constraints, dict):
+                raise ProtocolError("constraints must be an object.")
+
+            algorithms = payload.get("algorithms", ["GA"])
+            if not isinstance(algorithms, list) or not algorithms or not all(
+                isinstance(item, str) and item for item in algorithms
+            ):
+                raise ProtocolError("algorithms must be a non-empty string array.")
+
+            def integer(name: str, default: int, minimum: int) -> int:
+                value = payload.get(name, default)
+                if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+                    raise ProtocolError(f"{name} must be an integer >= {minimum}.")
+                return value
+
+            request = OptimizationRequest(
+                inp_path=self._required_path(payload, "inp_path"),
+                d_path=self._required_path(payload, "d_path"),
+                cost_path=self._required_path(payload, "cost_path"),
+                diam_unit=payload.get("diam_unit", "mm"),
+                algorithms=tuple(algorithms),
+                n_runs=integer("n_runs", 1, 1),
+                seed=integer("seed", 1, 0),
+                ns=integer("ns", 20, 4),
+                max_gen=integer("max_gen", 20, 5),
+                constraints=constraints,
+                fixed_pipes=payload.get("fixed_pipes", []),
+                constraint_policy=payload.get("constraint_policy", "deb_prefers"),
+            )
+
+            def progress(info: dict) -> None:
+                if cancel_event.is_set():
+                    return
+                self.emit("progress", request_id, info)
+
+            result = run_optimization(
+                request,
+                progress_callback=progress,
+                cancel_callback=cancel_event.is_set,
+            )
+
+            wn = load_network_isolated(request.inp_path)
+            units = detect_network_units(wn)
+            junction_names = list(wn.junction_name_list)
+            pipe_names = list(wn.pipe_name_list)
+            validate_map_result_alignment(
+                junction_names, pipe_names,
+                result.node_pressures_m, result.pipe_velocities_ms,
+                result.best_position_m,
+            )
+            pressures = {
+                name: pressure_from_si(value, units)
+                for name, value in zip(junction_names, result.node_pressures_m)
+            }
+            velocities = {
+                name: velocity_from_si(value, units)
+                for name, value in zip(pipe_names, result.pipe_velocities_ms)
+            }
+            diameters = {
+                name: diameter_to_display(value, units)
+                for name, value in zip(pipe_names, result.best_position_m)
+            }
+            fixed_indices = set(int(item) for item in result.problem_snapshot["FixedPipes"])
+            fixed_names = {name for index, name in enumerate(pipe_names) if index in fixed_indices}
+            c = request.constraints
+            map_payload = build_network_map_payload(
+                wn, mode="pressure", units=units, pressures=pressures,
+                velocities=velocities, diameters=diameters,
+                pmin=pressure_from_si(c["Pmin"]["value"], units) if c["Pmin"]["enabled"] else None,
+                pmax=pressure_from_si(c["Pmax"]["value"], units) if c["Pmax"]["enabled"] else None,
+                vmin=velocity_from_si(c["Vmin"]["value"], units) if c["Vmin"]["enabled"] else None,
+                vmax=velocity_from_si(c["Vmax"]["value"], units) if c["Vmax"]["enabled"] else None,
+                fixed_pipe_names=fixed_names,
+                run_label=f"{result.best_algo} · run {result.best_run_index}",
+            )
+            runs = []
+            for algorithm, records in result.experiment.runs.items():
+                for record in records:
+                    runs.append({
+                        "algorithm": algorithm,
+                        "run_index": record.run_index,
+                        "status": record.status,
+                        "feasible": record.feasible,
+                        "cost": record.score,
+                        "nfe": record.nfe,
+                        "simulations": record.n_sim,
+                        "elapsed_seconds": record.execution_time,
+                        "error": record.error_message,
+                    })
+            self.emit("result", request_id, {
+                "operation": "run_optimization",
+                "status": "cancelled" if result.experiment.cancelled else "completed",
+                "best_algorithm": result.best_algo,
+                "best_run_index": result.best_run_index,
+                "best_cost": result.best_score,
+                "feasible": result.best_feasible,
+                "hydraulics_converged": result.hydraulics_converged,
+                "elapsed_seconds": result.elapsed_seconds,
+                "runs": runs,
+                "map_payload": map_payload,
+            })
+        except ProtocolError as exc:
+            self._error(request_id, "INVALID_REQUEST", str(exc))
+        except Exception as exc:
+            self._error(request_id, "EXECUTION_FAILED", str(exc))
+        finally:
+            with self._state_lock:
+                self._active_request_id = None
+                self._cancel_event = None
+                self._worker = None
+
+    def _dispatch(self, message: dict) -> None:
+        request_id = message["request_id"]
+        kind = message["type"]
+        payload = message["payload"]
+
+        if kind == "cancel":
+            with self._state_lock:
+                if self._active_request_id == payload.get("target_request_id") and self._cancel_event:
+                    self._cancel_event.set()
+                    self.emit("ack", request_id, {"cancel_requested": True})
+                else:
+                    self._error(request_id, "NOT_RUNNING", "No matching active request.")
+            return
+
+        if kind == "shutdown":
+            with self._state_lock:
+                if self._cancel_event:
+                    self._cancel_event.set()
+                self._stopping = True
+            self.emit("ack", request_id, {"shutting_down": True})
+            return
+
+        if kind == "load_network":
+            try:
+                self._load_network(request_id, payload)
+            except Exception as exc:
+                self._error(request_id, "LOAD_FAILED", str(exc))
+            return
+
+        with self._state_lock:
+            if self._active_request_id is not None:
+                self._error(request_id, "BUSY", "Another optimization request is active.")
+                return
+            cancel_event = threading.Event()
+            self._active_request_id = request_id
+            self._cancel_event = cancel_event
+            worker = threading.Thread(
+                target=self._run_optimization,
+                args=(request_id, payload, cancel_event),
+                name=f"wds-run-{request_id[:8]}",
+                daemon=True,
+            )
+            self._worker = worker
+            worker.start()
+        self.emit("accepted", request_id, {"operation": "run_optimization"})
+
+    def run(self) -> int:
+        self.emit("ready", None, {
+            "protocol_version": PROTOCOL_VERSION,
+            "adapter": "wds_optimizer.desktop_adapter",
+        })
+        reader = threading.Thread(target=self._read_stdin, name="wds-ipc-reader", daemon=True)
+        reader.start()
+        while not self._stopping:
+            try:
+                message = self._incoming.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if message is None:
+                with self._state_lock:
+                    if self._cancel_event:
+                        self._cancel_event.set()
+                self._stopping = True
+                break
+            self._dispatch(message)
+        worker = self._worker
+        if worker is not None:
+            worker.join(timeout=8.0)
+        return 0
+
+    def _read_stdin(self) -> None:
+        while True:
+            raw = sys.stdin.buffer.readline(MAX_FRAME_BYTES + 1)
+            if not raw:
+                self._incoming.put(None)
+                return
+            if len(raw) > MAX_FRAME_BYTES or not raw.endswith(b"\n"):
+                self._incoming.put({
+                    "protocol_error": "IPC frame exceeds the configured size limit or is not newline-terminated."
+                })
+                continue
+            try:
+                self._incoming.put(decode_frame(raw[:-1]))
+            except ProtocolError as exc:
+                self._incoming.put({"protocol_error": str(exc)})
+
+
+def main() -> int:
+    adapter = Adapter()
+    try:
+        return adapter.run()
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        return 10
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
