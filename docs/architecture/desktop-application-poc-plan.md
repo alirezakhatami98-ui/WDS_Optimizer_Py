@@ -1,6 +1,6 @@
 # Desktop Application Proof of Concept Plan
 
-**Status:** Approved direction for a time-boxed technical feasibility prototype
+**Status:** M1 verified by user; M2 implementation in progress
 **Work branch:** `feature/tauri-react-poc`
 **Base branch:** `main`
 **Primary target for the prototype:** Windows 10/11
@@ -208,6 +208,8 @@ The prototype should be deliberately small but exercise the architecture end-to-
 
 ### M1 — Desktop shell and workspace
 
+**Status: completed and manually verified by the user on Windows.** The Tauri shell, Dockview panel movement/resizing, layout persistence and restoration, reset behavior, NSIS installation, and offline startup of the shell were all confirmed. This verification does not include the Python engine, which is not yet packaged or integrated.
+
 - Create the Tauri 2 + React + TypeScript application skeleton.
 - Add Dockview and a minimal multi-panel workspace.
 - Persist and restore layout.
@@ -217,12 +219,15 @@ The prototype should be deliberately small but exercise the architecture end-to-
 
 ### M2 — Editor and existing map
 
-- Add locally bundled Monaco.
-- Display the existing WDS SVG renderer.
-- Add a small inspector/results panel.
-- Verify resize, focus, selection and panel lifecycle behavior.
+**Implementation direction:**
+- Add `monaco-editor` and `@monaco-editor/react` as pinned, locally bundled frontend dependencies. Configure Monaco workers through Vite; no CDN or remote asset loading.
+- Import the existing `network_map_renderer.js` and its stylesheet from `src/wds_optimizer/app/static/` into the desktop frontend. Do not reimplement the SVG drawing, zoom, pan, fit, or map styling in React.
+- Use the existing schema-v1 map payload contract. M2 may use a clearly labelled local demonstration payload to validate rendering; the real WNTR-generated payload is connected in M3 when the Python adapter exists.
+- Keep map rendering inside a Dockview panel. Ensure mount/unmount is deterministic and renderer DOM is cleaned up when the panel is destroyed.
+- Keep the existing Dockview Inspector panel as a separate workspace surface; map-local inspection remains available in the reused renderer until a typed cross-panel selection event is introduced.
+- Verify editor language support, local file/demo editing behavior, map selection/zoom/pan, resizing, panel close/reopen, and offline operation.
 
-**Exit condition:** the editor and map work inside the desktop shell without changing their underlying scientific or rendering logic.
+**Exit condition:** Monaco and the existing SVG renderer work inside the desktop shell using local assets, with no scientific changes and no dependency on remote resources.
 
 ### M3 — Python sidecar and real optimization
 
