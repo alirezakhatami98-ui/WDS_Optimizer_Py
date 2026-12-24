@@ -59,5 +59,5 @@ def test_decode_rejects_oversized_frame():
 
 
 def test_encode_normalizes_non_finite_numbers_to_null():
-    decoded = decode_frame(encode_frame(envelope(payload={"value": float("nan")})).rstrip(b"\\n"))
+    decoded = decode_frame(encode_frame(envelope(payload={"value": float("nan")})).rstrip(b"\n"))
     assert decoded["payload"]["value"] is None
