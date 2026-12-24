@@ -59,3 +59,8 @@ artifacts/optimal_design_sensitivity/
 
 # Temporary worker runtime directories
 .worker-runtime-*/
+
+# Desktop frontend build artifacts
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
