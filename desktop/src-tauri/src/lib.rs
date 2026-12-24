@@ -10,6 +10,7 @@ use std::{
 use tauri::{Emitter, Manager, State};
 
 const MAX_IPC_BYTES: usize = 16 * 1024 * 1024;
+const WINDOWS_CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct AdapterProcess {
     child: Child,
@@ -43,6 +44,71 @@ fn python_executable(root: &PathBuf) -> String {
     "python".to_string()
 }
 
+fn adapter_command(app: &tauri::AppHandle) -> Result<Command, String> {
+    let override_python = std::env::var("WDS_DESKTOP_PYTHON")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let use_source_runtime = override_python.is_some() || cfg!(debug_assertions);
+
+    let mut command;
+    if use_source_runtime {
+        let root = repository_root()?;
+        let executable = override_python.unwrap_or_else(|| python_executable(&root));
+        command = Command::new(executable);
+        command
+            .arg("-u")
+            .arg("-m")
+            .arg("wds_optimizer.desktop_adapter")
+            .current_dir(&root)
+            .env("PYTHONPATH", {
+                let source = root.join("src");
+                match std::env::var_os("PYTHONPATH") {
+                    Some(existing) => {
+                        let mut paths = vec![source];
+                        paths.extend(std::env::split_paths(&existing));
+                        std::env::join_paths(paths).map_err(|e| e.to_string())?
+                    }
+                    None => source.into_os_string(),
+                }
+            });
+    } else {
+        let resource_dir = app
+            .path()
+            .resource_dir()
+            .map_err(|error| format!("Could not locate bundled application resources: {error}"))?;
+        let executable = resource_dir
+            .join("python-runtime")
+            .join("wds-python-runtime.exe");
+        if !executable.is_file() {
+            return Err(format!(
+                "The bundled Python runtime was not found at {}. Rebuild the desktop package.",
+                executable.display()
+            ));
+        }
+        let app_data = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| format!("Could not resolve the application data directory: {error}"))?;
+        std::fs::create_dir_all(&app_data)
+            .map_err(|error| format!("Could not create the application data directory: {error}"))?;
+        command = Command::new(executable);
+        command.arg("--desktop-adapter").current_dir(app_data);
+    }
+
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(WINDOWS_CREATE_NO_WINDOW);
+    }
+
+    Ok(command)
+}
+
 #[tauri::command]
 fn start_python_adapter(
     app: tauri::AppHandle,
@@ -60,31 +126,8 @@ fn start_python_adapter(
         *slot = None;
     }
 
-    let root = repository_root()?;
-    let executable = python_executable(&root);
-    let mut command = Command::new(executable);
-    command
-        .arg("-u")
-        .arg("-m")
-        .arg("wds_optimizer.desktop_adapter")
-        .current_dir(&root)
-        .env("PYTHONPATH", {
-            let source = root.join("src");
-            match std::env::var_os("PYTHONPATH") {
-                Some(existing) => {
-                    let mut paths = vec![source];
-                    paths.extend(std::env::split_paths(&existing));
-                    std::env::join_paths(paths).map_err(|e| e.to_string())?
-                }
-                None => source.into_os_string(),
-            }
-        })
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = command.spawn().map_err(|e| {
-        format!("Could not start the Python adapter. Check the project .venv or WDS_DESKTOP_PYTHON. {e}")
+    let mut child = adapter_command(&app)?.spawn().map_err(|e| {
+        format!("Could not start the Python adapter. Check the development .venv or bundled desktop runtime. {e}")
     })?;
     let stdin = child.stdin.take().ok_or("Python adapter stdin was not available.")?;
     let stdout = child.stdout.take().ok_or("Python adapter stdout was not available.")?;

@@ -39,7 +39,7 @@ classifiers = [
 ]
 
 # Base dependencies: enough for the CLI and the programmatic API.
-# `pip install wds-optimizer` yields a headless install that works on a
+# pip install wds-optimizer yields a headless install that works on a
 # server, in CI, and in a research notebook.
 dependencies = [
     "wntr>=1.5.0,<2.0",
@@ -50,21 +50,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# CLI extras: progress bar only.  The CLI itself is part of the base
-# install; this just makes the progress display nicer.  Headless use
-# works fine without it.
+# CLI extras: progress bar only. The CLI itself is part of the base
+# install; this just makes the progress display nicer.
 cli = ["tqdm>=4.66"]
 
-# Report extras: static PNG figures in REPORT.zip.  Only needed if you
-# plan to call `result.to_report_zip()` or `wds-optimize run --report ...`.
+# Report extras: static PNG figures in REPORT.zip.
 report = ["matplotlib>=3.7,<4.0"]
 
-# GUI extras: the full Streamlit stack.  The API and CLI never import
-# these, so a headless deployment does not need them.
+# GUI extras: the full Streamlit stack.
 gui = [
     "streamlit>=1.35",
     "plotly>=5.18",
 ]
+
+# Build the Windows desktop Python sidecar with PyInstaller.
+desktop-build = ["pyinstaller>=6.22,<7"]
 
 # Everything you need to run the test suite.
 dev = [
@@ -76,7 +76,6 @@ dev = [
 ]
 
 # Convenience: install everything except the test tools.
-# `pip install wds-optimizer[all]` is the "give me all features" button.
 all = [
     "tqdm>=4.66",
     "matplotlib>=3.7,<4.0",
@@ -88,7 +87,6 @@ all = [
 wds-optimize = "wds_optimizer.cli:main"
 
 [project.urls]
-# TODO: replace with your actual repository URL before publishing.
 Homepage = "https://github.com/alirezakhatami98-ui/WDS_Optimizer_Py"
 Repository = "https://github.com/alirezakhatami98-ui/WDS_Optimizer_Py"
 Issues = "https://github.com/alirezakhatami98-ui/WDS_Optimizer_Py/issues"
@@ -103,6 +101,4 @@ testpaths = ["tests"]
 markers = [
     "slow: slow benchmark verification tests (~10-15 min). Run explicitly with 'pytest -m slow'; skipped by default.",
 ]
-# Skip slow tests by default so CI stays under 5 min.  Run the full
-# benchmark verification with:  pytest -m slow
 addopts = '-m "not slow"'
