@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import math
-import queue
 import sys
 import threading
 import traceback
@@ -105,7 +104,6 @@ class Adapter:
         self._active_request_id: str | None = None
         self._cancel_event: threading.Event | None = None
         self._worker: threading.Thread | None = None
-        self._incoming: queue.Queue[dict | None] = queue.Queue()
         self._stopping = False
 
     def emit(self, message_type: str, request_id: str | None, payload: dict) -> None:
@@ -374,40 +372,34 @@ class Adapter:
             "adapter": "wds_optimizer.desktop_adapter",
             "plugin_warnings": plugin_warnings,
         })
-        reader = threading.Thread(target=self._read_stdin, name="wds-ipc-reader", daemon=True)
-        reader.start()
+        # Read IPC on the main thread. A daemon thread blocked in Windows'
+        # BufferedReader during interpreter finalization can race with stream
+        # teardown and crash the child process on shutdown.
         while not self._stopping:
-            try:
-                message = self._incoming.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            if message is None:
+            raw = sys.stdin.buffer.readline(MAX_FRAME_BYTES + 1)
+            if not raw:
                 with self._state_lock:
                     if self._cancel_event:
                         self._cancel_event.set()
                 self._stopping = True
                 break
+            if len(raw) > MAX_FRAME_BYTES or not raw.endswith(b"\\n"):
+                self._dispatch({
+                    "protocol_error": (
+                        "IPC frame exceeds the configured size limit or is not newline-terminated."
+                    )
+                })
+                continue
+            try:
+                message = decode_frame(raw[:-1])
+            except ProtocolError as exc:
+                message = {"protocol_error": str(exc)}
             self._dispatch(message)
+
         worker = self._worker
         if worker is not None:
             worker.join(timeout=8.0)
         return 0
-
-    def _read_stdin(self) -> None:
-        while True:
-            raw = sys.stdin.buffer.readline(MAX_FRAME_BYTES + 1)
-            if not raw:
-                self._incoming.put(None)
-                return
-            if len(raw) > MAX_FRAME_BYTES or not raw.endswith(b"\n"):
-                self._incoming.put({
-                    "protocol_error": "IPC frame exceeds the configured size limit or is not newline-terminated."
-                })
-                continue
-            try:
-                self._incoming.put(decode_frame(raw[:-1]))
-            except ProtocolError as exc:
-                self._incoming.put({"protocol_error": str(exc)})
 
 
 def main() -> int:
