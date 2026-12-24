@@ -14,6 +14,7 @@ from pathlib import Path
 import sys
 
 from PyInstaller.utils.hooks import (
+    collect_all,
     collect_data_files,
     collect_dynamic_libs,
     collect_submodules,
@@ -32,7 +33,13 @@ datas.append((str(WORKER_SCRIPT), "wds_optimizer/plugin_sandbox"))
 
 binaries = collect_dynamic_libs("wntr")
 
-hiddenimports = ["wds_optimizer.desktop_adapter"]
+# pandas loads its Excel engine lazily; include openpyxl explicitly so
+# workbook input continues to work in the frozen runtime.
+openpyxl_datas, openpyxl_binaries, openpyxl_hidden = collect_all("openpyxl")
+datas += openpyxl_datas
+binaries += openpyxl_binaries
+
+hiddenimports = ["wds_optimizer.desktop_adapter", *openpyxl_hidden]
 for package in (
     "wntr.epanet",
     "wntr.sim",

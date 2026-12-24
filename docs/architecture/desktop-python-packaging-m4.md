@@ -39,19 +39,24 @@ The WNTR EPANET toolkit loads this library with ctypes.
 The desktop spec deliberately excludes Streamlit, Plotly, Matplotlib,
 Tkinter, IPython, Jupyter and pytest. NumPy/SciPy/Pandas native dependencies
 are handled by PyInstaller's standard hooks. The spec explicitly collects
-WNTR's EPANET, simulation and network submodules, plus the WDS algorithm,
-desktop adapter and plugin-sandbox modules used through dynamic imports.
+WNTR's EPANET, simulation and network submodules, openpyxl (loaded lazily by
+pandas for Excel input), plus the WDS algorithm, desktop adapter and
+plugin-sandbox modules used through dynamic imports.
 
 ## Build
 
-Use the repository's Windows x64 Python 3.12 virtual environment:
+Use the repository's Windows x64 Python 3.12 virtual environment. PyInstaller
+is available through the desktop-build optional dependency:
 
     .\.venv\Scripts\Activate.ps1
-    pip install -e ".[desktop-build]"
+    python -m pip show pyinstaller
     cd desktop
     npm run build:python
     npm run build
     npm run tauri build
+
+If PyInstaller is not installed, install the declared build extra from the
+repository root with python -m pip install -e ".[desktop-build]".
 
 The Tauri beforeBuildCommand runs the Python sidecar build before the
 frontend build. The NSIS bundle embeds python-runtime/dist/wds-python-runtime
