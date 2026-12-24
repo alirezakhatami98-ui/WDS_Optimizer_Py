@@ -59,7 +59,7 @@ export default function App() {
   }, [save]);
   return <main className="shell">
     <header className="titlebar"><div className="brand"><div className="brand-mark">W</div><div><b>WDS Optimizer</b><small>DESKTOP PROTOTYPE</small></div></div><div className="title-center">Engineering workspace</div><div className="actions"><span>{saveStatus}</span><button onClick={reset}>Reset layout</button></div></header>
-    <div className="dock-frame"><DockviewReact className="dockview-theme-abyss" components={components} onReady={onReady}/></div>
+    <div className="dock-frame"><DockviewReact className="dockview-theme-abyss" components={components} dndStrategy="pointer" onReady={onReady}/></div>
     <footer className="statusbar"><span>WDS OPTIMIZER</span><span>PoC · M1</span><span className="local"><i/>Local workspace</span></footer>
   </main>;
 }
