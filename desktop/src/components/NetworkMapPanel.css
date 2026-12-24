@@ -1,0 +1,11 @@
+.network-map-panel{display:flex;flex-direction:column;width:100%;height:100%;min-width:0;min-height:0;background:#f3f6f9}
+.network-map-modebar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:39px;padding:6px 11px;border-bottom:1px solid #293646;background:#17212d}
+.network-map-modebar>span{color:#8fa1b4;font-size:9px;font-weight:700;letter-spacing:.12em}
+.network-map-modebar [role="group"]{display:flex;gap:5px;flex-wrap:wrap}
+.network-map-modebar button{padding:5px 9px;border:1px solid #3a4b5e;border-radius:4px;color:#b9c7d5;background:#202d3b;font:inherit;font-size:10px;cursor:pointer}
+.network-map-modebar button:hover{border-color:#5e8797;background:#293b4b}
+.network-map-modebar button.active{border-color:#4b9297;color:#e4ffff;background:#24434b}
+.network-map-host{position:relative;flex:1;min-height:0;padding:7px;overflow:hidden}
+.network-map-host>.wds-map{height:100%}
+.network-map-error{position:absolute;inset:auto 12px 12px;padding:9px 12px;border:1px solid #8e4545;border-radius:5px;color:#ffdada;background:#4b2525;font-size:11px}
+@media(max-width:760px){.network-map-modebar{align-items:flex-start;flex-direction:column}}
