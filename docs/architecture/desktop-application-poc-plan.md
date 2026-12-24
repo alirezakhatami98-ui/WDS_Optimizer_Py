@@ -1,6 +1,6 @@
 # Desktop Application Proof of Concept Plan
 
-**Status:** M1 verified by user; M2 implementation in progress
+**Status:** M1 verified by user; M2 implementation in progress. Editor decision: CodeMirror 6 (replacing the initial Monaco proposal).
 **Work branch:** `feature/tauri-react-poc`
 **Base branch:** `main`
 **Primary target for the prototype:** Windows 10/11
@@ -40,7 +40,7 @@ The candidate desktop stack is:
 | Desktop shell | Tauri 2 | Native application window, packaging, controlled system integration, application lifecycle |
 | Frontend | React + TypeScript | Workspace, views, forms, inspectors, dialogs, state and presentation |
 | Docking workspace | Dockview (community/open-source package) | Dockable, movable, resizable and tabbed panels; persisted workspace layout |
-| Code editor | Monaco Editor | Local Python source editing and code presentation |
+| Code editor | CodeMirror 6 (`codemirror` + `@codemirror/lang-python`) | Local Python source editing, syntax highlighting and editing commands |
 | Existing network map | WDS SVG renderer | Reuse current hydraulic network visualization and interactions |
 | GIS extension point | To be evaluated later (e.g. MapLibre GL JS) | Geospatial layers and map workflows; not required to prove the initial architecture |
 | Application service | Existing Python package plus a narrow desktop adapter | Project operations, command validation, orchestration and progress/result translation |
@@ -79,7 +79,7 @@ Tauri desktop shell (small Rust layer)
         v
 React + TypeScript frontend
   - Dockview workspace
-  - Monaco editor (bundled locally)
+  - CodeMirror 6 editor (bundled locally)
   - Existing SVG network renderer
   - Results / inspector / project views
         |
@@ -119,7 +119,7 @@ The PoC must test the foundations below, while recognizing that a prototype cann
 
 ### 5.1 Local-first assets
 
-- React bundles, CSS, fonts, icons, Monaco assets and worker scripts must be packaged locally.
+- React bundles, CSS, fonts, icons, CodeMirror assets and worker scripts must be packaged locally.
 - The initial application must not require a CDN, remote font, hosted JavaScript, remote map tile, analytics endpoint or telemetry service to start and operate.
 - The prototype must not load remote content in its WebView.
 - External links, if any, must not be opened automatically.
@@ -158,7 +158,7 @@ Before any public or commercial release:
 - record exact versions and licenses for direct and transitive dependencies;
 - generate and review a Software Bill of Materials (SBOM);
 - retain required notices and license texts;
-- verify the licenses and distribution terms of Dockview, Monaco, WebView2/WebKitGTK, Rust crates, npm packages, Python packages, native libraries and packaged assets;
+- verify the licenses and distribution terms of Dockview, CodeMirror, WebView2/WebKitGTK, Rust crates, npm packages, Python packages, native libraries and packaged assets;
 - review the WDS project's own licensing and commercial-distribution terms separately;
 - avoid paid-only components unless separately approved.
 
@@ -173,7 +173,7 @@ The prototype should be deliberately small but exercise the architecture end-to-
 1. A minimal Tauri 2 desktop shell that starts on Windows.
 2. A React + TypeScript frontend.
 3. A Dockview workspace with at least three panels that can be moved, resized, tabbed and restored after restart.
-4. A locally bundled Monaco Editor instance that opens a sample Python file without network access.
+4. A locally bundled CodeMirror 6 instance that opens and edits a sample Python file without network access.
 5. The existing WDS SVG network renderer displayed in a frontend panel, without rewriting its rendering logic.
 6. A minimal inspector or results panel.
 7. A Python child process started and supervised by the desktop application.
@@ -220,14 +220,14 @@ The prototype should be deliberately small but exercise the architecture end-to-
 ### M2 — Editor and existing map
 
 **Implementation direction:**
-- Add `monaco-editor` and `@monaco-editor/react` as pinned, locally bundled frontend dependencies. Configure Monaco workers through Vite; no CDN or remote asset loading.
+- Use CodeMirror 6 with the `@codemirror/lang-python` package as locally bundled frontend dependencies. Integrate the editor through a small React lifecycle adapter; no CDN or remote asset loading.
 - Import the existing `network_map_renderer.js` and its stylesheet from `src/wds_optimizer/app/static/` into the desktop frontend. Do not reimplement the SVG drawing, zoom, pan, fit, or map styling in React.
 - Use the existing schema-v1 map payload contract. M2 may use a clearly labelled local demonstration payload to validate rendering; the real WNTR-generated payload is connected in M3 when the Python adapter exists.
 - Keep map rendering inside a Dockview panel. Ensure mount/unmount is deterministic and renderer DOM is cleaned up when the panel is destroyed.
 - Keep the existing Dockview Inspector panel as a separate workspace surface; map-local inspection remains available in the reused renderer until a typed cross-panel selection event is introduced.
 - Verify editor language support, local file/demo editing behavior, map selection/zoom/pan, resizing, panel close/reopen, and offline operation.
 
-**Exit condition:** Monaco and the existing SVG renderer work inside the desktop shell using local assets, with no scientific changes and no dependency on remote resources.
+**Exit condition:** CodeMirror 6 and the existing SVG renderer work inside the desktop shell using local assets, with no scientific changes and no dependency on remote resources.
 
 ### M3 — Python sidecar and real optimization
 
