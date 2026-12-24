@@ -45,6 +45,19 @@ def _json_safe(value: Any) -> Any:
     return str(value)
 
 
+def _validate_map_vector_lengths(junction_names, pipe_names, pressures, velocities, diameters) -> None:
+    for label, names, values in (
+        ("junction pressure", junction_names, pressures),
+        ("pipe velocity", pipe_names, velocities),
+        ("pipe diameter", pipe_names, diameters),
+    ):
+        if len(values) != len(names):
+            raise ValueError(
+                f"{label} data is misaligned: expected {len(names)} value(s), "
+                f"received {len(values)}."
+            )
+
+
 def encode_frame(message: dict) -> bytes:
     data = json.dumps(
         _json_safe(message), ensure_ascii=False, allow_nan=False,
@@ -149,7 +162,6 @@ class Adapter:
         try:
             from wds_optimizer.api import OptimizationRequest, run_optimization
             from wds_optimizer.app.map_payload import build_network_map_payload
-            from wds_optimizer.app.network_map import validate_map_result_alignment
             from wds_optimizer.api import load_network_isolated
             from wds_optimizer.hydraulics.units import (
                 detect_network_units, pressure_from_si, velocity_from_si,
@@ -231,7 +243,7 @@ class Adapter:
                                else np.full(len(junction_names), np.nan))
             velocity_vector = (result.pipe_velocities_ms if result.pipe_velocities_ms is not None
                                else np.full(len(pipe_names), np.nan))
-            validate_map_result_alignment(
+_validate_map_vector_lengths(
                 junction_names, pipe_names,
                 pressure_vector, velocity_vector, result.best_position_m,
             )
@@ -342,8 +354,8 @@ class Adapter:
                 daemon=True,
             )
             self._worker = worker
+            self.emit("accepted", request_id, {"operation": "run_optimization"})
             worker.start()
-        self.emit("accepted", request_id, {"operation": "run_optimization"})
 
     def run(self) -> int:
         self.emit("ready", None, {
