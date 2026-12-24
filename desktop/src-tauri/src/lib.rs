@@ -1,6 +1,202 @@
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
+
+use tauri::{Emitter, Manager, State};
+
+const MAX_IPC_BYTES: usize = 4 * 1024 * 1024;
+
+struct AdapterProcess {
+    child: Child,
+    stdin: ChildStdin,
+}
+
+#[derive(Default)]
+struct AdapterState {
+    process: Mutex<Option<AdapterProcess>>,
+}
+
+fn repository_root() -> Result<PathBuf, String> {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|desktop| desktop.parent())
+        .map(PathBuf::from)
+        .ok_or_else(|| "Could not resolve the WDS repository root.".to_string())
+}
+
+fn python_executable(root: &PathBuf) -> String {
+    if let Ok(value) = std::env::var("WDS_DESKTOP_PYTHON") {
+        if !value.trim().is_empty() {
+            return value;
+        }
+    }
+
+    let venv_python = root.join(".venv").join("Scripts").join("python.exe");
+    if venv_python.is_file() {
+        return venv_python.to_string_lossy().into_owned();
+    }
+    "python".to_string()
+}
+
+#[tauri::command]
+fn start_python_adapter(
+    app: tauri::AppHandle,
+    state: State<'_, AdapterState>,
+) -> Result<(), String> {
+    let mut slot = state.process.lock().map_err(|_| "Adapter state is unavailable.")?;
+    if let Some(existing) = slot.as_mut() {
+        if existing.child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            return Ok(());
+        }
+        *slot = None;
+    }
+
+    let root = repository_root()?;
+    let executable = python_executable(&root);
+    let mut command = Command::new(executable);
+    command
+        .arg("-u")
+        .arg("-m")
+        .arg("wds_optimizer.desktop_adapter")
+        .current_dir(&root)
+        .env("PYTHONPATH", {
+            let source = root.join("src");
+            match std::env::var_os("PYTHONPATH") {
+                Some(existing) => {
+                    let mut paths = vec![source];
+                    paths.extend(std::env::split_paths(&existing));
+                    std::env::join_paths(paths).map_err(|e| e.to_string())?
+                }
+                None => source.into_os_string(),
+            }
+        })
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = command.spawn().map_err(|e| {
+        format!("Could not start the Python adapter. Check the project .venv or WDS_DESKTOP_PYTHON. {e}")
+    })?;
+    let stdin = child.stdin.take().ok_or("Python adapter stdin was not available.")?;
+    let stdout = child.stdout.take().ok_or("Python adapter stdout was not available.")?;
+    let stderr = child.stderr.take().ok_or("Python adapter stderr was not available.")?;
+
+    let stdout_app = app.clone();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut frame = Vec::new();
+        loop {
+            frame.clear();
+            match reader.read_until(b'\n', &mut frame) {
+                Ok(0) => break,
+                Ok(_) if frame.len() <= MAX_IPC_BYTES => {
+                    let value = String::from_utf8_lossy(&frame).trim_end().to_string();
+                    let _ = stdout_app.emit("python-adapter-message", value);
+                }
+                Ok(_) => {
+                    let _ = stdout_app.emit(
+                        "python-adapter-message",
+                        r#"{"protocol_version":1,"request_id":null,"type":"protocol_error","payload":{"message":"Adapter output exceeded the IPC frame limit."}}"#,
+                    );
+                }
+                Err(error) => {
+                    eprintln!("WDS Python adapter stdout read failed: {error}");
+                    break;
+                }
+            }
+        }
+        let _ = stdout_app.emit("python-adapter-exited", ());
+    });
+
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => eprintln!("[WDS Python adapter] {}", line.trim_end()),
+                Err(error) => {
+                    eprintln!("WDS Python adapter stderr read failed: {error}");
+                    break;
+                }
+            }
+        }
+    });
+
+    *slot = Some(AdapterProcess { child, stdin });
+    Ok(())
+}
+
+#[tauri::command]
+fn send_python_adapter_message(
+    state: State<'_, AdapterState>,
+    message: String,
+) -> Result<(), String> {
+    if message.len() > MAX_IPC_BYTES || message.contains('\n') || message.contains('\r') {
+        return Err("IPC message is too large or contains a line break.".to_string());
+    }
+    let mut slot = state.process.lock().map_err(|_| "Adapter state is unavailable.")?;
+    let process = slot.as_mut().ok_or("Python adapter is not running.")?;
+    process.stdin.write_all(message.as_bytes()).map_err(|e| e.to_string())?;
+    process.stdin.write_all(b"\n").map_err(|e| e.to_string())?;
+    process.stdin.flush().map_err(|e| e.to_string())
+}
+
+fn stop_process(slot: &mut Option<AdapterProcess>) -> Result<(), String> {
+    let Some(mut process) = slot.take() else {
+        return Ok(());
+    };
+
+    let shutdown = r#"{"protocol_version":1,"request_id":"desktop-shutdown","type":"shutdown","payload":{}}"#;
+    let _ = process.stdin.write_all(shutdown.as_bytes());
+    let _ = process.stdin.write_all(b"\n");
+    let _ = process.stdin.flush();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match process.child.try_wait() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                process.child.kill().map_err(|e| e.to_string())?;
+                let _ = process.child.wait();
+                return Ok(());
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+}
+
+#[tauri::command]
+fn stop_python_adapter(state: State<'_, AdapterState>) -> Result<(), String> {
+    let mut slot = state.process.lock().map_err(|_| "Adapter state is unavailable.")?;
+    stop_process(&mut slot)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("error while running WDS Optimizer desktop application");
+    let app = tauri::Builder::default()
+        .manage(AdapterState::default())
+        .invoke_handler(tauri::generate_handler![
+            start_python_adapter,
+            send_python_adapter_message,
+            stop_python_adapter
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building WDS Optimizer desktop application");
+
+    app.run(|handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            let state = handle.state::<AdapterState>();
+            if let Ok(mut slot) = state.process.lock() {
+                let _ = stop_process(&mut slot);
+            }
+        }
+    });
 }
