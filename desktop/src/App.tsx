@@ -6,24 +6,12 @@ import "dockview-react/dist/styles/dockview.css";
 const STORAGE_KEY = "wds.desktop.workspace.v1";
 const VERSION = 1;
 
-const SAMPLE_PYTHON = `from __future__ import annotations
-
-from typing import Any
+const SAMPLE_PYTHON = `from math import sqrt
 
 
-def run(problem: Any, config: dict[str, Any]) -> dict[str, Any]:
-    """Example user algorithm entry point for the WDS Optimizer."""
-    population_size = int(config.get("population_size", 20))
-    max_generations = int(config.get("max_generations", 50))
-
-    # Replace this demonstration body with your optimization algorithm.
-    best_cost = float("inf")
-    for generation in range(max_generations):
-        print(f"Generation {generation + 1}/{max_generations}")
-        # Evaluate candidate solutions through the supported WDS API.
-        best_cost = min(best_cost, float(population_size + generation))
-
-    return {"best_cost": best_cost}
+def calculate_example(value: float) -> float:
+    """Illustrative Python example; this is not a WDS plugin template."""
+    return sqrt(value)
 `;
 
 function ProjectPanel(_props: IDockviewPanelProps) {
