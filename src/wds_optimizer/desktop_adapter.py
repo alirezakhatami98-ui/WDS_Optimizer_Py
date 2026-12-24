@@ -359,9 +359,20 @@ _validate_map_vector_lengths(
             worker.start()
 
     def run(self) -> int:
+        plugin_warnings = []
+        try:
+            from wds_optimizer.plugins import restore_registered_plugins
+            report = restore_registered_plugins(verbose=False)
+            plugin_warnings = list(report.warnings)
+            for warning in plugin_warnings:
+                print(f"[plugins] {warning}", file=sys.stderr, flush=True)
+        except Exception as exc:
+            plugin_warnings.append(f"Plugin registry restore error: {exc}")
+            print(f"[plugins] registry restore error: {exc}", file=sys.stderr, flush=True)
         self.emit("ready", None, {
             "protocol_version": PROTOCOL_VERSION,
             "adapter": "wds_optimizer.desktop_adapter",
+            "plugin_warnings": plugin_warnings,
         })
         reader = threading.Thread(target=self._read_stdin, name="wds-ipc-reader", daemon=True)
         reader.start()
