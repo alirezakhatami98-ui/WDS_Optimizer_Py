@@ -231,13 +231,13 @@ The prototype should be deliberately small but exercise the architecture end-to-
 
 **Implementation direction:**
 - Use CodeMirror 6 with the `@codemirror/lang-python` package as locally bundled frontend dependencies. Integrate the editor through a small React lifecycle adapter; no CDN or remote asset loading.
-- Import the existing `network_map_renderer.js` and its stylesheet from `src/wds_optimizer/app/static/` into the desktop frontend. Do not reimplement the SVG drawing, zoom, pan, fit, or map styling in React.
+- Load the existing `network_map_renderer.js` and `network_map_renderer.css` from `src/wds_optimizer/app/static/` as local Vite assets. The React adapter must not reimplement SVG drawing, zoom, pan, fit, or map selection. Scope the demo page's body-level CSS so importing the renderer stylesheet cannot restyle the desktop shell.
 - Use the existing schema-v1 map payload contract. M2 may use a clearly labelled local demonstration payload to validate rendering; the real WNTR-generated payload is connected in M3 when the Python adapter exists.
-- Keep map rendering inside a Dockview panel. Ensure mount/unmount is deterministic and renderer DOM is cleaned up when the panel is destroyed.
+- Keep map rendering inside a lazily loaded Dockview panel. Ensure renderer script/style loading is local, mount/unmount is deterministic, and renderer DOM is cleaned up when the panel is destroyed.
 - Keep the existing Dockview Inspector panel as a separate workspace surface; map-local inspection remains available in the reused renderer until a typed cross-panel selection event is introduced.
 - Verify editor language support, local file/demo editing behavior, map selection/zoom/pan, resizing, panel close/reopen, and offline operation.
 
-**Exit condition:** CodeMirror 6 and the existing SVG renderer work inside the desktop shell using local assets, with no scientific changes and no dependency on remote resources.
+**Exit condition:** CodeMirror 6 and the existing SVG renderer work inside the desktop shell using local assets; map modes, selection, zoom, pan, fit, resize and panel lifecycle are verified; no scientific changes or remote resources are introduced.
 
 ### M3 — Python sidecar and real optimization
 
@@ -273,7 +273,7 @@ The PoC is successful only if all of the following are demonstrated:
 
 1. **Desktop behavior:** the application runs as a desktop process on the target Windows environment.
 2. **Workspace quality:** panels can be docked, floated, resized, tabbed and restored without major interaction defects.
-3. **Local editor:** Monaco loads and edits a local Python file with the network disconnected.
+3. **Local editor:** CodeMirror 6 loads and edits a local Python file with the network disconnected.
 4. **Map reuse:** the existing SVG map renders and remains interactive inside the new shell.
 5. **Scientific integrity:** a real optimization is executed by the existing Python engine and returns a result through the new integration path.
 6. **No scientific regression:** no scientific source files or algorithm behavior are changed for the PoC.
@@ -305,7 +305,7 @@ The existing application remains usable throughout the experiment.
 - Tauri capabilities: https://v2.tauri.app/security/capabilities/
 - React: https://react.dev/
 - Dockview: https://dockview.dev/
-- Monaco Editor: https://microsoft.github.io/monaco-editor/
+- CodeMirror 6: https://codemirror.net/
 - EPANET engine/toolkit: https://github.com/USEPA/epanet-engine
 - WNTR EPANET interface: https://usepa.github.io/WNTR/apidoc/wntr.epanet.toolkit.html
 
