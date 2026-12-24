@@ -77,7 +77,7 @@ def decode_frame(data: bytes) -> dict:
         raise ProtocolError(f"Invalid JSON frame: {exc}") from exc
     if not isinstance(message, dict):
         raise ProtocolError("IPC message must be a JSON object.")
-    if message.get("protocol_version") != PROTOCOL_VERSION:
+    if type(message.get("protocol_version")) is not int or message.get("protocol_version") != PROTOCOL_VERSION:
         raise ProtocolError(
             f"Unsupported protocol version: {message.get('protocol_version')!r}"
         )
@@ -85,7 +85,7 @@ def decode_frame(data: bytes) -> dict:
     if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
         raise ProtocolError("request_id must be a non-empty string of at most 128 characters.")
     message_type = message.get("type")
-    if message_type not in SUPPORTED_REQUESTS:
+    if not isinstance(message_type, str) or message_type not in SUPPORTED_REQUESTS:
         raise ProtocolError(f"Unsupported request type: {message_type!r}")
     payload = message.get("payload", {})
     if not isinstance(payload, dict):
@@ -301,7 +301,8 @@ _validate_map_vector_lengths(
         except ProtocolError as exc:
             self._error(request_id, "INVALID_REQUEST", str(exc))
         except Exception as exc:
-            self._error(request_id, "EXECUTION_FAILED", str(exc))
+            code = "CANCELLED" if cancel_event.is_set() else "EXECUTION_FAILED"
+            self._error(request_id, code, str(exc))
         finally:
             with self._state_lock:
                 self._active_request_id = None
