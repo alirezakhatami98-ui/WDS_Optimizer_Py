@@ -9,7 +9,7 @@ use std::{
 
 use tauri::{Emitter, Manager, State};
 
-const MAX_IPC_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IPC_BYTES: usize = 16 * 1024 * 1024;
 
 struct AdapterProcess {
     child: Child,
