@@ -64,3 +64,4 @@ artifacts/optimal_design_sensitivity/
 desktop/node_modules/
 desktop/dist/
 desktop/src-tauri/target/
+desktop/src-tauri/gen/schemas/
