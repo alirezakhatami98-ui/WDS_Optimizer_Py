@@ -25,6 +25,7 @@ export default function PythonIntegrationPanel() {
   const [diameterPath, setDiameterPath] = useState("");
   const [costPath, setCostPath] = useState("");
   const [algorithm, setAlgorithm] = useState("GA");
+  const [diamUnit, setDiamUnit] = useState("mm");
   const [population, setPopulation] = useState("20");
   const [generations, setGenerations] = useState("20");
   const [seed, setSeed] = useState("1");
@@ -135,7 +136,8 @@ export default function PythonIntegrationPanel() {
         seed: Number(seed),
         ns: Number(population),
         max_gen: Number(generations),
-        diam_unit: "mm",
+        diam_unit: diamUnit,
+        constraint_units: "network",
         constraints: {
           Pmin: { enabled: true, value: 30 },
           Pmax: { enabled: false, value: 100 },
@@ -184,6 +186,7 @@ export default function PythonIntegrationPanel() {
     <label>Pipe costs (Cost.txt)<input value={costPath} onChange={event => setCostPath(event.target.value)} placeholder="C:\project\Cost.txt"/></label>
     <div className="engine-grid">
       <label>Algorithm<select value={algorithm} onChange={event => setAlgorithm(event.target.value)}><option>GA</option><option>PSO</option><option>DE</option><option>SADE</option></select></label>
+      <label>D.txt unit<select value={diamUnit} onChange={event => setDiamUnit(event.target.value)}><option value="mm">mm</option><option value="in">in</option></select></label>
       <label>Population<input type="number" min="4" value={population} onChange={event => setPopulation(event.target.value)}/></label>
       <label>Generations<input type="number" min="5" value={generations} onChange={event => setGenerations(event.target.value)}/></label>
       <label>Seed<input type="number" min="0" value={seed} onChange={event => setSeed(event.target.value)}/></label>
