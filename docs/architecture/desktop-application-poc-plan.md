@@ -246,7 +246,7 @@ The prototype should be deliberately small but exercise the architecture end-to-
 **Implementation in progress.** The initial implementation adds a JSON-lines protocol v1, a Python adapter that delegates to the existing public API, narrow Tauri process commands, a React engine panel, and live WNTR map-payload delivery.
 
 - Launch the Python adapter as a supervised child process, preferring the repository virtual environment during development.
-- Use the documented protocol in `docs/architecture/desktop-python-ipc-v1.md` with request IDs, a protocol version, a 4 MiB frame limit, progress/result/error events, and cancellation.
+- Use the documented protocol in `docs/architecture/desktop-python-ipc-v1.md` with request IDs, a protocol version, a 16 MiB frame limit, progress/result/error events, and cancellation.
 - Load a real INP file through WNTR and build a schema-v1 payload using the existing map-payload builder.
 - Submit one real OptimizationRequest through `run_optimization`, preserving API v2, the existing algorithms, and the plugin Host/Worker/Sandbox path.
 - Stream progress and return run summaries, the selected best result, and a real WNTR-derived map payload.
