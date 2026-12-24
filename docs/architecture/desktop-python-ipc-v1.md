@@ -1,0 +1,129 @@
+# Desktop Python IPC Protocol v1
+
+**Status:** Implemented for the Windows feasibility prototype; awaiting local validation.  
+**Protocol version:** 1  
+**Transport:** one UTF-8 JSON object per line over the Python process's stdin/stdout.  
+**Maximum frame:** 4 MiB, excluding the newline delimiter.
+
+## 1. Process boundary
+
+The Tauri Rust layer owns the Python child process. The React frontend cannot launch processes or access general-purpose shell APIs. It invokes three narrow Tauri commands:
+
+- **start_python_adapter:** start the adapter if it is not already running.
+- **send_python_adapter_message:** write one JSON line, within the configured size limit, to adapter stdin.
+- **stop_python_adapter:** request graceful shutdown, then force-stop the direct child after a bounded wait.
+
+During development, the launcher resolves the repository root from the Tauri manifest directory, prefers the repository's .venv/Scripts/python.exe, and accepts WDS_DESKTOP_PYTHON as an explicit development override. It launches:
+
+~~~powershell
+python -u -m wds_optimizer.desktop_adapter
+~~~
+
+The repository's src directory is added to PYTHONPATH. This is a development launcher, not the final packaged sidecar arrangement. Production packaging is deferred to M4.
+
+## 2. Envelope
+
+Every request and response uses this envelope:
+
+~~~json
+{
+  "protocol_version": 1,
+  "request_id": "unique-request-id",
+  "type": "load_network",
+  "payload": {}
+}
+~~~
+
+Rules:
+
+- protocol_version must equal integer 1.
+- Request IDs are non-empty strings no longer than 128 characters. The unsolicited ready event uses a null request ID.
+- type must be a supported request/event type.
+- payload must be a JSON object.
+- Frames are UTF-8, newline-delimited, and limited to 4 MiB.
+- Non-finite numeric values are normalized to JSON null.
+- Python stdout is reserved for protocol frames. Diagnostics go to stderr.
+
+## 3. Frontend-to-Python requests
+
+### load_network
+
+Payload:
+
+~~~json
+{ "inp_path": "C:/project/network.inp" }
+~~~
+
+The adapter validates the path, loads a fresh WNTR model through the existing load_network_isolated API, detects native units, and returns a schema-v1 map payload built by the existing build_network_map_payload function.
+
+### run_optimization
+
+Payload fields:
+
+| Field | Type | Default / rule |
+|---|---|---|
+| inp_path, d_path, cost_path | string | Existing input files; required |
+| algorithms | string array | ["GA"] |
+| n_runs | integer | 1 or greater |
+| seed | integer | 0 or greater |
+| ns | integer | 4 or greater; default 20 |
+| max_gen | integer | 5 or greater; default 20 |
+| diam_unit | mm or in | mm |
+| constraints | object | Four API constraint entries |
+| constraint_units | network or si | network; adapter converts native pressure/velocity values to API SI units |
+| fixed_pipes | integer array or string | API v2 request semantics |
+| constraint_policy | string | deb_prefers |
+
+The adapter constructs the existing OptimizationRequest and calls run_optimization. It does not call algorithms directly and does not change the scientific engine.
+
+### cancel
+
+Payload:
+
+~~~json
+{ "target_request_id": "id-of-running-optimization" }
+~~~
+
+Cancellation is cooperative and is routed to the existing API's cancel_callback. A cancellation acknowledgement means the request was received, not that the scientific operation has already stopped.
+
+### shutdown
+
+Requests adapter shutdown. The adapter signals cancellation to its active optimization before exiting.
+
+## 4. Python-to-frontend events
+
+| Event | Meaning |
+|---|---|
+| ready | Adapter process initialized; no request ID |
+| accepted | Optimization request accepted |
+| progress | Generation-level progress from the existing Python runner |
+| ack | Control request acknowledged |
+| result | Network or optimization result |
+| error | Request failed; payload includes code and bounded message |
+| protocol_error | Malformed or oversized frame |
+
+Optimization results include the selected best run, feasibility, cost, elapsed time, run summaries, and a real WNTR-derived schema-v1 map payload. Map vectors are checked against network element ordering before they are converted to name-keyed values.
+
+## 5. Concurrency and lifecycle
+
+- One optimization may be active at a time. A second optimization request receives BUSY.
+- The adapter reads stdin on a dedicated thread so a cancellation frame can be received while the optimization is running.
+- Progress and terminal events are serialized through a write lock.
+- The Rust layer drains stdout and stderr independently to prevent pipe backpressure.
+- The Tauri application requests adapter shutdown on exit and bounds its wait for the direct Python process.
+
+The current M3 implementation supervises the direct Python child. Full Windows process-tree containment and proof that no plugin-worker descendant survives forced application termination remain explicit M4 validation work. Do not interpret the current bounded direct-child shutdown as a complete OS process-tree security boundary.
+
+## 6. Error codes
+
+Initial codes include:
+
+- INVALID_REQUEST
+- LOAD_FAILED
+- EXECUTION_FAILED
+- BUSY
+- NOT_RUNNING
+
+## 7. Compatibility policy
+
+A breaking envelope or payload change requires a protocol version increment. The frontend and Python adapter must agree on the same major protocol version before requests are sent. The scientific API v2 is a separate contract and is not versioned by this desktop IPC number.
