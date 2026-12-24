@@ -58,6 +58,6 @@ def test_decode_rejects_oversized_frame():
         decode_frame(b"x" * (MAX_FRAME_BYTES + 1))
 
 
-def test_encode_rejects_non_finite_numbers():
-    with pytest.raises(ValueError):
-        encode_frame(envelope(payload={"value": float("nan")}))
+def test_encode_normalizes_non_finite_numbers_to_null():
+    decoded = decode_frame(encode_frame(envelope(payload={"value": float("nan")})).rstrip(b"\\n"))
+    assert decoded["payload"]["value"] is None
