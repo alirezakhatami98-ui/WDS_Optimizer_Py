@@ -177,13 +177,13 @@ export default function PythonIntegrationPanel() {
       <button type="button" onClick={connect} disabled={connected}>Connect</button>
     </div>
 
-    <label>Network INP path<input value={inpPath} onChange={event => setInpPath(event.target.value)} placeholder="C:\project\network.inp"/></label>
+    <label>Network INP path<input value={inpPath} onChange={event => setInpPath(event.target.value)} placeholder="C:/project/network.inp"/></label>
     <button type="button" className="secondary" onClick={loadNetwork} disabled={!connected || busy}>Load network and map</button>
 
     <div className="engine-divider"/>
     <div className="eyebrow">OPTIMIZATION INPUTS</div>
-    <label>Diameter options (D.txt)<input value={diameterPath} onChange={event => setDiameterPath(event.target.value)} placeholder="C:\project\D.txt"/></label>
-    <label>Pipe costs (Cost.txt)<input value={costPath} onChange={event => setCostPath(event.target.value)} placeholder="C:\project\Cost.txt"/></label>
+    <label>Diameter options (D.txt)<input value={diameterPath} onChange={event => setDiameterPath(event.target.value)} placeholder="C:/project/D.txt"/></label>
+    <label>Pipe costs (Cost.txt)<input value={costPath} onChange={event => setCostPath(event.target.value)} placeholder="C:/project/Cost.txt"/></label>
     <div className="engine-grid">
       <label>Algorithm<select value={algorithm} onChange={event => setAlgorithm(event.target.value)}><option>GA</option><option>PSO</option><option>DE</option><option>SADE</option></select></label>
       <label>D.txt unit<select value={diamUnit} onChange={event => setDiamUnit(event.target.value)}><option value="mm">mm</option><option value="in">in</option></select></label>
