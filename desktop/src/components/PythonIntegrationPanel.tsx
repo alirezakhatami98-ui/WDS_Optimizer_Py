@@ -30,6 +30,7 @@ export default function PythonIntegrationPanel() {
   const [generations, setGenerations] = useState("20");
   const [seed, setSeed] = useState("1");
   const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [activeRequest, setActiveRequest] = useState<string | null>(null);
   const [status, setStatus] = useState("Python adapter is not connected.");
@@ -42,7 +43,9 @@ export default function PythonIntegrationPanel() {
   const handleMessage = (message: AdapterMessage) => {
     if (message.type === "ready") {
       setConnected(true);
-      setStatus("Python engine connected.");
+      setConnecting(false);
+      const warnings = message.payload.plugin_warnings;
+      setStatus(Array.isArray(warnings) && warnings.length ? "Python connected with " + warnings.length + " plugin warning(s)." : "Python engine connected.");
       return;
     }
     if (message.type === "progress") {
@@ -87,12 +90,14 @@ export default function PythonIntegrationPanel() {
 
   const connect = async () => {
     try {
+      setConnecting(true);
       setStatus("Starting Python adapter…");
       unlistenRef.current?.();
       unlistenRef.current = await subscribeAdapter(
         handleMessage,
         () => {
           setConnected(false);
+          setConnecting(false);
           setBusy(false);
           setActiveRequest(null);
           setStatus("Python adapter process exited.");
@@ -101,6 +106,7 @@ export default function PythonIntegrationPanel() {
       await startPythonAdapter();
     } catch (error) {
       setConnected(false);
+      setConnecting(false);
       setStatus(error instanceof Error ? error.message : "Could not start Python.");
     }
   };
@@ -174,7 +180,7 @@ export default function PythonIntegrationPanel() {
     <div className="engine-connect-row">
       <span className={"connection-indicator " + (connected ? "connected" : "")}/>
       <span>{connected ? "Connected" : "Disconnected"}</span>
-      <button type="button" onClick={connect} disabled={connected}>Connect</button>
+      <button type="button" onClick={connect} disabled={connected || connecting}>{connecting ? "Starting…" : "Connect"}</button>
     </div>
 
     <label>Network INP path<input value={inpPath} onChange={event => setInpPath(event.target.value)} placeholder="C:/project/network.inp"/></label>
