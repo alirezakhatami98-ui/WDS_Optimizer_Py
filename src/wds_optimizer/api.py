@@ -649,6 +649,7 @@ def _request_to_config_dict(request: OptimizationRequest) -> dict:
         "sade_tol": cfg.SADE.Tol,
         "sade_stag": cfg.SADE.StagnationMax,
         "constraint_policy": request.constraint_policy,  # ← NEW
+        "algorithm_params": copy.deepcopy(request.algorithm_params or {}),
     }
 
 
