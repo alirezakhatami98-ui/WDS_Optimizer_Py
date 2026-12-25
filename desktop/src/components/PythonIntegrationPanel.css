@@ -7,7 +7,7 @@
 .python-integration-panel button{border:1px solid #477fbd;border-radius:5px;padding:7px 10px;background:#245b91;color:#fff;font-size:11px;font-weight:600;cursor:pointer}
 .python-integration-panel button:disabled{opacity:.42;cursor:not-allowed}
 .python-integration-panel button.secondary{background:#1b2a3c;border-color:#354a62;color:#c5d2e1}
-.engine-connect-row button{margin-left:auto}
+.engine-connect-row button:first-of-type{margin-left:auto}
 .python-integration-panel label{display:flex;flex-direction:column;gap:5px;margin:11px 0;color:#aebdd0;font-size:11px}
 .python-integration-panel input,.python-integration-panel select{width:100%;min-width:0;border:1px solid #33475e;border-radius:5px;padding:8px;background:#0b1420;color:#e5edf7;font:11px Consolas,monospace;outline:none}
 .python-integration-panel input:focus,.python-integration-panel select:focus{border-color:#5b9bd5}
