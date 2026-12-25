@@ -166,6 +166,33 @@ def test_failed_network_replacement_preserves_previous_network(tmp_path, monkeyp
     assert emitted[0][2]["network_path"] == str(first.resolve())
 
 
+def test_load_network_reports_incomplete_coordinates_clearly(tmp_path):
+    inp = tmp_path / "incomplete_coordinates.inp"
+    inp.write_text(
+        "[TITLE]\\nBad coordinates\\n"
+        "[JUNCTIONS]\\nJ1 0 0\\n"
+        "[RESERVOIRS]\\nR1 10\\n"
+        "[PIPES]\\nP1 R1 J1 100 100 100 0\\n"
+        "[COORDINATES]\\nR1 0 0\\nJ1\\n"
+        "[OPTIONS]\\nUnits LPS\\nHeadloss H-W\\n[END]\\n",
+        encoding="utf-8",
+    )
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._dispatch(envelope(payload={"inp_path": str(inp)}))
+
+    assert len(emitted) == 1
+    assert emitted[0][0] == "error"
+    assert emitted[0][2]["code"] == "LOAD_FAILED"
+    assert "[COORDINATES]" in emitted[0][2]["message"]
+    assert "J1" in emitted[0][2]["message"]
+    assert "node ID, X, and Y" in emitted[0][2]["message"]
+
+
 def test_unload_network_clears_active_network_identity():
     adapter = Adapter()
     adapter._loaded_network_path = "C:/networks/model.inp"
