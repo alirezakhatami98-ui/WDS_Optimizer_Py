@@ -40,6 +40,9 @@ def test_renderer_exposes_schema_validation_and_browser_local_mount():
     assert "setSelection" in source
     assert "focusSelection" in source
     assert "function focusSelection(kind,id)" in source
+    assert "points.forEach(([x,y])" in source
+    assert "Math.min(...xs)" not in source
+    assert "Math.max(...xs)" not in source
     assert "onSelection({kind,id})" in source
     assert "return {getSelection:()=>selected,setSelection,focusSelection,clearSelection:clear,fit,destroy:()=>root.replaceChildren()};" in source
     assert "st.rerun" not in source
