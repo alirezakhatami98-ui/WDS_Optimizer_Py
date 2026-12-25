@@ -385,6 +385,8 @@ class Adapter:
             fixed_pipe_indices = _resolve_fixed_pipe_ids(
                 pipe_names_for_run, payload.get("fixed_pipe_ids", [])
             )
+            if len(fixed_pipe_indices) >= len(pipe_names_for_run):
+                raise ProtocolError("At least one pipe must remain variable; do not fix every pipe.")
             from wds_optimizer.hydraulics.units import pressure_to_si, velocity_to_si
             constraint_units = payload.get("constraint_units", "network")
             if constraint_units not in ("network", "si"):
