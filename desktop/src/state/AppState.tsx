@@ -1,0 +1,207 @@
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useReducer,
+  type Dispatch,
+  type PropsWithChildren,
+} from "react";
+
+export type EngineStatus = "disconnected" | "connecting" | "connected" | "error";
+export type NetworkStatus = "empty" | "loading" | "loaded" | "error";
+export type OptimizationStatus =
+  | "idle"
+  | "running"
+  | "cancelling"
+  | "completed"
+  | "cancelled"
+  | "error";
+
+export type OptimizationConfig = {
+  inpPath: string;
+  diameterPath: string;
+  costPath: string;
+  algorithm: string;
+  diameterUnit: "mm" | "in";
+  population: string;
+  generations: string;
+  seed: string;
+};
+
+export type OptimizationSummary = {
+  best_algorithm?: string;
+  best_run_index?: number;
+  best_cost?: number;
+  feasible?: boolean;
+  elapsed_seconds?: number;
+  status?: string;
+};
+
+export type NetworkSummary = {
+  name: string;
+  nodeCount: number;
+  pipeCount: number;
+  mapPayload: Record<string, unknown> | null;
+};
+
+export type AppState = {
+  engine: {
+    status: EngineStatus;
+    message: string;
+  };
+  network: {
+    status: NetworkStatus;
+    summary: NetworkSummary | null;
+    error: string | null;
+  };
+  optimization: {
+    status: OptimizationStatus;
+    activeRequestId: string | null;
+    progress: Record<string, unknown> | null;
+    summary: OptimizationSummary | null;
+    error: string | null;
+  };
+  config: OptimizationConfig;
+};
+
+export type AppAction =
+  | { type: "config/updated"; field: keyof OptimizationConfig; value: string }
+  | { type: "engine/connecting" }
+  | { type: "engine/connected"; message: string }
+  | { type: "engine/disconnected"; message: string }
+  | { type: "engine/failed"; message: string }
+  | { type: "network/loading" }
+  | { type: "network/loaded"; summary: NetworkSummary }
+  | { type: "network/failed"; message: string }
+  | { type: "optimization/started"; requestId: string }
+  | { type: "optimization/progress"; progress: Record<string, unknown> }
+  | { type: "optimization/cancelling" }
+  | { type: "optimization/completed"; summary: OptimizationSummary }
+  | { type: "optimization/failed"; message: string }
+  | { type: "optimization/clear" };
+
+export const initialAppState: AppState = {
+  engine: { status: "disconnected", message: "Python adapter is not connected." },
+  network: { status: "empty", summary: null, error: null },
+  optimization: {
+    status: "idle",
+    activeRequestId: null,
+    progress: null,
+    summary: null,
+    error: null,
+  },
+  config: {
+    inpPath: "",
+    diameterPath: "",
+    costPath: "",
+    algorithm: "GA",
+    diameterUnit: "mm",
+    population: "20",
+    generations: "20",
+    seed: "1",
+  },
+};
+
+export function appReducer(state: AppState, action: AppAction): AppState {
+  switch (action.type) {
+    case "config/updated":
+      return {
+        ...state,
+        config: { ...state.config, [action.field]: action.value },
+      };
+    case "engine/connecting":
+      return { ...state, engine: { status: "connecting", message: "Starting Python adapter…" } };
+    case "engine/connected":
+      return { ...state, engine: { status: "connected", message: action.message } };
+    case "engine/disconnected":
+      return {
+        ...state,
+        engine: { status: "disconnected", message: action.message },
+        network: state.network.status === "loading"
+          ? { status: "empty", summary: null, error: null }
+          : state.network,
+        optimization: state.optimization.status === "running" || state.optimization.status === "cancelling"
+          ? { status: "error", activeRequestId: null, progress: null, summary: null, error: "Python adapter disconnected during optimization." }
+          : state.optimization,
+      };
+    case "engine/failed":
+      return { ...state, engine: { status: "error", message: action.message } };
+    case "network/loading":
+      return { ...state, network: { status: "loading", summary: null, error: null } };
+    case "network/loaded":
+      return { ...state, network: { status: "loaded", summary: action.summary, error: null } };
+    case "network/failed":
+      return { ...state, network: { status: "error", summary: null, error: action.message } };
+    case "optimization/started":
+      return {
+        ...state,
+        optimization: {
+          status: "running",
+          activeRequestId: action.requestId,
+          progress: null,
+          summary: null,
+          error: null,
+        },
+      };
+    case "optimization/progress":
+      return { ...state, optimization: { ...state.optimization, progress: action.progress } };
+    case "optimization/cancelling":
+      return { ...state, optimization: { ...state.optimization, status: "cancelling" } };
+    case "optimization/completed":
+      return {
+        ...state,
+        optimization: {
+          status: action.summary.status === "cancelled" ? "cancelled" : "completed",
+          activeRequestId: null,
+          progress: state.optimization.progress,
+          summary: action.summary,
+          error: null,
+        },
+      };
+    case "optimization/failed":
+      return {
+        ...state,
+        optimization: {
+          status: "error",
+          activeRequestId: null,
+          progress: state.optimization.progress,
+          summary: null,
+          error: action.message,
+        },
+      };
+    case "optimization/clear":
+      return {
+        ...state,
+        optimization: {
+          status: "idle",
+          activeRequestId: null,
+          progress: null,
+          summary: null,
+          error: null,
+        },
+      };
+    default:
+      return state;
+  }
+}
+
+type AppStateContextValue = {
+  state: AppState;
+  dispatch: Dispatch<AppAction>;
+};
+
+const AppStateContext = createContext<AppStateContextValue | null>(null);
+
+export function AppStateProvider({ children }: PropsWithChildren) {
+  const [state, dispatch] = useReducer(appReducer, initialAppState);
+  const value = useMemo(() => ({ state, dispatch }), [state]);
+  return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+}
+
+export function useAppState(): AppStateContextValue {
+  const context = useContext(AppStateContext);
+  if (!context) {
+    throw new Error("useAppState must be used within AppStateProvider.");
+  }
+  return context;
+}
