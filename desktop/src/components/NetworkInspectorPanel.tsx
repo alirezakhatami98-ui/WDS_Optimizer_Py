@@ -2,6 +2,7 @@ import { useAppState } from "../state/AppState";
 import {
   type NetworkMapPayload,
   type NetworkNode,
+  type NetworkLink,
   findNetworkElement,
   formatNetworkValue,
   networkElementTitle,
