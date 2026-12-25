@@ -83,17 +83,17 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 
 ## M7.4 — Execution monitor and lifecycle stabilization
 
-**Implementation status:** In progress. Initial adapter terminal-event ordering fix and regression test added; full UI/process lifecycle work remains.
+**Implementation status:** Core controller extraction and request-correlated lifecycle transitions implemented; awaiting local build and manual lifecycle validation.
 
 - [x] Represent accepted separately from running; cancellation acknowledgements remain distinct from terminal cancellation.
 - [x] Release the adapter active-run slot before publishing a terminal result/error, so an immediate subsequent run is not rejected as BUSY.
 - [x] Move adapter ownership, IPC subscriptions, request tracking, and run/cancel command handling into a root-level controller outside Dockview; closing the Python Engine panel no longer unmounts the controller.
 - [x] Correlate accepted, progress, and terminal optimization actions by request ID in both the IPC controller and AppState reducer.
 - [ ] Display current algorithm, generation, maximum generations, best cost, feasibility, evaluation count, and elapsed time when supplied by Python.
-- [ ] Keep Run and Cancel controls consistent with the correlated active request ID; terminal events must restore the ability to run again.
+- [x] Keep Run and Cancel controls consistent with the correlated active request ID; terminal events must restore the ability to run again.
 - Show actionable validation and runtime errors without losing the form configuration.
 - Display the terminal best-run summary and per-run outcomes returned by the existing adapter.
-- Verify cancellation followed by a new run, repeated runs, failed requests, network changes, disconnect, and adapter exit.
+- [ ] Verify cancellation followed by a new run, repeated runs, failed requests, network changes, disconnect, adapter exit, and closing/reopening the Python Engine Dockview panel during an active run.
 - Preserve the existing map update behavior after a successful result.
 
 ## Explicitly out of scope
