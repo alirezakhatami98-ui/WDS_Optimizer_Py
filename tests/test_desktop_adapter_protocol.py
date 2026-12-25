@@ -184,3 +184,116 @@ def test_unload_network_clears_active_network_identity():
     assert adapter._loaded_network_path is None
     assert adapter._loaded_network_digest is None
     assert messages == [("ack", "unload-1", {"network_unloaded": True})]
+
+
+
+def test_network_changes_and_second_optimization_are_rejected_while_busy(monkeypatch):
+    adapter = Adapter()
+    cancel_event = threading.Event()
+    adapter._active_request_id = "active-run"
+    adapter._cancel_event = cancel_event
+    adapter._loaded_network_path = "C:/networks/active.inp"
+    adapter._loaded_network_digest = "loaded-digest"
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+    monkeypatch.setattr(
+        adapter,
+        "_load_network",
+        lambda *_args: pytest.fail("network load must not start while busy"),
+    )
+
+    adapter._dispatch({
+        "request_id": "replace-network",
+        "type": "load_network",
+        "payload": {"inp_path": "C:/networks/other.inp"},
+    })
+    adapter._dispatch({
+        "request_id": "unload-network",
+        "type": "unload_network",
+        "payload": {},
+    })
+    adapter._dispatch({
+        "request_id": "second-run",
+        "type": "run_optimization",
+        "payload": {},
+    })
+
+    assert [(item[0], item[1], item[2]["code"]) for item in emitted] == [
+        ("error", "replace-network", "BUSY"),
+        ("error", "unload-network", "BUSY"),
+        ("error", "second-run", "BUSY"),
+    ]
+    assert adapter._loaded_network_path == "C:/networks/active.inp"
+    assert adapter._loaded_network_digest == "loaded-digest"
+    assert not cancel_event.is_set()
+
+
+def test_cancel_only_signals_the_matching_active_request():
+    adapter = Adapter()
+    cancel_event = threading.Event()
+    adapter._active_request_id = "active-run"
+    adapter._cancel_event = cancel_event
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._dispatch({
+        "request_id": "wrong-cancel",
+        "type": "cancel",
+        "payload": {"target_request_id": "stale-run"},
+    })
+    assert not cancel_event.is_set()
+    assert emitted[-1][0:2] == ("error", "wrong-cancel")
+    assert emitted[-1][2]["code"] == "NOT_RUNNING"
+
+    adapter._dispatch({
+        "request_id": "valid-cancel",
+        "type": "cancel",
+        "payload": {"target_request_id": "active-run"},
+    })
+    assert cancel_event.is_set()
+    assert emitted[-1] == (
+        "ack", "valid-cancel", {"cancel_requested": True}
+    )
+
+
+def test_shutdown_signals_active_optimization_and_acknowledges():
+    adapter = Adapter()
+    cancel_event = threading.Event()
+    adapter._active_request_id = "active-run"
+    adapter._cancel_event = cancel_event
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._dispatch({
+        "request_id": "shutdown-1",
+        "type": "shutdown",
+        "payload": {},
+    })
+
+    assert adapter._stopping is True
+    assert cancel_event.is_set()
+    assert emitted == [("ack", "shutdown-1", {"shutting_down": True})]
+
+
+def test_fatal_protocol_error_stops_adapter_and_signals_worker():
+    adapter = Adapter()
+    cancel_event = threading.Event()
+    adapter._cancel_event = cancel_event
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._fatal_protocol_error("invalid frame")
+
+    assert adapter._stopping is True
+    assert cancel_event.is_set()
+    assert emitted == [
+        ("protocol_error", None, {"message": "invalid frame"})
+    ]
