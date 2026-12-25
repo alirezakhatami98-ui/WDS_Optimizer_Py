@@ -64,6 +64,7 @@ export type AppState = {
     progress: Record<string, unknown> | null;
     summary: OptimizationSummary | null;
     error: string | null;
+    command: { id: string; action: "run" | "cancel" } | null;
   };
   config: OptimizationConfig;
 };
@@ -83,6 +84,8 @@ export type AppAction =
   | { type: "network/failed"; message: string }
   | { type: "network/map-updated"; mapPayload: Record<string, unknown> }
   | { type: "network/selection-changed"; selection: NetworkElementSelection | null }
+  | { type: "optimization/command-requested"; command: { id: string; action: "run" | "cancel" } }
+  | { type: "optimization/command-cleared"; id: string }
   | { type: "optimization/started"; requestId: string }
   | { type: "optimization/progress"; progress: Record<string, unknown> }
   | { type: "optimization/cancelling" }
@@ -101,6 +104,7 @@ export const initialAppState: AppState = {
     progress: null,
     summary: null,
     error: null,
+    command: null,
   },
   config: {
     inpPath: "",
@@ -192,6 +196,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           (state.network.selection?.kind === action.selection?.kind &&
            state.network.selection?.id === action.selection?.id)) return state;
       return { ...state, network: { ...state.network, selection: action.selection } };
+    case "optimization/command-requested":
+      return { ...state, optimization: { ...state.optimization, command: action.command } };
+    case "optimization/command-cleared":
+      return state.optimization.command?.id === action.id
+        ? { ...state, optimization: { ...state.optimization, command: null } }
+        : state;
     case "optimization/started":
       return {
         ...state,
