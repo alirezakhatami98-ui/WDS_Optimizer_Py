@@ -328,6 +328,7 @@ class Adapter:
 
     def _run_optimization(self, request_id: str, payload: dict,
                           cancel_event: threading.Event) -> None:
+        terminal_message: tuple[str, dict] | None = None
         try:
             from wds_optimizer.api import OptimizationRequest, run_optimization, _validate_constraints
             from wds_optimizer.app.inp_coordinates import read_inp_coordinate_names
@@ -492,7 +493,7 @@ class Adapter:
                         "elapsed_seconds": record.execution_time,
                         "error": record.error_message,
                     })
-            self.emit("result", request_id, {
+            terminal_message = ("result", {
                 "operation": "run_optimization",
                 "status": "cancelled" if result.experiment.cancelled else "completed",
                 "best_algorithm": result.best_algo,
@@ -505,15 +506,27 @@ class Adapter:
                 "map_payload": map_payload,
             })
         except ProtocolError as exc:
-            self._error(request_id, "INVALID_REQUEST", str(exc))
+            terminal_message = ("error", {
+                "code": "INVALID_REQUEST",
+                "message": str(exc)[:MAX_ERROR_CHARS],
+            })
         except Exception as exc:
             code = "CANCELLED" if cancel_event.is_set() else "EXECUTION_FAILED"
-            self._error(request_id, code, str(exc))
+            terminal_message = ("error", {
+                "code": code,
+                "message": str(exc)[:MAX_ERROR_CHARS],
+            })
         finally:
+            # Release the adapter slot before publishing the terminal event.
+            # The UI may immediately submit another run after receiving it.
             with self._state_lock:
-                self._active_request_id = None
-                self._cancel_event = None
-                self._worker = None
+                if self._active_request_id == request_id:
+                    self._active_request_id = None
+                    self._cancel_event = None
+                    self._worker = None
+        if terminal_message is not None:
+            message_type, message_payload = terminal_message
+            self.emit(message_type, request_id, message_payload)
 
     def _dispatch(self, message: dict) -> None:
         if "protocol_error" in message:
