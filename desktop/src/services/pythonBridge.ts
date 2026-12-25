@@ -12,6 +12,19 @@ export type AdapterMessage = {
 
 export type AdapterRequestType = "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown";
 
+function protocolError(message: string): AdapterMessage {
+  return {
+    protocol_version: IPC_PROTOCOL_VERSION,
+    request_id: null,
+    type: "protocol_error",
+    payload: { message },
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export async function startPythonAdapter(): Promise<void> {
   await invoke("start_python_adapter");
 }
@@ -42,19 +55,28 @@ export async function subscribeAdapter(
   onExit?: () => void,
 ): Promise<UnlistenFn> {
   const unlistenMessage = await listen<string>("python-adapter-message", (event) => {
+    let parsed: unknown;
     try {
-      const message = JSON.parse(event.payload) as AdapterMessage;
-      if (message && typeof message === "object" && message.protocol_version === IPC_PROTOCOL_VERSION) {
-        onMessage(message);
-      }
+      parsed = JSON.parse(event.payload) as unknown;
     } catch {
-      onMessage({
-        protocol_version: IPC_PROTOCOL_VERSION,
-        request_id: null,
-        type: "protocol_error",
-        payload: { message: "The desktop shell received an invalid adapter frame." },
-      });
+      onMessage(protocolError("The desktop shell received invalid JSON from the Python adapter."));
+      return;
     }
+
+    if (
+      !isRecord(parsed) ||
+      parsed.protocol_version !== IPC_PROTOCOL_VERSION ||
+      !(parsed.request_id === null || typeof parsed.request_id === "string") ||
+      typeof parsed.type !== "string" ||
+      !isRecord(parsed.payload)
+    ) {
+      onMessage(protocolError(
+        "The Python adapter sent an invalid or incompatible IPC envelope. Reconnect the engine."
+      ));
+      return;
+    }
+
+    onMessage(parsed as unknown as AdapterMessage);
   });
   const unlistenExit = await listen("python-adapter-exited", () => onExit?.());
   return () => {
