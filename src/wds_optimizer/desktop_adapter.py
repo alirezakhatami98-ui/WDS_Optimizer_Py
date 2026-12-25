@@ -18,7 +18,7 @@ from typing import Any
 PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 16 * 1024 * 1024
 MAX_ERROR_CHARS = 4000
-SUPPORTED_REQUESTS = {"load_network", "unload_network", "run_optimization", "cancel", "shutdown"}
+SUPPORTED_REQUESTS = {"list_algorithms", "load_network", "unload_network", "run_optimization", "cancel", "shutdown"}
 
 
 class ProtocolError(ValueError):
@@ -125,6 +125,58 @@ class Adapter:
     def _error(self, request_id: str, code: str, message: str) -> None:
         self.emit("error", request_id, {
             "code": code, "message": str(message)[:MAX_ERROR_CHARS],
+        })
+
+    def _algorithm_catalog(self, request_id: str) -> None:
+        """Publish a bounded, validated view of the active API v2 registry."""
+        from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
+        from wds_optimizer.algorithm_api.metadata import validate_algorithm_metadata
+
+        algorithms = []
+        warnings = []
+        for short_id, entry in list(ALGORITHM_REGISTRY.items())[:100]:
+            try:
+                raw = entry.get("meta")
+                meta = validate_algorithm_metadata(raw)
+                if meta["short_id"] != short_id:
+                    raise ValueError("registry key does not match metadata short_id")
+                if len(meta["params"]) > 100:
+                    raise ValueError("algorithm declares more than 100 parameters")
+                params = []
+                for spec in meta["params"]:
+                    item = {
+                        "key": spec["key"][:128],
+                        "display_name": spec["display_name"][:160],
+                        "description": spec["description"][:512],
+                        "type": spec["type"],
+                        "default": spec["default"],
+                    }
+                    for bound in ("min", "max"):
+                        if bound in spec:
+                            item[bound] = spec[bound]
+                    if "choices" in spec:
+                        if len(spec["choices"]) > 100:
+                            raise ValueError("parameter declares more than 100 choices")
+                        item["choices"] = spec["choices"]
+                    params.append(item)
+                algorithms.append({
+                    "id": meta["short_id"],
+                    "display_name": meta["display_name"][:160],
+                    "category": meta["category"][:160],
+                    "description": meta["description"][:1024],
+                    "constraint_policy": meta["constraint_policy"],
+                    "params": params,
+                })
+            except Exception as exc:
+                warnings.append(
+                    f"{str(short_id)[:80]}: invalid or unsupported metadata ({str(exc)[:240]})"
+                )
+        if len(ALGORITHM_REGISTRY) > 100:
+            warnings.append("Algorithm catalog was truncated to 100 entries.")
+        self.emit("result", request_id, {
+            "operation": "algorithm_catalog",
+            "algorithms": algorithms,
+            "warnings": warnings[:100],
         })
 
     def _load_network(self, request_id: str, payload: dict) -> None:
@@ -362,6 +414,17 @@ class Adapter:
         request_id = message["request_id"]
         kind = message["type"]
         payload = message["payload"]
+
+        if kind == "list_algorithms":
+            with self._state_lock:
+                if self._active_request_id is not None:
+                    self._error(request_id, "BUSY", "Cannot refresh algorithms while optimization is running.")
+                    return
+            try:
+                self._algorithm_catalog(request_id)
+            except Exception as exc:
+                self._error(request_id, "CATALOG_FAILED", str(exc))
+            return
 
         if kind == "cancel":
             with self._state_lock:
