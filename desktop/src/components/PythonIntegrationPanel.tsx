@@ -144,10 +144,9 @@ export default function PythonIntegrationPanel() {
       dispatch({ type: "optimization/failed", message: "Population must be an integer ≥ 4, generations ≥ 5, and seed a non-negative integer." });
       return;
     }
-    let requestId: string | null = null;
+    const requestId = crypto.randomUUID();
     try {
       dispatch({ type: "optimization/clear" });
-      requestId = crypto.randomUUID();
       activeOptimizationRequestRef.current = requestId;
       dispatch({ type: "optimization/started", requestId });
       await sendAdapterMessage("run_optimization", {
@@ -169,7 +168,7 @@ export default function PythonIntegrationPanel() {
         },
       }, requestId);
     } catch (error) {
-      if (requestId && activeOptimizationRequestRef.current === requestId) {
+      if (activeOptimizationRequestRef.current === requestId) {
         activeOptimizationRequestRef.current = null;
       }
       dispatch({
