@@ -260,7 +260,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         engine: { status: "error", message: action.message },
         network: { status: "empty", summary: null, selection: null, error: null },
         optimization:
-          state.optimization.status === "running" || state.optimization.status === "cancelling"
+          state.optimization.status === "accepted" || state.optimization.status === "running" || state.optimization.status === "cancelling"
             ? {
                 status: "error",
                 activeRequestId: null,
