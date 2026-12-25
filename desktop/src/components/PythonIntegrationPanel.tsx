@@ -17,6 +17,7 @@ export default function PythonIntegrationPanel() {
   const { config, engine, network, optimization } = state;
   const unlistenRef = useRef<(() => void) | null>(null);
   const pendingNetworkRequestRef = useRef<string | null>(null);
+  const activeOptimizationRequestRef = useRef<string | null>(null);
   const connected = engine.status === "connected";
   const connecting = engine.status === "connecting";
   const busy = optimization.status === "running" || optimization.status === "cancelling";
@@ -35,13 +36,15 @@ export default function PythonIntegrationPanel() {
       return;
     }
     if (message.type === "progress") {
+      if (message.request_id !== activeOptimizationRequestRef.current) return;
       dispatch({ type: "optimization/progress", progress: message.payload });
       return;
     }
-    if (message.type === "ack") {
-      dispatch({ type: "optimization/cancelling" });
-      return;
-    }
+    // ACK belongs to the cancel/shutdown command, not to the optimization
+    // request. Cancellation state is set before sending the command; allowing
+    // a late ACK to mutate state can resurrect "cancelling" after a terminal
+    // error/result has already cleared the active request.
+    if (message.type === "ack") return;
     if (message.type === "protocol_error") {
       dispatch({ type: "engine/failed", message: String(message.payload.message ?? "IPC protocol error.") });
       return;
@@ -51,20 +54,29 @@ export default function PythonIntegrationPanel() {
       if (message.request_id && message.request_id === pendingNetworkRequestRef.current) {
         pendingNetworkRequestRef.current = null;
         dispatch({ type: "network/failed", message: error });
-      } else {
+      } else if (message.request_id && message.request_id === activeOptimizationRequestRef.current) {
+        activeOptimizationRequestRef.current = null;
         dispatch({ type: "optimization/failed", message: error });
       }
+      // Ignore stale or unrelated errors; they must not terminate another
+      // operation that happens to be active now.
       return;
     }
     if (message.type === "result") {
       const mapPayload = message.payload.map_payload;
-      if (isRecord(mapPayload)) {
-        window.dispatchEvent(new CustomEvent("wds-network-map-payload", { detail: mapPayload }));
-      }
       if (message.payload.operation === "run_optimization") {
+        if (message.request_id !== activeOptimizationRequestRef.current) return;
+        activeOptimizationRequestRef.current = null;
+        if (isRecord(mapPayload)) {
+          window.dispatchEvent(new CustomEvent("wds-network-map-payload", { detail: mapPayload }));
+        }
         dispatch({ type: "optimization/completed", summary: message.payload as OptimizationSummary });
       } else {
+        if (message.request_id !== pendingNetworkRequestRef.current) return;
         pendingNetworkRequestRef.current = null;
+        if (isRecord(mapPayload)) {
+          window.dispatchEvent(new CustomEvent("wds-network-map-payload", { detail: mapPayload }));
+        }
         dispatch({
           type: "network/loaded",
           summary: {
@@ -84,7 +96,11 @@ export default function PythonIntegrationPanel() {
       unlistenRef.current?.();
       unlistenRef.current = await subscribeAdapter(
         handleMessage,
-        () => dispatch({ type: "engine/disconnected", message: "Python adapter process exited." }),
+        () => {
+          pendingNetworkRequestRef.current = null;
+          activeOptimizationRequestRef.current = null;
+          dispatch({ type: "engine/disconnected", message: "Python adapter process exited." });
+        },
       );
       await startPythonAdapter();
     } catch (error) {
@@ -130,6 +146,7 @@ export default function PythonIntegrationPanel() {
     try {
       dispatch({ type: "optimization/clear" });
       const requestId = crypto.randomUUID();
+      activeOptimizationRequestRef.current = requestId;
       dispatch({ type: "optimization/started", requestId });
       await sendAdapterMessage("run_optimization", {
         inp_path: config.inpPath.trim(),
@@ -159,10 +176,13 @@ export default function PythonIntegrationPanel() {
 
   const cancel = async () => {
     if (!optimization.activeRequestId) return;
+    // Transition before sending: the worker may finish and emit its terminal
+    // event as soon as the adapter receives the cancel command.
+    dispatch({ type: "optimization/cancelling" });
     try {
       await sendAdapterMessage("cancel", { target_request_id: optimization.activeRequestId });
-      dispatch({ type: "optimization/cancelling" });
     } catch (error) {
+      activeOptimizationRequestRef.current = null;
       dispatch({
         type: "optimization/failed",
         message: error instanceof Error ? error.message : "Could not send cancellation.",
