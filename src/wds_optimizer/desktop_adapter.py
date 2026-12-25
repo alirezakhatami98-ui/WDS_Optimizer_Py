@@ -307,6 +307,7 @@ class Adapter:
                 constraints=constraints,
                 fixed_pipes=payload.get("fixed_pipes", []),
                 constraint_policy=payload.get("constraint_policy", "deb_prefers"),
+                algorithm_params=payload.get("algorithm_params", {}),
             )
 
             def progress(info: dict) -> None:
