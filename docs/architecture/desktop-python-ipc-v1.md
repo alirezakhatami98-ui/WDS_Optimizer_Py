@@ -125,7 +125,6 @@ The current M3 implementation supervises the direct Python child. Full Windows p
 Initial codes include:
 
 - INVALID_REQUEST
-- NETWORK_STATE (reserved; network identity failures currently use INVALID_REQUEST)
 - LOAD_FAILED
 - EXECUTION_FAILED
 - BUSY
