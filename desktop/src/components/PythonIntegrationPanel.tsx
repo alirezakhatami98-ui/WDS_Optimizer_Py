@@ -147,6 +147,16 @@ export default function PythonIntegrationPanel() {
             nodeCount: Number(message.payload.node_count ?? 0),
             pipeCount: Number(message.payload.pipe_count ?? 0),
             mapPayload,
+            units: isRecord(message.payload.units)
+              ? Object.fromEntries(Object.entries(message.payload.units).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+              : {},
+            pipeIds: (() => {
+              const inventory = isRecord(mapPayload.inventory) ? mapPayload.inventory : {};
+              const links = Array.isArray(inventory.links) ? inventory.links : [];
+              return links.filter(isRecord)
+                .filter(item => item.kind === "pipe" && typeof item.id === "string")
+                .map(item => String(item.id));
+            })(),
           },
         });
       }
@@ -249,10 +259,36 @@ export default function PythonIntegrationPanel() {
     const population = Number(config.population);
     const generations = Number(config.generations);
     const seed = Number(config.seed);
+    const runs = Number(config.runs);
     if (!Number.isInteger(population) || population < 4 ||
         !Number.isInteger(generations) || generations < 5 ||
-        !Number.isInteger(seed) || seed < 0) {
-      dispatch({ type: "optimization/failed", message: "Population must be an integer ≥ 4, generations ≥ 5, and seed a non-negative integer." });
+        !Number.isInteger(seed) || seed < 0 ||
+        !Number.isInteger(runs) || runs < 1) {
+      dispatch({ type: "optimization/failed", message: "Population must be ≥ 4, generations ≥ 5, runs ≥ 1, and seed a non-negative integer." });
+      return;
+    }
+    const constraints = {
+      Pmin: { enabled: config.pminEnabled, value: Number(config.pmin) },
+      Pmax: { enabled: config.pmaxEnabled, value: Number(config.pmax) },
+      Vmin: { enabled: config.vminEnabled, value: Number(config.vmin) },
+      Vmax: { enabled: config.vmaxEnabled, value: Number(config.vmax) },
+    };
+    const enabledConstraints = Object.entries(constraints).filter(([, item]) => item.enabled);
+    if (enabledConstraints.length === 0 ||
+        enabledConstraints.some(([, item]) => !Number.isFinite(item.value))) {
+      dispatch({ type: "optimization/failed", message: "Enable at least one constraint and enter finite values for every enabled constraint." });
+      return;
+    }
+    if (constraints.Pmin.enabled && constraints.Pmax.enabled && constraints.Pmin.value >= constraints.Pmax.value) {
+      dispatch({ type: "optimization/failed", message: "Minimum pressure must be lower than maximum pressure." });
+      return;
+    }
+    if (constraints.Vmin.enabled && constraints.Vmax.enabled && constraints.Vmin.value >= constraints.Vmax.value) {
+      dispatch({ type: "optimization/failed", message: "Minimum velocity must be lower than maximum velocity." });
+      return;
+    }
+    if (config.fixedPipeIds.some(id => !network.summary?.pipeIds.includes(id))) {
+      dispatch({ type: "optimization/failed", message: "The fixed-pipe selection no longer matches the loaded network. Reload the network and review the selection." });
       return;
     }
     const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
@@ -300,20 +336,16 @@ export default function PythonIntegrationPanel() {
         d_path: config.diameterPath.trim(),
         cost_path: config.costPath.trim(),
         algorithms: [config.algorithm],
-        constraint_policy: selectedAlgorithm.constraint_policy,
+        constraint_policy: config.constraintPolicy,
         algorithm_params: { [config.algorithm]: selectedParams },
-        n_runs: 1,
+        n_runs: runs,
         seed,
         ns: population,
         max_gen: generations,
         diam_unit: config.diameterUnit,
         constraint_units: "network",
-        constraints: {
-          Pmin: { enabled: true, value: 30 },
-          Pmax: { enabled: false, value: 100 },
-          Vmin: { enabled: false, value: 0 },
-          Vmax: { enabled: true, value: 2.5 },
-        },
+        fixed_pipe_ids: config.fixedPipeIds,
+        constraints,
       }, requestId);
     } catch (error) {
       if (activeOptimizationRequestRef.current === requestId) {
