@@ -33,6 +33,31 @@ export type NetworkLink = {
   run: Record<string, unknown>;
 };
 
+export type NetworkInventoryNode = {
+  id: string;
+  kind: "junction" | "reservoir" | "tank";
+  label: string;
+  coordinates: [number, number] | null;
+  model: Record<string, unknown>;
+  run: Record<string, unknown>;
+};
+
+export type NetworkInventoryLink = {
+  id: string;
+  kind: "pipe";
+  label: string;
+  source: string;
+  target: string;
+  geometry: number[][] | null;
+  model: Record<string, unknown>;
+  run: Record<string, unknown>;
+};
+
+export type NetworkInventory = {
+  nodes: NetworkInventoryNode[];
+  links: NetworkInventoryLink[];
+};
+
 export type NetworkMapPayload = {
   schema_version: number;
   model_revision: string;
@@ -44,6 +69,7 @@ export type NetworkMapPayload = {
   diagnostics: unknown[];
   nodes: NetworkNode[];
   links: NetworkLink[];
+  inventory: NetworkInventory;
 };
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -77,15 +103,15 @@ export function formatNetworkValue(value: unknown): string {
 export function findNetworkElement(
   payload: NetworkMapPayload | null,
   selection: NetworkElementSelection | null,
-): NetworkNode | NetworkLink | null {
+): NetworkInventoryNode | NetworkInventoryLink | null {
   if (!payload || !selection) return null;
   return selection.kind === "node"
-    ? payload.nodes.find(item => item.id === selection.id) ?? null
-    : payload.links.find(item => item.id === selection.id) ?? null;
+    ? payload.inventory.nodes.find(item => item.id === selection.id) ?? null
+    : payload.inventory.links.find(item => item.id === selection.id) ?? null;
 }
 
 export function networkElementTitle(
-  element: NetworkNode | NetworkLink,
+  element: NetworkInventoryNode | NetworkInventoryLink,
 ): string {
   if (element.kind === "pipe") return `Pipe · ${element.label}`;
   const labels = { junction: "Junction", reservoir: "Reservoir", tank: "Tank" };
