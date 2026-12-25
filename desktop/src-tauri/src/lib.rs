@@ -137,25 +137,51 @@ fn start_python_adapter(
     thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
         let mut frame = Vec::new();
+        let mut oversized = false;
         loop {
-            frame.clear();
-            match reader.read_until(b'\n', &mut frame) {
-                Ok(0) => break,
-                Ok(_) if frame.len() <= MAX_IPC_BYTES => {
-                    let value = String::from_utf8_lossy(&frame).trim_end().to_string();
-                    let _ = stdout_app.emit("python-adapter-message", value);
-                }
-                Ok(_) => {
-                    let _ = stdout_app.emit(
-                        "python-adapter-message",
-                        r#"{"protocol_version":1,"request_id":null,"type":"protocol_error","payload":{"message":"Adapter output exceeded the IPC frame limit."}}"#,
-                    );
-                }
+            let available = match reader.fill_buf() {
+                Ok(bytes) => bytes,
                 Err(error) => {
                     eprintln!("WDS Python adapter stdout read failed: {error}");
                     break;
                 }
+            };
+            if available.is_empty() {
+                break;
             }
+
+            let newline = available.iter().position(|byte| *byte == b'\\n');
+            let consumed = newline.map_or(available.len(), |index| index + 1);
+            if !oversized {
+                if frame.len().saturating_add(consumed) <= MAX_IPC_BYTES + 1 {
+                    frame.extend_from_slice(&available[..consumed]);
+                } else {
+                    oversized = true;
+                    frame.clear();
+                }
+            }
+            reader.consume(consumed);
+
+            if newline.is_some() {
+                if oversized {
+                    let _ = stdout_app.emit(
+                        "python-adapter-message",
+                        r#"{"protocol_version":1,"request_id":null,"type":"protocol_error","payload":{"message":"Adapter output exceeded the IPC frame limit."}}"#,
+                    );
+                } else {
+                    let value = String::from_utf8_lossy(&frame).trim_end().to_string();
+                    let _ = stdout_app.emit("python-adapter-message", value);
+                }
+                frame.clear();
+                oversized = false;
+            }
+        }
+
+        if oversized || !frame.is_empty() {
+            let _ = stdout_app.emit(
+                "python-adapter-message",
+                r#"{"protocol_version":1,"request_id":null,"type":"protocol_error","payload":{"message":"Adapter output ended with an oversized or unterminated IPC frame."}}"#,
+            );
         }
         let _ = stdout_app.emit("python-adapter-exited", ());
     });
