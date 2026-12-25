@@ -1,6 +1,6 @@
 # Desktop Optimization Workspace — M7
 
-**Status:** M7.1 validated locally; M7.2 implementation pushed for local validation.
+**Status:** M7.1 and M7.2 validated locally; M7.3 implementation in progress.
 **Base:** `feature/tauri-python-m6-network-workspace`
 **Implementation branch:** `feature/tauri-python-m7-optimization-workspace`
 
@@ -44,13 +44,13 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 
 ## M7.2 — Algorithm catalog and parameter editor
 
-**Implementation status:** Initial implementation pushed; awaiting local automated and manual validation.
+**Implementation status:** Implemented and locally validated by the project owner.
 
 - [x] Add a bounded catalog request to the desktop IPC protocol and expose validated API v1/v2 metadata from the active Python registry.
 - [x] Store catalog status, warnings, and per-algorithm parameter values in centralized AppState.
 - [x] Render algorithm choices and typed parameter controls from Python metadata rather than a hard-coded frontend list.
 - [x] Forward selected parameter overrides through OptimizationRequest into the existing runner configuration; API v1 plugin defaults are filled without changing API v2 typed-config defaults.
-- [ ] Verify metadata loading, parameter validation, switching algorithms, and actual parameter effects in a local optimization.
+- [x] Verify metadata loading, parameter validation, switching algorithms, and actual parameter effects in a local optimization.
 
 - Expose a bounded, sanitized algorithm catalog from the running Python adapter using the active registry.
 - Include algorithm identity, description, category, constraint-policy default, and validated parameter metadata.
@@ -60,6 +60,15 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 - Do not expose plugin source code or trust internals through the catalog.
 
 ## M7.3 — Optimization problem definition
+
+**Implementation status:** Initial constraints, run-count, policy, and fixed-pipe UI/API implementation pushed; awaiting local validation. Native file picker integration remains pending.
+
+- [x] Add typed centralized state for run count, four hydraulic constraints, fixed pipe IDs, and constraint policy.
+- [x] Derive pressure and velocity constraint units from the loaded network and submit network-unit values for Python-side SI conversion.
+- [x] Expose run count and selectable fixed pipes using exact network inventory IDs; translate IDs to API indices in the adapter.
+- [x] Initialize the constraint policy from the selected algorithm metadata while allowing an explicit user choice.
+- [ ] Add native file selection for D.txt and Cost.txt.
+- [ ] Add focused automated tests and locally verify constraints, runs, fixed pipes, and unit conversion.
 
 - Provide native file selection for D.txt and Cost.txt; the INP path remains tied to the active loaded network.
 - Expose diameter-file units.
