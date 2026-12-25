@@ -275,7 +275,13 @@ export default function PythonIntegrationPanel() {
     };
     const enabledConstraints = Object.entries(constraints).filter(([, item]) => item.enabled);
     if (enabledConstraints.length === 0 ||
-        enabledConstraints.some(([, item]) => !Number.isFinite(item.value))) {
+        enabledConstraints.some(([key, item]) =>
+          !Number.isFinite(item.value) ||
+          (key === "Pmin" && !config.pmin.trim()) ||
+          (key === "Pmax" && !config.pmax.trim()) ||
+          (key === "Vmin" && !config.vmin.trim()) ||
+          (key === "Vmax" && !config.vmax.trim())
+        )) {
       dispatch({ type: "optimization/failed", message: "Enable at least one constraint and enter finite values for every enabled constraint." });
       return;
     }
