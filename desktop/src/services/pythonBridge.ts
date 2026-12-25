@@ -10,7 +10,7 @@ export type AdapterMessage = {
   payload: Record<string, unknown>;
 };
 
-export type AdapterRequestType = "load_network" | "run_optimization" | "cancel" | "shutdown";
+export type AdapterRequestType = "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown";
 
 export async function startPythonAdapter(): Promise<void> {
   await invoke("start_python_adapter");
