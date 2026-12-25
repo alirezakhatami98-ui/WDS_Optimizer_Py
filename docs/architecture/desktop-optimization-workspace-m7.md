@@ -1,6 +1,6 @@
 # Desktop Optimization Workspace — M7
 
-**Status:** Planned; implementation not yet started.
+**Status:** M7.1 validated locally; M7.2 implementation pushed for local validation.
 **Base:** `feature/tauri-python-m6-network-workspace`
 **Implementation branch:** `feature/tauri-python-m7-optimization-workspace`
 
@@ -25,13 +25,13 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 
 ## M7.1 — Workspace separation and typed configuration
 
-**Implementation status:** Initial separation implemented; awaiting local build and manual validation.
+**Implementation status:** Implemented and locally validated by the project owner.
 
 - [x] Add a dedicated Optimization Workspace panel to Dockview.
 - [x] Keep engine connection and network load/unload responsibilities in the Python Engine panel.
 - [x] Move optimization inputs and run controls out of the engine panel.
 - [x] Keep optimization form values in centralized AppState; add reducer-mediated run/cancel commands so the dedicated panel can use the existing adapter controller.
-- [ ] Verify the existing run path and no regression to connect, load, run, cancel, or disconnect.
+- [x] Verify the existing run path and no regression to connect, load, run, cancel, or disconnect.
 - [x] Add clear prerequisites and disabled states when the engine/network is unavailable.
 
 ### M7.1 implementation notes
@@ -44,11 +44,19 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 
 ## M7.2 — Algorithm catalog and parameter editor
 
+**Implementation status:** Initial implementation pushed; awaiting local automated and manual validation.
+
+- [x] Add a bounded catalog request to the desktop IPC protocol and expose validated API v2 metadata from the active Python registry.
+- [x] Store catalog status, warnings, and per-algorithm parameter values in centralized AppState.
+- [x] Render algorithm choices and typed parameter controls from Python metadata rather than a hard-coded frontend list.
+- [x] Forward selected parameter overrides through OptimizationRequest into the existing API v2 runner configuration.
+- [ ] Verify metadata loading, parameter validation, switching algorithms, and actual parameter effects in a local optimization.
+
 - Expose a bounded, sanitized algorithm catalog from the running Python adapter using the active registry.
 - Include algorithm identity, description, category, constraint-policy default, and validated parameter metadata.
 - Generate controls from metadata types: integer, float, boolean, string, and choice; enforce declared bounds and choices in the UI while retaining Python-side validation as authoritative.
 - Reset algorithm-specific parameter values to metadata defaults when the selected algorithm changes; preserve values when switching away and back within the same workspace session where practical.
-- Ensure unknown, malformed, or unsupported metadata is reported safely and cannot break the workspace.
+- [x] Ensure unknown, malformed, or unsupported metadata is reported safely and cannot break the workspace.
 - Do not expose plugin source code or trust internals through the catalog.
 
 ## M7.3 — Optimization problem definition
