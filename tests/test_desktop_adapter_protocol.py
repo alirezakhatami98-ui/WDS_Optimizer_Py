@@ -1,8 +1,10 @@
 import json
+import threading
 
 import pytest
 
 from wds_optimizer.desktop_adapter import (
+    Adapter,
     MAX_FRAME_BYTES,
     PROTOCOL_VERSION,
     ProtocolError,
@@ -71,3 +73,51 @@ def test_decode_rejects_non_string_request_type():
 def test_decode_rejects_boolean_protocol_version():
     with pytest.raises(ProtocolError, match="protocol version"):
         decode_frame(json.dumps(envelope(protocol_version=True)).encode())
+
+
+
+def test_optimization_requires_the_loaded_network_path(tmp_path):
+    loaded = tmp_path / "loaded.inp"
+    requested = tmp_path / "different.inp"
+    loaded.write_text("[TITLE]\nLoaded\n", encoding="utf-8")
+    requested.write_text("[TITLE]\nDifferent\n", encoding="utf-8")
+
+    adapter = Adapter()
+    adapter._loaded_network_path = str(loaded.resolve())
+    adapter._loaded_network_digest = adapter._file_digest(str(loaded.resolve()))
+    messages = []
+    adapter.emit = lambda kind, request_id, payload: messages.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._run_optimization(
+        "run-1", {"inp_path": str(requested)}, threading.Event()
+    )
+
+    assert messages
+    assert messages[0][0] == "error"
+    assert messages[0][1] == "run-1"
+    assert "differs from the currently loaded network" in messages[0][2]["message"]
+
+
+def test_optimization_rejects_network_file_changed_after_load(tmp_path):
+    inp = tmp_path / "network.inp"
+    inp.write_text("[TITLE]\nOriginal\n", encoding="utf-8")
+    resolved = str(inp.resolve())
+
+    adapter = Adapter()
+    adapter._loaded_network_path = resolved
+    adapter._loaded_network_digest = adapter._file_digest(resolved)
+    inp.write_text("[TITLE]\nModified after load\n", encoding="utf-8")
+    messages = []
+    adapter.emit = lambda kind, request_id, payload: messages.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._run_optimization(
+        "run-2", {"inp_path": resolved}, threading.Event()
+    )
+
+    assert messages
+    assert messages[0][0] == "error"
+    assert "changed after it was loaded" in messages[0][2]["message"]
