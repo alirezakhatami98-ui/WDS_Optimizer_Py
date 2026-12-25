@@ -56,7 +56,11 @@ export default function PythonIntegrationPanel() {
         dispatch({ type: "network/failed", message: error });
       } else if (message.request_id && message.request_id === activeOptimizationRequestRef.current) {
         activeOptimizationRequestRef.current = null;
-        dispatch({ type: "optimization/failed", message: error });
+        if (message.payload.code === "CANCELLED") {
+          dispatch({ type: "optimization/cancelled" });
+        } else {
+          dispatch({ type: "optimization/failed", message: error });
+        }
       }
       // Ignore stale or unrelated errors; they must not terminate another
       // operation that happens to be active now.
@@ -201,7 +205,9 @@ export default function PythonIntegrationPanel() {
       "/" + String(optimization.progress.MaxGenerations ?? config.generations)
     : "No active progress event.";
 
-  const statusMessage = optimization.error ?? network.error ?? engine.message;
+  const statusMessage = optimization.status === "cancelled"
+    ? "Optimization cancelled."
+    : optimization.error ?? network.error ?? engine.message;
 
   return <section className="python-integration-panel">
     <div className="eyebrow">PYTHON ENGINE · M5</div>
