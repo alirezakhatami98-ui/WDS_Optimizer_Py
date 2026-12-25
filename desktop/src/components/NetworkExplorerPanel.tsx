@@ -52,11 +52,11 @@ function getSearchSuggestions(
   query: string,
   payload: NetworkMapPayload,
 ): string[] {
-  const token = query.match(/\\S*$/)?.[0] ?? "";
+  const token = query.match(/\S*$/)?.[0] ?? "";
   const prefix = query.slice(0, query.length - token.length);
   const lower = token.toLocaleLowerCase();
   const suggestions = new Set<string>();
-  const add = (value: string) => {
+  const addToken = (value: string) => {
     if (value.toLocaleLowerCase().startsWith(lower) && value.toLocaleLowerCase() !== lower) {
       suggestions.add(prefix + value);
     }
@@ -65,27 +65,42 @@ function getSearchSuggestions(
   const qualifiers = ["id:", "name:", "type:", "from:", "to:"];
   const typeValues = ["junction", "reservoir", "tank", "pipe", "node", "link"];
   if (!token.includes(":")) {
-    qualifiers.forEach(add);
+    qualifiers.forEach(addToken);
     if (!token || /^j/i.test(token)) {
       payload.inventory.nodes
         .filter(item => item.kind === "junction")
         .slice(0, 500)
-        .forEach(item => add(`J${item.id}`));
+        .forEach(item => addToken(\`J\${item.id}\`));
     }
   } else {
-    const [field, value = ""] = token.split(/:(.*)/s, 2);
-    const lowerField = field.toLocaleLowerCase();
-    if (lowerField === "type") {
-      typeValues.forEach(add);
-    } else if (lowerField === "id" || lowerField === "from" || lowerField === "to") {
-      const ids = lowerField === "id"
-        ? [...payload.inventory.nodes, ...payload.inventory.links].map(item => item.id)
-        : payload.inventory.nodes.filter(item => item.kind === "junction").map(item => item.id);
-      ids.slice(0, 500).forEach(id => add(id));
-      if (lowerField !== "id") {
-        payload.inventory.nodes.filter(item => item.kind === "junction").slice(0, 500)
-          .forEach(item => add(`J${item.id}`));
+    const separator = token.indexOf(":");
+    const qualifier = token.slice(0, separator + 1);
+    const value = token.slice(separator + 1);
+    const lowerField = token.slice(0, separator).toLocaleLowerCase();
+    const addValue = (candidate: string) => {
+      if (candidate.toLocaleLowerCase().startsWith(value.toLocaleLowerCase()) &&
+          candidate.toLocaleLowerCase() !== value.toLocaleLowerCase()) {
+        suggestions.add(prefix + qualifier + candidate);
       }
+    };
+    if (lowerField === "type") {
+      typeValues.forEach(addValue);
+    } else if (lowerField === "id" || lowerField === "from" || lowerField === "to") {
+      const nodes = payload.inventory.nodes;
+      const ids = lowerField === "id"
+        ? [...nodes, ...payload.inventory.links].map(item => item.id)
+        : nodes.map(item => item.id);
+      ids.slice(0, 500).forEach(addValue);
+      if (lowerField !== "id") {
+        nodes.filter(item => item.kind === "junction").slice(0, 500)
+          .forEach(item => addValue(\`J\${item.id}\`));
+      }
+    } else if (lowerField === "name") {
+      [...payload.inventory.nodes, ...payload.inventory.links]
+        .map(item => item.label)
+        .filter(Boolean)
+        .slice(0, 500)
+        .forEach(addValue);
     }
   }
   return [...suggestions].slice(0, 12);
