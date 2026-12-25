@@ -86,7 +86,7 @@ def test_payload_is_versioned_json_and_uses_semantic_identity(network, units):
 
 
 def test_missing_inp_coordinate_record_is_not_treated_as_origin(tmp_path, units):
-    inp = NETWORK_INP.replace("J2   100  50\\n", "")
+    inp = NETWORK_INP.replace("J2   100  50\n", "")
     path = tmp_path / "missing_coordinate.inp"
     path.write_text(inp, encoding="utf-8")
 
