@@ -38,8 +38,10 @@ def test_renderer_exposes_schema_validation_and_browser_local_mount():
     assert 'if(shouldSelect)inspect(selection.kind,selection.id);' in source
     assert "svg.addEventListener(\"click\"" not in source
     assert "setSelection" in source
+    assert "focusSelection" in source
+    assert "function focusSelection(kind,id)" in source
     assert "onSelection({kind,id})" in source
-    assert "return {getSelection:()=>selected,setSelection,clearSelection:clear,fit,destroy:()=>root.replaceChildren()};" in source
+    assert "return {getSelection:()=>selected,setSelection,focusSelection,clearSelection:clear,fit,destroy:()=>root.replaceChildren()};" in source
     assert "st.rerun" not in source
     assert "streamlit" not in source.lower()
     assert "function paintVisualization()" in source
