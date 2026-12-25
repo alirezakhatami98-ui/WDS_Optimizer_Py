@@ -49,7 +49,8 @@ function colorAt(value, domain, scale) {
 function availableValue(value) {
   return value&&value.status==="available"&&finite(value.value)?value.value:null;
 }
-function mount(root,payload) {
+function mount(root,payload,options={}) {
+  const onSelection=typeof options.onSelection==="function"?options.onSelection:()=>{};
   if (!(root instanceof Element)) throw TypeError("mount target must be an element");
   const index=validate(payload);
   root.replaceChildren();
@@ -72,8 +73,10 @@ function mount(root,payload) {
     const minX=Math.min(...xs)-pad,maxX=Math.max(...xs)+pad,minY=Math.min(...ys)-pad,maxY=Math.max(...ys)+pad;
     view={x:minX,y:-maxY,width:maxX-minX,height:maxY-minY};applyView();
   }
-  function inspect(kind,id){
-    const key=kind+":"+id;if(selected===key)return;
+  function inspect(kind,id,notify=true){
+    const key=kind+":"+id;
+    if(!elements.has(key))return false;
+    if(selected===key)return true;
     if(selected&&elements.has(selected))elements.get(selected).classList.remove("is-selected");
     selected=key;elements.get(key).classList.add("is-selected");
     const record=kind==="node"?index.nodes.get(id):index.links.get(id);
@@ -87,8 +90,16 @@ function mount(root,payload) {
     const dl=document.createElement("dl");
     rows.forEach(([k,v])=>{const dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=k;dd.textContent=v;dl.append(dt,dd);});
     details.append(dl);
+    if(notify)onSelection({kind,id});
+    return true;
   }
-  function clear(){if(selected&&elements.has(selected))elements.get(selected).classList.remove("is-selected");selected=null;hint.hidden=false;details.replaceChildren();}
+  function clear(notify=true){
+    const hadSelection=selected!==null;
+    if(selected&&elements.has(selected))elements.get(selected).classList.remove("is-selected");
+    selected=null;hint.hidden=false;details.replaceChildren();
+    if(hadSelection&&notify)onSelection(null);
+  }
+  function setSelection(kind,id){return inspect(kind,id);}
   payload.links.forEach(link=>{
     const fixed=link.model&&link.model.design_status==="fixed";
     const group=el("g",{class:"wds-map__link"+(fixed?" is-fixed":""),"data-kind":"link","data-id":link.id});
@@ -208,7 +219,7 @@ function mount(root,payload) {
   shell.querySelector(".wds-map__meta").textContent=payload.nodes.length+" nodes · "+payload.links.length+" pipes";
   shell.querySelector(".wds-map__footer").textContent="Coordinate space: model XY · Schema "+payload.schema_version+" · "+((payload.diagnostics||[]).length)+" diagnostics";
   fit();
-  return {getSelection:()=>selected,clearSelection:clear,fit,destroy:()=>root.replaceChildren()};
+  return {getSelection:()=>selected,setSelection,clearSelection:clear,fit,destroy:()=>root.replaceChildren()};
 }
 global.WDSNetworkMap=Object.freeze({mount,validatePayload:validate});
 })(window);

@@ -37,6 +37,8 @@ export type OptimizationSummary = {
   status?: string;
 };
 
+import type { NetworkElementSelection } from "../network/networkTypes";
+
 export type NetworkSummary = {
   name: string;
   path: string;
@@ -53,6 +55,7 @@ export type AppState = {
   network: {
     status: NetworkStatus;
     summary: NetworkSummary | null;
+    selection: NetworkElementSelection | null;
     error: string | null;
   };
   optimization: {
@@ -79,6 +82,7 @@ export type AppAction =
   | { type: "network/loaded"; summary: NetworkSummary }
   | { type: "network/failed"; message: string }
   | { type: "network/map-updated"; mapPayload: Record<string, unknown> }
+  | { type: "network/selection-changed"; selection: NetworkElementSelection | null }
   | { type: "optimization/started"; requestId: string }
   | { type: "optimization/progress"; progress: Record<string, unknown> }
   | { type: "optimization/cancelling" }
@@ -90,7 +94,7 @@ export type AppAction =
 
 export const initialAppState: AppState = {
   engine: { status: "disconnected", message: "Python adapter is not connected." },
-  network: { status: "empty", summary: null, error: null },
+  network: { status: "empty", summary: null, selection: null, error: null },
   optimization: {
     status: "idle",
     activeRequestId: null,
@@ -127,7 +131,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         engine: { status: "disconnected", message: action.message },
-        network: { status: "empty", summary: null, error: null },
+        network: { status: "empty", summary: null, selection: null, error: null },
         optimization: state.optimization.status === "running" || state.optimization.status === "cancelling"
           ? { status: "error", activeRequestId: null, progress: null, summary: null, error: "Python adapter disconnected during optimization." }
           : state.optimization,
@@ -138,7 +142,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         engine: { status: "error", message: action.message },
-        network: { status: "empty", summary: null, error: null },
+        network: { status: "empty", summary: null, selection: null, error: null },
         optimization:
           state.optimization.status === "running" || state.optimization.status === "cancelling"
             ? {
@@ -161,15 +165,16 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         network: { ...state.network, status: "clearing", error: null },
       };
     case "network/cleared":
-      return { ...state, network: { status: "empty", summary: null, error: null } };
+      return { ...state, network: { status: "empty", summary: null, selection: null, error: null } };
     case "network/loaded":
-      return { ...state, network: { status: "loaded", summary: action.summary, error: null } };
+      return { ...state, network: { status: "loaded", summary: action.summary, selection: null, error: null } };
     case "network/failed":
       return {
         ...state,
         network: {
           status: state.network.summary ? "loaded" : "error",
           summary: state.network.summary,
+          selection: state.network.selection,
           error: action.message,
         },
       };
@@ -182,6 +187,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           summary: { ...state.network.summary, mapPayload: action.mapPayload },
         },
       };
+    case "network/selection-changed":
+      if (!state.network.summary ||
+          (state.network.selection?.kind === action.selection?.kind &&
+           state.network.selection?.id === action.selection?.id)) return state;
+      return { ...state, network: { ...state.network, selection: action.selection } };
     case "optimization/started":
       return {
         ...state,

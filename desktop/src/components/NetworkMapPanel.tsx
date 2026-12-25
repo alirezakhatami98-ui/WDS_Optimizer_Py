@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import rendererScriptUrl from "../../../src/wds_optimizer/app/static/network_map_renderer.js?url";
 import rendererStylesUrl from "../../../src/wds_optimizer/app/static/network_map_renderer.css?url";
 import { useAppState } from "../state/AppState";
+import type { NetworkElementSelection } from "../network/networkTypes";
 import "./NetworkMapPanel.css";
 
 type MapMode = "preview" | "pressure" | "velocity" | "diameter";
@@ -11,8 +12,15 @@ type MapPayload = {
   visualization: Record<string, unknown>; diagnostics: unknown[];
   nodes: Array<Record<string, unknown>>; links: Array<Record<string, unknown>>;
 };
-type MapInstance = { destroy: () => void };
-type RendererApi = { mount: (root: Element, payload: MapPayload) => MapInstance; validatePayload: (payload: MapPayload) => unknown };
+type MapInstance = {
+  destroy: () => void;
+  setSelection: (kind: "node" | "link", id: string) => boolean;
+  clearSelection: () => void;
+};
+type RendererApi = {
+  mount: (root: Element, payload: MapPayload, options?: { onSelection?: (selection: NetworkElementSelection | null) => void }) => MapInstance;
+  validatePayload: (payload: MapPayload) => unknown;
+};
 declare global { interface Window { WDSNetworkMap?: RendererApi } }
 
 let rendererPromise: Promise<void> | null = null;
@@ -40,9 +48,9 @@ function loadRendererStyles(): Promise<void> {
       overrides.dataset.wdsNetworkMapOverrides = "true";
       overrides.textContent = `
         .network-map-host .wds-map{height:100%;display:flex;flex-direction:column;border-color:#293646;border-radius:6px}
-        .network-map-host .wds-map__workspace{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) 230px}
+        .network-map-host .wds-map__workspace{flex:1;min-height:0;grid-template-columns:minmax(0,1fr)}
         .network-map-host .wds-map__canvas,.network-map-host .wds-map__svg{min-height:0;height:100%}
-        .network-map-host .wds-map__inspector{max-height:none;min-width:0;background:#fff}
+        .network-map-host .wds-map__inspector{display:none}
         .network-map-host .wds-map__toolbar{gap:10px;padding:9px 12px}
         .network-map-host .wds-map__legend{padding:7px 12px}
         .network-map-host .wds-map__footer{padding:6px 12px}
@@ -164,6 +172,10 @@ export default function NetworkMapPanel() {
   const { state } = useAppState();
   const [mode, setMode] = useState<MapMode>("preview");
   const [error, setError] = useState<string | null>(null);
+  const instanceRef = useRef<MapInstance | null>(null);
+  const selected = state.network.selection;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const serverPayload = (state.network.summary?.mapPayload ?? null) as MapPayload | null;
 
   useEffect(() => {
@@ -185,12 +197,31 @@ export default function NetworkMapPanel() {
       const renderer = window.WDSNetworkMap;
       if (!renderer) throw new Error("The network-map renderer did not expose its API.");
       renderer.validatePayload(payload);
-      instance = renderer.mount(root, payload);
+      instance = renderer.mount(root, payload, {
+        onSelection: selection => {
+          if (serverPayload) dispatch({ type: "network/selection-changed", selection });
+        },
+      });
+      instanceRef.current = instance;
+      const currentSelection = selectedRef.current;
+      if (currentSelection) instance.setSelection(currentSelection.kind, currentSelection.id);
     }).catch((cause: unknown) => {
       if (!disposed) setError(cause instanceof Error ? cause.message : "The network map could not be initialized.");
     });
-    return () => { disposed = true; instance?.destroy(); root.replaceChildren(); };
-  }, [payload]);
+    return () => {
+      disposed = true;
+      if (instanceRef.current === instance) instanceRef.current = null;
+      instance?.destroy();
+      root.replaceChildren();
+    };
+  }, [payload, serverPayload, dispatch]);
+
+  useEffect(() => {
+    const instance = instanceRef.current;
+    if (!instance) return;
+    if (selected) instance.setSelection(selected.kind, selected.id);
+    else instance.clearSelection();
+  }, [selected]);
 
   return <section className="network-map-panel">
     <div className="network-map-modebar">

@@ -5,6 +5,8 @@ import { AppStateProvider } from "./state/AppState";
 
 const CodeEditor = lazy(() => import("./components/CodeEditor"));
 const NetworkMapPanel = lazy(() => import("./components/NetworkMapPanel"));
+const NetworkExplorerPanel = lazy(() => import("./components/NetworkExplorerPanel"));
+const NetworkInspectorPanel = lazy(() => import("./components/NetworkInspectorPanel"));
 const PythonIntegrationPanel = lazy(() => import("./components/PythonIntegrationPanel"));
 const STORAGE_KEY = "wds.desktop.workspace.v1";
 const VERSION = 2;
@@ -31,12 +33,16 @@ function EditorPanel(_props: IDockviewPanelProps) {
 function MapPanel(_props: IDockviewPanelProps) {
   return <Suspense fallback={<div className="panel-loading">Loading network map…</div>}><NetworkMapPanel/></Suspense>;
 }
-function InspectorPanel(_props: IDockviewPanelProps) {
-  return <section className="panel-content"><div className="eyebrow">INSPECTOR</div><h2>Properties</h2><p className="muted">Select a project item or map element to inspect its properties.</p><div className="empty">◎<span>No selection</span></div></section>;
+function NetworkExplorer(_props: IDockviewPanelProps) {
+  return <Suspense fallback={<div className="panel-loading">Loading network explorer…</div>}><NetworkExplorerPanel/></Suspense>;
 }
-const components = { project: ProjectPanel, editor: EditorPanel, map: MapPanel, inspector: InspectorPanel };
+function InspectorPanel(_props: IDockviewPanelProps) {
+  return <Suspense fallback={<div className="panel-loading">Loading inspector…</div>}><NetworkInspectorPanel/></Suspense>;
+}
+const components = { project: ProjectPanel, editor: EditorPanel, map: MapPanel, inspector: InspectorPanel, networkExplorer: NetworkExplorer };
 function addDefaultPanels(api: DockviewApi) {
   api.addPanel({ id:"project-explorer", component:"project", title:"Python Engine", minimumWidth:270, initialWidth:330 });
+  api.addPanel({ id:"network-explorer", component:"networkExplorer", title:"Network Explorer", position:{ referencePanel:"project-explorer", direction:"below" }, minimumWidth:230, minimumHeight:180 });
   api.addPanel({ id:"python-editor", component:"editor", title:"sample_algorithm.py", position:{ referencePanel:"project-explorer", direction:"right" }, minimumWidth:420 });
   api.addPanel({ id:"network-map", component:"map", title:"Network Map", position:{ referencePanel:"python-editor", direction:"below" }, minimumWidth:420 });
   api.addPanel({ id:"inspector", component:"inspector", title:"Inspector", position:{ referencePanel:"python-editor", direction:"right" }, minimumWidth:220, initialWidth:270 });
@@ -60,6 +66,9 @@ function AppWorkspace() {
     const saved = loadLayout(); let restored = false;
     if (saved) { try { api.fromJSON(saved.layout); restored = api.panels.length > 0; } catch { localStorage.removeItem(STORAGE_KEY); } }
     if (!restored) addDefaultPanels(api);
+    if (!api.panels.some(panel => panel.id === "network-explorer")) {
+      api.addPanel({ id:"network-explorer", component:"networkExplorer", title:"Network Explorer", position:{ referencePanel:"project-explorer", direction:"below" }, minimumWidth:230, minimumHeight:180 });
+    }
     api.onDidLayoutChange(() => save(api)); save(api);
   }, [save]);
   const reset = useCallback(() => {
