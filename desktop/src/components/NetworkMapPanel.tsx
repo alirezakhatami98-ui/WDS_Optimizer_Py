@@ -123,8 +123,8 @@ function modePayload(payload: MapPayload, mode: MapMode): MapPayload {
   }
 
   const values = valuesFor(payload, mode);
-  const low = values.length ? Math.min(...values) : 0;
-  const high = values.length ? Math.max(...values) : 1;
+  const low = values.length ? values.reduce((minimum, value) => Math.min(minimum, value), Infinity) : 0;
+  const high = values.length ? values.reduce((maximum, value) => Math.max(maximum, value), -Infinity) : 1;
   const unit = mode === "pressure" ? payload.units.PressureUnit
     : mode === "velocity" ? payload.units.VelocityUnit : payload.units.DiameterUnit;
   const previous = payload.visualization.constraints;
