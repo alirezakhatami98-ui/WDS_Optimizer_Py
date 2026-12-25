@@ -313,3 +313,26 @@ def test_request_deep_copies_constraints(files):
     constraints["Vmax"]["enabled"] = False
     assert req.constraints["Pmin"]["value"] == 30.0
     assert req.constraints["Vmax"]["enabled"] is True
+
+def test_algorithm_parameter_overrides_reach_runner_config(files):
+    from wds_optimizer.api import _build_algorithm_config
+
+    supplied = {"GA": {"ga_pc": 0.65, "ga_pm": 0.12}}
+    request = _basic_request(files, algorithm_params=supplied)
+    config = _build_algorithm_config(request)
+
+    assert config.extra == supplied
+    supplied["GA"]["ga_pc"] = 0.99
+    assert config.extra["GA"]["ga_pc"] == 0.65
+
+
+def test_algorithm_parameter_overrides_require_registered_algorithm_mapping(files):
+    request = _basic_request(files, algorithm_params={"UNKNOWN": {"x": 1}})
+    with pytest.raises(ValueError, match="registered algorithm IDs"):
+        request.validate()
+
+
+def test_algorithm_parameter_overrides_require_object_values(files):
+    request = _basic_request(files, algorithm_params={"GA": ["not", "an", "object"]})
+    with pytest.raises(ValueError, match="registered algorithm IDs"):
+        request.validate()
