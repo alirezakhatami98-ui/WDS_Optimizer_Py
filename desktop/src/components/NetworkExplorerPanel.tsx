@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useAppState } from "../state/AppState";
 import {
   type NetworkMapPayload,
   type NetworkElementSelection,
   type NetworkInventoryNode,
+  type NetworkInventoryLink,
 } from "../network/networkTypes";
 import "./NetworkWorkspace.css";
 
@@ -12,32 +13,90 @@ const NODE_GROUPS: Array<{ kind: NetworkInventoryNode["kind"]; label: string }> 
   { kind: "reservoir", label: "Reservoirs" },
   { kind: "tank", label: "Tanks" },
 ];
+const PAGE_SIZE = 100;
+
+type SearchTerm = { field: "any" | "id" | "name" | "type" | "from" | "to"; value: string };
+
+function parseSearchQuery(query: string): SearchTerm[] {
+  return query.trim().split(/\\s+/).filter(Boolean).map(token => {
+    const match = /^(id|name|type|from|to):(.+)$/i.exec(token);
+    return match
+      ? { field: match[1].toLowerCase() as SearchTerm["field"], value: match[2].toLocaleLowerCase() }
+      : { field: "any", value: token.toLocaleLowerCase() };
+  });
+}
+
+function matchesTerms(item: NetworkInventoryNode | NetworkInventoryLink, terms: SearchTerm[]): boolean {
+  return terms.every(term => {
+    const fields: Record<SearchTerm["field"], string[]> = {
+      any: [item.id, item.label, item.kind,
+        ...(item.kind === "pipe" ? [item.source, item.target] : [])],
+      id: [item.id],
+      name: [item.label],
+      type: [item.kind, item.kind === "pipe" ? "link" : "node"],
+      from: [item.kind === "pipe" ? item.source : ""],
+      to: [item.kind === "pipe" ? item.target : ""],
+    };
+    return fields[term.field].some(value => value.toLocaleLowerCase().includes(term.value));
+  });
+}
 
 export default function NetworkExplorerPanel() {
   const { state, dispatch } = useAppState();
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({});
+  const selectedItemRef = useRef<HTMLButtonElement | null>(null);
   const payload = state.network.summary?.mapPayload as unknown as NetworkMapPayload | null;
-  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const terms = useMemo(() => parseSearchQuery(deferredQuery), [deferredQuery]);
+  const normalizedQuery = deferredQuery.trim();
 
   const filtered = useMemo(() => {
     if (!payload) return { nodes: [], links: [] };
-    const nodes = payload.inventory.nodes.filter(item =>
-      !normalizedQuery || item.id.toLocaleLowerCase().includes(normalizedQuery) ||
-      item.kind.toLocaleLowerCase().includes(normalizedQuery)
-    );
-    const links = payload.inventory.links.filter(item =>
-      !normalizedQuery ||
-      item.id.toLocaleLowerCase().includes(normalizedQuery) ||
-      item.label.toLocaleLowerCase().includes(normalizedQuery) ||
-      item.kind.toLocaleLowerCase().includes(normalizedQuery) ||
-      item.source.toLocaleLowerCase().includes(normalizedQuery) ||
-      item.target.toLocaleLowerCase().includes(normalizedQuery)
-    );
-    return { nodes, links };
-  }, [payload, normalizedQuery]);
+    return {
+      nodes: payload.inventory.nodes.filter(item => matchesTerms(item, terms)),
+      links: payload.inventory.links.filter(item => matchesTerms(item, terms)),
+    };
+  }, [payload, terms]);
+
+  useEffect(() => {
+    setVisibleCounts({});
+  }, [normalizedQuery, payload?.model_revision]);
+
+  useEffect(() => {
+    selectedItemRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [state.network.selection, deferredQuery]);
 
   const select = (selection: NetworkElementSelection) =>
     dispatch({ type: "network/selection-changed", selection });
+  const visibleFor = (key: string, count: number) => visibleCounts[key] ?? Math.min(PAGE_SIZE, count);
+  const showMore = (key: string, count: number) =>
+    setVisibleCounts(current => ({ ...current, [key]: Math.min(count, visibleFor(key, count) + PAGE_SIZE) }));
+
+  const renderNodeGroup = (group: typeof NODE_GROUPS[number]) => {
+    const items = filtered.nodes.filter(item => item.kind === group.kind);
+    const visible = items.slice(0, visibleFor(group.kind, items.length));
+    return <section className="network-tree-group" key={group.kind}>
+      <div className="network-tree-heading"><span>{group.label}</span><span>{items.length}</span></div>
+      {visible.length ? visible.map(item => {
+        const selected = state.network.selection?.kind === "node" && state.network.selection.id === item.id;
+        return <button type="button" key={item.id}
+          ref={selected ? selectedItemRef : undefined}
+          className={selected ? "network-tree-item selected" : "network-tree-item"}
+          aria-current={selected ? "true" : undefined}
+          onClick={() => select({ kind: "node", id: item.id })}>
+          <span className={`network-kind-mark node-${item.kind}`}>{group.kind === "junction" ? "J" : group.kind === "reservoir" ? "R" : "T"}</span>
+          <span className="network-tree-name">{item.label || item.id}</span>
+          <span className="network-tree-meta">{item.id}</span>
+        </button>;
+      }) : <p className="network-tree-empty">{normalizedQuery ? "No matches" : "None"}</p>}
+      {visible.length < items.length && <button type="button" className="network-show-more"
+        onClick={() => showMore(group.kind, items.length)}>Show {Math.min(PAGE_SIZE, items.length - visible.length)} more ({items.length - visible.length} remaining)</button>}
+    </section>;
+  };
+
+  const pipeItems = filtered.links;
+  const visiblePipes = pipeItems.slice(0, visibleFor("pipes", pipeItems.length));
 
   return <section className="network-workspace-panel network-explorer">
     <header className="network-workspace-header">
@@ -53,37 +112,39 @@ export default function NetworkExplorerPanel() {
     ) : <>
       <label className="network-search">
         <span aria-hidden="true">⌕</span>
-        <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search nodes, pipes or endpoints…" aria-label="Search network elements"/>
+        <input value={query} onChange={event => setQuery(event.target.value)}
+          placeholder="Search: id:J12 type:pipe from:J12…" aria-label="Search network elements"
+          aria-describedby="network-search-help"/>
         {query && <button type="button" onClick={() => setQuery("")} aria-label="Clear search">×</button>}
       </label>
+      <p className="network-search-help" id="network-search-help">Use id:, name:, type:, from: or to: to narrow results. Terms combine with AND.</p>
+      <div className="network-search-status" role="status" aria-live="polite">
+        {normalizedQuery
+          ? `${filtered.nodes.length + filtered.links.length} matching elements`
+          : `${payload.inventory.nodes.length + payload.inventory.links.length} elements in model`}
+        {deferredQuery !== query && <span> · Searching…</span>}
+      </div>
       <div className="network-explorer-scroll">
-        {NODE_GROUPS.map(group => {
-          const items = filtered.nodes.filter(item => item.kind === group.kind);
-          return <section className="network-tree-group" key={group.kind}>
-            <div className="network-tree-heading"><span>{group.label}</span><span>{items.length}</span></div>
-            {items.length ? items.map(item => {
-              const selected = state.network.selection?.kind === "node" && state.network.selection.id === item.id;
-              return <button type="button" key={item.id} className={selected ? "network-tree-item selected" : "network-tree-item"}
-                onClick={() => select({ kind: "node", id: item.id })}>
-                <span className={`network-kind-mark node-${item.kind}`}>{group.kind === "junction" ? "J" : group.kind === "reservoir" ? "R" : "T"}</span>
-                <span className="network-tree-name">{item.label || item.id}</span>
-                <span className="network-tree-meta">{item.id}</span>
-              </button>;
-            }) : <p className="network-tree-empty">{normalizedQuery ? "No matches" : "None"}</p>}
-          </section>;
-        })}
+        {NODE_GROUPS.map(renderNodeGroup)}
         <section className="network-tree-group">
-          <div className="network-tree-heading"><span>Pipes</span><span>{filtered.links.length}</span></div>
-          {filtered.links.length ? filtered.links.map(item => {
+          <div className="network-tree-heading"><span>Pipes</span><span>{pipeItems.length}</span></div>
+          {visiblePipes.length ? visiblePipes.map(item => {
             const selected = state.network.selection?.kind === "link" && state.network.selection.id === item.id;
-            return <button type="button" key={item.id} className={selected ? "network-tree-item selected" : "network-tree-item"}
+            return <button type="button" key={item.id}
+              ref={selected ? selectedItemRef : undefined}
+              className={selected ? "network-tree-item selected" : "network-tree-item"}
+              aria-current={selected ? "true" : undefined}
               onClick={() => select({ kind: "link", id: item.id })}>
               <span className="network-kind-mark pipe-mark">P</span>
               <span className="network-tree-name">{item.label || item.id}</span>
               <span className="network-tree-meta">{item.source} → {item.target}</span>
             </button>;
           }) : <p className="network-tree-empty">{normalizedQuery ? "No matches" : "None"}</p>}
+          {visiblePipes.length < pipeItems.length && <button type="button" className="network-show-more"
+            onClick={() => showMore("pipes", pipeItems.length)}>Show {Math.min(PAGE_SIZE, pipeItems.length - visiblePipes.length)} more ({pipeItems.length - visiblePipes.length} remaining)</button>}
         </section>
+        {normalizedQuery && filtered.nodes.length + filtered.links.length === 0 &&
+          <p className="network-no-results">No network elements match this search.</p>}
       </div>
       <footer className="network-explorer-footer">
         <span>{filtered.nodes.length} nodes</span><span>{filtered.links.length} pipes</span>
