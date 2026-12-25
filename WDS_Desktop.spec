@@ -23,13 +23,33 @@ from PyInstaller.utils.hooks import (
 ROOT = Path(SPECPATH).resolve()
 SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
-WORKER_SCRIPT = SRC / "wds_optimizer" / "plugin_sandbox" / "worker_main.py"
+WORKER_DIR = SRC / "wds_optimizer" / "plugin_sandbox"
+WORKER_SCRIPT = WORKER_DIR / "worker_main.py"
+
+# worker_main.py deliberately loads these companion modules by filesystem
+# path (not through Python's import graph), so hidden imports alone cannot
+# make them available in the frozen onedir runtime.
+WORKER_SUPPORT_FILES = (
+    WORKER_DIR / "protocol.py",
+    WORKER_DIR / "guard.py",
+    WORKER_DIR / "api_v2_worker.py",
+)
 
 if not WORKER_SCRIPT.is_file():
     raise FileNotFoundError(f"Missing plugin worker entry point: {WORKER_SCRIPT}")
 
+missing_worker_files = [path for path in WORKER_SUPPORT_FILES if not path.is_file()]
+if missing_worker_files:
+    raise FileNotFoundError(
+        "Missing plugin worker support files: "
+        + ", ".join(str(path) for path in missing_worker_files)
+    )
+
 datas = collect_data_files("wntr")
-datas.append((str(WORKER_SCRIPT), "wds_optimizer/plugin_sandbox"))
+datas.extend(
+    (str(path), "wds_optimizer/plugin_sandbox")
+    for path in (WORKER_SCRIPT, *WORKER_SUPPORT_FILES)
+)
 
 binaries = collect_dynamic_libs("wntr")
 
