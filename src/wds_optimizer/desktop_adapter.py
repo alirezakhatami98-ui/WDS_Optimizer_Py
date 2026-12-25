@@ -134,9 +134,13 @@ class Adapter:
         )
         from wds_optimizer.algorithm_api.metadata import validate_algorithm_metadata
 
+        max_algorithms = 50
+        max_params_per_algorithm = 30
+        max_choices_per_parameter = 20
+        max_choice_chars = 128
         algorithms = []
         warnings = []
-        for short_id, entry in list(ALGORITHM_REGISTRY.items())[:100]:
+        for short_id, entry in list(ALGORITHM_REGISTRY.items())[:max_algorithms]:
             try:
                 raw = entry.get("meta")
                 if not isinstance(raw, dict):
@@ -153,8 +157,10 @@ class Adapter:
                     raise ValueError("algorithm ID exceeds 128 characters")
                 if meta["short_id"] != short_id:
                     raise ValueError("registry key does not match metadata short_id")
-                if len(meta["params"]) > 100:
-                    raise ValueError("algorithm declares more than 100 parameters")
+                if len(meta["params"]) > max_params_per_algorithm:
+                    raise ValueError(
+                        f"algorithm declares more than {max_params_per_algorithm} parameters"
+                    )
                 params = []
                 for spec in meta["params"]:
                     kind = spec["type"]
@@ -187,12 +193,16 @@ class Adapter:
                         choices = spec.get("choices")
                         if not isinstance(choices, list) or not choices or not any(type(default) is type(item) and default == item for item in choices):
                             raise ValueError(f"parameter {spec['key']} has invalid choices/default")
-                        if len(choices) > 100:
-                            raise ValueError("parameter declares more than 100 choices")
+                        if len(choices) > max_choices_per_parameter:
+                            raise ValueError(
+                                f"parameter declares more than {max_choices_per_parameter} choices"
+                            )
                         if any(not isinstance(item, (str, bool, int, float)) or (isinstance(item, float) and not math.isfinite(item)) for item in choices):
                             raise ValueError(f"parameter {spec['key']} has unsupported choice values")
-                        if any(isinstance(item, str) and len(item) > 256 for item in choices):
-                            raise ValueError("parameter choice string exceeds 256 characters")
+                        if any(isinstance(item, str) and len(item) > max_choice_chars for item in choices):
+                            raise ValueError(
+                                f"parameter choice string exceeds {max_choice_chars} characters"
+                            )
                     else:
                         raise ValueError(f"parameter {spec['key']} uses unsupported type {kind!r}")
                     if isinstance(default, str) and len(default) > 256:
@@ -223,8 +233,10 @@ class Adapter:
                 warnings.append(
                     f"{str(short_id)[:80]}: invalid or unsupported metadata ({str(exc)[:240]})"
                 )
-        if len(ALGORITHM_REGISTRY) > 100:
-            warnings.append("Algorithm catalog was truncated to 100 entries.")
+        if len(ALGORITHM_REGISTRY) > max_algorithms:
+            warnings.append(
+                f"Algorithm catalog was truncated to {max_algorithms} entries."
+            )
         self.emit("result", request_id, {
             "operation": "algorithm_catalog",
             "algorithms": algorithms,
