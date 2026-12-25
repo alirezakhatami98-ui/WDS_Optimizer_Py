@@ -159,6 +159,8 @@ class Adapter:
                 for spec in meta["params"]:
                     kind = spec["type"]
                     default = spec["default"]
+                    if not isinstance(spec["key"], str) or not spec["key"] or len(spec["key"]) > 128:
+                        raise ValueError("parameter key must be 1–128 characters")
                     if kind in ("int", "float"):
                         if isinstance(default, bool) or not isinstance(default, (int, float)) or not math.isfinite(float(default)):
                             raise ValueError(f"parameter {spec['key']} has an invalid numeric default")
@@ -169,6 +171,8 @@ class Adapter:
                                     raise ValueError(f"parameter {spec['key']} has an invalid {bound}")
                         if "min" in spec and "max" in spec and spec["min"] > spec["max"]:
                             raise ValueError(f"parameter {spec['key']} has inverted bounds")
+                        if "step" in spec and spec["step"] <= 0:
+                            raise ValueError(f"parameter {spec['key']} step must be positive")
                         if "min" in spec and default < spec["min"]:
                             raise ValueError(f"parameter {spec['key']} default is below its minimum")
                         if "max" in spec and default > spec["max"]:
