@@ -421,3 +421,23 @@ def test_algorithm_parameter_override_rejects_invalid_choice(files):
     request = _basic_request(files, algorithm_params={"GA": {"ga_sel": "random"}})
     with pytest.raises(ValueError, match="Invalid value type"):
         request.validate()
+
+
+@pytest.mark.parametrize("entry", [
+    {"enabled": "yes", "value": 10.0},
+    {"enabled": True, "value": float("nan")},
+    {"enabled": True, "value": float("inf")},
+    {"enabled": True, "value": True},
+])
+def test_constraint_entries_reject_non_boolean_flags_and_non_finite_values(entry):
+    from wds_optimizer.api import _validate_constraints
+
+    constraints = {
+        "Pmin": {"enabled": True, "value": 1.0},
+        "Pmax": {"enabled": False, "value": 100.0},
+        "Vmin": {"enabled": False, "value": 0.0},
+        "Vmax": {"enabled": True, "value": 2.5},
+    }
+    constraints["Pmin"] = entry
+    with pytest.raises(ValueError):
+        _validate_constraints(constraints)
