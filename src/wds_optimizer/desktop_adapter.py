@@ -308,6 +308,11 @@ class Adapter:
                 fixed_pipe_names=fixed_names,
                 run_label=f"{result.best_algo} · run {result.best_run_index}",
             )
+            if self._file_digest(inp_path) != loaded_digest:
+                raise ProtocolError(
+                    "The INP file changed while optimization results were being "
+                    "prepared; reload the network before running again."
+                )
             runs = []
             for algorithm, records in result.experiment.runs.items():
                 for record in records:
