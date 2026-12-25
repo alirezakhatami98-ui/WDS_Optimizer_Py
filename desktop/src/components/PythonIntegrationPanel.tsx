@@ -122,6 +122,7 @@ export default function PythonIntegrationPanel() {
       pendingNetworkRequestRef.current = requestId;
       await sendAdapterMessage("load_network", { inp_path: config.inpPath.trim() }, requestId);
     } catch (error) {
+      pendingNetworkRequestRef.current = null;
       dispatch({
         type: "network/failed",
         message: error instanceof Error ? error.message : "Could not send network request.",
@@ -143,9 +144,10 @@ export default function PythonIntegrationPanel() {
       dispatch({ type: "optimization/failed", message: "Population must be an integer ≥ 4, generations ≥ 5, and seed a non-negative integer." });
       return;
     }
+    let requestId: string | null = null;
     try {
       dispatch({ type: "optimization/clear" });
-      const requestId = crypto.randomUUID();
+      requestId = crypto.randomUUID();
       activeOptimizationRequestRef.current = requestId;
       dispatch({ type: "optimization/started", requestId });
       await sendAdapterMessage("run_optimization", {
@@ -167,6 +169,9 @@ export default function PythonIntegrationPanel() {
         },
       }, requestId);
     } catch (error) {
+      if (requestId && activeOptimizationRequestRef.current === requestId) {
+        activeOptimizationRequestRef.current = null;
+      }
       dispatch({
         type: "optimization/failed",
         message: error instanceof Error ? error.message : "Could not send optimization request.",
@@ -182,9 +187,10 @@ export default function PythonIntegrationPanel() {
     try {
       await sendAdapterMessage("cancel", { target_request_id: optimization.activeRequestId });
     } catch (error) {
-      activeOptimizationRequestRef.current = null;
+      // The optimization itself may still be running; keep its request ID so
+      // the user can retry cancellation and so terminal events remain matched.
       dispatch({
-        type: "optimization/failed",
+        type: "optimization/cancel-failed",
         message: error instanceof Error ? error.message : "Could not send cancellation.",
       });
     }
