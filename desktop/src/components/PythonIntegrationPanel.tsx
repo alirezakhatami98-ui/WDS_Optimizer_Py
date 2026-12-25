@@ -232,7 +232,7 @@ export default function PythonIntegrationPanel() {
     <p className="engine-description">Local Python process · API v2 · JSON-lines IPC</p>
     <div className="engine-connect-row">
       <span className={"connection-indicator " + (connected ? "connected" : "")}/>
-      <span>{connected ? "Connected" : engine.status === "connecting" ? "Connecting" : "Disconnected"}</span>
+      <span>{connected ? "Connected" : engine.status === "connecting" ? "Connecting" : engine.status === "disconnecting" ? "Disconnecting" : engine.status === "error" ? "Connection error" : "Disconnected"}</span>
       <button type="button" onClick={connect} disabled={connected || connecting}>{engine.status === "disconnecting" ? "Stopping…" : connecting ? "Starting…" : "Connect"}</button>
       <button type="button" className="secondary" onClick={disconnect} disabled={!connected || busy}>Disconnect</button>
     </div>
