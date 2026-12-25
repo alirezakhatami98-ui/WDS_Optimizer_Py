@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import wntr
 
+from wds_optimizer.app.inp_coordinates import read_inp_coordinate_names
 from wds_optimizer.app.map_payload import (
     SCHEMA_VERSION,
     build_network_map_payload,
@@ -82,6 +83,48 @@ def test_payload_is_versioned_json_and_uses_semantic_identity(network, units):
     assert _by_id(payload["links"])["P1"]["source"] == "R1"
     assert _by_id(payload["links"])["P1"]["target"] == "J1"
     assert json.loads(json.dumps(payload, allow_nan=False)) == payload
+
+
+def test_missing_inp_coordinate_record_is_not_treated_as_origin(tmp_path, units):
+    inp = NETWORK_INP.replace("J2   100  50\\n", "")
+    path = tmp_path / "missing_coordinate.inp"
+    path.write_text(inp, encoding="utf-8")
+
+    network = wntr.network.WaterNetworkModel(str(path))
+    coordinate_names = read_inp_coordinate_names(path)
+    payload = build_network_map_payload(
+        network, units=units, coordinate_node_names=coordinate_names
+    )
+
+    # WNTR supplies (0, 0) for a node without a coordinate row. The source
+    # INP provenance must override that parser default.
+    assert tuple(network.get_node("J2").coordinates) == (0.0, 0.0)
+    assert "J2" not in _by_id(payload["nodes"])
+    assert _by_id(payload["inventory"]["nodes"])["J2"]["coordinates"] is None
+    assert "P2" not in _by_id(payload["links"])
+    assert _by_id(payload["inventory"]["links"])["P2"]["geometry"] is None
+
+
+def test_explicit_origin_coordinate_remains_valid(tmp_path, units):
+    path = tmp_path / "explicit_origin.inp"
+    path.write_text(NETWORK_INP, encoding="utf-8")
+    network = wntr.network.WaterNetworkModel(str(path))
+
+    payload = build_network_map_payload(
+        network,
+        units=units,
+        coordinate_node_names=read_inp_coordinate_names(path),
+    )
+
+    assert _by_id(payload["nodes"])["J1"]["coordinates"] == [0.0, 0.0]
+
+
+def test_incomplete_coordinate_record_has_actionable_error(tmp_path):
+    path = tmp_path / "incomplete_coordinate.inp"
+    path.write_text(NETWORK_INP.replace("J2   100  50", "J2"), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"Invalid \\[COORDINATES\\].*J2.*node ID, X, and Y"):
+        read_inp_coordinate_names(path)
 
 
 def test_payload_contains_typed_inspector_model_attributes(network, units):
