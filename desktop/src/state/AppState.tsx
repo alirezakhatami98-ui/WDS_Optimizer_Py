@@ -8,7 +8,7 @@ import {
 } from "react";
 
 export type EngineStatus = "disconnected" | "connecting" | "connected" | "disconnecting" | "error";
-export type NetworkStatus = "empty" | "loading" | "loaded" | "error";
+export type NetworkStatus = "empty" | "loading" | "clearing" | "loaded" | "error";
 export type OptimizationStatus =
   | "idle"
   | "running"
@@ -73,6 +73,8 @@ export type AppAction =
   | { type: "engine/disconnected"; message: string }
   | { type: "engine/failed"; message: string }
   | { type: "network/loading" }
+  | { type: "network/clearing" }
+  | { type: "network/cleared" }
   | { type: "network/loaded"; summary: NetworkSummary }
   | { type: "network/failed"; message: string }
   | { type: "network/map-updated"; mapPayload: Record<string, unknown> }
@@ -136,6 +138,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         network: { ...state.network, status: "loading", error: null },
       };
+    case "network/clearing":
+      return {
+        ...state,
+        network: { ...state.network, status: "clearing", error: null },
+      };
+    case "network/cleared":
+      return { ...state, network: { status: "empty", summary: null, error: null } };
     case "network/loaded":
       return { ...state, network: { status: "loaded", summary: action.summary, error: null } };
     case "network/failed":
