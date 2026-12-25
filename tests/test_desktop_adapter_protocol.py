@@ -361,6 +361,31 @@ def test_algorithm_catalog_exposes_only_validated_api_v2_metadata(monkeypatch):
                 }],
             },
         },
+        "LEGACY": {
+            "run": FakeRun(),
+            "meta": {
+                "api_version": 1,
+                "short_id": "LEGACY",
+                "display_name": "Legacy plugin",
+                "category": "Custom",
+                "paper_faithful": False,
+                "description": "A legacy API v1 plugin.",
+                "references": ["Test fixture."],
+                "constraint_policy": "deb_prefers",
+                "params": [{
+                    "key": "iterations",
+                    "name": "iterations",
+                    "display_name": "Iterations",
+                    "type": "int",
+                    "default": 10,
+                    "min": 1,
+                    "max": 100,
+                    "step": 1,
+                    "maps_to": None,
+                    "description": "Number of iterations.",
+                }],
+            },
+        },
         "BROKEN": {"run": FakeRun(), "meta": {"short_id": "BROKEN"}},
     }
     monkeypatch.setattr(registry, "ALGORITHM_REGISTRY", registry_entries)
@@ -373,6 +398,8 @@ def test_algorithm_catalog_exposes_only_validated_api_v2_metadata(monkeypatch):
     assert emitted[0][0:2] == ("result", "catalog-1")
     payload = emitted[0][2]
     assert payload["operation"] == "algorithm_catalog"
-    assert [item["id"] for item in payload["algorithms"]] == ["VALID"]
+    assert [item["id"] for item in payload["algorithms"]] == ["VALID", "LEGACY"]
     assert payload["algorithms"][0]["params"][0]["min"] == 0.0
+    assert payload["algorithms"][1]["api_version"] == 1
+    assert payload["algorithms"][1]["params"][0]["step"] == 1
     assert len(payload["warnings"]) == 1
