@@ -64,12 +64,12 @@ export default function PythonIntegrationPanel() {
       return;
     }
     if (message.type === "accepted") {
-      if (message.request_id !== activeOptimizationRequestRef.current) return;
+      if (!message.request_id || message.request_id !== activeOptimizationRequestRef.current) return;
       dispatch({ type: "optimization/accepted", requestId: message.request_id });
       return;
     }
     if (message.type === "progress") {
-      if (message.request_id !== activeOptimizationRequestRef.current) return;
+      if (!message.request_id || message.request_id !== activeOptimizationRequestRef.current) return;
       dispatch({ type: "optimization/progress", requestId: message.request_id, progress: message.payload });
       return;
     }
@@ -131,7 +131,7 @@ export default function PythonIntegrationPanel() {
       }
       const mapPayload = message.payload.map_payload;
       if (message.payload.operation === "run_optimization") {
-        if (message.request_id !== activeOptimizationRequestRef.current) return;
+        if (!message.request_id || message.request_id !== activeOptimizationRequestRef.current) return;
         activeOptimizationRequestRef.current = null;
         if (isRecord(mapPayload)) {
           dispatch({ type: "network/map-updated", mapPayload });
