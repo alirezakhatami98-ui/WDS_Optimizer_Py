@@ -115,7 +115,10 @@ Optimization results include the selected best run, feasibility, cost, elapsed t
 - A failed network replacement preserves the previous active network; explicit unload and adapter disconnect clear it.
 - The adapter reads stdin on its main thread while optimization runs on a worker thread, allowing cancellation and control frames to be received during optimization.
 - Progress and terminal events are serialized through a write lock.
-- The Rust layer drains stdout and stderr independently to prevent pipe backpressure.
+- The Rust layer drains stdout and stderr independently. Stdout framing is buffered up to the configured frame limit; oversized or unterminated output is reported without buffering an unbounded line.
+- A malformed, oversized, unterminated, or incompatible IPC frame is a fatal session fault. The Python adapter stops accepting input and signals cancellation; the desktop shell stops the adapter, clears pending request correlations and loaded-network state, and exposes a reconnectable engine error.
+- An unexpected adapter exit clears the loaded network and pending request state. An optimization active at process exit is marked failed rather than left busy.
+- A user can recover from a fatal protocol fault or unexpected exit by reconnecting the Python engine and loading the network again.
 - The Tauri application requests adapter shutdown on exit and bounds its wait for the direct Python process.
 
 The current M3 implementation supervises the direct Python child. Full Windows process-tree containment and proof that no plugin-worker descendant survives forced application termination remain explicit M4 validation work. Do not interpret the current bounded direct-child shutdown as a complete OS process-tree security boundary.
