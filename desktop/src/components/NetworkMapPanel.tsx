@@ -15,6 +15,7 @@ type MapPayload = {
 type MapInstance = {
   destroy: () => void;
   setSelection: (kind: "node" | "link", id: string) => boolean;
+  focusSelection: (kind: "node" | "link", id: string) => boolean;
   clearSelection: () => void;
 };
 type RendererApi = {
@@ -222,7 +223,8 @@ export default function NetworkMapPanel() {
     if (selected) {
       // Inventory-only elements have no drawable geometry. Do not leave an
       // unrelated previous map element highlighted when one is selected.
-      if (!instance.setSelection(selected.kind, selected.id)) instance.clearSelection();
+      if (instance.setSelection(selected.kind, selected.id)) instance.focusSelection(selected.kind, selected.id);
+      else instance.clearSelection();
     } else instance.clearSelection();
   }, [selected]);
 
