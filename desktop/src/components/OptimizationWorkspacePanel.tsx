@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useAppState } from "../state/AppState";
 import "./OptimizationWorkspacePanel.css";
 
 export default function OptimizationWorkspacePanel() {
   const { state, dispatch } = useAppState();
   const [pipeFilter, setPipeFilter] = useState("");
+  const [filePickerError, setFilePickerError] = useState<string | null>(null);
   const { config, engine, network, optimization } = state;
   const busy = optimization.status === "running" || optimization.status === "cancelling";
   const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
@@ -26,6 +28,20 @@ export default function OptimizationWorkspacePanel() {
     dispatch({ type: "algorithm-param/updated", algorithmId: config.algorithm, key, value });
   const request = (action: "run" | "cancel") =>
     dispatch({ type: "optimization/command-requested", command: { id: crypto.randomUUID(), action } });
+  const chooseTextFile = async (field: "diameterPath" | "costPath") => {
+    setFilePickerError(null);
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "Text files", extensions: ["txt"] }],
+      });
+      if (typeof selected === "string") update(field, selected);
+    } catch (error) {
+      setFilePickerError(error instanceof Error ? error.message : "Native file selection failed.");
+    }
+  };
+
 
   const progressText = optimization.progress
     ? String(optimization.progress.Algorithm ?? config.algorithm) +
@@ -63,11 +79,12 @@ export default function OptimizationWorkspacePanel() {
       <section className="optimization-section">
         <h3>Input files</h3>
         <label>Diameter options · D.txt
-          <input value={config.diameterPath} onChange={event => update("diameterPath", event.target.value)} placeholder="C:/project/D.txt" disabled={busy}/>
+          <div className="optimization-file-input"><input value={config.diameterPath} onChange={event => update("diameterPath", event.target.value)} placeholder="C:/project/D.txt" disabled={busy}/><button type="button" onClick={() => void chooseTextFile("diameterPath")} disabled={busy}>Browse…</button></div>
         </label>
         <label>Pipe costs · Cost.txt
-          <input value={config.costPath} onChange={event => update("costPath", event.target.value)} placeholder="C:/project/Cost.txt" disabled={busy}/>
+          <div className="optimization-file-input"><input value={config.costPath} onChange={event => update("costPath", event.target.value)} placeholder="C:/project/Cost.txt" disabled={busy}/><button type="button" onClick={() => void chooseTextFile("costPath")} disabled={busy}>Browse…</button></div>
         </label>
+        {filePickerError && <small className="optimization-error">{filePickerError}</small>}
         <label>Diameter unit
           <select value={config.diameterUnit} onChange={event => update("diameterUnit", event.target.value)} disabled={busy}>
             <option value="mm">Millimetres (mm)</option>
