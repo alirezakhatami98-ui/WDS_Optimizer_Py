@@ -324,3 +324,55 @@ def test_fatal_protocol_error_stops_adapter_and_signals_worker():
     assert emitted == [
         ("protocol_error", None, {"message": "invalid frame"})
     ]
+
+
+def test_decode_accepts_list_algorithms_request():
+    decoded = decode_frame(encode_frame(envelope(type="list_algorithms", payload={})).rstrip(b"\\n"))
+    assert decoded["type"] == "list_algorithms"
+
+
+def test_algorithm_catalog_exposes_only_validated_api_v2_metadata(monkeypatch):
+    from wds_optimizer.algorithms import registry
+
+    class FakeRun:
+        pass
+
+    registry_entries = {
+        "VALID": {
+            "run": FakeRun(),
+            "meta": {
+                "api_version": 2,
+                "short_id": "VALID",
+                "display_name": "Validated algorithm",
+                "category": "Test",
+                "paper_faithful": False,
+                "description": "A test algorithm.",
+                "references": [],
+                "constraint_policy": "deb_prefers",
+                "params": [{
+                    "key": "rate",
+                    "name": "Rate",
+                    "display_name": "Rate",
+                    "type": "float",
+                    "default": 0.5,
+                    "min": 0.0,
+                    "max": 1.0,
+                    "description": "A bounded rate.",
+                }],
+            },
+        },
+        "BROKEN": {"run": FakeRun(), "meta": {"short_id": "BROKEN"}},
+    }
+    monkeypatch.setattr(registry, "ALGORITHM_REGISTRY", registry_entries)
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._algorithm_catalog("catalog-1")
+
+    assert emitted[0][0:2] == ("result", "catalog-1")
+    payload = emitted[0][2]
+    assert payload["operation"] == "algorithm_catalog"
+    assert [item["id"] for item in payload["algorithms"]] == ["VALID"]
+    assert payload["algorithms"][0]["params"][0]["min"] == 0.0
+    assert len(payload["warnings"]) == 1
