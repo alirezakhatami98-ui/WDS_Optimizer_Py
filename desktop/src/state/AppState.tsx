@@ -382,7 +382,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         },
       };
     case "optimization/failed":
-      if (action.requestId && state.optimization.activeRequestId !== action.requestId) return state;
+      if (action.requestId
+        ? state.optimization.activeRequestId !== action.requestId
+        : state.optimization.activeRequestId !== null) return state;
       return {
         ...state,
         optimization: {
