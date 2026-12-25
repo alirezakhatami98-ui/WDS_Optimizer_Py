@@ -424,3 +424,34 @@ def test_resolve_fixed_pipe_ids_rejects_invalid_selections(requested):
 
     with pytest.raises(ProtocolError):
         _resolve_fixed_pipe_ids(["P-1", "P-2"], requested)
+
+
+
+def test_optimization_terminal_event_is_emitted_after_worker_state_is_released():
+    adapter = Adapter()
+    adapter._active_request_id = "run-1"
+    adapter._cancel_event = threading.Event()
+    adapter._worker = object()
+    observed = []
+
+    def capture_terminal(kind, request_id, payload):
+        observed.append((
+            kind,
+            request_id,
+            payload,
+            adapter._active_request_id,
+            adapter._cancel_event,
+            adapter._worker,
+        ))
+
+    adapter.emit = capture_terminal
+    adapter._run_optimization("run-1", {"inp_path": ""}, threading.Event())
+
+    assert len(observed) == 1
+    kind, request_id, payload, active_id, cancel_event, worker = observed[0]
+    assert kind == "error"
+    assert request_id == "run-1"
+    assert payload["code"] == "INVALID_REQUEST"
+    assert active_id is None
+    assert cancel_event is None
+    assert worker is None
