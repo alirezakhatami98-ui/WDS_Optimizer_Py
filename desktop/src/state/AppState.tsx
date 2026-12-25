@@ -7,7 +7,7 @@ import {
   type PropsWithChildren,
 } from "react";
 
-export type EngineStatus = "disconnected" | "connecting" | "connected" | "error";
+export type EngineStatus = "disconnected" | "connecting" | "connected" | "disconnecting" | "error";
 export type NetworkStatus = "empty" | "loading" | "loaded" | "error";
 export type OptimizationStatus =
   | "idle"
@@ -68,6 +68,7 @@ export type AppAction =
   | { type: "config/updated"; field: keyof OptimizationConfig; value: string }
   | { type: "engine/connecting" }
   | { type: "engine/connected"; message: string }
+  | { type: "engine/disconnecting" }
   | { type: "engine/disconnected"; message: string }
   | { type: "engine/failed"; message: string }
   | { type: "network/loading" }
@@ -115,6 +116,8 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, engine: { status: "connecting", message: "Starting Python adapter…" } };
     case "engine/connected":
       return { ...state, engine: { status: "connected", message: action.message } };
+    case "engine/disconnecting":
+      return { ...state, engine: { status: "disconnecting", message: "Stopping Python adapter…" } };
     case "engine/disconnected":
       return {
         ...state,
