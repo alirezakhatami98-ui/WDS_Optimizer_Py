@@ -147,6 +147,13 @@ def _validate_constraints(constraints: dict) -> None:
                 f"constraints[{key!r}] must be "
                 f"{{'enabled': bool, 'value': float}}"
             )
+        if not isinstance(entry["enabled"], bool):
+            raise ValueError(f"constraints[{key!r}]['enabled'] must be a boolean.")
+        value = entry["value"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"constraints[{key!r}]['value'] must be a finite number.")
+        if not np.isfinite(float(value)):
+            raise ValueError(f"constraints[{key!r}]['value'] must be a finite number.")
 
     if not any(constraints[k]["enabled"] for k in required):
         raise ValueError("Enable at least one constraint before running.")
