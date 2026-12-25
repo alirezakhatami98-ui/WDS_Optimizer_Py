@@ -1,148 +1,139 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import {
   sendAdapterMessage,
   startPythonAdapter,
   subscribeAdapter,
   type AdapterMessage,
 } from "../services/pythonBridge";
+import { useAppState } from "../state/AppState";
 import "./PythonIntegrationPanel.css";
-
-type OptimizationSummary = {
-  best_algorithm?: string;
-  best_run_index?: number;
-  best_cost?: number;
-  feasible?: boolean;
-  elapsed_seconds?: number;
-  status?: string;
-};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
 export default function PythonIntegrationPanel() {
-  const [inpPath, setInpPath] = useState("");
-  const [diameterPath, setDiameterPath] = useState("");
-  const [costPath, setCostPath] = useState("");
-  const [algorithm, setAlgorithm] = useState("GA");
-  const [diamUnit, setDiamUnit] = useState("mm");
-  const [population, setPopulation] = useState("20");
-  const [generations, setGenerations] = useState("20");
-  const [seed, setSeed] = useState("1");
-  const [connected, setConnected] = useState(false);
-  const [connecting, setConnecting] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [activeRequest, setActiveRequest] = useState<string | null>(null);
-  const [status, setStatus] = useState("Python adapter is not connected.");
-  const [progress, setProgress] = useState<Record<string, unknown> | null>(null);
-  const [summary, setSummary] = useState<OptimizationSummary | null>(null);
+  const { state, dispatch } = useAppState();
+  const { config, engine, network, optimization } = state;
   const unlistenRef = useRef<(() => void) | null>(null);
+  const connected = engine.status === "connected";
+  const connecting = engine.status === "connecting";
+  const busy = optimization.status === "running" || optimization.status === "cancelling";
 
   useEffect(() => () => unlistenRef.current?.(), []);
 
   const handleMessage = (message: AdapterMessage) => {
     if (message.type === "ready") {
-      setConnected(true);
-      setConnecting(false);
       const warnings = message.payload.plugin_warnings;
-      setStatus(Array.isArray(warnings) && warnings.length ? "Python connected with " + warnings.length + " plugin warning(s)." : "Python engine connected.");
+      dispatch({
+        type: "engine/connected",
+        message: Array.isArray(warnings) && warnings.length
+          ? "Python connected with " + warnings.length + " plugin warning(s)."
+          : "Python engine connected.",
+      });
       return;
     }
     if (message.type === "progress") {
-      setProgress(message.payload);
-      return;
-    }
-    if (message.type === "accepted") {
-      setBusy(true);
-      setStatus("Optimization accepted by Python.");
+      dispatch({ type: "optimization/progress", progress: message.payload });
       return;
     }
     if (message.type === "ack") {
-      setStatus("Cancellation requested.");
+      dispatch({ type: "optimization/cancelling" });
       return;
     }
     if (message.type === "protocol_error") {
-      setStatus(String(message.payload.message ?? "IPC protocol error."));
+      dispatch({ type: "engine/failed", message: String(message.payload.message ?? "IPC protocol error.") });
       return;
     }
     if (message.type === "error") {
-      setBusy(false);
-      setActiveRequest(null);
-      setStatus(String(message.payload.message ?? "Python operation failed."));
+      const error = String(message.payload.message ?? "Python operation failed.");
+      if (network.status === "loading") {
+        dispatch({ type: "network/failed", message: error });
+      } else {
+        dispatch({ type: "optimization/failed", message: error });
+      }
       return;
     }
     if (message.type === "result") {
-      setBusy(false);
-      setActiveRequest(null);
       const mapPayload = message.payload.map_payload;
       if (isRecord(mapPayload)) {
         window.dispatchEvent(new CustomEvent("wds-network-map-payload", { detail: mapPayload }));
       }
       if (message.payload.operation === "run_optimization") {
-        const result = message.payload as OptimizationSummary;
-        setSummary(result);
-        setStatus(result.status === "cancelled" ? "Optimization stopped; best available result received." : "Optimization completed.");
+        dispatch({ type: "optimization/completed", summary: message.payload });
       } else {
-        setStatus("Network loaded: " + String(message.payload.node_count) + " nodes, " + String(message.payload.pipe_count) + " pipes.");
+        dispatch({
+          type: "network/loaded",
+          summary: {
+            name: String(message.payload.network_name ?? ""),
+            nodeCount: Number(message.payload.node_count ?? 0),
+            pipeCount: Number(message.payload.pipe_count ?? 0),
+            mapPayload: isRecord(mapPayload) ? mapPayload : null,
+          },
+        });
       }
     }
   };
 
   const connect = async () => {
     try {
-      setConnecting(true);
-      setStatus("Starting Python adapter…");
+      dispatch({ type: "engine/connecting" });
       unlistenRef.current?.();
       unlistenRef.current = await subscribeAdapter(
         handleMessage,
-        () => {
-          setConnected(false);
-          setConnecting(false);
-          setBusy(false);
-          setActiveRequest(null);
-          setStatus("Python adapter process exited.");
-        },
+        () => dispatch({ type: "engine/disconnected", message: "Python adapter process exited." }),
       );
       await startPythonAdapter();
     } catch (error) {
-      setConnected(false);
-      setConnecting(false);
-      setStatus(error instanceof Error ? error.message : "Could not start Python.");
+      dispatch({
+        type: "engine/failed",
+        message: error instanceof Error ? error.message : "Could not start Python.",
+      });
     }
   };
 
   const loadNetwork = async () => {
-    if (!inpPath.trim()) {
-      setStatus("Enter the full path to an INP network file.");
+    if (!config.inpPath.trim()) {
+      dispatch({ type: "network/failed", message: "Enter the full path to an INP network file." });
       return;
     }
     try {
-      const requestId = await sendAdapterMessage("load_network", { inp_path: inpPath.trim() });
-      setActiveRequest(requestId);
-      setStatus("Loading WNTR network…");
+      dispatch({ type: "network/loading" });
+      await sendAdapterMessage("load_network", { inp_path: config.inpPath.trim() });
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not send network request.");
+      dispatch({
+        type: "network/failed",
+        message: error instanceof Error ? error.message : "Could not send network request.",
+      });
     }
   };
 
   const runOptimization = async () => {
-    if (!inpPath.trim() || !diameterPath.trim() || !costPath.trim()) {
-      setStatus("Enter the INP, D.txt and Cost.txt file paths.");
+    if (!config.inpPath.trim() || !config.diameterPath.trim() || !config.costPath.trim()) {
+      dispatch({ type: "optimization/failed", message: "Enter the INP, D.txt and Cost.txt file paths." });
+      return;
+    }
+    const population = Number(config.population);
+    const generations = Number(config.generations);
+    const seed = Number(config.seed);
+    if (!Number.isInteger(population) || population < 4 ||
+        !Number.isInteger(generations) || generations < 5 ||
+        !Number.isInteger(seed) || seed < 0) {
+      dispatch({ type: "optimization/failed", message: "Population must be an integer ≥ 4, generations ≥ 5, and seed a non-negative integer." });
       return;
     }
     try {
-      setSummary(null);
-      setProgress(null);
+      dispatch({ type: "optimization/clear" });
       const requestId = await sendAdapterMessage("run_optimization", {
-        inp_path: inpPath.trim(),
-        d_path: diameterPath.trim(),
-        cost_path: costPath.trim(),
-        algorithms: [algorithm],
+        inp_path: config.inpPath.trim(),
+        d_path: config.diameterPath.trim(),
+        cost_path: config.costPath.trim(),
+        algorithms: [config.algorithm],
         n_runs: 1,
-        seed: Number(seed),
-        ns: Number(population),
-        max_gen: Number(generations),
-        diam_unit: diamUnit,
+        seed,
+        ns: population,
+        max_gen: generations,
+        diam_unit: config.diameterUnit,
         constraint_units: "network",
         constraints: {
           Pmin: { enabled: true, value: 30 },
@@ -151,64 +142,73 @@ export default function PythonIntegrationPanel() {
           Vmax: { enabled: true, value: 2.5 },
         },
       });
-      setActiveRequest(requestId);
-      setBusy(true);
-      setStatus("Optimization request sent to Python…");
+      dispatch({ type: "optimization/started", requestId });
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not send optimization request.");
+      dispatch({
+        type: "optimization/failed",
+        message: error instanceof Error ? error.message : "Could not send optimization request.",
+      });
     }
   };
 
   const cancel = async () => {
-    if (!activeRequest) return;
+    if (!optimization.activeRequestId) return;
     try {
-      await sendAdapterMessage("cancel", { target_request_id: activeRequest });
-      setStatus("Cancellation requested; waiting for Python to stop safely…");
+      await sendAdapterMessage("cancel", { target_request_id: optimization.activeRequestId });
+      dispatch({ type: "optimization/cancelling" });
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not send cancellation.");
+      dispatch({
+        type: "optimization/failed",
+        message: error instanceof Error ? error.message : "Could not send cancellation.",
+      });
     }
   };
 
-  const progressText = progress
-    ? String(progress.Algorithm ?? algorithm) + " · generation " + String(progress.Generation ?? "—") + "/" + String(progress.MaxGenerations ?? generations)
+  const progressText = optimization.progress
+    ? String(optimization.progress.Algorithm ?? config.algorithm) +
+      " · generation " + String(optimization.progress.Generation ?? "—") +
+      "/" + String(optimization.progress.MaxGenerations ?? config.generations)
     : "No active progress event.";
 
+  const statusMessage = optimization.error ?? network.error ?? engine.message;
+
   return <section className="python-integration-panel">
-    <div className="eyebrow">PYTHON ENGINE · M3</div>
+    <div className="eyebrow">PYTHON ENGINE · M5</div>
     <h2>Engine connection</h2>
     <p className="engine-description">Local Python process · API v2 · JSON-lines IPC</p>
     <div className="engine-connect-row">
       <span className={"connection-indicator " + (connected ? "connected" : "")}/>
-      <span>{connected ? "Connected" : "Disconnected"}</span>
+      <span>{connected ? "Connected" : engine.status === "connecting" ? "Connecting" : "Disconnected"}</span>
       <button type="button" onClick={connect} disabled={connected || connecting}>{connecting ? "Starting…" : "Connect"}</button>
     </div>
 
-    <label>Network INP path<input value={inpPath} onChange={event => setInpPath(event.target.value)} placeholder="C:/project/network.inp"/></label>
-    <button type="button" className="secondary" onClick={loadNetwork} disabled={!connected || busy}>Load network and map</button>
+    <label>Network INP path<input value={config.inpPath} onChange={event => dispatch({ type: "config/updated", field: "inpPath", value: event.target.value })} placeholder="C:/project/network.inp"/></label>
+    <button type="button" className="secondary" onClick={loadNetwork} disabled={!connected || busy || network.status === "loading"}>Load network and map</button>
+    {network.summary && <div className="engine-progress"><b>{network.summary.name}</b><span>{network.summary.nodeCount} nodes · {network.summary.pipeCount} pipes</span></div>}
 
     <div className="engine-divider"/>
     <div className="eyebrow">OPTIMIZATION INPUTS</div>
-    <label>Diameter options (D.txt)<input value={diameterPath} onChange={event => setDiameterPath(event.target.value)} placeholder="C:/project/D.txt"/></label>
-    <label>Pipe costs (Cost.txt)<input value={costPath} onChange={event => setCostPath(event.target.value)} placeholder="C:/project/Cost.txt"/></label>
+    <label>Diameter options (D.txt)<input value={config.diameterPath} onChange={event => dispatch({ type: "config/updated", field: "diameterPath", value: event.target.value })} placeholder="C:/project/D.txt"/></label>
+    <label>Pipe costs (Cost.txt)<input value={config.costPath} onChange={event => dispatch({ type: "config/updated", field: "costPath", value: event.target.value })} placeholder="C:/project/Cost.txt"/></label>
     <div className="engine-grid">
-      <label>Algorithm<select value={algorithm} onChange={event => setAlgorithm(event.target.value)}><option>GA</option><option>PSO</option><option>DE</option><option>SADE</option></select></label>
-      <label>D.txt unit<select value={diamUnit} onChange={event => setDiamUnit(event.target.value)}><option value="mm">mm</option><option value="in">in</option></select></label>
-      <label>Population<input type="number" min="4" value={population} onChange={event => setPopulation(event.target.value)}/></label>
-      <label>Generations<input type="number" min="5" value={generations} onChange={event => setGenerations(event.target.value)}/></label>
-      <label>Seed<input type="number" min="0" value={seed} onChange={event => setSeed(event.target.value)}/></label>
+      <label>Algorithm<select value={config.algorithm} onChange={event => dispatch({ type: "config/updated", field: "algorithm", value: event.target.value })}><option>GA</option><option>PSO</option><option>DE</option><option>SADE</option></select></label>
+      <label>D.txt unit<select value={config.diameterUnit} onChange={event => dispatch({ type: "config/updated", field: "diameterUnit", value: event.target.value })}><option value="mm">mm</option><option value="in">in</option></select></label>
+      <label>Population<input type="number" min="4" value={config.population} onChange={event => dispatch({ type: "config/updated", field: "population", value: event.target.value })}/></label>
+      <label>Generations<input type="number" min="5" value={config.generations} onChange={event => dispatch({ type: "config/updated", field: "generations", value: event.target.value })}/></label>
+      <label>Seed<input type="number" min="0" value={config.seed} onChange={event => dispatch({ type: "config/updated", field: "seed", value: event.target.value })}/></label>
     </div>
     <div className="engine-actions">
       <button type="button" onClick={runOptimization} disabled={!connected || busy}>Run optimization</button>
-      <button type="button" className="secondary" onClick={cancel} disabled={!busy || !activeRequest}>Cancel</button>
+      <button type="button" className="secondary" onClick={cancel} disabled={!busy || !optimization.activeRequestId}>Cancel</button>
     </div>
 
-    <div className="engine-status" role="status">{status}</div>
+    <div className="engine-status" role="status">{statusMessage}</div>
     <div className="engine-progress"><b>Progress</b><span>{progressText}</span></div>
-    {summary && <div className="engine-result">
+    {optimization.summary && <div className="engine-result">
       <b>Best result</b>
-      <span>{summary.best_algorithm} · run {summary.best_run_index}</span>
-      <strong>{typeof summary.best_cost === "number" ? summary.best_cost.toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—"}</strong>
-      <span>{summary.feasible ? "Feasible" : "Not feasible"} · {Number(summary.elapsed_seconds ?? 0).toFixed(2)} s</span>
+      <span>{optimization.summary.best_algorithm} · run {optimization.summary.best_run_index}</span>
+      <strong>{typeof optimization.summary.best_cost === "number" ? optimization.summary.best_cost.toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—"}</strong>
+      <span>{optimization.summary.feasible ? "Feasible" : "Not feasible"} · {Number(optimization.summary.elapsed_seconds ?? 0).toFixed(2)} s</span>
     </div>}
   </section>;
 }
