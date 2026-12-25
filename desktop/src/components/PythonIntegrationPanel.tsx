@@ -204,6 +204,10 @@ export default function PythonIntegrationPanel() {
   };
 
   const runOptimization = async () => {
+    if (!connected) {
+      dispatch({ type: "optimization/failed", message: "Connect the Python Engine before running optimization." });
+      return;
+    }
     if (network.status !== "loaded" || !network.summary) {
       dispatch({ type: "optimization/failed", message: "Load a valid network before running optimization." });
       return;
