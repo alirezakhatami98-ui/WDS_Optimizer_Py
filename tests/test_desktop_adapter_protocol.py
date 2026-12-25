@@ -169,12 +169,12 @@ def test_failed_network_replacement_preserves_previous_network(tmp_path, monkeyp
 def test_load_network_reports_incomplete_coordinates_clearly(tmp_path):
     inp = tmp_path / "incomplete_coordinates.inp"
     inp.write_text(
-        "[TITLE]\\nBad coordinates\\n"
-        "[JUNCTIONS]\\nJ1 0 0\\n"
-        "[RESERVOIRS]\\nR1 10\\n"
-        "[PIPES]\\nP1 R1 J1 100 100 100 0\\n"
-        "[COORDINATES]\\nR1 0 0\\nJ1\\n"
-        "[OPTIONS]\\nUnits LPS\\nHeadloss H-W\\n[END]\\n",
+        "[TITLE]\nBad coordinates\n"
+        "[JUNCTIONS]\nJ1 0 0\n"
+        "[RESERVOIRS]\nR1 10\n"
+        "[PIPES]\nP1 R1 J1 100 100 100 0\n"
+        "[COORDINATES]\nR1 0 0\nJ1\n"
+        "[OPTIONS]\nUnits LPS\nHeadloss H-W\n[END]\n",
         encoding="utf-8",
     )
     adapter = Adapter()
