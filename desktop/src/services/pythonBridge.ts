@@ -20,7 +20,7 @@ export type AdapterMessage = {
   payload: Record<string, unknown>;
 };
 
-export type AdapterRequestType = "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown";
+export type AdapterRequestType = "list_algorithms" | "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown";
 
 function protocolError(message: string): AdapterMessage {
   return {
