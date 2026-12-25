@@ -46,10 +46,10 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 
 **Implementation status:** Initial implementation pushed; awaiting local automated and manual validation.
 
-- [x] Add a bounded catalog request to the desktop IPC protocol and expose validated API v2 metadata from the active Python registry.
+- [x] Add a bounded catalog request to the desktop IPC protocol and expose validated API v1/v2 metadata from the active Python registry.
 - [x] Store catalog status, warnings, and per-algorithm parameter values in centralized AppState.
 - [x] Render algorithm choices and typed parameter controls from Python metadata rather than a hard-coded frontend list.
-- [x] Forward selected parameter overrides through OptimizationRequest into the existing API v2 runner configuration.
+- [x] Forward selected parameter overrides through OptimizationRequest into the existing runner configuration; API v1 plugin defaults are filled without changing API v2 typed-config defaults.
 - [ ] Verify metadata loading, parameter validation, switching algorithms, and actual parameter effects in a local optimization.
 
 - Expose a bounded, sanitized algorithm catalog from the running Python adapter using the active registry.
