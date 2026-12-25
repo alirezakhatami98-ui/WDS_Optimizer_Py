@@ -32,17 +32,27 @@ function searchIds(item: NetworkInventoryNode | NetworkInventoryLink): string[] 
   return item.kind === "junction" ? [item.id, `J${item.id}`] : [item.id];
 }
 
-function matchesTerms(item: NetworkInventoryNode | NetworkInventoryLink, terms: SearchTerm[]): boolean {
+function matchesTerms(
+  item: NetworkInventoryNode | NetworkInventoryLink,
+  terms: SearchTerm[],
+  junctionIds: Set<string>,
+): boolean {
   return terms.every(term => {
     const ids = searchIds(item);
+    const endpointIds = item.kind === "pipe"
+      ? {
+          from: junctionIds.has(item.source) ? [item.source, "J" + item.source] : [item.source],
+          to: junctionIds.has(item.target) ? [item.target, "J" + item.target] : [item.target],
+        }
+      : { from: [], to: [] };
     const fields: Record<SearchTerm["field"], string[]> = {
       any: [...ids, item.label, item.kind,
-        ...(item.kind === "pipe" ? [item.source, item.target] : [])],
+        ...(item.kind === "pipe" ? [...endpointIds.from, ...endpointIds.to] : [])],
       id: ids,
       name: [item.label],
       type: [item.kind, item.kind === "pipe" ? "link" : "node"],
-      from: [item.kind === "pipe" ? item.source : ""],
-      to: [item.kind === "pipe" ? item.target : ""],
+      from: endpointIds.from,
+      to: endpointIds.to,
     };
     return fields[term.field].some(value => value.toLocaleLowerCase().includes(term.value));
   });
@@ -120,13 +130,18 @@ export default function NetworkExplorerPanel() {
     [query, payload],
   );
 
+  const junctionIds = useMemo(
+    () => new Set(payload?.inventory.nodes.filter(item => item.kind === "junction").map(item => item.id) ?? []),
+    [payload],
+  );
+
   const filtered = useMemo(() => {
     if (!payload) return { nodes: [], links: [] };
     return {
-      nodes: payload.inventory.nodes.filter(item => matchesTerms(item, terms)),
-      links: payload.inventory.links.filter(item => matchesTerms(item, terms)),
+      nodes: payload.inventory.nodes.filter(item => matchesTerms(item, terms, junctionIds)),
+      links: payload.inventory.links.filter(item => matchesTerms(item, terms, junctionIds)),
     };
-  }, [payload, terms]);
+  }, [payload, terms, junctionIds]);
 
   useEffect(() => {
     setVisibleCounts({});
