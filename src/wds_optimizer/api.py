@@ -422,9 +422,43 @@ class OptimizationRequest:
         if self.algorithm_params is not None:
             if not isinstance(self.algorithm_params, dict):
                 raise ValueError("algorithm_params must be a mapping by algorithm ID.")
+            selected_algorithms = set(self.algorithms)
             for algorithm_id, values in self.algorithm_params.items():
-                if algorithm_id not in valid_algos or not isinstance(values, dict):
-                    raise ValueError("algorithm_params must contain registered algorithm IDs mapped to parameter objects.")
+                if (algorithm_id not in valid_algos or
+                        algorithm_id not in selected_algorithms or
+                        not isinstance(values, dict)):
+                    raise ValueError(
+                        "algorithm_params must contain selected, registered algorithm IDs mapped to parameter objects."
+                    )
+                metadata = ALGORITHM_REGISTRY[algorithm_id]["meta"]
+                specs = {item["key"]: item for item in metadata.get("params", [])}
+                unknown = set(values) - set(specs)
+                if unknown:
+                    raise ValueError(
+                        f"Unknown parameters for {algorithm_id}: {sorted(unknown)}"
+                    )
+                for key, value in values.items():
+                    spec = specs[key]
+                    kind = spec["type"]
+                    if kind == "int":
+                        valid_type = isinstance(value, int) and not isinstance(value, bool)
+                    elif kind == "float":
+                        valid_type = isinstance(value, (int, float)) and not isinstance(value, bool) and np.isfinite(float(value))
+                    elif kind == "bool":
+                        valid_type = isinstance(value, bool)
+                    elif kind == "str":
+                        valid_type = isinstance(value, str) and len(value) <= 4096
+                    elif kind == "choice":
+                        valid_type = any(type(value) is type(choice) and value == choice for choice in spec.get("choices", []))
+                    else:
+                        valid_type = False
+                    if not valid_type:
+                        raise ValueError(f"Invalid value type for {algorithm_id}.{key}.")
+                    if kind in ("int", "float"):
+                        if "min" in spec and value < spec["min"]:
+                            raise ValueError(f"{algorithm_id}.{key} is below its minimum.")
+                        if "max" in spec and value > spec["max"]:
+                            raise ValueError(f"{algorithm_id}.{key} exceeds its maximum.")
 
         # SADE-specific consistency
         if self.sade is not None:
@@ -612,6 +646,11 @@ def _build_algorithm_config(request: OptimizationRequest) -> AlgorithmConfig:
     )
     cfg.constraint_policy = str(request.constraint_policy)
     cfg.extra = copy.deepcopy(request.algorithm_params or {})
+    for algorithm_id in request.algorithms:
+        metadata = ALGORITHM_REGISTRY[algorithm_id]["meta"]
+        values = cfg.extra.setdefault(algorithm_id, {})
+        for spec in metadata.get("params", []):
+            values.setdefault(spec["key"], copy.deepcopy(spec["default"]))
     if request.ga is not None:
         cfg.GA = replace(request.ga)
     if request.pso is not None:
