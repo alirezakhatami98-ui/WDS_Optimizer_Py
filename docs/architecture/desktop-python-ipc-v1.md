@@ -1,6 +1,6 @@
 # Desktop Python IPC Protocol v1
 
-**Status:** Implemented for the Windows feasibility prototype; awaiting local validation.  
+**Status:** M5.4 implementation validated locally; M5.5 integration stabilization in progress.  
 **Protocol version:** 1  
 **Transport:** one UTF-8 JSON object per line over the Python process's stdin/stdout.  
 **Maximum frame:** 16 MiB, excluding the newline delimiter.
@@ -19,7 +19,7 @@ During development, the launcher resolves the repository root from the Tauri man
 python -u -m wds_optimizer.desktop_adapter
 ~~~
 
-The repository's src directory is added to PYTHONPATH. This is a development launcher, not the final packaged sidecar arrangement. Production packaging is deferred to M4.
+The repository's src directory is added to PYTHONPATH. This source-runtime launcher is used during development. Production builds use the packaged PyInstaller sidecar produced in M4.
 
 ## 2. Envelope
 
@@ -121,7 +121,7 @@ Optimization results include the selected best run, feasibility, cost, elapsed t
 - A user can recover from a fatal protocol fault or unexpected exit by reconnecting the Python engine and loading the network again.
 - The Tauri application requests adapter shutdown on exit and allows up to 10 seconds for cooperative cancellation and adapter shutdown before force-killing the direct Python child.
 
-The current M3 implementation supervises the direct Python child. Full Windows process-tree containment and proof that no plugin-worker descendant survives forced application termination remain explicit M4 validation work. Do not interpret the current bounded direct-child shutdown as a complete OS process-tree security boundary.
+The Tauri layer supervises the direct Python child. Full Windows process-tree containment and proof that no plugin-worker descendant survives forced application termination remain explicit M12 hardening work. Do not interpret the current bounded direct-child shutdown as a complete OS process-tree security boundary.
 
 ## 6. Error codes
 
@@ -137,3 +137,17 @@ Initial codes include:
 ## 7. Compatibility policy
 
 A breaking envelope or payload change requires a protocol version increment. The frontend and Python adapter must agree on the same major protocol version before requests are sent. The scientific API v2 is a separate contract and is not versioned by this desktop IPC number.
+
+
+## 8. M5.5 lifecycle verification
+
+The adapter lifecycle test suite covers these invariants:
+
+- A second optimization request is rejected with BUSY while one is active.
+- Network replacement and unload are rejected with BUSY during optimization; the loaded network identity is preserved.
+- A cancellation request affects only the matching active request ID.
+- Shutdown signals cooperative cancellation before acknowledging exit.
+- Fatal protocol faults signal cancellation and stop further request processing.
+- The process reports a truncated/unterminated final frame as a fatal protocol error and exits.
+
+The desktop manual verification additionally covers unexpected process exit, reconnect and network reload, cancellation followed by another run, and application exit during optimization. M5.5 is complete only after the automated suite, frontend build, Rust checks, and manual lifecycle checks pass on the target Windows environment.
