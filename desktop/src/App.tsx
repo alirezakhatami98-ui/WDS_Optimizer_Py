@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
+import { AppStateProvider } from "./state/AppState";
 
 const CodeEditor = lazy(() => import("./components/CodeEditor"));
 const NetworkMapPanel = lazy(() => import("./components/NetworkMapPanel"));
@@ -47,7 +48,7 @@ function loadLayout(): {version:number; layout: ReturnType<DockviewApi["toJSON"]
     return value as {version:number; layout: ReturnType<DockviewApi["toJSON"]>};
   } catch { return null; }
 }
-export default function App() {
+function AppWorkspace() {
   const apiRef = useRef<DockviewApi | null>(null);
   const [saveStatus, setSaveStatus] = useState("Initializing workspace");
   const save = useCallback((api: DockviewApi) => {
@@ -70,4 +71,8 @@ export default function App() {
     <div className="dock-frame"><DockviewReact className="dockview-theme-abyss" components={components} dndStrategy="pointer" onReady={onReady}/></div>
     <footer className="statusbar"><span>WDS OPTIMIZER</span><span>PoC · M3</span><span className="local"><i/>Local workspace</span></footer>
   </main>;
+}
+
+export default function App() {
+  return <AppStateProvider><AppWorkspace /></AppStateProvider>;
 }
