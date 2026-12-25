@@ -5,10 +5,14 @@ export default function OptimizationWorkspacePanel() {
   const { state, dispatch } = useAppState();
   const { config, engine, network, optimization } = state;
   const busy = optimization.status === "running" || optimization.status === "cancelling";
+  const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
   const canRun = engine.status === "connected" && network.status === "loaded" &&
-    Boolean(network.summary) && !busy;
+    Boolean(network.summary) && state.algorithmCatalogStatus === "ready" &&
+    Boolean(selectedAlgorithm) && !busy;
   const update = (field: keyof typeof config, value: string) =>
     dispatch({ type: "config/updated", field, value });
+  const updateParameter = (key: string, value: string | number | boolean) =>
+    dispatch({ type: "algorithm-param/updated", algorithmId: config.algorithm, key, value });
   const request = (action: "run" | "cancel") =>
     dispatch({ type: "optimization/command-requested", command: { id: crypto.randomUUID(), action } });
 
@@ -64,13 +68,17 @@ export default function OptimizationWorkspacePanel() {
       <section className="optimization-section">
         <h3>Algorithm and run settings</h3>
         <label>Algorithm
-          <select value={config.algorithm} onChange={event => update("algorithm", event.target.value)} disabled={busy}>
-            <option value="GA">Genetic Algorithm (GA)</option>
-            <option value="PSO">Particle Swarm Optimization (PSO)</option>
-            <option value="DE">Differential Evolution (DE)</option>
-            <option value="SADE">Self-adaptive Differential Evolution (SADE)</option>
+          <select value={config.algorithm} onChange={event => update("algorithm", event.target.value)} disabled={busy || state.algorithmCatalogStatus !== "ready" || state.algorithmCatalog.length === 0}>
+            {state.algorithmCatalog.map(algorithm =>
+              <option key={algorithm.id} value={algorithm.id}>{algorithm.display_name} · {algorithm.id}</option>
+            )}
           </select>
         </label>
+        {state.algorithmCatalogStatus === "loading" && <small className="muted">Loading algorithms from Python…</small>}
+        {state.algorithmCatalogStatus === "error" && <small className="optimization-error">{state.algorithmCatalogError ?? "Could not load algorithm catalog."}</small>}
+        {state.algorithmCatalogWarnings.map((warning, index) =>
+          <small className="optimization-warning" key={index}>{warning}</small>
+        )}
         <div className="optimization-number-grid">
           <label>Population
             <input type="number" min="4" step="1" value={config.population} onChange={event => update("population", event.target.value)} disabled={busy}/>
@@ -84,6 +92,60 @@ export default function OptimizationWorkspacePanel() {
         </div>
       </section>
     </div>
+
+    <section className="optimization-section optimization-parameters">
+      <div className="optimization-section-heading">
+        <div>
+          <h3>Algorithm parameters</h3>
+          <p>{selectedAlgorithm?.description ?? "Select an algorithm to inspect its declared parameters."}</p>
+        </div>
+        {selectedAlgorithm && <span className="optimization-policy">Policy default: {selectedAlgorithm.constraint_policy}</span>}
+      </div>
+      {selectedAlgorithm && selectedAlgorithm.params.length > 0
+        ? <div className="optimization-parameter-grid">
+            {selectedAlgorithm.params.map(spec => {
+              const value = state.algorithmParams[config.algorithm]?.[spec.key] ?? spec.default;
+              const disabled = busy;
+              return <label className="optimization-parameter" key={spec.key}>
+                <span>{spec.display_name}</span>
+                {spec.type === "bool"
+                  ? <span className="optimization-boolean">
+                      <input type="checkbox" checked={Boolean(value)} onChange={event => updateParameter(spec.key, event.target.checked)} disabled={disabled}/>
+                      <small>{Boolean(value) ? "Enabled" : "Disabled"}</small>
+                    </span>
+                  : spec.type === "choice"
+                    ? <select value={String((spec.choices ?? []).findIndex(choice => Object.is(choice, value)))} onChange={event => {
+                        const choice = spec.choices?.[Number(event.target.value)];
+                        if (choice !== undefined) updateParameter(spec.key, choice);
+                      }} disabled={disabled}>
+                        {(spec.choices ?? []).map((choice, index) =>
+                          <option key={index} value={index}>{String(choice)}</option>
+                        )}
+                      </select>
+                    : <input
+                        type={spec.type === "str" ? "text" : "number"}
+                        step={spec.type === "int" ? "1" : "any"}
+                        min={spec.min}
+                        max={spec.max}
+                        value={String(value)}
+                        onChange={event => updateParameter(
+                          spec.key,
+                          spec.type === "str"
+                            ? event.target.value
+                            : event.target.value.trim() === "" ? "" : Number(event.target.value)
+                        )}
+                        disabled={disabled}
+                      />}
+                <small>{spec.description}{spec.min !== undefined || spec.max !== undefined
+                  ? " · " + (spec.min !== undefined ? "min " + spec.min : "") +
+                    (spec.min !== undefined && spec.max !== undefined ? " / " : "") +
+                    (spec.max !== undefined ? "max " + spec.max : "")
+                  : ""}</small>
+              </label>;
+            })}
+          </div>
+        : <p className="muted">{selectedAlgorithm ? "This algorithm declares no tunable parameters." : "Algorithm metadata is not available yet."}</p>}
+    </section>
 
     <div className="optimization-actions">
       <button type="button" onClick={() => request("run")} disabled={!canRun}>Run optimization</button>
