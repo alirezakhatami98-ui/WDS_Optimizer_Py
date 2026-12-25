@@ -648,9 +648,14 @@ def _build_algorithm_config(request: OptimizationRequest) -> AlgorithmConfig:
     cfg.extra = copy.deepcopy(request.algorithm_params or {})
     for algorithm_id in request.algorithms:
         metadata = ALGORITHM_REGISTRY[algorithm_id]["meta"]
-        values = cfg.extra.setdefault(algorithm_id, {})
-        for spec in metadata.get("params", []):
-            values.setdefault(spec["key"], copy.deepcopy(spec["default"]))
+        # Legacy API v1 plugins read values directly from config.extra and
+        # have no runner-side metadata default resolver. API v2 defaults
+        # continue to resolve through maps_to / metadata in the shared runner,
+        # preserving existing typed-config defaults for non-desktop callers.
+        if metadata.get("api_version", 1) == 1:
+            values = cfg.extra.setdefault(algorithm_id, {})
+            for spec in metadata.get("params", []):
+                values.setdefault(spec["key"], copy.deepcopy(spec["default"]))
     if request.ga is not None:
         cfg.GA = replace(request.ga)
     if request.pso is not None:
