@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { AppStateProvider } from "./state/AppState";
+import { PythonEngineController } from "./components/PythonEngineController";
 
 const CodeEditor = lazy(() => import("./components/CodeEditor"));
 const NetworkMapPanel = lazy(() => import("./components/NetworkMapPanel"));
@@ -91,5 +92,5 @@ function AppWorkspace() {
 }
 
 export default function App() {
-  return <AppStateProvider><AppWorkspace /></AppStateProvider>;
+  return <AppStateProvider><PythonEngineController><AppWorkspace /></PythonEngineController></AppStateProvider>;
 }
