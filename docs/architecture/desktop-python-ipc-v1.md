@@ -119,7 +119,7 @@ Optimization results include the selected best run, feasibility, cost, elapsed t
 - A malformed, oversized, unterminated, or incompatible IPC frame is a fatal session fault. The Python adapter stops accepting input and signals cancellation; the desktop shell stops the adapter, clears pending request correlations and loaded-network state, and exposes a reconnectable engine error.
 - An unexpected adapter exit clears the loaded network and pending request state. An optimization active at process exit is marked failed rather than left busy.
 - A user can recover from a fatal protocol fault or unexpected exit by reconnecting the Python engine and loading the network again.
-- The Tauri application requests adapter shutdown on exit and bounds its wait for the direct Python process.
+- The Tauri application requests adapter shutdown on exit and allows up to 10 seconds for cooperative cancellation and adapter shutdown before force-killing the direct Python child.
 
 The current M3 implementation supervises the direct Python child. Full Windows process-tree containment and proof that no plugin-worker descendant survives forced application termination remain explicit M4 validation work. Do not interpret the current bounded direct-child shutdown as a complete OS process-tree security boundary.
 
