@@ -36,3 +36,10 @@
 .network-property dt{color:#8fa1b4;font-size:10px;text-transform:capitalize}
 .network-property dd{overflow-wrap:anywhere;margin:0;color:#d6e0e9;font-size:10px;text-align:right}
 .network-inspector-empty{margin:0;color:#718499;font-size:10px}
+
+.network-search-help{margin:0 11px 5px;color:#71869b;font-size:9px;line-height:1.45}
+.network-search-status{padding:3px 12px 6px;color:#9aabbd;font-size:9px}
+.network-show-more{display:block;width:calc(100% - 12px);margin:5px 6px 8px;padding:7px;border:1px dashed #3b5064;border-radius:4px;color:#a9bdce;background:#182532;font:inherit;font-size:10px;text-align:center;cursor:pointer}
+.network-show-more:hover{border-color:#5b8796;color:#e0f6f7;background:#203541}
+.network-no-results{margin:18px 8px;color:#a9bac9;font-size:11px;text-align:center}
+.network-tree-item:focus-visible,.network-show-more:focus-visible,.network-search button:focus-visible{outline:2px solid #65b9c3;outline-offset:2px}
