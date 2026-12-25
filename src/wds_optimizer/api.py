@@ -337,6 +337,7 @@ class OptimizationRequest:
     # str          = comma-separated 1-based IDs (GUI form)
     fixed_pipes: Sequence[int] | str = ()
     constraint_policy: str = "deb_prefers"  # ← NEW
+    algorithm_params: dict | None = None
 
     # ---- Advanced ----
     verbose: bool = False
@@ -415,6 +416,13 @@ class OptimizationRequest:
             )
 
         _validate_constraints(self.constraints)
+
+        if self.algorithm_params is not None:
+            if not isinstance(self.algorithm_params, dict):
+                raise ValueError("algorithm_params must be a mapping by algorithm ID.")
+            for algorithm_id, values in self.algorithm_params.items():
+                if algorithm_id not in valid_algos or not isinstance(values, dict):
+                    raise ValueError("algorithm_params must contain registered algorithm IDs mapped to parameter objects.")
 
         # SADE-specific consistency
         if self.sade is not None:
@@ -601,6 +609,7 @@ def _build_algorithm_config(request: OptimizationRequest) -> AlgorithmConfig:
         NS=int(request.ns), MaxGen=int(request.max_gen)
     )
     cfg.constraint_policy = str(request.constraint_policy)
+    cfg.extra = copy.deepcopy(request.algorithm_params or {})
     if request.ga is not None:
         cfg.GA = replace(request.ga)
     if request.pso is not None:
