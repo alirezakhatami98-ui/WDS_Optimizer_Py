@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useAppState } from "../state/AppState";
+import { useAppState, type AppAction, type OptimizationConfig } from "../state/AppState";
 import "./OptimizationWorkspacePanel.css";
 
 export default function OptimizationWorkspacePanel() {
@@ -14,8 +14,10 @@ export default function OptimizationWorkspacePanel() {
     Boolean(network.summary) && state.algorithmCatalogStatus === "ready" &&
     Boolean(selectedAlgorithm) && !busy &&
     config.fixedPipeIds.length < (network.summary?.pipeIds.length ?? 0);
-  const update = <K extends keyof typeof config,>(field: K, value: typeof config[K]) => {
-    dispatch({ type: "config/updated", field, value });
+  const update = <K extends keyof OptimizationConfig,>(field: K, value: OptimizationConfig[K]) => {
+    // Preserve the field/value relationship for callers; TypeScript cannot
+    // always retain a mapped-union correlation through a generic callback.
+    dispatch({ type: "config/updated", field, value } as AppAction);
     if (field === "algorithm" && typeof value === "string") {
       const algorithm = state.algorithmCatalog.find(item => item.id === value);
       if (algorithm) dispatch({
@@ -93,7 +95,7 @@ export default function OptimizationWorkspacePanel() {
         </label>
         {filePickerError && <small className="optimization-error">{filePickerError}</small>}
         <label>Diameter unit
-          <select value={config.diameterUnit} onChange={event => update("diameterUnit", event.target.value)} disabled={busy}>
+          <select value={config.diameterUnit} onChange={event => update("diameterUnit", event.target.value as OptimizationConfig["diameterUnit"])} disabled={busy}>
             <option value="mm">Millimetres (mm)</option>
             <option value="in">Inches (in)</option>
           </select>
