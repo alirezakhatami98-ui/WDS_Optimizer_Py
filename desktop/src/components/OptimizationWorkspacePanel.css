@@ -3,7 +3,7 @@
 .optimization-header h2{margin:5px 0;font-size:19px;color:#f1f5f9}
 .optimization-header p{margin:0;color:#91a2b8;line-height:1.5}
 .optimization-state{padding:5px 9px;border:1px solid #354a62;border-radius:20px;color:#aebdd0;text-transform:capitalize;white-space:nowrap}
-.optimization-state.running,.optimization-state.cancelling{border-color:#8b6a36;color:#f0c77b}
+.optimization-state.accepted,.optimization-state.running,.optimization-state.cancelling{border-color:#8b6a36;color:#f0c77b}
 .optimization-state.completed{border-color:#286b50;color:#72d3a2}
 .optimization-state.error{border-color:#82434a;color:#f09aa1}
 .optimization-active-network{display:flex;flex-direction:column;gap:5px;padding:12px;margin-bottom:16px;border:1px solid #2d4056;border-radius:7px;background:#0c1521}
