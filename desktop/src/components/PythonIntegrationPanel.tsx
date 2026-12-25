@@ -20,11 +20,26 @@ export default function PythonIntegrationPanel() {
   const pendingNetworkRequestRef = useRef<string | null>(null);
   const pendingNetworkClearRequestRef = useRef<string | null>(null);
   const activeOptimizationRequestRef = useRef<string | null>(null);
+  const fatalProtocolErrorRef = useRef(false);
   const connected = engine.status === "connected";
   const connecting = engine.status === "connecting" || engine.status === "disconnecting";
   const busy = optimization.status === "running" || optimization.status === "cancelling";
 
   useEffect(() => () => unlistenRef.current?.(), []);
+
+  const failAdapter = (message: string) => {
+    if (fatalProtocolErrorRef.current) return;
+    fatalProtocolErrorRef.current = true;
+    pendingNetworkRequestRef.current = null;
+    pendingNetworkClearRequestRef.current = null;
+    activeOptimizationRequestRef.current = null;
+
+    // A protocol fault makes the adapter session untrustworthy. Stop the
+    // process before exposing the recoverable error state to the user.
+    void stopPythonAdapter()
+      .catch(() => undefined)
+      .finally(() => dispatch({ type: "engine/faulted", message }));
+  };
 
   const handleMessage = (message: AdapterMessage) => {
     if (message.type === "ready") {
@@ -55,7 +70,7 @@ export default function PythonIntegrationPanel() {
       return;
     }
     if (message.type === "protocol_error") {
-      dispatch({ type: "engine/failed", message: String(message.payload.message ?? "IPC protocol error.") });
+      failAdapter(String(message.payload.message ?? "IPC protocol error."));
       return;
     }
     if (message.type === "error") {
@@ -112,13 +127,16 @@ export default function PythonIntegrationPanel() {
     try {
       dispatch({ type: "engine/connecting" });
       unlistenRef.current?.();
+      fatalProtocolErrorRef.current = false;
       unlistenRef.current = await subscribeAdapter(
         handleMessage,
         () => {
           pendingNetworkRequestRef.current = null;
           pendingNetworkClearRequestRef.current = null;
           activeOptimizationRequestRef.current = null;
-          dispatch({ type: "engine/disconnected", message: "Python adapter process exited." });
+          if (!fatalProtocolErrorRef.current) {
+            dispatch({ type: "engine/disconnected", message: "Python adapter process exited unexpectedly." });
+          }
         },
       );
       await startPythonAdapter();
