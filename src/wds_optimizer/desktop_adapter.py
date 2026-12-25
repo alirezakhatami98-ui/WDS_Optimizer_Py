@@ -168,12 +168,20 @@ class Adapter:
                     if not isinstance(spec["key"], str) or not spec["key"] or len(spec["key"]) > 128:
                         raise ValueError("parameter key must be 1–128 characters")
                     if kind in ("int", "float"):
-                        if isinstance(default, bool) or not isinstance(default, (int, float)) or not math.isfinite(float(default)):
+                        if kind == "int":
+                            valid_default = isinstance(default, int) and not isinstance(default, bool)
+                        else:
+                            valid_default = isinstance(default, (int, float)) and not isinstance(default, bool)
+                        if not valid_default or not math.isfinite(float(default)):
                             raise ValueError(f"parameter {spec['key']} has an invalid numeric default")
                         for bound in ("min", "max", "step"):
                             if bound in spec:
                                 value = spec[bound]
-                                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                                if kind == "int":
+                                    valid_bound = isinstance(value, int) and not isinstance(value, bool)
+                                else:
+                                    valid_bound = isinstance(value, (int, float)) and not isinstance(value, bool)
+                                if not valid_bound or not math.isfinite(float(value)):
                                     raise ValueError(f"parameter {spec['key']} has an invalid {bound}")
                         if "min" in spec and "max" in spec and spec["min"] > spec["max"]:
                             raise ValueError(f"parameter {spec['key']} has inverted bounds")
