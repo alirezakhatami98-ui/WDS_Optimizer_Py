@@ -70,7 +70,7 @@ function getSearchSuggestions(
       payload.inventory.nodes
         .filter(item => item.kind === "junction")
         .slice(0, 500)
-        .forEach(item => addToken(\`J\${item.id}\`));
+        .forEach(item => addToken("J" + item.id));
     }
   } else {
     const separator = token.indexOf(":");
@@ -93,7 +93,7 @@ function getSearchSuggestions(
       ids.slice(0, 500).forEach(addValue);
       if (lowerField !== "id") {
         nodes.filter(item => item.kind === "junction").slice(0, 500)
-          .forEach(item => addValue(\`J\${item.id}\`));
+          .forEach(item => addValue("J" + item.id));
       }
     } else if (lowerField === "name") {
       [...payload.inventory.nodes, ...payload.inventory.links]
