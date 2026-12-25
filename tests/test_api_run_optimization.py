@@ -343,3 +343,16 @@ def test_algorithm_parameter_overrides_are_copied_on_request_creation(files):
     request = _basic_request(files, algorithm_params=supplied)
     supplied["GA"]["ga_pc"] = 0.99
     assert request.algorithm_params["GA"]["ga_pc"] == 0.65
+
+
+def test_to_json_preserves_algorithm_parameter_overrides(files):
+    request = _basic_request(
+        files,
+        algorithm_params={"GA": {"ga_pc": 0.65, "ga_pm": 0.12}},
+    )
+    result = run_optimization(request)
+    data = json.loads(result.to_json().decode("utf-8"))
+    assert data["config"]["algorithm_params"]["GA"] == {
+        "ga_pc": 0.65,
+        "ga_pm": 0.12,
+    }
