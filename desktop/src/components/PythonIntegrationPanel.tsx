@@ -6,7 +6,7 @@ import {
   subscribeAdapter,
   type AdapterMessage,
 } from "../services/pythonBridge";
-import { useAppState, type OptimizationSummary } from "../state/AppState";
+import { useAppState, type AlgorithmMetadata, type OptimizationSummary } from "../state/AppState";
 import "./PythonIntegrationPanel.css";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -19,6 +19,7 @@ export default function PythonIntegrationPanel() {
   const unlistenRef = useRef<(() => void) | null>(null);
   const pendingNetworkRequestRef = useRef<string | null>(null);
   const pendingNetworkClearRequestRef = useRef<string | null>(null);
+  const pendingCatalogRequestRef = useRef<string | null>(null);
   const activeOptimizationRequestRef = useRef<string | null>(null);
   const fatalProtocolErrorRef = useRef(false);
   const connected = engine.status === "connected";
@@ -45,6 +46,15 @@ export default function PythonIntegrationPanel() {
   const handleMessage = (message: AdapterMessage) => {
     if (message.type === "ready") {
       const warnings = message.payload.plugin_warnings;
+      dispatch({ type: "algorithm-catalog/loading" });
+      const catalogRequestId = crypto.randomUUID();
+      pendingCatalogRequestRef.current = catalogRequestId;
+      void sendAdapterMessage("list_algorithms", {}, catalogRequestId).catch(error => {
+        if (pendingCatalogRequestRef.current === catalogRequestId) {
+          pendingCatalogRequestRef.current = null;
+          dispatch({ type: "algorithm-catalog/failed", message: error instanceof Error ? error.message : "Could not load algorithm catalog." });
+        }
+      });
       dispatch({
         type: "engine/connected",
         message: Array.isArray(warnings) && warnings.length
@@ -76,7 +86,10 @@ export default function PythonIntegrationPanel() {
     }
     if (message.type === "error") {
       const error = String(message.payload.message ?? "Python operation failed.");
-      if (message.request_id && message.request_id === pendingNetworkRequestRef.current) {
+      if (message.request_id && message.request_id === pendingCatalogRequestRef.current) {
+        pendingCatalogRequestRef.current = null;
+        dispatch({ type: "algorithm-catalog/failed", message: error });
+      } else if (message.request_id && message.request_id === pendingNetworkRequestRef.current) {
         pendingNetworkRequestRef.current = null;
         dispatch({ type: "network/failed", message: error });
       } else if (message.request_id && message.request_id === pendingNetworkClearRequestRef.current) {
@@ -95,6 +108,22 @@ export default function PythonIntegrationPanel() {
       return;
     }
     if (message.type === "result") {
+      if (message.payload.operation === "algorithm_catalog") {
+        if (message.request_id !== pendingCatalogRequestRef.current) return;
+        pendingCatalogRequestRef.current = null;
+        if (!Array.isArray(message.payload.algorithms)) {
+          dispatch({ type: "algorithm-catalog/failed", message: "Python returned an invalid algorithm catalog." });
+          return;
+        }
+        dispatch({
+          type: "algorithm-catalog/loaded",
+          algorithms: message.payload.algorithms as AlgorithmMetadata[],
+          warnings: Array.isArray(message.payload.warnings)
+            ? message.payload.warnings.filter((item): item is string => typeof item === "string")
+            : [],
+        });
+        return;
+      }
       const mapPayload = message.payload.map_payload;
       if (message.payload.operation === "run_optimization") {
         if (message.request_id !== activeOptimizationRequestRef.current) return;
@@ -134,6 +163,7 @@ export default function PythonIntegrationPanel() {
         () => {
           pendingNetworkRequestRef.current = null;
           pendingNetworkClearRequestRef.current = null;
+          pendingCatalogRequestRef.current = null;
           activeOptimizationRequestRef.current = null;
           if (!fatalProtocolErrorRef.current) {
             dispatch({ type: "engine/disconnected", message: "Python adapter process exited unexpectedly." });
@@ -225,6 +255,41 @@ export default function PythonIntegrationPanel() {
       dispatch({ type: "optimization/failed", message: "Population must be an integer ≥ 4, generations ≥ 5, and seed a non-negative integer." });
       return;
     }
+    const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
+    if (!selectedAlgorithm) {
+      dispatch({ type: "optimization/failed", message: "The selected algorithm is not present in the Python catalog. Refresh the engine connection." });
+      return;
+    }
+    const selectedParams = state.algorithmParams[config.algorithm] ?? {};
+    for (const spec of selectedAlgorithm.params) {
+      const value = selectedParams[spec.key] ?? spec.default;
+      if (spec.type === "int" && (typeof value !== "number" || !Number.isInteger(value))) {
+        dispatch({ type: "optimization/failed", message: spec.display_name + " must be an integer." });
+        return;
+      }
+      if (spec.type === "float" && (typeof value !== "number" || !Number.isFinite(value))) {
+        dispatch({ type: "optimization/failed", message: spec.display_name + " must be a finite number." });
+        return;
+      }
+      if (spec.type === "bool" && typeof value !== "boolean") {
+        dispatch({ type: "optimization/failed", message: spec.display_name + " must be true or false." });
+        return;
+      }
+      if (spec.type === "str" && typeof value !== "string") {
+        dispatch({ type: "optimization/failed", message: spec.display_name + " must be text." });
+        return;
+      }
+      if (spec.type === "choice" && !(spec.choices ?? []).some(choice => Object.is(choice, value))) {
+        dispatch({ type: "optimization/failed", message: "Choose a valid value for " + spec.display_name + "." });
+        return;
+      }
+      if ((spec.type === "int" || spec.type === "float") &&
+          ((spec.min !== undefined && Number(value) < spec.min) ||
+           (spec.max !== undefined && Number(value) > spec.max))) {
+        dispatch({ type: "optimization/failed", message: spec.display_name + " is outside its declared bounds." });
+        return;
+      }
+    }
     const requestId = crypto.randomUUID();
     try {
       dispatch({ type: "optimization/clear" });
@@ -235,6 +300,7 @@ export default function PythonIntegrationPanel() {
         d_path: config.diameterPath.trim(),
         cost_path: config.costPath.trim(),
         algorithms: [config.algorithm],
+        algorithm_params: { [config.algorithm]: selectedParams },
         n_runs: 1,
         seed,
         ns: population,
