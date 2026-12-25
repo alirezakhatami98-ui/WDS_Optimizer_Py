@@ -1,8 +1,8 @@
 import { useAppState } from "../state/AppState";
 import {
   type NetworkMapPayload,
-  type NetworkNode,
-  type NetworkLink,
+  type NetworkInventoryNode,
+  type NetworkInventoryLink,
   findNetworkElement,
   formatNetworkValue,
   networkElementTitle,
@@ -23,7 +23,7 @@ export default function NetworkInspectorPanel() {
   const { state, dispatch } = useAppState();
   const payload = state.network.summary?.mapPayload as unknown as NetworkMapPayload | null;
   const selection = state.network.selection;
-  const element = findNetworkElement(payload, selection) as NetworkNode | NetworkLink | null;
+  const element = findNetworkElement(payload, selection) as NetworkInventoryNode | NetworkInventoryLink | null;
 
   if (!state.network.summary) return <section className="network-workspace-panel network-inspector">
     <header className="network-workspace-header"><div><span className="eyebrow">NETWORK WORKSPACE</span><h2>Inspector</h2></div></header>
@@ -43,8 +43,9 @@ export default function NetworkInspectorPanel() {
     identity.From = element.source;
     identity.To = element.target;
   } else {
-    identity["Model X"] = element.x;
-    identity["Model Y"] = element.y;
+    identity["Model coordinates"] = element.coordinates
+      ? element.coordinates.join(", ")
+      : "Unavailable — element is not drawable on the map";
   }
 
   return <section className="network-workspace-panel network-inspector">
