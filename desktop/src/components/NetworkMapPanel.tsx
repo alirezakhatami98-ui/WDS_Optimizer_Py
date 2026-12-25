@@ -219,8 +219,11 @@ export default function NetworkMapPanel() {
   useEffect(() => {
     const instance = instanceRef.current;
     if (!instance) return;
-    if (selected) instance.setSelection(selected.kind, selected.id);
-    else instance.clearSelection();
+    if (selected) {
+      // Inventory-only elements have no drawable geometry. Do not leave an
+      // unrelated previous map element highlighted when one is selected.
+      if (!instance.setSelection(selected.kind, selected.id)) instance.clearSelection();
+    } else instance.clearSelection();
   }, [selected]);
 
   return <section className="network-map-panel">
