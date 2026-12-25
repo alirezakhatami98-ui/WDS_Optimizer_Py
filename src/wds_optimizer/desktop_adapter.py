@@ -128,8 +128,10 @@ class Adapter:
         })
 
     def _algorithm_catalog(self, request_id: str) -> None:
-        """Publish a bounded, validated view of the active API v2 registry."""
-        from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
+        """Publish a bounded, sanitized view of the active API v1/v2 registry."""
+        from wds_optimizer.algorithms.registry import (
+            ALGORITHM_REGISTRY, _validate_meta,
+        )
         from wds_optimizer.algorithm_api.metadata import validate_algorithm_metadata
 
         algorithms = []
@@ -137,8 +139,17 @@ class Adapter:
         for short_id, entry in list(ALGORITHM_REGISTRY.items())[:100]:
             try:
                 raw = entry.get("meta")
-                meta = validate_algorithm_metadata(raw)
-                if len(meta["short_id"]) > 128:
+                if not isinstance(raw, dict):
+                    raise ValueError("metadata must be an object")
+                api_version = raw.get("api_version", 1)
+                if type(api_version) is not int or api_version not in (1, 2):
+                    raise ValueError("only API v1 and v2 metadata are supported")
+                if api_version == 2:
+                    meta = validate_algorithm_metadata(raw)
+                else:
+                    _validate_meta(raw)
+                    meta = raw
+                if len(str(meta["short_id"])) > 128:
                     raise ValueError("algorithm ID exceeds 128 characters")
                 if meta["short_id"] != short_id:
                     raise ValueError("registry key does not match metadata short_id")
@@ -146,31 +157,62 @@ class Adapter:
                     raise ValueError("algorithm declares more than 100 parameters")
                 params = []
                 for spec in meta["params"]:
-                    if isinstance(spec["default"], str) and len(spec["default"]) > 256:
+                    kind = spec["type"]
+                    default = spec["default"]
+                    if kind in ("int", "float"):
+                        if isinstance(default, bool) or not isinstance(default, (int, float)) or not math.isfinite(float(default)):
+                            raise ValueError(f"parameter {spec['key']} has an invalid numeric default")
+                        for bound in ("min", "max", "step"):
+                            if bound in spec:
+                                value = spec[bound]
+                                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                                    raise ValueError(f"parameter {spec['key']} has an invalid {bound}")
+                        if "min" in spec and "max" in spec and spec["min"] > spec["max"]:
+                            raise ValueError(f"parameter {spec['key']} has inverted bounds")
+                        if "min" in spec and default < spec["min"]:
+                            raise ValueError(f"parameter {spec['key']} default is below its minimum")
+                        if "max" in spec and default > spec["max"]:
+                            raise ValueError(f"parameter {spec['key']} default exceeds its maximum")
+                    elif kind == "bool":
+                        if not isinstance(default, bool):
+                            raise ValueError(f"parameter {spec['key']} has an invalid boolean default")
+                    elif kind == "str":
+                        if api_version != 2 or not isinstance(default, str):
+                            raise ValueError(f"parameter {spec['key']} has an invalid string default")
+                    elif kind == "choice":
+                        choices = spec.get("choices")
+                        if not isinstance(choices, list) or not choices or not any(type(default) is type(item) and default == item for item in choices):
+                            raise ValueError(f"parameter {spec['key']} has invalid choices/default")
+                        if len(choices) > 100:
+                            raise ValueError("parameter declares more than 100 choices")
+                        if any(not isinstance(item, (str, bool, int, float)) or (isinstance(item, float) and not math.isfinite(item)) for item in choices):
+                            raise ValueError(f"parameter {spec['key']} has unsupported choice values")
+                        if any(isinstance(item, str) and len(item) > 256 for item in choices):
+                            raise ValueError("parameter choice string exceeds 256 characters")
+                    else:
+                        raise ValueError(f"parameter {spec['key']} uses unsupported type {kind!r}")
+                    if isinstance(default, str) and len(default) > 256:
                         raise ValueError("parameter default string exceeds 256 characters")
-                    if any(isinstance(choice, str) and len(choice) > 256 for choice in spec.get("choices", [])):
-                        raise ValueError("parameter choice string exceeds 256 characters")
                     item = {
-                        "key": spec["key"][:128],
-                        "display_name": spec["display_name"][:160],
-                        "description": spec["description"][:512],
-                        "type": spec["type"],
-                        "default": spec["default"],
+                        "key": str(spec["key"])[:128],
+                        "display_name": str(spec["display_name"])[:160],
+                        "description": str(spec["description"])[:512],
+                        "type": kind,
+                        "default": default,
                     }
-                    for bound in ("min", "max"):
+                    for bound in ("min", "max", "step"):
                         if bound in spec:
                             item[bound] = spec[bound]
                     if "choices" in spec:
-                        if len(spec["choices"]) > 100:
-                            raise ValueError("parameter declares more than 100 choices")
                         item["choices"] = spec["choices"]
                     params.append(item)
                 algorithms.append({
                     "id": meta["short_id"],
-                    "display_name": meta["display_name"][:160],
-                    "category": meta["category"][:160],
-                    "description": meta["description"][:1024],
-                    "constraint_policy": meta["constraint_policy"],
+                    "api_version": api_version,
+                    "display_name": str(meta["display_name"])[:160],
+                    "category": str(meta["category"])[:160],
+                    "description": str(meta["description"])[:1024],
+                    "constraint_policy": str(meta["constraint_policy"])[:128],
                     "params": params,
                 })
             except Exception as exc:
