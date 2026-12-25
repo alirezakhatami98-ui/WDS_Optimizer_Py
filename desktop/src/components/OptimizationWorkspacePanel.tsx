@@ -12,7 +12,8 @@ export default function OptimizationWorkspacePanel() {
   const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
   const canRun = engine.status === "connected" && network.status === "loaded" &&
     Boolean(network.summary) && state.algorithmCatalogStatus === "ready" &&
-    Boolean(selectedAlgorithm) && !busy;
+    Boolean(selectedAlgorithm) && !busy &&
+    config.fixedPipeIds.length < (network.summary?.pipeIds.length ?? 0);
   const update = <K extends keyof typeof config,>(field: K, value: typeof config[K]) => {
     dispatch({ type: "config/updated", field, value });
     if (field === "algorithm" && typeof value === "string") {
@@ -55,6 +56,9 @@ export default function OptimizationWorkspacePanel() {
     ? "Connect the Python Engine before starting an optimization."
     : network.status !== "loaded" || !network.summary
       ? "Load a network in Python Engine before starting an optimization."
+      : network.summary && network.summary.pipeIds.length > 0 &&
+      config.fixedPipeIds.length >= network.summary.pipeIds.length
+        ? "At least one pipe must remain variable. Remove one or more fixed-pipe selections."
       : optimization.status === "cancelled"
         ? "Optimization cancelled."
         : optimization.error ?? "Ready to configure an optimization.";
