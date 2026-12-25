@@ -208,7 +208,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         algorithmParams: params,
         config: action.algorithms.some(item => item.id === state.config.algorithm)
           ? state.config
-          : { ...state.config, algorithm: action.algorithms[0]?.id ?? "" },
+          : action.algorithms[0]
+            ? {
+                ...state.config,
+                algorithm: action.algorithms[0].id,
+                constraintPolicy: action.algorithms[0].constraint_policy,
+              }
+            : { ...state.config, algorithm: "" },
       };
     }
     case "algorithm-catalog/failed":
