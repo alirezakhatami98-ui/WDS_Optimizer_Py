@@ -79,7 +79,7 @@ export default function NetworkExplorerPanel() {
       ? items.find(item => item.id === state.network.selection?.id)
       : undefined;
     const displayed = selectedItem && !visible.some(item => item.id === selectedItem.id)
-      ? [selectedItem, ...visible] : visible;
+      ? [selectedItem, ...visible.slice(0, Math.max(0, visible.length - 1))] : visible;
     return <section className="network-tree-group" key={group.kind}>
       <div className="network-tree-heading"><span>{group.label}</span><span>{items.length}</span></div>
       {displayed.length ? displayed.map(item => {
@@ -105,7 +105,7 @@ export default function NetworkExplorerPanel() {
     ? pipeItems.find(item => item.id === state.network.selection?.id)
     : undefined;
   const displayedPipes = selectedPipe && !visiblePipes.some(item => item.id === selectedPipe.id)
-    ? [selectedPipe, ...visiblePipes] : visiblePipes;
+    ? [selectedPipe, ...visiblePipes.slice(0, Math.max(0, visiblePipes.length - 1))] : visiblePipes;
   const selectedIsInResults = !state.network.selection ||
     (state.network.selection.kind === "node"
       ? filtered.nodes.some(item => item.id === state.network.selection?.id)
