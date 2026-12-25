@@ -397,3 +397,27 @@ def test_api_v1_plugin_parameter_defaults_are_available_in_extra(files, monkeypa
     request = _basic_request(files, algorithms=["LEGACY"])
     config = api._build_algorithm_config(request)
     assert config.extra["LEGACY"]["iterations"] == 25
+
+
+def test_algorithm_parameter_override_rejects_out_of_range_value(files):
+    request = _basic_request(files, algorithm_params={"GA": {"ga_pc": 1.5}})
+    with pytest.raises(ValueError, match="exceeds its maximum"):
+        request.validate()
+
+
+def test_algorithm_parameter_override_rejects_unknown_key(files):
+    request = _basic_request(files, algorithm_params={"GA": {"not_a_parameter": 1}})
+    with pytest.raises(ValueError, match="Unknown parameters"):
+        request.validate()
+
+
+def test_algorithm_parameter_override_rejects_wrong_type(files):
+    request = _basic_request(files, algorithm_params={"GA": {"ga_pc": True}})
+    with pytest.raises(ValueError, match="Invalid value type"):
+        request.validate()
+
+
+def test_algorithm_parameter_override_rejects_invalid_choice(files):
+    request = _basic_request(files, algorithm_params={"GA": {"ga_sel": "random"}})
+    with pytest.raises(ValueError, match="Invalid value type"):
+        request.validate()
