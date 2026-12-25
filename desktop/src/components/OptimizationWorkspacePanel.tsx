@@ -43,6 +43,9 @@ export default function OptimizationWorkspacePanel() {
   };
 
 
+  const matchingPipeIds = (network.summary?.pipeIds ?? [])
+    .filter(id => id.toLowerCase().includes(pipeFilter.trim().toLowerCase()));
+  const visiblePipeIds = matchingPipeIds.slice(0, 200);
   const progressText = optimization.progress
     ? String(optimization.progress.Algorithm ?? config.algorithm) +
       " · generation " + String(optimization.progress.Generation ?? "—") +
@@ -160,7 +163,7 @@ export default function OptimizationWorkspacePanel() {
         </div>
         <input aria-label="Filter pipe IDs" value={pipeFilter} onChange={event => setPipeFilter(event.target.value)} placeholder="Filter pipes by ID…" disabled={busy || !network.summary}/>
         <div className="optimization-pipe-list">
-          {(network.summary?.pipeIds ?? []).filter(id => id.toLowerCase().includes(pipeFilter.trim().toLowerCase())).map(id =>
+          {visiblePipeIds.map(id =>
             <label className="optimization-pipe-option" key={id}>
               <input type="checkbox" checked={config.fixedPipeIds.includes(id)} disabled={busy} onChange={event => update(
                 "fixedPipeIds",
@@ -172,6 +175,8 @@ export default function OptimizationWorkspacePanel() {
             </label>
           )}
           {network.summary?.pipeIds.length === 0 && <small className="muted">Pipe inventory is unavailable.</small>}
+          {matchingPipeIds.length > visiblePipeIds.length && <small className="muted">Showing the first 200 matches. Refine the filter to narrow the list.</small>}
+          {matchingPipeIds.length === 0 && (network.summary?.pipeIds.length ?? 0) > 0 && <small className="muted">No pipes match this filter.</small>}
         </div>
         <button type="button" className="optimization-clear-fixed" onClick={() => update("fixedPipeIds", [])} disabled={busy || config.fixedPipeIds.length === 0}>Clear fixed-pipe selection</button>
       </section>
