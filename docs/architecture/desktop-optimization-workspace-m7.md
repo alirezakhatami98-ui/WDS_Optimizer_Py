@@ -1,6 +1,6 @@
 # Desktop Optimization Workspace — M7
 
-**Status:** M7.1 and M7.2 validated locally; M7.3 implementation in progress.
+**Status:** M7.1, M7.2, and M7.3 implemented and locally validated by the project owner; M7.4 lifecycle stabilization in progress.
 **Base:** `feature/tauri-python-m6-network-workspace`
 **Implementation branch:** `feature/tauri-python-m7-optimization-workspace`
 
@@ -70,7 +70,7 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 - [x] Initialize the constraint policy from the selected algorithm metadata while allowing an explicit user choice.
 - [x] Add native file selection for D.txt and Cost.txt using the Tauri dialog plugin.
 - [x] Add focused automated tests for exact fixed-pipe ID resolution and rejection cases.
-- [ ] Locally verify constraints, runs, fixed pipes, native file selection, and unit conversion.
+- [x] Locally verify constraints, runs, fixed pipes, native file selection, and unit conversion.
 
 - Provide native file selection for D.txt and Cost.txt; the INP path remains tied to the active loaded network.
 - Expose diameter-file units.
@@ -83,8 +83,11 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 
 ## M7.4 — Execution monitor and lifecycle stabilization
 
-- Present explicit queued/accepted/running/cancelling/completed/cancelled/failed states without conflating a cancellation acknowledgement with completed cancellation.
-- Display current algorithm, generation, maximum generations, best cost, feasibility, evaluation count, and elapsed time when supplied by Python.
+**Implementation status:** In progress. Initial adapter terminal-event ordering fix and regression test added; full UI/process lifecycle work remains.
+
+- [ ] Present explicit queued/accepted/running/cancelling/completed/cancelled/failed states without conflating a cancellation acknowledgement with completed cancellation.
+- [x] Release the adapter active-run slot before publishing a terminal result/error, so an immediate subsequent run is not rejected as BUSY.
+- [ ] Display current algorithm, generation, maximum generations, best cost, feasibility, evaluation count, and elapsed time when supplied by Python.
 - Keep Run and Cancel controls consistent with the correlated active request ID; terminal events must restore the ability to run again.
 - Show actionable validation and runtime errors without losing the form configuration.
 - Display the terminal best-run summary and per-run outcomes returned by the existing adapter.
