@@ -23,12 +23,16 @@ def calculate_example(value: float) -> float:
 function ProjectPanel(_props: IDockviewPanelProps) {
   return <Suspense fallback={<div className="panel-loading">Loading Python integration…</div>}><PythonIntegrationPanel/></Suspense>;
 }
-function OptimizationPanel(_props: IDockviewPanelProps) {\n  return <Suspense fallback={<div className="panel-loading">Loading optimization workspace…</div>}><OptimizationWorkspacePanel/></Suspense>;\n}\nfunction EditorPanel(_props: IDockviewPanelProps) {
+function OptimizationPanel(_props: IDockviewPanelProps) {
+  return <Suspense fallback={<div className="panel-loading">Loading optimization workspace…</div>}><OptimizationWorkspacePanel/></Suspense>;
+}
+function EditorPanel(_props: IDockviewPanelProps) {
   const [code, setCode] = useState(SAMPLE_PYTHON);
   return <section className="editor-panel">
     <div className="editor-toolbar"><div><span className="eyebrow">PYTHON EDITOR</span><strong>sample_algorithm.py</strong></div><span className="editor-file-state">Demonstration file · not saved</span></div>
     <div className="editor-body"><Suspense fallback={<div className="editor-loading">Loading Python editor…</div>}><CodeEditor value={code} onChange={setCode}/></Suspense></div>
-    <div className="editor-footer"><span>Python 3 · UTF-8</span><span>{code.split("\n").length} lines</span><span>Local editor preview</span></div>
+    <div className="editor-footer"><span>Python 3 · UTF-8</span><span>{code.split("
+").length} lines</span><span>Local editor preview</span></div>
   </section>;
 }
 function MapPanel(_props: IDockviewPanelProps) {
@@ -46,7 +50,8 @@ function addDefaultPanels(api: DockviewApi) {
   api.addPanel({ id:"network-explorer", component:"networkExplorer", title:"Network Explorer", position:{ referencePanel:"project-explorer", direction:"below" }, minimumWidth:230, minimumHeight:180 });
   api.addPanel({ id:"python-editor", component:"editor", title:"sample_algorithm.py", position:{ referencePanel:"project-explorer", direction:"right" }, minimumWidth:420 });
   api.addPanel({ id:"network-map", component:"map", title:"Network Map", position:{ referencePanel:"python-editor", direction:"below" }, minimumWidth:420 });
-  api.addPanel({ id:"inspector", component:"inspector", title:"Inspector", position:{ referencePanel:"python-editor", direction:"right" }, minimumWidth:220, initialWidth:270 });\n  api.addPanel({ id:"optimization-workspace", component:"optimization", title:"Optimization Workspace", position:{ referencePanel:"network-map", direction:"below" }, minimumWidth:420, minimumHeight:240 });
+  api.addPanel({ id:"inspector", component:"inspector", title:"Inspector", position:{ referencePanel:"python-editor", direction:"right" }, minimumWidth:220, initialWidth:270 });
+  api.addPanel({ id:"optimization-workspace", component:"optimization", title:"Optimization Workspace", position:{ referencePanel:"network-map", direction:"below" }, minimumWidth:420, minimumHeight:240 });
 }
 function loadLayout(): {version:number; layout: ReturnType<DockviewApi["toJSON"]>} | null {
   try {
@@ -69,6 +74,9 @@ function AppWorkspace() {
     if (!restored) addDefaultPanels(api);
     if (!api.panels.some(panel => panel.id === "network-explorer")) {
       api.addPanel({ id:"network-explorer", component:"networkExplorer", title:"Network Explorer", position:{ referencePanel:"project-explorer", direction:"below" }, minimumWidth:230, minimumHeight:180 });
+    }
+    if (!api.panels.some(panel => panel.id === "optimization-workspace")) {
+      api.addPanel({ id:"optimization-workspace", component:"optimization", title:"Optimization Workspace", position:{ referencePanel:"network-map", direction:"below" }, minimumWidth:420, minimumHeight:240 });
     }
     api.onDidLayoutChange(() => save(api)); save(api);
   }, [save]);
