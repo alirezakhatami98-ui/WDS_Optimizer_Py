@@ -123,7 +123,7 @@ def test_incomplete_coordinate_record_has_actionable_error(tmp_path):
     path = tmp_path / "incomplete_coordinate.inp"
     path.write_text(NETWORK_INP.replace("J2   100  50", "J2"), encoding="utf-8")
 
-    with pytest.raises(ValueError, match=r"Invalid \\[COORDINATES\\].*J2.*node ID, X, and Y"):
+    with pytest.raises(ValueError, match=r"Invalid \[COORDINATES\].*J2.*node ID, X, and Y"):
         read_inp_coordinate_names(path)
 
 
