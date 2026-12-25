@@ -77,6 +77,8 @@ def test_payload_is_versioned_json_and_uses_semantic_identity(network, units):
     assert len(payload["view_revision"]) == 64
     assert set(_by_id(payload["nodes"])) == {"R1", "J1", "J2", "T1"}
     assert set(_by_id(payload["links"])) == {"P1", "P2"}
+    assert set(_by_id(payload["inventory"]["nodes"])) == {"R1", "J1", "J2", "T1"}
+    assert set(_by_id(payload["inventory"]["links"])) == {"P1", "P2"}
     assert _by_id(payload["links"])["P1"]["source"] == "R1"
     assert _by_id(payload["links"])["P1"]["target"] == "J1"
     assert json.loads(json.dumps(payload, allow_nan=False)) == payload
@@ -196,6 +198,13 @@ def test_invalid_coordinates_omit_only_affected_nodes_and_incident_pipes(
 
     assert "J2" not in _by_id(payload["nodes"])
     assert "P2" not in _by_id(payload["links"])
+    inventory_nodes = _by_id(payload["inventory"]["nodes"])
+    inventory_links = _by_id(payload["inventory"]["links"])
+    assert inventory_nodes["J2"]["coordinates"] is None
+    assert inventory_nodes["J2"]["model"]["elevation"]["value"] == 0.0
+    assert inventory_links["P2"]["geometry"] is None
+    assert inventory_links["P2"]["source"] == "J1"
+    assert inventory_links["P2"]["target"] == "J2"
     assert "P1" in _by_id(payload["links"])
     assert any(
         item["code"] == "invalid_node_coordinates"
