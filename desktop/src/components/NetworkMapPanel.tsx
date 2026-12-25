@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import rendererScriptUrl from "../../../src/wds_optimizer/app/static/network_map_renderer.js?url";
 import rendererStylesUrl from "../../../src/wds_optimizer/app/static/network_map_renderer.css?url";
+import { useAppState } from "../state/AppState";
 import "./NetworkMapPanel.css";
 
 type MapMode = "preview" | "pressure" | "velocity" | "diameter";
@@ -160,25 +161,10 @@ function modePayload(payload: MapPayload, mode: MapMode): MapPayload {
 
 export default function NetworkMapPanel() {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const { state } = useAppState();
   const [mode, setMode] = useState<MapMode>("preview");
-  const [serverPayload, setServerPayload] = useState<MapPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const receive = (event: Event) => {
-      const detail = (event as CustomEvent<MapPayload>).detail;
-      if (!detail || detail.schema_version !== 1) return;
-      setServerPayload(detail);
-      const nextMode = detail.visualization?.mode;
-      if (nextMode === "preview" || nextMode === "pressure" || nextMode === "velocity" || nextMode === "diameter") {
-        setMode(nextMode);
-      } else {
-        setMode("preview");
-      }
-    };
-    window.addEventListener("wds-network-map-payload", receive);
-    return () => window.removeEventListener("wds-network-map-payload", receive);
-  }, []);
+  const serverPayload = state.network.summary?.mapPayload as MapPayload | null;
 
   const payload = useMemo<MapPayload>(() => {
     const source = serverPayload ?? { ...BASE_PAYLOAD, visualization: MODES.preview };
