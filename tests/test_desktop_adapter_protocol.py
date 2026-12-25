@@ -403,3 +403,24 @@ def test_algorithm_catalog_exposes_validated_api_v1_and_v2_metadata(monkeypatch)
     assert payload["algorithms"][1]["api_version"] == 1
     assert payload["algorithms"][1]["params"][0]["step"] == 1
     assert len(payload["warnings"]) == 1
+
+
+def test_resolve_fixed_pipe_ids_uses_exact_network_names():
+    from wds_optimizer.desktop_adapter import _resolve_fixed_pipe_ids
+
+    names = ["P-1", "P-10", "Junction-Pipe", "P-2"]
+    assert _resolve_fixed_pipe_ids(names, ["P-2", "P-1"]) == [0, 3]
+
+
+@pytest.mark.parametrize("requested", [
+    "P-1",
+    ["P-1", "P-1"],
+    ["P-100"],
+    [1],
+    [""],
+])
+def test_resolve_fixed_pipe_ids_rejects_invalid_selections(requested):
+    from wds_optimizer.desktop_adapter import ProtocolError, _resolve_fixed_pipe_ids
+
+    with pytest.raises(ProtocolError):
+        _resolve_fixed_pipe_ids(["P-1", "P-2"], requested)
