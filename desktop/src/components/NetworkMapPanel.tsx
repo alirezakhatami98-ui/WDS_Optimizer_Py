@@ -166,6 +166,10 @@ export default function NetworkMapPanel() {
   const [error, setError] = useState<string | null>(null);
   const serverPayload = state.network.summary?.mapPayload as MapPayload | null;
 
+  useEffect(() => {
+    setMode("preview");
+  }, [state.network.summary?.path]);
+
   const payload = useMemo<MapPayload>(() => {
     const source = serverPayload ?? { ...BASE_PAYLOAD, visualization: MODES.preview };
     return serverPayload ? modePayload(source, mode) : { ...source, visualization: MODES[mode] };
