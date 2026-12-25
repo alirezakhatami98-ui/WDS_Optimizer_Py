@@ -352,6 +352,8 @@ class OptimizationRequest:
             # leak mutations across scenarios.  Same class of bug as
             # the one fixed in scenario.py v0.4.0.
             self.constraints = copy.deepcopy(self.constraints)
+        if self.algorithm_params is not None:
+            self.algorithm_params = copy.deepcopy(self.algorithm_params)
         # Coerce paths to str for consistent hashing / caching
         self.inp_path  = str(self.inp_path)
         self.d_path    = str(self.d_path)
