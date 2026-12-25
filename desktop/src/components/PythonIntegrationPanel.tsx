@@ -73,22 +73,24 @@ export default function PythonIntegrationPanel() {
         if (message.request_id !== activeOptimizationRequestRef.current) return;
         activeOptimizationRequestRef.current = null;
         if (isRecord(mapPayload)) {
-          window.dispatchEvent(new CustomEvent("wds-network-map-payload", { detail: mapPayload }));
+          dispatch({ type: "network/map-updated", mapPayload });
         }
         dispatch({ type: "optimization/completed", summary: message.payload as OptimizationSummary });
       } else {
         if (message.request_id !== pendingNetworkRequestRef.current) return;
         pendingNetworkRequestRef.current = null;
-        if (isRecord(mapPayload)) {
-          window.dispatchEvent(new CustomEvent("wds-network-map-payload", { detail: mapPayload }));
+        if (!isRecord(mapPayload)) {
+          dispatch({ type: "network/failed", message: "Python returned an invalid network-map payload." });
+          return;
         }
         dispatch({
           type: "network/loaded",
           summary: {
             name: String(message.payload.network_name ?? ""),
+            path: String(message.payload.network_path ?? ""),
             nodeCount: Number(message.payload.node_count ?? 0),
             pipeCount: Number(message.payload.pipe_count ?? 0),
-            mapPayload: isRecord(mapPayload) ? mapPayload : null,
+            mapPayload,
           },
         });
       }
@@ -152,6 +154,10 @@ export default function PythonIntegrationPanel() {
   };
 
   const runOptimization = async () => {
+    if (network.status !== "loaded" || !network.summary) {
+      dispatch({ type: "optimization/failed", message: "Load a valid network before running optimization." });
+      return;
+    }
     if (!config.inpPath.trim() || !config.diameterPath.trim() || !config.costPath.trim()) {
       dispatch({ type: "optimization/failed", message: "Enter the INP, D.txt and Cost.txt file paths." });
       return;
@@ -239,7 +245,7 @@ export default function PythonIntegrationPanel() {
 
     <label>Network INP path<input value={config.inpPath} onChange={event => dispatch({ type: "config/updated", field: "inpPath", value: event.target.value })} placeholder="C:/project/network.inp"/></label>
     <button type="button" className="secondary" onClick={loadNetwork} disabled={!connected || busy || network.status === "loading"}>Load network and map</button>
-    {network.summary && <div className="engine-progress"><b>{network.summary.name}</b><span>{network.summary.nodeCount} nodes · {network.summary.pipeCount} pipes</span></div>}
+    {network.summary && <div className="engine-progress"><b>{network.summary.name}</b><span>{network.summary.nodeCount} nodes · {network.summary.pipeCount} pipes</span><small>{network.summary.path}</small></div>}
 
     <div className="engine-divider"/>
     <div className="eyebrow">OPTIMIZATION INPUTS</div>
@@ -253,7 +259,7 @@ export default function PythonIntegrationPanel() {
       <label>Seed<input type="number" min="0" value={config.seed} onChange={event => dispatch({ type: "config/updated", field: "seed", value: event.target.value })}/></label>
     </div>
     <div className="engine-actions">
-      <button type="button" onClick={runOptimization} disabled={!connected || busy}>Run optimization</button>
+      <button type="button" onClick={runOptimization} disabled={!connected || busy || network.status !== "loaded"}>Run optimization</button>
       <button type="button" className="secondary" onClick={cancel} disabled={!busy || !optimization.activeRequestId}>Cancel</button>
     </div>
 
