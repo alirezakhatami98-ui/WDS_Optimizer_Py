@@ -124,7 +124,7 @@ export default function OptimizationWorkspacePanel() {
                       </select>
                     : <input
                         type={spec.type === "str" ? "text" : "number"}
-                        step={spec.step ?? (spec.type === "int" ? "1" : "any")}
+                        step={spec.step ?? (spec.type === "int" ? 1 : "any")}
                         min={spec.min}
                         max={spec.max}
                         value={String(value)}
