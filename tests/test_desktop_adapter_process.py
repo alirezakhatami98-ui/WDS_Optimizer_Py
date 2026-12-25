@@ -64,7 +64,7 @@ def test_adapter_exits_after_malformed_ipc_frame():
         ready = json.loads(process.stdout.readline())
         assert ready["type"] == "ready"
 
-        process.stdin.write("{malformed json}\\n")
+        process.stdin.write("{malformed json}\n")
         process.stdin.flush()
 
         fault = json.loads(process.stdout.readline())
