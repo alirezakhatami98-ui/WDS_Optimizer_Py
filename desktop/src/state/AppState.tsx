@@ -72,6 +72,7 @@ export type AppAction =
   | { type: "engine/disconnecting" }
   | { type: "engine/disconnected"; message: string }
   | { type: "engine/failed"; message: string }
+  | { type: "engine/faulted"; message: string }
   | { type: "network/loading" }
   | { type: "network/clearing" }
   | { type: "network/cleared" }
@@ -133,6 +134,22 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
     case "engine/failed":
       return { ...state, engine: { status: "error", message: action.message } };
+    case "engine/faulted":
+      return {
+        ...state,
+        engine: { status: "error", message: action.message },
+        network: { status: "empty", summary: null, error: null },
+        optimization:
+          state.optimization.status === "running" || state.optimization.status === "cancelling"
+            ? {
+                status: "error",
+                activeRequestId: null,
+                progress: state.optimization.progress,
+                summary: null,
+                error: action.message,
+              }
+            : state.optimization,
+      };
     case "network/loading":
       return {
         ...state,
