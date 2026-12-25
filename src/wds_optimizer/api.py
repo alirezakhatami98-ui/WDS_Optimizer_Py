@@ -152,7 +152,11 @@ def _validate_constraints(constraints: dict) -> None:
         value = entry["value"]
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"constraints[{key!r}]['value'] must be a finite number.")
-        if not np.isfinite(float(value)):
+        try:
+            finite_value = bool(np.isfinite(float(value)))
+        except (OverflowError, TypeError, ValueError):
+            finite_value = False
+        if not finite_value:
             raise ValueError(f"constraints[{key!r}]['value'] must be a finite number.")
 
     if not any(constraints[k]["enabled"] for k in required):
