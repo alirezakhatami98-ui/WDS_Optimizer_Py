@@ -54,7 +54,15 @@ function matchesTerms(
       from: endpointIds.from,
       to: endpointIds.to,
     };
-    return fields[term.field].some(value => value.toLocaleLowerCase().includes(term.value));
+    return fields[term.field].some(value => {
+      const candidate = value.toLocaleLowerCase();
+      // Identifiers and pipe endpoints are tokens, not free-text fragments:
+      // from:J3 must not also match J30, J31, or J32.
+      if (term.field === "id" || term.field === "from" || term.field === "to") {
+        return candidate === term.value;
+      }
+      return candidate.includes(term.value);
+    });
   });
 }
 
