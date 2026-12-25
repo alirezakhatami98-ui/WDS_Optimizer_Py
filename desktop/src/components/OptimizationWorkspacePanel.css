@@ -63,3 +63,8 @@
 .optimization-clear-fixed{margin-top:8px;padding:6px 9px;border:1px solid #354a62;border-radius:4px;background:#1b2a3c;color:#c5d2e1;font-size:10px}
 .optimization-clear-fixed:disabled{opacity:.4}
 @media(max-width:760px){.optimization-constraint-row{grid-template-columns:1fr}.optimization-pipe-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.optimization-file-input{display:flex;align-items:center;gap:7px;min-width:0}
+.optimization-file-input input{flex:1;min-width:0}
+.optimization-file-input button{flex:none;padding:8px 10px;border:1px solid #354a62;border-radius:5px;background:#1b2a3c;color:#c5d2e1;font-size:10px}
+.optimization-file-input button:disabled{opacity:.45}
