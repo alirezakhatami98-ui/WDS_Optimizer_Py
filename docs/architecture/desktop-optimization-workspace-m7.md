@@ -67,8 +67,9 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 - [x] Derive pressure and velocity constraint units from the loaded network and submit network-unit values for Python-side SI conversion.
 - [x] Expose run count and selectable fixed pipes using exact network inventory IDs; translate IDs to API indices in the adapter.
 - [x] Initialize the constraint policy from the selected algorithm metadata while allowing an explicit user choice.
-- [ ] Add native file selection for D.txt and Cost.txt.
-- [ ] Add focused automated tests and locally verify constraints, runs, fixed pipes, and unit conversion.
+- [x] Add native file selection for D.txt and Cost.txt using the Tauri dialog plugin.
+- [x] Add focused automated tests for exact fixed-pipe ID resolution and rejection cases.
+- [ ] Locally verify constraints, runs, fixed pipes, native file selection, and unit conversion.
 
 - Provide native file selection for D.txt and Cost.txt; the INP path remains tied to the active loaded network.
 - Expose diameter-file units.
