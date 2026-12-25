@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { useAppState } from "../state/AppState";
 import "./OptimizationWorkspacePanel.css";
 
 export default function OptimizationWorkspacePanel() {
   const { state, dispatch } = useAppState();
+  const [pipeFilter, setPipeFilter] = useState("");
   const { config, engine, network, optimization } = state;
   const busy = optimization.status === "running" || optimization.status === "cancelling";
   const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
@@ -93,13 +95,69 @@ export default function OptimizationWorkspacePanel() {
       </section>
     </div>
 
+    <div className="optimization-form-grid optimization-problem-grid">
+      <section className="optimization-section">
+        <h3>Hydraulic constraints</h3>
+        <p className="optimization-help">Values use the active network's native display units. Enabled constraints are converted to SI by Python.</p>
+        <div className="optimization-constraint-row">
+          <label className="optimization-constraint-toggle"><input type="checkbox" checked={config.pminEnabled} onChange={event => update("pminEnabled", event.target.checked)} disabled={busy}/> Minimum pressure</label>
+          <div className="optimization-constraint-value"><input type="number" step="any" value={config.pmin} onChange={event => update("pmin", event.target.value)} disabled={busy || !config.pminEnabled}/><small>{network.summary?.units.PressureUnit ?? "network pressure unit"}</small></div>
+        </div>
+        <div className="optimization-constraint-row">
+          <label className="optimization-constraint-toggle"><input type="checkbox" checked={config.pmaxEnabled} onChange={event => update("pmaxEnabled", event.target.checked)} disabled={busy}/> Maximum pressure</label>
+          <div className="optimization-constraint-value"><input type="number" step="any" value={config.pmax} onChange={event => update("pmax", event.target.value)} disabled={busy || !config.pmaxEnabled}/><small>{network.summary?.units.PressureUnit ?? "network pressure unit"}</small></div>
+        </div>
+        <div className="optimization-constraint-row">
+          <label className="optimization-constraint-toggle"><input type="checkbox" checked={config.vminEnabled} onChange={event => update("vminEnabled", event.target.checked)} disabled={busy}/> Minimum velocity</label>
+          <div className="optimization-constraint-value"><input type="number" step="any" value={config.vmin} onChange={event => update("vmin", event.target.value)} disabled={busy || !config.vminEnabled}/><small>{network.summary?.units.VelocityUnit ?? "network velocity unit"}</small></div>
+        </div>
+        <div className="optimization-constraint-row">
+          <label className="optimization-constraint-toggle"><input type="checkbox" checked={config.vmaxEnabled} onChange={event => update("vmaxEnabled", event.target.checked)} disabled={busy}/> Maximum velocity</label>
+          <div className="optimization-constraint-value"><input type="number" step="any" value={config.vmax} onChange={event => update("vmax", event.target.value)} disabled={busy || !config.vmaxEnabled}/><small>{network.summary?.units.VelocityUnit ?? "network velocity unit"}</small></div>
+        </div>
+        <label>Constraint policy
+          <select value={config.constraintPolicy} onChange={event => update("constraintPolicy", event.target.value)} disabled={busy}>
+            <option value="deb_prefers">Deb's feasibility rules</option>
+            <option value="fixed_penalty_prefers">Fixed penalty</option>
+            <option value="simple_cost_only_prefers">Cost only (diagnostic)</option>
+          </select>
+        </label>
+      </section>
+      <section className="optimization-section">
+        <h3>Experiment and fixed pipes</h3>
+        <label>Number of runs
+          <input type="number" min="1" step="1" value={config.runs} onChange={event => update("runs", event.target.value)} disabled={busy}/>
+        </label>
+        <div className="optimization-fixed-heading">
+          <b>Fixed pipes</b>
+          <span>{config.fixedPipeIds.length} selected / {network.summary?.pipeIds.length ?? 0}</span>
+        </div>
+        <input aria-label="Filter pipe IDs" value={pipeFilter} onChange={event => setPipeFilter(event.target.value)} placeholder="Filter pipes by ID…" disabled={busy || !network.summary}/>
+        <div className="optimization-pipe-list">
+          {(network.summary?.pipeIds ?? []).filter(id => id.toLowerCase().includes(pipeFilter.trim().toLowerCase())).map(id =>
+            <label className="optimization-pipe-option" key={id}>
+              <input type="checkbox" checked={config.fixedPipeIds.includes(id)} disabled={busy} onChange={event => update(
+                "fixedPipeIds",
+                event.target.checked
+                  ? [...config.fixedPipeIds, id]
+                  : config.fixedPipeIds.filter(item => item !== id)
+              )}/>
+              <span>{id}</span>
+            </label>
+          )}
+          {network.summary?.pipeIds.length === 0 && <small className="muted">Pipe inventory is unavailable.</small>}
+        </div>
+        <button type="button" className="optimization-clear-fixed" onClick={() => update("fixedPipeIds", [])} disabled={busy || config.fixedPipeIds.length === 0}>Clear fixed-pipe selection</button>
+      </section>
+    </div>
+
     <section className="optimization-section optimization-parameters">
       <div className="optimization-section-heading">
         <div>
           <h3>Algorithm parameters</h3>
           <p>{selectedAlgorithm?.description ?? "Select an algorithm to inspect its declared parameters."}</p>
         </div>
-        {selectedAlgorithm && <span className="optimization-policy">Policy default: {selectedAlgorithm.constraint_policy}</span>}
+        {selectedAlgorithm && <span className="optimization-policy">Algorithm default: {selectedAlgorithm.constraint_policy}</span>}
       </div>
       {selectedAlgorithm && selectedAlgorithm.params.length > 0
         ? <div className="optimization-parameter-grid">
