@@ -17,7 +17,7 @@ const PAGE_SIZE = 100;
 type SearchTerm = { field: "any" | "id" | "name" | "type" | "from" | "to"; value: string };
 
 function parseSearchQuery(query: string): SearchTerm[] {
-  return query.trim().split(/\\s+/).filter(Boolean).map(token => {
+  return query.trim().split(/\s+/).filter(Boolean).map(token => {
     const match = /^(id|name|type|from|to):(.+)$/i.exec(token);
     return match
       ? { field: match[1].toLowerCase() as SearchTerm["field"], value: match[2].toLocaleLowerCase() }
