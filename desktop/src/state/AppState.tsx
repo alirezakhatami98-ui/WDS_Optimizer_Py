@@ -28,6 +28,26 @@ export type OptimizationConfig = {
   seed: string;
 };
 
+export type AlgorithmParameterMetadata = {
+  key: string;
+  display_name: string;
+  description: string;
+  type: "int" | "float" | "bool" | "str" | "choice";
+  default: string | number | boolean;
+  min?: number;
+  max?: number;
+  choices?: Array<string | number | boolean>;
+};
+
+export type AlgorithmMetadata = {
+  id: string;
+  display_name: string;
+  category: string;
+  description: string;
+  constraint_policy: string;
+  params: AlgorithmParameterMetadata[];
+};
+
 export type OptimizationSummary = {
   best_algorithm?: string;
   best_run_index?: number;
@@ -67,10 +87,19 @@ export type AppState = {
     command: { id: string; action: "run" | "cancel" } | null;
   };
   config: OptimizationConfig;
+  algorithmCatalog: AlgorithmMetadata[];
+  algorithmCatalogStatus: "idle" | "loading" | "ready" | "error";
+  algorithmCatalogWarnings: string[];
+  algorithmCatalogError: string | null;
+  algorithmParams: Record<string, Record<string, string | number | boolean>>;
 };
 
 export type AppAction =
   | { type: "config/updated"; field: keyof OptimizationConfig; value: string }
+  | { type: "algorithm-catalog/loading" }
+  | { type: "algorithm-catalog/loaded"; algorithms: AlgorithmMetadata[]; warnings: string[] }
+  | { type: "algorithm-catalog/failed"; message: string }
+  | { type: "algorithm-param/updated"; algorithmId: string; key: string; value: string | number | boolean }
   | { type: "engine/connecting" }
   | { type: "engine/connected"; message: string }
   | { type: "engine/disconnecting" }
@@ -116,10 +145,51 @@ export const initialAppState: AppState = {
     generations: "20",
     seed: "1",
   },
+  algorithmCatalog: [],
+  algorithmCatalogStatus: "idle",
+  algorithmCatalogWarnings: [],
+  algorithmCatalogError: null,
+  algorithmParams: {},
 };
 
 export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
+    case "algorithm-catalog/loading":
+      return { ...state, algorithmCatalogStatus: "loading", algorithmCatalogError: null };
+    case "algorithm-catalog/loaded": {
+      const params = { ...state.algorithmParams };
+      for (const algorithm of action.algorithms) {
+        const existing = { ...(params[algorithm.id] ?? {}) };
+        for (const spec of algorithm.params) {
+          if (!(spec.key in existing)) existing[spec.key] = spec.default;
+        }
+        params[algorithm.id] = existing;
+      }
+      return {
+        ...state,
+        algorithmCatalog: action.algorithms,
+        algorithmCatalogStatus: "ready",
+        algorithmCatalogWarnings: action.warnings,
+        algorithmCatalogError: null,
+        algorithmParams: params,
+        config: action.algorithms.some(item => item.id === state.config.algorithm)
+          ? state.config
+          : { ...state.config, algorithm: action.algorithms[0]?.id ?? "" },
+      };
+    }
+    case "algorithm-catalog/failed":
+      return { ...state, algorithmCatalogStatus: "error", algorithmCatalogError: action.message };
+    case "algorithm-param/updated":
+      return {
+        ...state,
+        algorithmParams: {
+          ...state.algorithmParams,
+          [action.algorithmId]: {
+            ...(state.algorithmParams[action.algorithmId] ?? {}),
+            [action.key]: action.value,
+          },
+        },
+      };
     case "config/updated":
       return {
         ...state,
