@@ -137,7 +137,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         engine: { status: "disconnected", message: action.message },
         network: { status: "empty", summary: null, selection: null, error: null },
         optimization: state.optimization.status === "running" || state.optimization.status === "cancelling"
-          ? { status: "error", activeRequestId: null, progress: null, summary: null, error: "Python adapter disconnected during optimization." }
+          ? { status: "error", activeRequestId: null, progress: null, summary: null, error: "Python adapter disconnected during optimization.", command: null }
           : state.optimization,
       };
     case "engine/failed":
@@ -155,6 +155,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
                 progress: state.optimization.progress,
                 summary: null,
                 error: action.message,
+                command: null,
               }
             : state.optimization,
       };
@@ -211,6 +212,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: null,
           summary: null,
           error: null,
+          command: null,
         },
       };
     case "optimization/progress":
@@ -235,6 +237,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: state.optimization.progress,
           summary: action.summary,
           error: null,
+          command: null,
         },
       };
     case "optimization/cancelled":
@@ -246,6 +249,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: state.optimization.progress,
           summary: null,
           error: null,
+          command: null,
         },
       };
     case "optimization/failed":
@@ -257,6 +261,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: state.optimization.progress,
           summary: null,
           error: action.message,
+          command: null,
         },
       };
     case "optimization/clear":
@@ -268,6 +273,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: null,
           summary: null,
           error: null,
+          command: null,
         },
       };
     default:
