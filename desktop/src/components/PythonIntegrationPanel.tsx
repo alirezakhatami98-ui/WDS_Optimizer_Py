@@ -136,6 +136,9 @@ export default function PythonIntegrationPanel() {
     dispatch({ type: "engine/disconnecting" });
     try {
       await stopPythonAdapter();
+      pendingNetworkRequestRef.current = null;
+      pendingNetworkClearRequestRef.current = null;
+      activeOptimizationRequestRef.current = null;
       dispatch({ type: "engine/disconnected", message: "Python engine disconnected." });
     } catch (error) {
       dispatch({
