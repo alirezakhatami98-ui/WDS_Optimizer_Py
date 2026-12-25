@@ -3,11 +3,11 @@ import { useAppState } from "../state/AppState";
 import {
   type NetworkMapPayload,
   type NetworkElementSelection,
-  type NetworkNode,
+  type NetworkInventoryNode,
 } from "../network/networkTypes";
 import "./NetworkWorkspace.css";
 
-const NODE_GROUPS: Array<{ kind: NetworkNode["kind"]; label: string }> = [
+const NODE_GROUPS: Array<{ kind: NetworkInventoryNode["kind"]; label: string }> = [
   { kind: "junction", label: "Junctions" },
   { kind: "reservoir", label: "Reservoirs" },
   { kind: "tank", label: "Tanks" },
@@ -21,11 +21,11 @@ export default function NetworkExplorerPanel() {
 
   const filtered = useMemo(() => {
     if (!payload) return { nodes: [], links: [] };
-    const nodes = payload.nodes.filter(item =>
+    const nodes = payload.inventory.nodes.filter(item =>
       !normalizedQuery || item.id.toLocaleLowerCase().includes(normalizedQuery) ||
       item.kind.toLocaleLowerCase().includes(normalizedQuery)
     );
-    const links = payload.links.filter(item =>
+    const links = payload.inventory.links.filter(item =>
       !normalizedQuery ||
       item.id.toLocaleLowerCase().includes(normalizedQuery) ||
       item.label.toLocaleLowerCase().includes(normalizedQuery) ||
@@ -42,7 +42,7 @@ export default function NetworkExplorerPanel() {
   return <section className="network-workspace-panel network-explorer">
     <header className="network-workspace-header">
       <div><span className="eyebrow">NETWORK WORKSPACE</span><h2>Network Explorer</h2></div>
-      {payload && <span className="network-count">{payload.nodes.length + payload.links.length} elements</span>}
+      {payload && <span className="network-count">{payload.inventory.nodes.length + payload.inventory.links.length} elements</span>}
     </header>
     {!payload ? (
       <div className="network-workspace-empty">
