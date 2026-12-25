@@ -419,22 +419,30 @@ def build_network_map_payload(
             coords[name] = [x, y]
 
     nodes = []
+    inventory_nodes = []
     for name in node_names:
         kind = node_kinds[name]
-        if kind is None or coords[name] is None:
+        if kind is None:
             continue
         node = wn.get_node(name)
         run = {}
         if kind == "junction":
             result = pressure_values.get(name, {"value": None, "status": "missing"})
             run["pressure"] = {**result, "unit": units["PressureUnit"]}
-        nodes.append({
+        inventory_item = {
             "id": str(name), "kind": kind, "label": str(name),
-            "x": coords[name][0], "y": coords[name][1],
+            "coordinates": coords[name],
             "model": _node_model(node, kind, units), "run": run,
-        })
+        }
+        inventory_nodes.append(inventory_item)
+        if coords[name] is not None:
+            nodes.append({
+                **inventory_item,
+                "x": coords[name][0], "y": coords[name][1],
+            })
 
     links = []
+    inventory_links = []
     omitted_pipes = []
     for name in pipe_names:
         pipe = wn.get_link(name)
@@ -445,15 +453,17 @@ def build_network_map_payload(
             )
         if coords[source] is None or coords[target] is None:
             omitted_pipes.append(name)
-            continue
+            geometry = None
+        else:
+            geometry = _validated_pipe_geometry(
+                pipe, coords[source], coords[target], name, diagnostics
+            )
         velocity = velocity_values.get(name, {"value": None, "status": "missing"})
         solution_diameter = diameter_values.get(name, {"value": None, "status": "missing"})
-        links.append({
+        inventory_item = {
             "id": str(name), "kind": "pipe", "label": str(name),
             "source": str(source), "target": str(target),
-            "geometry": _validated_pipe_geometry(
-                pipe, coords[source], coords[target], name, diagnostics
-            ),
+            "geometry": geometry,
             "model": _pipe_model(pipe, name, units, fixed_names),
             "run": {
                 "velocity": {**velocity, "unit": units["VelocityUnit"]},
@@ -461,7 +471,10 @@ def build_network_map_payload(
                     **solution_diameter, "unit": units["DiameterUnit"]
                 },
             },
-        })
+        }
+        inventory_links.append(inventory_item)
+        if geometry is not None:
+            links.append(inventory_item)
 
     if invalid_nodes:
         diagnostics.append({
@@ -507,6 +520,7 @@ def build_network_map_payload(
         "units": units,
         "nodes": nodes,
         "links": links,
+        "inventory": {"nodes": inventory_nodes, "links": inventory_links},
         "visualization": visualization,
         "run_label": str(run_label) if run_label is not None else None,
         "diagnostics": diagnostics,
