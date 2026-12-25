@@ -129,15 +129,18 @@ class Adapter:
 
     def _load_network(self, request_id: str, payload: dict) -> None:
         from wds_optimizer.api import load_network_isolated
+        from wds_optimizer.app.inp_coordinates import read_inp_coordinate_names
         from wds_optimizer.app.map_payload import build_network_map_payload
         from wds_optimizer.hydraulics.units import detect_network_units
 
         inp_path = self._required_path(payload, "inp_path")
         digest_before = self._file_digest(inp_path)
+        coordinate_node_names = read_inp_coordinate_names(inp_path)
         wn = load_network_isolated(inp_path)
         units = detect_network_units(wn)
         map_payload = build_network_map_payload(
             wn, units=units, run_label=Path(inp_path).name,
+            coordinate_node_names=coordinate_node_names,
         )
         digest_after = self._file_digest(inp_path)
         if digest_before != digest_after:
@@ -181,6 +184,7 @@ class Adapter:
                           cancel_event: threading.Event) -> None:
         try:
             from wds_optimizer.api import OptimizationRequest, run_optimization
+            from wds_optimizer.app.inp_coordinates import read_inp_coordinate_names
             from wds_optimizer.app.map_payload import build_network_map_payload
             from wds_optimizer.api import load_network_isolated
             from wds_optimizer.hydraulics.units import (
@@ -189,6 +193,7 @@ class Adapter:
             )
 
             inp_path = self._required_path(payload, "inp_path")
+            coordinate_node_names = read_inp_coordinate_names(inp_path)
             with self._state_lock:
                 loaded_path = self._loaded_network_path
                 loaded_digest = self._loaded_network_digest
@@ -306,6 +311,7 @@ class Adapter:
                 vmax=velocity_from_si(c["Vmax"]["value"], units) if c["Vmax"]["enabled"] else None,
                 fixed_pipe_names=fixed_names,
                 run_label=f"{result.best_algo} · run {result.best_run_index}",
+                coordinate_node_names=coordinate_node_names,
             )
             if self._file_digest(inp_path) != loaded_digest:
                 raise ProtocolError(
