@@ -75,9 +75,14 @@ export default function NetworkExplorerPanel() {
   const renderNodeGroup = (group: typeof NODE_GROUPS[number]) => {
     const items = filtered.nodes.filter(item => item.kind === group.kind);
     const visible = items.slice(0, visibleFor(group.kind, items.length));
+    const selectedItem = state.network.selection?.kind === "node"
+      ? items.find(item => item.id === state.network.selection?.id)
+      : undefined;
+    const displayed = selectedItem && !visible.some(item => item.id === selectedItem.id)
+      ? [selectedItem, ...visible] : visible;
     return <section className="network-tree-group" key={group.kind}>
       <div className="network-tree-heading"><span>{group.label}</span><span>{items.length}</span></div>
-      {visible.length ? visible.map(item => {
+      {displayed.length ? displayed.map(item => {
         const selected = state.network.selection?.kind === "node" && state.network.selection.id === item.id;
         return <button type="button" key={item.id}
           ref={selected ? selectedItemRef : undefined}
@@ -96,6 +101,20 @@ export default function NetworkExplorerPanel() {
 
   const pipeItems = filtered.links;
   const visiblePipes = pipeItems.slice(0, visibleFor("pipes", pipeItems.length));
+  const selectedPipe = state.network.selection?.kind === "link"
+    ? pipeItems.find(item => item.id === state.network.selection?.id)
+    : undefined;
+  const displayedPipes = selectedPipe && !visiblePipes.some(item => item.id === selectedPipe.id)
+    ? [selectedPipe, ...visiblePipes] : visiblePipes;
+  const selectedIsInResults = !state.network.selection ||
+    (state.network.selection.kind === "node"
+      ? filtered.nodes.some(item => item.id === state.network.selection?.id)
+      : filtered.links.some(item => item.id === state.network.selection?.id));
+  const selectedElement = state.network.selection
+    ? (state.network.selection.kind === "node"
+      ? payload?.inventory.nodes.find(item => item.id === state.network.selection?.id)
+      : payload?.inventory.links.find(item => item.id === state.network.selection?.id))
+    : null;
 
   return <section className="network-workspace-panel network-explorer">
     <header className="network-workspace-header">
@@ -123,11 +142,15 @@ export default function NetworkExplorerPanel() {
           : `${payload.inventory.nodes.length + payload.inventory.links.length} elements in model`}
         {deferredQuery !== query && <span> · Searching…</span>}
       </div>
+      {selectedElement && !selectedIsInResults && <div className="network-selection-hidden" role="status">
+        Selected {selectedElement.label || selectedElement.id} is hidden by the current search.
+        <button type="button" onClick={() => setQuery(`id:${selectedElement.id}`)}>Show selected</button>
+      </div>}
       <div className="network-explorer-scroll">
         {NODE_GROUPS.map(renderNodeGroup)}
         <section className="network-tree-group">
           <div className="network-tree-heading"><span>Pipes</span><span>{pipeItems.length}</span></div>
-          {visiblePipes.length ? visiblePipes.map(item => {
+          {displayedPipes.length ? displayedPipes.map(item => {
             const selected = state.network.selection?.kind === "link" && state.network.selection.id === item.id;
             return <button type="button" key={item.id}
               ref={selected ? selectedItemRef : undefined}
