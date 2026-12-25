@@ -54,7 +54,11 @@ Payload:
 { "inp_path": "C:/project/network.inp" }
 ~~~
 
-The adapter validates the path, loads a fresh WNTR model through the existing load_network_isolated API, detects native units, and returns a schema-v1 map payload built by the existing build_network_map_payload function.
+The adapter resolves and validates the path, fingerprints the INP file with SHA-256, loads a fresh WNTR model through the existing load_network_isolated API, detects native units, and returns the canonical path, element counts, and a schema-v1 map payload built by the existing build_network_map_payload function. The active network identity is committed only after parsing and map construction succeed; a failed replacement leaves the previous network active.
+
+### unload_network
+
+An empty payload requests explicit unloading of the active network. The adapter clears its active path and file fingerprint and acknowledges the request. Unloading is rejected with BUSY while an optimization is active.
 
 ### run_optimization
 
@@ -74,7 +78,7 @@ Payload fields:
 | fixed_pipes | integer array or string | API v2 request semantics |
 | constraint_policy | string | deb_prefers |
 
-The adapter constructs the existing OptimizationRequest and calls run_optimization. It does not call algorithms directly and does not change the scientific engine.
+The adapter requires the requested INP path to match the currently loaded canonical path and verifies that the INP SHA-256 fingerprint has not changed since loading. It checks the fingerprint again before publishing results. A different or modified INP file is rejected until it is loaded again. The adapter constructs the existing OptimizationRequest and calls run_optimization. It does not call algorithms directly and does not change the scientific engine.
 
 ### cancel
 
@@ -107,7 +111,9 @@ Optimization results include the selected best run, feasibility, cost, elapsed t
 ## 5. Concurrency and lifecycle
 
 - One optimization may be active at a time. A second optimization request receives BUSY.
-- The adapter reads stdin on a dedicated thread so a cancellation frame can be received while the optimization is running.
+- Network replacement and unloading are rejected while optimization is active.
+- A failed network replacement preserves the previous active network; explicit unload and adapter disconnect clear it.
+- The adapter reads stdin on its main thread while optimization runs on a worker thread, allowing cancellation and control frames to be received during optimization.
 - Progress and terminal events are serialized through a write lock.
 - The Rust layer drains stdout and stderr independently to prevent pipe backpressure.
 - The Tauri application requests adapter shutdown on exit and bounds its wait for the direct Python process.
@@ -119,6 +125,7 @@ The current M3 implementation supervises the direct Python child. Full Windows p
 Initial codes include:
 
 - INVALID_REQUEST
+- NETWORK_STATE (reserved; network identity failures currently use INVALID_REQUEST)
 - LOAD_FAILED
 - EXECUTION_FAILED
 - BUSY
