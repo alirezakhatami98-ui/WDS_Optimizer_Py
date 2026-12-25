@@ -25,12 +25,22 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 
 ## M7.1 — Workspace separation and typed configuration
 
-- Add a dedicated Optimization Workspace panel to Dockview.
-- Keep engine connection and network load/unload responsibilities in the Python Engine panel.
-- Move optimization inputs and run controls out of the engine panel.
-- Define typed, centralized optimization form state and reducer actions; preserve user-entered values across panel remounts.
-- Keep the existing run path working during the transition; no regression to connect, load, run, cancel, or disconnect.
-- Add clear prerequisites and disabled states when the engine/network is unavailable.
+**Implementation status:** Initial separation implemented; awaiting local build and manual validation.
+
+- [x] Add a dedicated Optimization Workspace panel to Dockview.
+- [x] Keep engine connection and network load/unload responsibilities in the Python Engine panel.
+- [x] Move optimization inputs and run controls out of the engine panel.
+- [x] Keep optimization form values in centralized AppState; add reducer-mediated run/cancel commands so the dedicated panel can use the existing adapter controller.
+- [ ] Verify the existing run path and no regression to connect, load, run, cancel, or disconnect.
+- [x] Add clear prerequisites and disabled states when the engine/network is unavailable.
+
+### M7.1 implementation notes
+
+- The optimization panel now owns D.txt/Cost.txt paths, diameter units, algorithm, population, generations, seed, run/cancel controls, progress and best-result presentation.
+- The Python Engine panel owns adapter connect/disconnect and INP load/unload only.
+- Run requests use the path of the currently loaded network summary rather than a potentially edited INP text field, keeping optimization tied to the loaded network identity.
+- Dockview layout version was incremented so pre-M7 saved layouts are migrated to the default layout containing the new panel. Restored layouts missing the new panel receive it automatically.
+- The current four-algorithm selector and fixed hydraulic constraints are intentionally transitional; M7.2/M7.3 will replace them with Python-provided metadata and explicit problem settings.
 
 ## M7.2 — Algorithm catalog and parameter editor
 
