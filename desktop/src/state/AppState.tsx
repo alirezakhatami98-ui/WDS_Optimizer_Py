@@ -282,7 +282,13 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "network/cleared":
       return { ...state, network: { status: "empty", summary: null, selection: null, error: null } };
     case "network/loaded":
-      return { ...state, network: { status: "loaded", summary: action.summary, selection: null, error: null } };
+      return {
+        ...state,
+        network: { status: "loaded", summary: action.summary, selection: null, error: null },
+        config: state.network.summary?.path === action.summary.path
+          ? state.config
+          : { ...state.config, fixedPipeIds: [] },
+      };
     case "network/failed":
       return {
         ...state,
