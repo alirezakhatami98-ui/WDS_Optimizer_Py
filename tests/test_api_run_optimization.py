@@ -356,3 +356,12 @@ def test_to_json_preserves_algorithm_parameter_overrides(files):
         "ga_pc": 0.65,
         "ga_pm": 0.12,
     }
+
+
+def test_api_v2_defaults_remain_runner_resolved(files):
+    from wds_optimizer.api import _build_algorithm_config
+
+    config = _build_algorithm_config(_basic_request(files))
+    # Do not eagerly copy metadata defaults into config.extra for API v2:
+    # typed legacy config defaults remain authoritative unless overridden.
+    assert config.extra == {}
