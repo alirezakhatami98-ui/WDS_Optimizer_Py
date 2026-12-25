@@ -102,7 +102,9 @@ export default function PythonIntegrationPanel() {
     }
     try {
       dispatch({ type: "network/loading" });
-      pendingNetworkRequestRef.current = await sendAdapterMessage("load_network", { inp_path: config.inpPath.trim() });
+      const requestId = crypto.randomUUID();
+      pendingNetworkRequestRef.current = requestId;
+      await sendAdapterMessage("load_network", { inp_path: config.inpPath.trim() }, requestId);
     } catch (error) {
       dispatch({
         type: "network/failed",
@@ -127,7 +129,9 @@ export default function PythonIntegrationPanel() {
     }
     try {
       dispatch({ type: "optimization/clear" });
-      const requestId = await sendAdapterMessage("run_optimization", {
+      const requestId = crypto.randomUUID();
+      dispatch({ type: "optimization/started", requestId });
+      await sendAdapterMessage("run_optimization", {
         inp_path: config.inpPath.trim(),
         d_path: config.diameterPath.trim(),
         cost_path: config.costPath.trim(),
@@ -144,8 +148,7 @@ export default function PythonIntegrationPanel() {
           Vmin: { enabled: false, value: 0 },
           Vmax: { enabled: true, value: 2.5 },
         },
-      });
-      dispatch({ type: "optimization/started", requestId });
+      }, requestId);
     } catch (error) {
       dispatch({
         type: "optimization/failed",
