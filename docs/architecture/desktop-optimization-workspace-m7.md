@@ -1,0 +1,87 @@
+# Desktop Optimization Workspace — M7
+
+**Status:** Planned; implementation not yet started.
+**Base:** `feature/tauri-python-m6-network-workspace`
+**Implementation branch:** `feature/tauri-python-m7-optimization-workspace`
+
+## Objective
+
+Replace the prototype optimization form embedded in the Python Engine panel with a dedicated, complete Optimization Workspace. The desktop application must expose the existing WDS Optimizer problem and algorithm configuration without duplicating scientific logic.
+
+## Architecture invariants
+
+- Python remains authoritative for INP interpretation, input-file validation, unit conversion, problem construction, algorithm configuration, optimization, and result generation.
+- React owns form state, presentation, user interaction, and progress display.
+- Tauri owns native file selection and the Python process boundary.
+- The desktop adapter translates the versioned IPC payload into the existing public Python API. It must not implement or reimplement optimization algorithms.
+- Algorithm choices and parameter schemas must come from the active Python registry/metadata, not a hard-coded frontend list.
+- Plugin availability follows the existing explicit registration/trust workflow. M7 must not introduce directory scanning, automatic plugin discovery, or silent plugin installation.
+- The loaded INP identity and SHA-256 checks remain mandatory. The INP used for optimization must be the same unchanged network currently loaded in the Network Workspace.
+- Existing CLI, Streamlit, public API, and scientific behavior remain compatible.
+
+## Current baseline
+
+The current `PythonIntegrationPanel` combines engine connection, network loading, optimization inputs, run/cancel controls, progress, and a minimal result summary. The form currently hard-codes four built-in algorithm options and two hydraulic constraint defaults; it does not expose per-algorithm parameters, run count, fixed pipes, constraint policy, or native file selection. The Python API and algorithm metadata already provide much of the underlying configuration contract.
+
+## M7.1 — Workspace separation and typed configuration
+
+- Add a dedicated Optimization Workspace panel to Dockview.
+- Keep engine connection and network load/unload responsibilities in the Python Engine panel.
+- Move optimization inputs and run controls out of the engine panel.
+- Define typed, centralized optimization form state and reducer actions; preserve user-entered values across panel remounts.
+- Keep the existing run path working during the transition; no regression to connect, load, run, cancel, or disconnect.
+- Add clear prerequisites and disabled states when the engine/network is unavailable.
+
+## M7.2 — Algorithm catalog and parameter editor
+
+- Expose a bounded, sanitized algorithm catalog from the running Python adapter using the active registry.
+- Include algorithm identity, description, category, constraint-policy default, and validated parameter metadata.
+- Generate controls from metadata types: integer, float, boolean, string, and choice; enforce declared bounds and choices in the UI while retaining Python-side validation as authoritative.
+- Reset algorithm-specific parameter values to metadata defaults when the selected algorithm changes; preserve values when switching away and back within the same workspace session where practical.
+- Ensure unknown, malformed, or unsupported metadata is reported safely and cannot break the workspace.
+- Do not expose plugin source code or trust internals through the catalog.
+
+## M7.3 — Optimization problem definition
+
+- Provide native file selection for D.txt and Cost.txt; the INP path remains tied to the active loaded network.
+- Expose diameter-file units.
+- Expose Pmin, Pmax, Vmin, and Vmax with independent enable toggles, values, and explicit units derived from the loaded network.
+- Validate enabled constraint values and pairwise bounds before sending a request; Python remains the final validator.
+- Expose run count, seed, population, and maximum generations.
+- Expose fixed-pipe selection using actual pipe identities from the loaded network inventory; translate identities to the API's documented fixed-pipe representation without relying on users to infer zero-/one-based indices.
+- Expose the selected algorithm's supported constraint policy, defaulting to its metadata declaration.
+- Keep advanced algorithm-specific settings grouped separately from core problem settings.
+
+## M7.4 — Execution monitor and lifecycle stabilization
+
+- Present explicit queued/accepted/running/cancelling/completed/cancelled/failed states without conflating a cancellation acknowledgement with completed cancellation.
+- Display current algorithm, generation, maximum generations, best cost, feasibility, evaluation count, and elapsed time when supplied by Python.
+- Keep Run and Cancel controls consistent with the correlated active request ID; terminal events must restore the ability to run again.
+- Show actionable validation and runtime errors without losing the form configuration.
+- Display the terminal best-run summary and per-run outcomes returned by the existing adapter.
+- Verify cancellation followed by a new run, repeated runs, failed requests, network changes, disconnect, and adapter exit.
+- Preserve the existing map update behavior after a successful result.
+
+## Explicitly out of scope
+
+- Rewriting or changing GA, PSO, DE, SADE, WNTR, EPANET, objective functions, constraint calculations, or hydraulic simulation.
+- Results history, comparison dashboards, convergence-analysis workspace, export/report management (M8/M9).
+- Algorithm import/trust management UI (M10).
+- Sensitivity analysis (M11).
+- Full process-tree containment, installer hardening, or general performance optimization (M12).
+- Parallel multi-algorithm experiment orchestration beyond the existing API's supported request semantics.
+
+## Validation and acceptance
+
+Each sub-milestone must add focused automated tests. Final M7 acceptance requires:
+
+1. Python test suite passes, including desktop adapter protocol and optimization request tests.
+2. Desktop TypeScript/Vite production build passes.
+3. Rust `cargo check` passes.
+4. Tauri development app launches on Windows.
+5. The user can select the active INP, browse D.txt and Cost.txt, configure constraints/units, choose an algorithm, edit its declared parameters, configure runs/seed/population/generations/fixed pipes/policy, and start optimization.
+6. Invalid form values are caught before submission with actionable messages; the adapter/API independently rejects invalid requests.
+7. Progress updates are correlated to the active request; cancellation followed by a new run works and never leaves Run/Cancel stuck disabled.
+8. Successful results update the network map and show a coherent best-run/per-run summary.
+9. Existing M5 engine lifecycle and M6 Network Workspace behavior remain intact.
+10. No changes to scientific outputs or existing CLI/Streamlit workflows are introduced.
