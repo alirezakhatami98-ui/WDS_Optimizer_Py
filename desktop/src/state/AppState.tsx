@@ -26,6 +26,17 @@ export type OptimizationConfig = {
   population: string;
   generations: string;
   seed: string;
+  runs: string;
+  pminEnabled: boolean;
+  pmin: string;
+  pmaxEnabled: boolean;
+  pmax: string;
+  vminEnabled: boolean;
+  vmin: string;
+  vmaxEnabled: boolean;
+  vmax: string;
+  fixedPipeIds: string[];
+  constraintPolicy: string;
 };
 
 export type AlgorithmParameterMetadata = {
@@ -66,6 +77,8 @@ export type NetworkSummary = {
   nodeCount: number;
   pipeCount: number;
   mapPayload: Record<string, unknown> | null;
+  units: Record<string, string>;
+  pipeIds: string[];
 };
 
 export type AppState = {
@@ -96,7 +109,7 @@ export type AppState = {
 };
 
 export type AppAction =
-  | { type: "config/updated"; field: keyof OptimizationConfig; value: string }
+  | { type: "config/updated"; field: keyof OptimizationConfig; value: string | boolean | string[] }
   | { type: "algorithm-catalog/loading" }
   | { type: "algorithm-catalog/loaded"; algorithms: AlgorithmMetadata[]; warnings: string[] }
   | { type: "algorithm-catalog/failed"; message: string }
@@ -145,6 +158,17 @@ export const initialAppState: AppState = {
     population: "20",
     generations: "20",
     seed: "1",
+    runs: "1",
+    pminEnabled: true,
+    pmin: "30",
+    pmaxEnabled: false,
+    pmax: "100",
+    vminEnabled: false,
+    vmin: "0",
+    vmaxEnabled: true,
+    vmax: "2.5",
+    fixedPipeIds: [],
+    constraintPolicy: "deb_prefers",
   },
   algorithmCatalog: [],
   algorithmCatalogStatus: "idle",
