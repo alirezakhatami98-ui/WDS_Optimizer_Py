@@ -108,8 +108,16 @@ export type AppState = {
   algorithmParams: Record<string, Record<string, string | number | boolean>>;
 };
 
+type ConfigUpdatedAction = {
+  [K in keyof OptimizationConfig]: {
+    type: "config/updated";
+    field: K;
+    value: OptimizationConfig[K];
+  };
+}[keyof OptimizationConfig];
+
 export type AppAction =
-  | { type: "config/updated"; field: keyof OptimizationConfig; value: string | boolean | string[] }
+  | ConfigUpdatedAction
   | { type: "algorithm-catalog/loading" }
   | { type: "algorithm-catalog/loaded"; algorithms: AlgorithmMetadata[]; warnings: string[] }
   | { type: "algorithm-catalog/failed"; message: string }
