@@ -164,7 +164,7 @@ export default function NetworkMapPanel() {
   const { state } = useAppState();
   const [mode, setMode] = useState<MapMode>("preview");
   const [error, setError] = useState<string | null>(null);
-  const serverPayload = state.network.summary?.mapPayload as MapPayload | null;
+  const serverPayload = (state.network.summary?.mapPayload ?? null) as MapPayload | null;
 
   useEffect(() => {
     setMode("preview");
