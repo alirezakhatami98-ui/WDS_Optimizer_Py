@@ -5,8 +5,10 @@ versioned desktop protocol into existing WDS Python API calls.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 import sys
 import threading
 import traceback
@@ -105,6 +107,8 @@ class Adapter:
         self._cancel_event: threading.Event | None = None
         self._worker: threading.Thread | None = None
         self._stopping = False
+        self._loaded_network_path: str | None = None
+        self._loaded_network_digest: str | None = None
 
     def emit(self, message_type: str, request_id: str | None, payload: dict) -> None:
         envelope = {
@@ -129,19 +133,37 @@ class Adapter:
         from wds_optimizer.hydraulics.units import detect_network_units
 
         inp_path = self._required_path(payload, "inp_path")
+        digest_before = self._file_digest(inp_path)
         wn = load_network_isolated(inp_path)
         units = detect_network_units(wn)
         map_payload = build_network_map_payload(
             wn, units=units, run_label=Path(inp_path).name,
         )
+        digest_after = self._file_digest(inp_path)
+        if digest_before != digest_after:
+            raise ProtocolError("The INP file changed while it was being loaded; load it again.")
+        # Commit the new active-network identity only after parsing and map
+        # construction both succeed. A failed replacement leaves the prior
+        # valid network available.
+        self._loaded_network_path = inp_path
+        self._loaded_network_digest = digest_after
         self.emit("result", request_id, {
             "operation": "load_network",
             "network_name": Path(inp_path).name,
+            "network_path": inp_path,
             "node_count": len(wn.node_name_list),
             "pipe_count": len(wn.pipe_name_list),
             "units": units,
             "map_payload": map_payload,
         })
+
+    @staticmethod
+    def _file_digest(path: str) -> str:
+        digest = hashlib.sha256()
+        with open(path, "rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     @staticmethod
     def _required_path(payload: dict, key: str) -> str:
@@ -167,6 +189,15 @@ class Adapter:
             )
 
             inp_path = self._required_path(payload, "inp_path")
+            with self._state_lock:
+                loaded_path = self._loaded_network_path
+                loaded_digest = self._loaded_network_digest
+            if loaded_path is None or loaded_digest is None:
+                raise ProtocolError("Load a valid network before running optimization.")
+            if os.path.normcase(os.path.normpath(inp_path)) != os.path.normcase(os.path.normpath(loaded_path)):
+                raise ProtocolError("The optimization INP path differs from the currently loaded network. Load that network first.")
+            if self._file_digest(inp_path) != loaded_digest:
+                raise ProtocolError("The INP file changed after it was loaded. Reload the network before optimization.")
             d_path = self._required_path(payload, "d_path")
             cost_path = self._required_path(payload, "cost_path")
             constraints = payload.get("constraints")
@@ -333,6 +364,11 @@ class Adapter:
             return
 
         if kind == "load_network":
+            with self._state_lock:
+                optimization_active = self._active_request_id is not None
+            if optimization_active:
+                self._error(request_id, "BUSY", "Cannot replace the active network while optimization is running.")
+                return
             try:
                 self._load_network(request_id, payload)
             except Exception as exc:
