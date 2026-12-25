@@ -205,7 +205,7 @@ export default function NetworkMapPanel() {
       });
       instanceRef.current = instance;
       const currentSelection = selectedRef.current;
-      if (currentSelection) instance.setSelection(currentSelection.kind, currentSelection.id);
+      if (currentSelection && instance.setSelection(currentSelection.kind, currentSelection.id)) instance.focusSelection(currentSelection.kind, currentSelection.id);
     }).catch((cause: unknown) => {
       if (!disposed) setError(cause instanceof Error ? cause.message : "The network map could not be initialized.");
     });
