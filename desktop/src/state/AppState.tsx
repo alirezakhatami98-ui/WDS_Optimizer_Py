@@ -36,6 +36,7 @@ export type AlgorithmParameterMetadata = {
   default: string | number | boolean;
   min?: number;
   max?: number;
+  step?: number;
   choices?: Array<string | number | boolean>;
 };
 
