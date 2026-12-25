@@ -145,8 +145,9 @@ class Adapter:
         # Commit the new active-network identity only after parsing and map
         # construction both succeed. A failed replacement leaves the prior
         # valid network available.
-        self._loaded_network_path = inp_path
-        self._loaded_network_digest = digest_after
+        with self._state_lock:
+            self._loaded_network_path = inp_path
+            self._loaded_network_digest = digest_after
         self.emit("result", request_id, {
             "operation": "load_network",
             "network_name": Path(inp_path).name,
