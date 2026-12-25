@@ -67,12 +67,7 @@ function AppWorkspace() {
     if (saved) { try { api.fromJSON(saved.layout); restored = api.panels.length > 0; } catch { localStorage.removeItem(STORAGE_KEY); } }
     if (!restored) addDefaultPanels(api);
     if (!api.panels.some(panel => panel.id === "network-explorer")) {
-      const referencePanel = api.panels.find(panel => panel.id === "project-explorer")?.id ?? api.panels[0]?.id;
-      if (referencePanel) {
-        api.addPanel({ id:"network-explorer", component:"networkExplorer", title:"Network Explorer", position:{ referencePanel, direction:"below" }, minimumWidth:230, minimumHeight:180 });
-      } else {
-        addDefaultPanels(api);
-      }
+      api.addPanel({ id:"network-explorer", component:"networkExplorer", title:"Network Explorer", position:{ referencePanel:"project-explorer", direction:"below" }, minimumWidth:230, minimumHeight:180 });
     }
     api.onDidLayoutChange(() => save(api)); save(api);
   }, [save]);
@@ -83,7 +78,7 @@ function AppWorkspace() {
   return <main className="shell">
     <header className="titlebar"><div className="brand"><div className="brand-mark">W</div><div><b>WDS Optimizer</b><small>DESKTOP PROTOTYPE</small></div></div><div className="title-center">Engineering workspace</div><div className="actions"><span>{saveStatus}</span><button onClick={reset}>Reset layout</button></div></header>
     <div className="dock-frame"><DockviewReact className="dockview-theme-abyss" components={components} dndStrategy="pointer" onReady={onReady}/></div>
-    <footer className="statusbar"><span>WDS OPTIMIZER</span><span>M6.1 · Network Workspace</span><span className="local"><i/>Local workspace</span></footer>
+    <footer className="statusbar"><span>WDS OPTIMIZER</span><span>PoC · M3</span><span className="local"><i/>Local workspace</span></footer>
   </main>;
 }
 

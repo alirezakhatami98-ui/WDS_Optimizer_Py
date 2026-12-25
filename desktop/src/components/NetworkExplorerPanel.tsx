@@ -28,6 +28,8 @@ export default function NetworkExplorerPanel() {
     const links = payload.links.filter(item =>
       !normalizedQuery ||
       item.id.toLocaleLowerCase().includes(normalizedQuery) ||
+      item.label.toLocaleLowerCase().includes(normalizedQuery) ||
+      item.kind.toLocaleLowerCase().includes(normalizedQuery) ||
       item.source.toLocaleLowerCase().includes(normalizedQuery) ||
       item.target.toLocaleLowerCase().includes(normalizedQuery)
     );

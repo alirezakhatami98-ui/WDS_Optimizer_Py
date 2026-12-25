@@ -169,7 +169,7 @@ function modePayload(payload: MapPayload, mode: MapMode): MapPayload {
 
 export default function NetworkMapPanel() {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const { state, dispatch } = useAppState();
+  const { state } = useAppState();
   const [mode, setMode] = useState<MapMode>("preview");
   const [error, setError] = useState<string | null>(null);
   const instanceRef = useRef<MapInstance | null>(null);

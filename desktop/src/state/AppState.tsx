@@ -1,4 +1,3 @@
-import type { NetworkElementSelection } from "../network/networkTypes";
 import {
   createContext,
   useContext,
@@ -37,6 +36,8 @@ export type OptimizationSummary = {
   elapsed_seconds?: number;
   status?: string;
 };
+
+import type { NetworkElementSelection } from "../network/networkTypes";
 
 export type NetworkSummary = {
   name: string;
