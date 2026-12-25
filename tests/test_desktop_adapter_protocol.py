@@ -331,7 +331,7 @@ def test_decode_accepts_list_algorithms_request():
     assert decoded["type"] == "list_algorithms"
 
 
-def test_algorithm_catalog_exposes_only_validated_api_v2_metadata(monkeypatch):
+def test_algorithm_catalog_exposes_validated_api_v1_and_v2_metadata(monkeypatch):
     from wds_optimizer.algorithms import registry
 
     class FakeRun:
