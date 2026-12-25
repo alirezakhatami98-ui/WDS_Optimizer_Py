@@ -11,6 +11,7 @@ export type EngineStatus = "disconnected" | "connecting" | "connected" | "discon
 export type NetworkStatus = "empty" | "loading" | "clearing" | "loaded" | "error";
 export type OptimizationStatus =
   | "idle"
+  | "accepted"
   | "running"
   | "cancelling"
   | "completed"
@@ -138,12 +139,13 @@ export type AppAction =
   | { type: "optimization/command-requested"; command: { id: string; action: "run" | "cancel" } }
   | { type: "optimization/command-cleared"; id: string }
   | { type: "optimization/started"; requestId: string }
-  | { type: "optimization/progress"; progress: Record<string, unknown> }
+  | { type: "optimization/accepted"; requestId: string }
+  | { type: "optimization/progress"; requestId: string; progress: Record<string, unknown> }
   | { type: "optimization/cancelling" }
   | { type: "optimization/cancel-failed"; message: string }
-  | { type: "optimization/completed"; summary: OptimizationSummary }
-  | { type: "optimization/cancelled" }
-  | { type: "optimization/failed"; message: string }
+  | { type: "optimization/completed"; requestId: string; summary: OptimizationSummary }
+  | { type: "optimization/cancelled"; requestId: string }
+  | { type: "optimization/failed"; requestId?: string; message: string }
   | { type: "optimization/clear" };
 
 export const initialAppState: AppState = {
@@ -246,7 +248,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         engine: { status: "disconnected", message: action.message },
         network: { status: "empty", summary: null, selection: null, error: null },
-        optimization: state.optimization.status === "running" || state.optimization.status === "cancelling"
+        optimization: state.optimization.status === "accepted" || state.optimization.status === "running" || state.optimization.status === "cancelling"
           ? { status: "error", activeRequestId: null, progress: null, summary: null, error: "Python adapter disconnected during optimization.", command: null }
           : state.optimization,
       };
@@ -323,7 +325,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         optimization: {
-          status: "running",
+          status: "accepted",
           activeRequestId: action.requestId,
           progress: null,
           summary: null,
@@ -331,8 +333,14 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           command: null,
         },
       };
+    case "optimization/accepted":
+      return state.optimization.activeRequestId === action.requestId && state.optimization.status === "accepted"
+        ? { ...state, optimization: { ...state.optimization, status: "running" } }
+        : state;
     case "optimization/progress":
-      return { ...state, optimization: { ...state.optimization, progress: action.progress } };
+      return state.optimization.activeRequestId === action.requestId
+        ? { ...state, optimization: { ...state.optimization, progress: action.progress } }
+        : state;
     case "optimization/cancelling":
       return { ...state, optimization: { ...state.optimization, status: "cancelling", error: null } };
     case "optimization/cancel-failed":
@@ -345,6 +353,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         },
       };
     case "optimization/completed":
+      if (state.optimization.activeRequestId !== action.requestId) return state;
       return {
         ...state,
         optimization: {
@@ -357,6 +366,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         },
       };
     case "optimization/cancelled":
+      if (state.optimization.activeRequestId !== action.requestId) return state;
       return {
         ...state,
         optimization: {
@@ -369,6 +379,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         },
       };
     case "optimization/failed":
+      if (action.requestId && state.optimization.activeRequestId !== action.requestId) return state;
       return {
         ...state,
         optimization: {
