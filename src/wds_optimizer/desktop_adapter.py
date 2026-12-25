@@ -142,12 +142,6 @@ class Adapter:
         digest_after = self._file_digest(inp_path)
         if digest_before != digest_after:
             raise ProtocolError("The INP file changed while it was being loaded; load it again.")
-        # Commit the new active-network identity only after parsing and map
-        # construction both succeed. A failed replacement leaves the prior
-        # valid network available.
-        with self._state_lock:
-            self._loaded_network_path = inp_path
-            self._loaded_network_digest = digest_after
         self.emit("result", request_id, {
             "operation": "load_network",
             "network_name": Path(inp_path).name,
@@ -157,6 +151,11 @@ class Adapter:
             "units": units,
             "map_payload": map_payload,
         })
+        # Commit only after parsing, map construction, and result publication
+        # succeed. A failed replacement leaves the prior network available.
+        with self._state_lock:
+            self._loaded_network_path = inp_path
+            self._loaded_network_digest = digest_after
 
     @staticmethod
     def _file_digest(path: str) -> str:
@@ -378,13 +377,13 @@ class Adapter:
         if kind == "unload_network":
             with self._state_lock:
                 optimization_active = self._active_request_id is not None
-                if not optimization_active:
-                    self._loaded_network_path = None
-                    self._loaded_network_digest = None
             if optimization_active:
                 self._error(request_id, "BUSY", "Cannot unload the network while optimization is running.")
             else:
                 self.emit("ack", request_id, {"network_unloaded": True})
+                with self._state_lock:
+                    self._loaded_network_path = None
+                    self._loaded_network_digest = None
             return
 
         if kind == "load_network":
