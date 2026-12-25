@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import {
   sendAdapterMessage,
   startPythonAdapter,
+  stopPythonAdapter,
   subscribeAdapter,
   type AdapterMessage,
 } from "../services/pythonBridge";
@@ -19,7 +20,7 @@ export default function PythonIntegrationPanel() {
   const pendingNetworkRequestRef = useRef<string | null>(null);
   const activeOptimizationRequestRef = useRef<string | null>(null);
   const connected = engine.status === "connected";
-  const connecting = engine.status === "connecting";
+  const connecting = engine.status === "connecting" || engine.status === "disconnecting";
   const busy = optimization.status === "running" || optimization.status === "cancelling";
 
   useEffect(() => () => unlistenRef.current?.(), []);
@@ -108,9 +109,25 @@ export default function PythonIntegrationPanel() {
       );
       await startPythonAdapter();
     } catch (error) {
+      unlistenRef.current?.();
+      unlistenRef.current = null;
       dispatch({
         type: "engine/failed",
         message: error instanceof Error ? error.message : "Could not start Python.",
+      });
+    }
+  };
+
+  const disconnect = async () => {
+    if (!connected || busy) return;
+    dispatch({ type: "engine/disconnecting" });
+    try {
+      await stopPythonAdapter();
+      dispatch({ type: "engine/disconnected", message: "Python engine disconnected." });
+    } catch (error) {
+      dispatch({
+        type: "engine/failed",
+        message: error instanceof Error ? error.message : "Could not stop Python.",
       });
     }
   };
@@ -216,7 +233,8 @@ export default function PythonIntegrationPanel() {
     <div className="engine-connect-row">
       <span className={"connection-indicator " + (connected ? "connected" : "")}/>
       <span>{connected ? "Connected" : engine.status === "connecting" ? "Connecting" : "Disconnected"}</span>
-      <button type="button" onClick={connect} disabled={connected || connecting}>{connecting ? "Starting…" : "Connect"}</button>
+      <button type="button" onClick={connect} disabled={connected || connecting}>{engine.status === "disconnecting" ? "Stopping…" : connecting ? "Starting…" : "Connect"}</button>
+      <button type="button" className="secondary" onClick={disconnect} disabled={!connected || busy}>Disconnect</button>
     </div>
 
     <label>Network INP path<input value={config.inpPath} onChange={event => dispatch({ type: "config/updated", field: "inpPath", value: event.target.value })} placeholder="C:/project/network.inp"/></label>
