@@ -415,6 +415,14 @@ class Adapter:
             self.emit("accepted", request_id, {"operation": "run_optimization"})
             worker.start()
 
+    def _fatal_protocol_error(self, message: str) -> None:
+        """Report a framing/decoding fault and stop accepting further IPC."""
+        self.emit("protocol_error", None, {"message": str(message)[:MAX_ERROR_CHARS]})
+        with self._state_lock:
+            if self._cancel_event is not None:
+                self._cancel_event.set()
+            self._stopping = True
+
     def run(self) -> int:
         plugin_warnings = []
         try:
@@ -443,16 +451,15 @@ class Adapter:
                 self._stopping = True
                 break
             if len(raw) > MAX_FRAME_BYTES or not raw.endswith(b"\n"):
-                self._dispatch({
-                    "protocol_error": (
-                        "IPC frame exceeds the configured size limit or is not newline-terminated."
-                    )
-                })
-                continue
+                self._fatal_protocol_error(
+                    "IPC frame exceeds the configured size limit or is not newline-terminated."
+                )
+                break
             try:
                 message = decode_frame(raw[:-1])
             except ProtocolError as exc:
-                message = {"protocol_error": str(exc)}
+                self._fatal_protocol_error(str(exc))
+                break
             self._dispatch(message)
 
         worker = self._worker
