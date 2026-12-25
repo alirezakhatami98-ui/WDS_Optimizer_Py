@@ -39,6 +39,7 @@ export type OptimizationSummary = {
 
 export type NetworkSummary = {
   name: string;
+  path: string;
   nodeCount: number;
   pipeCount: number;
   mapPayload: Record<string, unknown> | null;
@@ -74,6 +75,7 @@ export type AppAction =
   | { type: "network/loading" }
   | { type: "network/loaded"; summary: NetworkSummary }
   | { type: "network/failed"; message: string }
+  | { type: "network/map-updated"; mapPayload: Record<string, unknown> }
   | { type: "optimization/started"; requestId: string }
   | { type: "optimization/progress"; progress: Record<string, unknown> }
   | { type: "optimization/cancelling" }
@@ -122,9 +124,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         engine: { status: "disconnected", message: action.message },
-        network: state.network.status === "loading"
-          ? { status: "empty", summary: null, error: null }
-          : state.network,
+        network: { status: "empty", summary: null, error: null },
         optimization: state.optimization.status === "running" || state.optimization.status === "cancelling"
           ? { status: "error", activeRequestId: null, progress: null, summary: null, error: "Python adapter disconnected during optimization." }
           : state.optimization,
@@ -132,11 +132,30 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "engine/failed":
       return { ...state, engine: { status: "error", message: action.message } };
     case "network/loading":
-      return { ...state, network: { status: "loading", summary: null, error: null } };
+      return {
+        ...state,
+        network: { ...state.network, status: "loading", error: null },
+      };
     case "network/loaded":
       return { ...state, network: { status: "loaded", summary: action.summary, error: null } };
     case "network/failed":
-      return { ...state, network: { status: "error", summary: null, error: action.message } };
+      return {
+        ...state,
+        network: {
+          status: state.network.summary ? "loaded" : "error",
+          summary: state.network.summary,
+          error: action.message,
+        },
+      };
+    case "network/map-updated":
+      if (!state.network.summary) return state;
+      return {
+        ...state,
+        network: {
+          ...state.network,
+          summary: { ...state.network.summary, mapPayload: action.mapPayload },
+        },
+      };
     case "optimization/started":
       return {
         ...state,
