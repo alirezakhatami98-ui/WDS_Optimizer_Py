@@ -6,8 +6,8 @@
 #       --workpath build/pyinstaller-desktop
 #
 # This deliberately does not collect the legacy Streamlit application,
-# Plotly, Matplotlib, or the CLI. WNTR's data/native libraries are retained
-# at their package-relative paths because WNTR loads EPANET with ctypes and
+# Plotly, or the CLI. WNTR's data/native libraries are retained at their
+# package-relative paths because WNTR loads EPANET with ctypes and
 # importlib.resources.
 
 from pathlib import Path
@@ -35,13 +35,29 @@ WORKER_SUPPORT_FILES = (
     WORKER_DIR / "api_v2_worker.py",
 )
 
-if not WORKER_SCRIPT.is_file():
-    raise FileNotFoundError(f"Missing plugin worker entry point: {WORKER_SCRIPT}")
+# The legacy worker shim also loads these two package modules directly from
+# source paths. Keep them at the package-relative locations expected by
+# PKG_ROOT rather than relying on PyInstaller's PYZ archive.
+WORKER_PACKAGE_SOURCE_FILES = (
+    (
+        SRC / "wds_optimizer" / "optimization" / "policies.py",
+        "wds_optimizer/optimization",
+    ),
+    (
+        SRC / "wds_optimizer" / "algorithms" / "config.py",
+        "wds_optimizer/algorithms",
+    ),
+)
 
-missing_worker_files = [path for path in WORKER_SUPPORT_FILES if not path.is_file()]
+required_worker_files = (
+    WORKER_SCRIPT,
+    *WORKER_SUPPORT_FILES,
+    *(path for path, _destination in WORKER_PACKAGE_SOURCE_FILES),
+)
+missing_worker_files = [path for path in required_worker_files if not path.is_file()]
 if missing_worker_files:
     raise FileNotFoundError(
-        "Missing plugin worker support files: "
+        "Missing plugin worker files: "
         + ", ".join(str(path) for path in missing_worker_files)
     )
 
@@ -49,6 +65,10 @@ datas = collect_data_files("wntr")
 datas.extend(
     (str(path), "wds_optimizer/plugin_sandbox")
     for path in (WORKER_SCRIPT, *WORKER_SUPPORT_FILES)
+)
+datas.extend(
+    (str(path), destination)
+    for path, destination in WORKER_PACKAGE_SOURCE_FILES
 )
 
 binaries = collect_dynamic_libs("wntr")
