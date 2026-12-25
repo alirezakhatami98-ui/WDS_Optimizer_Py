@@ -159,11 +159,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "algorithm-catalog/loaded": {
       const params = { ...state.algorithmParams };
       for (const algorithm of action.algorithms) {
-        const existing = { ...(params[algorithm.id] ?? {}) };
+        const previous = params[algorithm.id] ?? {};
+        const current: Record<string, string | number | boolean> = {};
         for (const spec of algorithm.params) {
-          if (!(spec.key in existing)) existing[spec.key] = spec.default;
+          current[spec.key] = spec.key in previous ? previous[spec.key] : spec.default;
         }
-        params[algorithm.id] = existing;
+        params[algorithm.id] = current;
       }
       return {
         ...state,
