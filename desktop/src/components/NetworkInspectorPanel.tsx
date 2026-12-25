@@ -38,7 +38,14 @@ export default function NetworkInspectorPanel() {
   const isPipe = element.kind === "pipe";
   const model = element.model ?? {};
   const run = element.run ?? {};
-  const coordinates = !isPipe ? { x: element.x, y: element.y } : null;
+  const identity: Record<string, unknown> = { ID: element.id, Type: isPipe ? "Pipe" : element.kind };
+  if (element.kind === "pipe") {
+    identity.From = element.source;
+    identity.To = element.target;
+  } else {
+    identity["Model X"] = element.x;
+    identity["Model Y"] = element.y;
+  }
 
   return <section className="network-workspace-panel network-inspector">
     <header className="network-workspace-header">
@@ -48,11 +55,7 @@ export default function NetworkInspectorPanel() {
     <div className="network-inspector-scroll">
       <section className="network-property-section">
         <h3>Identity</h3>
-        <PropertyList values={{
-          ID: element.id,
-          Type: isPipe ? "Pipe" : element.kind,
-          ...(isPipe ? { From: (element as NetworkLink).source, To: (element as NetworkLink).target } : { "Model X": coordinates!.x, "Model Y": coordinates!.y }),
-        }}/>
+        <PropertyList values={identity}/>
       </section>
       <section className="network-property-section">
         <h3>Model properties</h3><PropertyList values={model}/>

@@ -4,7 +4,6 @@ import {
   type NetworkMapPayload,
   type NetworkElementSelection,
   type NetworkNode,
-  type NetworkLink,
 } from "../network/networkTypes";
 import "./NetworkWorkspace.css";
 
