@@ -138,12 +138,18 @@ class Adapter:
             try:
                 raw = entry.get("meta")
                 meta = validate_algorithm_metadata(raw)
+                if len(meta["short_id"]) > 128:
+                    raise ValueError("algorithm ID exceeds 128 characters")
                 if meta["short_id"] != short_id:
                     raise ValueError("registry key does not match metadata short_id")
                 if len(meta["params"]) > 100:
                     raise ValueError("algorithm declares more than 100 parameters")
                 params = []
                 for spec in meta["params"]:
+                    if isinstance(spec["default"], str) and len(spec["default"]) > 256:
+                        raise ValueError("parameter default string exceeds 256 characters")
+                    if any(isinstance(choice, str) and len(choice) > 256 for choice in spec.get("choices", [])):
+                        raise ValueError("parameter choice string exceeds 256 characters")
                     item = {
                         "key": spec["key"][:128],
                         "display_name": spec["display_name"][:160],
