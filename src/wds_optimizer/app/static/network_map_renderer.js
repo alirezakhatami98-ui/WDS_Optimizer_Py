@@ -69,8 +69,10 @@ function mount(root,payload,options={}) {
   function applyView(){if(view) svg.setAttribute("viewBox",[view.x,view.y,view.width,view.height].join(" "));}
   function fit(){
     if(!points.length){svg.hidden=true;shell.querySelector(".wds-map__empty").hidden=false;return;}
-    const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),1),pad=span*.08+1;
-    const minX=Math.min(...xs)-pad,maxX=Math.max(...xs)+pad,minY=Math.min(...ys)-pad,maxY=Math.max(...ys)+pad;
+    let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+    points.forEach(([x,y])=>{minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);});
+    const span=Math.max(maxX-minX,maxY-minY,1),pad=span*.08+1;
+    minX-=pad;maxX+=pad;minY-=pad;maxY+=pad;
     view={x:minX,y:-maxY,width:maxX-minX,height:maxY-minY};applyView();
   }
   function inspect(kind,id,notify=true){
