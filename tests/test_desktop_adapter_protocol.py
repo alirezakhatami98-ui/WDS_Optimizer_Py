@@ -121,3 +121,46 @@ def test_optimization_rejects_network_file_changed_after_load(tmp_path):
     assert messages
     assert messages[0][0] == "error"
     assert "changed after it was loaded" in messages[0][2]["message"]
+
+
+
+def test_failed_network_replacement_preserves_previous_network(tmp_path, monkeypatch):
+    from wds_optimizer import api
+    from wds_optimizer.app import map_payload
+    from wds_optimizer.hydraulics import units
+
+    first = tmp_path / "first.inp"
+    second = tmp_path / "second.inp"
+    first.write_text("first network", encoding="utf-8")
+    second.write_text("second network", encoding="utf-8")
+
+    class FakeNetwork:
+        node_name_list = ["N1"]
+        pipe_name_list = ["P1"]
+
+    monkeypatch.setattr(api, "load_network_isolated", lambda _path: FakeNetwork())
+    monkeypatch.setattr(units, "detect_network_units", lambda _wn: {"System": "LPS"})
+
+    def build_map(_wn, *, run_label, **_kwargs):
+        if run_label == second.name:
+            raise ValueError("simulated map construction failure")
+        return {"schema_version": 1}
+
+    monkeypatch.setattr(map_payload, "build_network_map_payload", build_map)
+
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._load_network("load-1", {"inp_path": str(first)})
+    previous_path = adapter._loaded_network_path
+    previous_digest = adapter._loaded_network_digest
+
+    with pytest.raises(ValueError, match="simulated map construction failure"):
+        adapter._load_network("load-2", {"inp_path": str(second)})
+
+    assert adapter._loaded_network_path == previous_path
+    assert adapter._loaded_network_digest == previous_digest
+    assert emitted[0][2]["network_path"] == str(first.resolve())
