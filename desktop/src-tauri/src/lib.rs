@@ -150,7 +150,7 @@ fn start_python_adapter(
                 break;
             }
 
-            let newline = available.iter().position(|byte| *byte == b'\\n');
+            let newline = available.iter().position(|byte| *byte == b'\n');
             let consumed = newline.map_or(available.len(), |index| index + 1);
             if !oversized {
                 if frame.len().saturating_add(consumed) <= MAX_IPC_BYTES + 1 {
