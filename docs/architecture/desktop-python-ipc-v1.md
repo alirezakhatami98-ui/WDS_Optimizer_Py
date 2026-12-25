@@ -151,3 +151,12 @@ The adapter lifecycle test suite covers these invariants:
 - The process reports a truncated/unterminated final frame as a fatal protocol error and exits.
 
 The desktop manual verification additionally covers unexpected process exit, reconnect and network reload, cancellation followed by another run, and application exit during optimization. M5.5 is complete only after the automated suite, frontend build, Rust checks, and manual lifecycle checks pass on the target Windows environment.
+
+## 9. Network workspace inventory (M6.2)
+
+The schema-v1 map payload now contains two related projections:
+
+- `nodes` and `links` are the drawable map projection. They contain only elements whose required endpoint coordinates are valid and finite.
+- `inventory.nodes` and `inventory.links` are the complete WNTR model inventory. They include every supported junction, reservoir, tank, and pipe regardless of whether it can be drawn. Node coordinates are represented as a nullable pair; a pipe's geometry is null when either endpoint lacks valid coordinates. Model properties, endpoint identities, and available run values remain inspectable.
+
+The Network Explorer and Inspector use the complete inventory. The map renderer continues to consume only the drawable projection. Selecting an inventory-only element therefore keeps its identity and properties available without fabricating coordinates or drawing geometry. Coordinate diagnostics continue to explain why an element is absent from the map.
