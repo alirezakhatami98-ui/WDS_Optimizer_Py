@@ -8,7 +8,7 @@ export default function OptimizationWorkspacePanel() {
   const [pipeFilter, setPipeFilter] = useState("");
   const [filePickerError, setFilePickerError] = useState<string | null>(null);
   const { config, engine, network, optimization } = state;
-  const busy = optimization.status === "running" || optimization.status === "cancelling";
+  const busy = optimization.status === "accepted" || optimization.status === "running" || optimization.status === "cancelling";
   const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
   const canRun = engine.status === "connected" && network.status === "loaded" &&
     Boolean(network.summary) && state.algorithmCatalogStatus === "ready" &&
