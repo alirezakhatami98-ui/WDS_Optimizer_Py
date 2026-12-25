@@ -58,6 +58,7 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 - Reset algorithm-specific parameter values to metadata defaults when the selected algorithm changes; preserve values when switching away and back within the same workspace session where practical.
 - [x] Ensure unknown, malformed, or unsupported metadata is reported safely and cannot break the workspace.
 - Do not expose plugin source code or trust internals through the catalog.
+- The catalog reflects the algorithms currently registered in the active Python process. A plugin such as `MyRandomSearch` appears only after the existing explicit plugin registration/loading workflow makes it available; it is not a built-in default.
 
 ## M7.3 — Optimization problem definition
 
