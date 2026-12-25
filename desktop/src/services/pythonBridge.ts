@@ -3,6 +3,16 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export const IPC_PROTOCOL_VERSION = 1;
 
+const ADAPTER_EVENT_TYPES = new Set([
+  "ready",
+  "accepted",
+  "progress",
+  "ack",
+  "result",
+  "error",
+  "protocol_error",
+]);
+
 export type AdapterMessage = {
   protocol_version: number;
   request_id: string | null;
@@ -66,8 +76,14 @@ export async function subscribeAdapter(
     if (
       !isRecord(parsed) ||
       parsed.protocol_version !== IPC_PROTOCOL_VERSION ||
-      !(parsed.request_id === null || typeof parsed.request_id === "string") ||
+      !(
+        parsed.request_id === null ||
+        (typeof parsed.request_id === "string" &&
+          parsed.request_id.length > 0 &&
+          parsed.request_id.length <= 128)
+      ) ||
       typeof parsed.type !== "string" ||
+      !ADAPTER_EVENT_TYPES.has(parsed.type) ||
       !isRecord(parsed.payload)
     ) {
       onMessage(protocolError(
