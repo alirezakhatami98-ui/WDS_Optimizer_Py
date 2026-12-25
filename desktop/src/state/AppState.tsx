@@ -141,8 +141,8 @@ export type AppAction =
   | { type: "optimization/started"; requestId: string }
   | { type: "optimization/accepted"; requestId: string }
   | { type: "optimization/progress"; requestId: string; progress: Record<string, unknown> }
-  | { type: "optimization/cancelling" }
-  | { type: "optimization/cancel-failed"; message: string }
+  | { type: "optimization/cancelling"; requestId: string }
+  | { type: "optimization/cancel-failed"; requestId: string; message: string }
   | { type: "optimization/completed"; requestId: string; summary: OptimizationSummary }
   | { type: "optimization/cancelled"; requestId: string }
   | { type: "optimization/failed"; requestId?: string; message: string }
@@ -342,8 +342,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ? { ...state, optimization: { ...state.optimization, progress: action.progress } }
         : state;
     case "optimization/cancelling":
-      return { ...state, optimization: { ...state.optimization, status: "cancelling", error: null } };
+      return state.optimization.activeRequestId === action.requestId
+        ? { ...state, optimization: { ...state.optimization, status: "cancelling", error: null } }
+        : state;
     case "optimization/cancel-failed":
+      if (state.optimization.activeRequestId !== action.requestId) return state;
       return {
         ...state,
         optimization: {
