@@ -5,7 +5,7 @@ import {
   subscribeAdapter,
   type AdapterMessage,
 } from "../services/pythonBridge";
-import { useAppState } from "../state/AppState";
+import { useAppState, type OptimizationSummary } from "../state/AppState";
 import "./PythonIntegrationPanel.css";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -16,6 +16,7 @@ export default function PythonIntegrationPanel() {
   const { state, dispatch } = useAppState();
   const { config, engine, network, optimization } = state;
   const unlistenRef = useRef<(() => void) | null>(null);
+  const pendingNetworkRequestRef = useRef<string | null>(null);
   const connected = engine.status === "connected";
   const connecting = engine.status === "connecting";
   const busy = optimization.status === "running" || optimization.status === "cancelling";
@@ -47,7 +48,8 @@ export default function PythonIntegrationPanel() {
     }
     if (message.type === "error") {
       const error = String(message.payload.message ?? "Python operation failed.");
-      if (network.status === "loading") {
+      if (message.request_id && message.request_id === pendingNetworkRequestRef.current) {
+        pendingNetworkRequestRef.current = null;
         dispatch({ type: "network/failed", message: error });
       } else {
         dispatch({ type: "optimization/failed", message: error });
@@ -60,8 +62,9 @@ export default function PythonIntegrationPanel() {
         window.dispatchEvent(new CustomEvent("wds-network-map-payload", { detail: mapPayload }));
       }
       if (message.payload.operation === "run_optimization") {
-        dispatch({ type: "optimization/completed", summary: message.payload });
+        dispatch({ type: "optimization/completed", summary: message.payload as OptimizationSummary });
       } else {
+        pendingNetworkRequestRef.current = null;
         dispatch({
           type: "network/loaded",
           summary: {
@@ -99,7 +102,7 @@ export default function PythonIntegrationPanel() {
     }
     try {
       dispatch({ type: "network/loading" });
-      await sendAdapterMessage("load_network", { inp_path: config.inpPath.trim() });
+      pendingNetworkRequestRef.current = await sendAdapterMessage("load_network", { inp_path: config.inpPath.trim() });
     } catch (error) {
       dispatch({
         type: "network/failed",
