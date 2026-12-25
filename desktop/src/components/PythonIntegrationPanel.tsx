@@ -42,8 +42,9 @@ export default function PythonIntegrationPanel() {
       dispatch({ type: "optimization/progress", progress: message.payload });
       return;
     }
-    // ACK belongs to the cancel/shutdown command, not to the optimization
-    // request. Cancellation state is set before sending the command; allowing
+    // ACK belongs to a control command (cancel, shutdown, or network unload),
+    // not to the optimization request. Cancellation state is set before sending;
+    // allowing
     // a late ACK to mutate state can resurrect "cancelling" after a terminal
     // error/result has already cleared the active request.
     if (message.type === "ack") {
