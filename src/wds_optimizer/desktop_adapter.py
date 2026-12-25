@@ -328,7 +328,7 @@ class Adapter:
     def _run_optimization(self, request_id: str, payload: dict,
                           cancel_event: threading.Event) -> None:
         try:
-            from wds_optimizer.api import OptimizationRequest, run_optimization
+            from wds_optimizer.api import OptimizationRequest, run_optimization, _validate_constraints
             from wds_optimizer.app.inp_coordinates import read_inp_coordinate_names
             from wds_optimizer.app.map_payload import build_network_map_payload
             from wds_optimizer.api import load_network_isolated
@@ -360,6 +360,10 @@ class Adapter:
                 }
             if not isinstance(constraints, dict):
                 raise ProtocolError("constraints must be an object.")
+            try:
+                _validate_constraints(constraints)
+            except (TypeError, ValueError) as exc:
+                raise ProtocolError(str(exc)) from exc
 
             algorithms = payload.get("algorithms", ["GA"])
             if not isinstance(algorithms, list) or not algorithms or not all(
