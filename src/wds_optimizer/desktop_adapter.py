@@ -264,6 +264,12 @@ class Adapter:
                 cancel_callback=cancel_event.is_set,
             )
 
+            if self._file_digest(inp_path) != loaded_digest:
+                raise ProtocolError(
+                    "The INP file changed during optimization; reload the network "
+                    "before running again."
+                )
+
             wn = load_network_isolated(request.inp_path)
             units = detect_network_units(wn)
             junction_names = list(wn.junction_name_list)
