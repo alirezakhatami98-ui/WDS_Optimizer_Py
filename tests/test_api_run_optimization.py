@@ -336,3 +336,10 @@ def test_algorithm_parameter_overrides_require_object_values(files):
     request = _basic_request(files, algorithm_params={"GA": ["not", "an", "object"]})
     with pytest.raises(ValueError, match="registered algorithm IDs"):
         request.validate()
+
+
+def test_algorithm_parameter_overrides_are_copied_on_request_creation(files):
+    supplied = {"GA": {"ga_pc": 0.65}}
+    request = _basic_request(files, algorithm_params=supplied)
+    supplied["GA"]["ga_pc"] = 0.99
+    assert request.algorithm_params["GA"]["ga_pc"] == 0.65
