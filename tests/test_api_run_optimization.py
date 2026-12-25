@@ -365,3 +365,35 @@ def test_api_v2_defaults_remain_runner_resolved(files):
     # Do not eagerly copy metadata defaults into config.extra for API v2:
     # typed legacy config defaults remain authoritative unless overridden.
     assert config.extra == {}
+
+
+def test_api_v1_plugin_parameter_defaults_are_available_in_extra(files, monkeypatch):
+    from wds_optimizer import api
+
+    legacy_meta = {
+        "api_version": 1,
+        "short_id": "LEGACY",
+        "display_name": "Legacy plugin",
+        "category": "Custom",
+        "paper_faithful": False,
+        "description": "A test legacy plugin.",
+        "references": ["Test fixture."],
+        "constraint_policy": "deb_prefers",
+        "params": [{
+            "key": "iterations",
+            "name": "iterations",
+            "display_name": "Iterations",
+            "type": "int",
+            "default": 25,
+            "min": 1,
+            "max": 100,
+            "maps_to": None,
+            "description": "Iteration count.",
+        }],
+    }
+    monkeypatch.setattr(api, "ALGORITHM_REGISTRY", {
+        "LEGACY": {"meta": legacy_meta, "run": object()},
+    })
+    request = _basic_request(files, algorithms=["LEGACY"])
+    config = api._build_algorithm_config(request)
+    assert config.extra["LEGACY"]["iterations"] == 25
