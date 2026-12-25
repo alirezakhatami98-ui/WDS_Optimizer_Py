@@ -43,3 +43,7 @@
 .network-show-more:hover{border-color:#5b8796;color:#e0f6f7;background:#203541}
 .network-no-results{margin:18px 8px;color:#a9bac9;font-size:11px;text-align:center}
 .network-tree-item:focus-visible,.network-show-more:focus-visible,.network-search button:focus-visible{outline:2px solid #65b9c3;outline-offset:2px}
+
+.network-selection-hidden{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 10px;padding:7px 8px;border:1px solid #695b3d;border-radius:4px;color:#d9c18e;background:#302a20;font-size:9px}
+.network-selection-hidden button{flex:0 0 auto;padding:4px 7px;border:1px solid #806c43;border-radius:4px;color:#f0d8a4;background:#403722;font:inherit;cursor:pointer}
+.network-selection-hidden button:hover{background:#51452a}
