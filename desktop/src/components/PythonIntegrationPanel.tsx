@@ -300,6 +300,7 @@ export default function PythonIntegrationPanel() {
         d_path: config.diameterPath.trim(),
         cost_path: config.costPath.trim(),
         algorithms: [config.algorithm],
+        constraint_policy: selectedAlgorithm.constraint_policy,
         algorithm_params: { [config.algorithm]: selectedParams },
         n_runs: 1,
         seed,
@@ -353,7 +354,7 @@ export default function PythonIntegrationPanel() {
   return <section className="python-integration-panel">
     <div className="eyebrow">PYTHON ENGINE · M5</div>
     <h2>Engine connection</h2>
-    <p className="engine-description">Local Python process · API v2 · JSON-lines IPC</p>
+    <p className="engine-description">Local Python process · Algorithm API v1/v2 · JSON-lines IPC</p>
     <div className="engine-connect-row">
       <span className={"connection-indicator " + (connected ? "connected" : "")}/>
       <span>{connected ? "Connected" : engine.status === "connecting" ? "Connecting" : engine.status === "disconnecting" ? "Disconnecting" : engine.status === "error" ? "Connection error" : "Disconnected"}</span>
