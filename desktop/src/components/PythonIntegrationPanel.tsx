@@ -277,11 +277,13 @@ export default function PythonIntegrationPanel() {
       "/" + String(optimization.progress.MaxGenerations ?? config.generations)
     : "No active progress event.";
 
-  const statusMessage = optimization.status === "cancelled"
-    ? "Optimization cancelled."
-    : optimization.error ?? network.error ??
-      (network.status === "loading" ? "Loading network…" :
-        network.status === "clearing" ? "Clearing active network…" : engine.message);
+  const statusMessage = engine.status === "error"
+    ? engine.message
+    : optimization.status === "cancelled"
+      ? "Optimization cancelled."
+      : optimization.error ?? network.error ??
+        (network.status === "loading" ? "Loading network…" :
+          network.status === "clearing" ? "Clearing active network…" : engine.message);
 
   return <section className="python-integration-panel">
     <div className="eyebrow">PYTHON ENGINE · M5</div>
