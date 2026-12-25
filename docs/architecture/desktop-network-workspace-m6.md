@@ -41,7 +41,7 @@ The workspace does not issue duplicate network-load requests, parse the INP inde
 - Defer filtering work while the user is typing.
 - Bound initial Explorer DOM rendering to 100 items per group and expose progressive “Show more” navigation.
 - Report matching counts and a clear no-results state.
-- Keep the selected Explorer item visible when it is present in the current result set.
+- Keep the selected Explorer item visible when it is present in the current result set, pinning it within the group page limit.
 - When an Explorer selection is drawable but outside the current map viewport, pan the map to reveal it without resetting the user's zoom level. Do not pan for inventory-only elements.
 - Preserve selection across map-mode remounts and clear stale map highlights for inventory-only selections.
 - Calculate map viewport bounds iteratively rather than spreading large coordinate arrays into function arguments.
