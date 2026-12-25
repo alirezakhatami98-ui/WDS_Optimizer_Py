@@ -257,7 +257,9 @@ export default function PythonIntegrationPanel() {
 
   const statusMessage = optimization.status === "cancelled"
     ? "Optimization cancelled."
-    : optimization.error ?? network.error ?? engine.message;
+    : optimization.error ?? network.error ??
+      (network.status === "loading" ? "Loading network…" :
+        network.status === "clearing" ? "Clearing active network…" : engine.message);
 
   return <section className="python-integration-panel">
     <div className="eyebrow">PYTHON ENGINE · M5</div>
