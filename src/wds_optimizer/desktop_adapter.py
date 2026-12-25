@@ -24,6 +24,7 @@ SUPPORTED_REQUESTS = {"list_algorithms", "load_network", "unload_network", "run_
 class ProtocolError(ValueError):
     """Invalid or unsupported desktop IPC message."""
 
+
 def _resolve_fixed_pipe_ids(pipe_names: list[str], requested: object) -> list[int]:
     """Translate explicit pipe IDs from the desktop UI to API zero-based indices."""
     if requested is None:
