@@ -1,4 +1,4 @@
-import { createContext, useContext, type PropsWithChildren } from "react";
+import { createContext, useContext, useEffect, useRef, type PropsWithChildren } from "react";
 import {
   sendAdapterMessage,
   startPythonAdapter,
