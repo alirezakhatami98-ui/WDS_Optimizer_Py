@@ -231,7 +231,7 @@ fn stop_process(slot: &mut Option<AdapterProcess>) -> Result<(), String> {
     let _ = process.stdin.write_all(b"\n");
     let _ = process.stdin.flush();
 
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match process.child.try_wait() {
             Ok(Some(_)) => return Ok(()),
