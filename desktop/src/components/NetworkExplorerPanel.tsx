@@ -26,12 +26,19 @@ function parseSearchQuery(query: string): SearchTerm[] {
   });
 }
 
+function searchIds(item: NetworkInventoryNode | NetworkInventoryLink): string[] {
+  // EPANET/WNTR may expose junction IDs as numeric strings while users
+  // conventionally refer to them with a J prefix (for example, J12).
+  return item.kind === "junction" ? [item.id, `J${item.id}`] : [item.id];
+}
+
 function matchesTerms(item: NetworkInventoryNode | NetworkInventoryLink, terms: SearchTerm[]): boolean {
   return terms.every(term => {
+    const ids = searchIds(item);
     const fields: Record<SearchTerm["field"], string[]> = {
-      any: [item.id, item.label, item.kind,
+      any: [...ids, item.label, item.kind,
         ...(item.kind === "pipe" ? [item.source, item.target] : [])],
-      id: [item.id],
+      id: ids,
       name: [item.label],
       type: [item.kind, item.kind === "pipe" ? "link" : "node"],
       from: [item.kind === "pipe" ? item.source : ""],
@@ -39,6 +46,49 @@ function matchesTerms(item: NetworkInventoryNode | NetworkInventoryLink, terms: 
     };
     return fields[term.field].some(value => value.toLocaleLowerCase().includes(term.value));
   });
+}
+
+function getSearchSuggestions(
+  query: string,
+  payload: NetworkMapPayload,
+): string[] {
+  const token = query.match(/\\S*$/)?.[0] ?? "";
+  const prefix = query.slice(0, query.length - token.length);
+  const lower = token.toLocaleLowerCase();
+  const suggestions = new Set<string>();
+  const add = (value: string) => {
+    if (value.toLocaleLowerCase().startsWith(lower) && value.toLocaleLowerCase() !== lower) {
+      suggestions.add(prefix + value);
+    }
+  };
+
+  const qualifiers = ["id:", "name:", "type:", "from:", "to:"];
+  const typeValues = ["junction", "reservoir", "tank", "pipe", "node", "link"];
+  if (!token.includes(":")) {
+    qualifiers.forEach(add);
+    if (!token || /^j/i.test(token)) {
+      payload.inventory.nodes
+        .filter(item => item.kind === "junction")
+        .slice(0, 500)
+        .forEach(item => add(`J${item.id}`));
+    }
+  } else {
+    const [field, value = ""] = token.split(/:(.*)/s, 2);
+    const lowerField = field.toLocaleLowerCase();
+    if (lowerField === "type") {
+      typeValues.forEach(add);
+    } else if (lowerField === "id" || lowerField === "from" || lowerField === "to") {
+      const ids = lowerField === "id"
+        ? [...payload.inventory.nodes, ...payload.inventory.links].map(item => item.id)
+        : payload.inventory.nodes.filter(item => item.kind === "junction").map(item => item.id);
+      ids.slice(0, 500).forEach(id => add(id));
+      if (lowerField !== "id") {
+        payload.inventory.nodes.filter(item => item.kind === "junction").slice(0, 500)
+          .forEach(item => add(`J${item.id}`));
+      }
+    }
+  }
+  return [...suggestions].slice(0, 12);
 }
 
 export default function NetworkExplorerPanel() {
@@ -50,6 +100,10 @@ export default function NetworkExplorerPanel() {
   const payload = state.network.summary?.mapPayload as unknown as NetworkMapPayload | null;
   const terms = useMemo(() => parseSearchQuery(deferredQuery), [deferredQuery]);
   const normalizedQuery = deferredQuery.trim();
+  const suggestions = useMemo(
+    () => payload ? getSearchSuggestions(query, payload) : [],
+    [query, payload],
+  );
 
   const filtered = useMemo(() => {
     if (!payload) return { nodes: [], links: [] };
@@ -133,10 +187,13 @@ export default function NetworkExplorerPanel() {
         <span aria-hidden="true">⌕</span>
         <input value={query} onChange={event => setQuery(event.target.value)}
           placeholder="Search: id:J12 type:pipe from:J12…" aria-label="Search network elements"
-          aria-describedby="network-search-help"/>
+          aria-describedby="network-search-help" list="network-search-suggestions"/>
+        <datalist id="network-search-suggestions">
+          {suggestions.map(value => <option key={value} value={value}/>)}
+        </datalist>
         {query && <button type="button" onClick={() => setQuery("")} aria-label="Clear search">×</button>}
       </label>
-      <p className="network-search-help" id="network-search-help">Use id:, name:, type:, from: or to: to narrow results. Terms combine with AND.</p>
+      <p className="network-search-help" id="network-search-help">Type J followed by a junction number (for example, J12), or use suggestions for id:, name:, type:, from: and to:. Terms combine with AND.</p>
       <div className="network-search-status" role="status" aria-live="polite">
         {normalizedQuery
           ? `${filtered.nodes.length + filtered.links.length} matching elements`
