@@ -100,6 +100,24 @@ function mount(root,payload,options={}) {
     if(hadSelection&&notify)onSelection(null);
   }
   function setSelection(kind,id){return inspect(kind,id);}
+  function focusSelection(kind,id){
+    const key=kind+":"+id;
+    if(!elements.has(key))return false;
+    if(!view){fit();return true;}
+    const record=kind==="node"?index.nodes.get(id):index.links.get(id);
+    let x,y;
+    if(kind==="node"){x=record.x;y=-record.y;}
+    else {
+      const points=record.geometry;
+      const point=points[Math.floor((points.length-1)/2)];
+      x=point[0];y=-point[1];
+    }
+    const marginX=view.width*.08,marginY=view.height*.08;
+    const inside=x>=view.x+marginX&&x<=view.x+view.width-marginX&&
+      y>=view.y+marginY&&y<=view.y+view.height-marginY;
+    if(!inside){view={...view,x:x-view.width/2,y:y-view.height/2};applyView();}
+    return true;
+  }
   payload.links.forEach(link=>{
     const fixed=link.model&&link.model.design_status==="fixed";
     const group=el("g",{class:"wds-map__link"+(fixed?" is-fixed":""),"data-kind":"link","data-id":link.id});
@@ -219,7 +237,7 @@ function mount(root,payload,options={}) {
   shell.querySelector(".wds-map__meta").textContent=payload.nodes.length+" nodes · "+payload.links.length+" pipes";
   shell.querySelector(".wds-map__footer").textContent="Coordinate space: model XY · Schema "+payload.schema_version+" · "+((payload.diagnostics||[]).length)+" diagnostics";
   fit();
-  return {getSelection:()=>selected,setSelection,clearSelection:clear,fit,destroy:()=>root.replaceChildren()};
+  return {getSelection:()=>selected,setSelection,focusSelection,clearSelection:clear,fit,destroy:()=>root.replaceChildren()};
 }
 global.WDSNetworkMap=Object.freeze({mount,validatePayload:validate});
 })(window);
