@@ -356,13 +356,17 @@ def _visualization(mode, pressures, velocities, diameters, constraints, units):
 def build_network_map_payload(
     wn, *, mode="preview", units=None, pressures=None, velocities=None,
     diameters=None, pmin=None, pmax=None, vmin=None, vmax=None,
-    fixed_pipe_names=None, run_label=None,
+    fixed_pipe_names=None, run_label=None, coordinate_node_names=None,
 ):
     """Build a JSON-safe map snapshot from WNTR and validated result mappings.
 
     Result mappings must be keyed by WNTR element names and already use the
     display units in units. Validate positional result-vector alignment
     before calling this adapter with validate_map_result_alignment.
+
+    When coordinate_node_names is supplied, it identifies nodes with explicit,
+    complete [COORDINATES] records in the source INP. This prevents WNTR's
+    default (0, 0) for absent records from being mistaken for model geometry.
     """
     if mode not in SUPPORTED_MODES:
         raise ValueError(f"Unsupported map mode {mode!r}; expected {SUPPORTED_MODES}")
@@ -404,9 +408,18 @@ def build_network_map_payload(
 
     coords = {}
     invalid_nodes = []
+    explicit_coordinate_names = (
+        None if coordinate_node_names is None
+        else {str(name).casefold() for name in coordinate_node_names}
+    )
     for name in node_names:
         raw = wn.get_node(name).coordinates
         try:
+            if (
+                explicit_coordinate_names is not None
+                and str(name).casefold() not in explicit_coordinate_names
+            ):
+                raise ValueError("no explicit [COORDINATES] record")
             if raw is None or len(raw) != 2:
                 raise ValueError("expected an XY pair")
             x, y = float(raw[0]), float(raw[1])
