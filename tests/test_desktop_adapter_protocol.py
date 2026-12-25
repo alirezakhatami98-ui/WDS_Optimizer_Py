@@ -164,3 +164,23 @@ def test_failed_network_replacement_preserves_previous_network(tmp_path, monkeyp
     assert adapter._loaded_network_path == previous_path
     assert adapter._loaded_network_digest == previous_digest
     assert emitted[0][2]["network_path"] == str(first.resolve())
+
+
+def test_unload_network_clears_active_network_identity():
+    adapter = Adapter()
+    adapter._loaded_network_path = "C:/networks/model.inp"
+    adapter._loaded_network_digest = "abc123"
+    messages = []
+    adapter.emit = lambda kind, request_id, payload: messages.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._dispatch({
+        "request_id": "unload-1",
+        "type": "unload_network",
+        "payload": {},
+    })
+
+    assert adapter._loaded_network_path is None
+    assert adapter._loaded_network_digest is None
+    assert messages == [("ack", "unload-1", {"network_unloaded": True})]
