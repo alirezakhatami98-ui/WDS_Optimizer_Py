@@ -24,7 +24,7 @@ export default function PythonIntegrationPanel() {
   const fatalProtocolErrorRef = useRef(false);
   const connected = engine.status === "connected";
   const connecting = engine.status === "connecting" || engine.status === "disconnecting";
-  const busy = optimization.status === "running" || optimization.status === "cancelling";
+  const busy = optimization.status === "accepted" || optimization.status === "running" || optimization.status === "cancelling";
 
   useEffect(() => () => unlistenRef.current?.(), []);
 
@@ -63,9 +63,14 @@ export default function PythonIntegrationPanel() {
       });
       return;
     }
+    if (message.type === "accepted") {
+      if (message.request_id !== activeOptimizationRequestRef.current) return;
+      dispatch({ type: "optimization/accepted", requestId: message.request_id });
+      return;
+    }
     if (message.type === "progress") {
       if (message.request_id !== activeOptimizationRequestRef.current) return;
-      dispatch({ type: "optimization/progress", progress: message.payload });
+      dispatch({ type: "optimization/progress", requestId: message.request_id, progress: message.payload });
       return;
     }
     // ACK belongs to a control command (cancel, shutdown, or network unload),
@@ -98,9 +103,9 @@ export default function PythonIntegrationPanel() {
       } else if (message.request_id && message.request_id === activeOptimizationRequestRef.current) {
         activeOptimizationRequestRef.current = null;
         if (message.payload.code === "CANCELLED") {
-          dispatch({ type: "optimization/cancelled" });
+          dispatch({ type: "optimization/cancelled", requestId: message.request_id });
         } else {
-          dispatch({ type: "optimization/failed", message: error });
+          dispatch({ type: "optimization/failed", requestId: message.request_id, message: error });
         }
       }
       // Ignore stale or unrelated errors; they must not terminate another
@@ -131,7 +136,7 @@ export default function PythonIntegrationPanel() {
         if (isRecord(mapPayload)) {
           dispatch({ type: "network/map-updated", mapPayload });
         }
-        dispatch({ type: "optimization/completed", summary: message.payload as OptimizationSummary });
+        dispatch({ type: "optimization/completed", requestId: message.request_id, summary: message.payload as OptimizationSummary });
       } else {
         if (message.request_id !== pendingNetworkRequestRef.current) return;
         pendingNetworkRequestRef.current = null;
@@ -359,6 +364,7 @@ export default function PythonIntegrationPanel() {
       }
       dispatch({
         type: "optimization/failed",
+        requestId,
         message: error instanceof Error ? error.message : "Could not send optimization request.",
       });
     }
