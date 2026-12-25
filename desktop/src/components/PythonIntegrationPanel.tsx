@@ -18,6 +18,7 @@ export default function PythonIntegrationPanel() {
   const { config, engine, network, optimization } = state;
   const unlistenRef = useRef<(() => void) | null>(null);
   const pendingNetworkRequestRef = useRef<string | null>(null);
+  const pendingNetworkClearRequestRef = useRef<string | null>(null);
   const activeOptimizationRequestRef = useRef<string | null>(null);
   const connected = engine.status === "connected";
   const connecting = engine.status === "connecting" || engine.status === "disconnecting";
@@ -45,7 +46,13 @@ export default function PythonIntegrationPanel() {
     // request. Cancellation state is set before sending the command; allowing
     // a late ACK to mutate state can resurrect "cancelling" after a terminal
     // error/result has already cleared the active request.
-    if (message.type === "ack") return;
+    if (message.type === "ack") {
+      if (message.request_id === pendingNetworkClearRequestRef.current) {
+        pendingNetworkClearRequestRef.current = null;
+        dispatch({ type: "network/cleared" });
+      }
+      return;
+    }
     if (message.type === "protocol_error") {
       dispatch({ type: "engine/failed", message: String(message.payload.message ?? "IPC protocol error.") });
       return;
@@ -54,6 +61,9 @@ export default function PythonIntegrationPanel() {
       const error = String(message.payload.message ?? "Python operation failed.");
       if (message.request_id && message.request_id === pendingNetworkRequestRef.current) {
         pendingNetworkRequestRef.current = null;
+        dispatch({ type: "network/failed", message: error });
+      } else if (message.request_id && message.request_id === pendingNetworkClearRequestRef.current) {
+        pendingNetworkClearRequestRef.current = null;
         dispatch({ type: "network/failed", message: error });
       } else if (message.request_id && message.request_id === activeOptimizationRequestRef.current) {
         activeOptimizationRequestRef.current = null;
@@ -105,6 +115,7 @@ export default function PythonIntegrationPanel() {
         handleMessage,
         () => {
           pendingNetworkRequestRef.current = null;
+          pendingNetworkClearRequestRef.current = null;
           activeOptimizationRequestRef.current = null;
           dispatch({ type: "engine/disconnected", message: "Python adapter process exited." });
         },
@@ -149,6 +160,22 @@ export default function PythonIntegrationPanel() {
       dispatch({
         type: "network/failed",
         message: error instanceof Error ? error.message : "Could not send network request.",
+      });
+    }
+  };
+
+  const clearNetwork = async () => {
+    if (!connected || busy || !network.summary || network.status !== "loaded") return;
+    const requestId = crypto.randomUUID();
+    pendingNetworkClearRequestRef.current = requestId;
+    dispatch({ type: "network/clearing" });
+    try {
+      await sendAdapterMessage("unload_network", {}, requestId);
+    } catch (error) {
+      pendingNetworkClearRequestRef.current = null;
+      dispatch({
+        type: "network/failed",
+        message: error instanceof Error ? error.message : "Could not unload the network.",
       });
     }
   };
@@ -244,7 +271,10 @@ export default function PythonIntegrationPanel() {
     </div>
 
     <label>Network INP path<input value={config.inpPath} onChange={event => dispatch({ type: "config/updated", field: "inpPath", value: event.target.value })} placeholder="C:/project/network.inp"/></label>
-    <button type="button" className="secondary" onClick={loadNetwork} disabled={!connected || busy || network.status === "loading"}>Load network and map</button>
+    <div className="engine-actions">
+      <button type="button" className="secondary" onClick={loadNetwork} disabled={!connected || busy || network.status === "loading" || network.status === "clearing"}>Load network and map</button>
+      <button type="button" className="secondary" onClick={clearNetwork} disabled={!connected || busy || !network.summary || network.status !== "loaded"}>Clear network</button>
+    </div>
     {network.summary && <div className="engine-progress"><b>{network.summary.name}</b><span>{network.summary.nodeCount} nodes · {network.summary.pipeCount} pipes</span><small>{network.summary.path}</small></div>}
 
     <div className="engine-divider"/>
