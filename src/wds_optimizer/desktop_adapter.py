@@ -21,6 +21,27 @@ MAX_ERROR_CHARS = 4000
 SUPPORTED_REQUESTS = {"list_algorithms", "load_network", "unload_network", "run_optimization", "cancel", "shutdown"}
 
 
+def _resolve_fixed_pipe_ids(pipe_names: list[str], requested: object) -> list[int]:
+    """Translate explicit pipe IDs from the desktop UI to API zero-based indices."""
+    if requested is None:
+        return []
+    if not isinstance(requested, list):
+        raise ProtocolError("fixed_pipe_ids must be an array of pipe IDs.")
+    if len(requested) > len(pipe_names):
+        raise ProtocolError("fixed_pipe_ids contains more entries than the network has pipes.")
+    if any(not isinstance(item, str) or not item or len(item) > 512 for item in requested):
+        raise ProtocolError("Every fixed pipe ID must be a non-empty string.")
+    if len(set(requested)) != len(requested):
+        raise ProtocolError("fixed_pipe_ids must not contain duplicate pipe IDs.")
+    index_by_name = {name: index for index, name in enumerate(pipe_names)}
+    unknown = [name for name in requested if name not in index_by_name]
+    if unknown:
+        raise ProtocolError(
+            "Unknown fixed pipe ID(s) for the loaded network: " + ", ".join(unknown[:8])
+        )
+    return sorted(index_by_name[name] for name in requested)
+
+
 class ProtocolError(ValueError):
     """Invalid or unsupported desktop IPC message."""
 
@@ -352,12 +373,19 @@ class Adapter:
                     raise ProtocolError(f"{name} must be an integer >= {minimum}.")
                 return value
 
+            network_for_run = load_network_isolated(inp_path)
+            pipe_names_for_run = list(network_for_run.pipe_name_list)
+            if "fixed_pipe_ids" in payload and "fixed_pipes" in payload:
+                raise ProtocolError("Use fixed_pipe_ids; fixed_pipes is reserved for the lower-level API.")
+            fixed_pipe_indices = _resolve_fixed_pipe_ids(
+                pipe_names_for_run, payload.get("fixed_pipe_ids", [])
+            )
             from wds_optimizer.hydraulics.units import pressure_to_si, velocity_to_si
             constraint_units = payload.get("constraint_units", "network")
             if constraint_units not in ("network", "si"):
                 raise ProtocolError("constraint_units must be 'network' or 'si'.")
             if constraint_units == "network":
-                source_units = detect_network_units(load_network_isolated(inp_path))
+                source_units = detect_network_units(network_for_run)
                 constraints = {key: dict(value) for key, value in constraints.items()}
                 for key in ("Pmin", "Pmax"):
                     if constraints[key]["enabled"]:
@@ -377,7 +405,7 @@ class Adapter:
                 ns=integer("ns", 20, 4),
                 max_gen=integer("max_gen", 20, 5),
                 constraints=constraints,
-                fixed_pipes=payload.get("fixed_pipes", []),
+                fixed_pipes=fixed_pipe_indices,
                 constraint_policy=payload.get("constraint_policy", "deb_prefers"),
                 algorithm_params=payload.get("algorithm_params", {}),
             )
@@ -399,7 +427,7 @@ class Adapter:
                     "before running again."
                 )
 
-            wn = load_network_isolated(request.inp_path)
+            wn = network_for_run
             units = detect_network_units(wn)
             junction_names = list(wn.junction_name_list)
             pipe_names = list(wn.pipe_name_list)
