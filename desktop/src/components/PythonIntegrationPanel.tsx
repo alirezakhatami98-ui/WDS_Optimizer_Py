@@ -208,7 +208,7 @@ export default function PythonIntegrationPanel() {
       dispatch({ type: "optimization/failed", message: "Load a valid network before running optimization." });
       return;
     }
-    if (!config.inpPath.trim() || !config.diameterPath.trim() || !config.costPath.trim()) {
+    if (!network.summary.path.trim() || !config.diameterPath.trim() || !config.costPath.trim()) {
       dispatch({ type: "optimization/failed", message: "Enter the INP, D.txt and Cost.txt file paths." });
       return;
     }
@@ -227,7 +227,7 @@ export default function PythonIntegrationPanel() {
       activeOptimizationRequestRef.current = requestId;
       dispatch({ type: "optimization/started", requestId });
       await sendAdapterMessage("run_optimization", {
-        inp_path: config.inpPath.trim(),
+        inp_path: network.summary.path,
         d_path: config.diameterPath.trim(),
         cost_path: config.costPath.trim(),
         algorithms: [config.algorithm],
