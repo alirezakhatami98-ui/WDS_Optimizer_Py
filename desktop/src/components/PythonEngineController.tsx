@@ -38,7 +38,6 @@ export function PythonEngineController({ children }: PropsWithChildren) {
   const activeOptimizationRequestRef = useRef<string | null>(null);
   const fatalProtocolErrorRef = useRef(false);
   const connected = engine.status === "connected";
-  const connecting = engine.status === "connecting" || engine.status === "disconnecting";
   const busy = optimization.status === "accepted" || optimization.status === "running" || optimization.status === "cancelling";
 
   useEffect(() => () => unlistenRef.current?.(), []);
@@ -389,7 +388,7 @@ export function PythonEngineController({ children }: PropsWithChildren) {
     if (!optimization.activeRequestId) return;
     // Transition before sending: the worker may finish and emit its terminal
     // event as soon as the adapter receives the cancel command.
-    dispatch({ type: "optimization/cancelling" });
+    dispatch({ type: "optimization/cancelling", requestId: optimization.activeRequestId });
     try {
       await sendAdapterMessage("cancel", { target_request_id: optimization.activeRequestId });
     } catch (error) {
@@ -397,6 +396,7 @@ export function PythonEngineController({ children }: PropsWithChildren) {
       // the user can retry cancellation and so terminal events remain matched.
       dispatch({
         type: "optimization/cancel-failed",
+        requestId: optimization.activeRequestId,
         message: error instanceof Error ? error.message : "Could not send cancellation.",
       });
     }
