@@ -107,6 +107,7 @@ def build_snapshot(
             "sade_fmin", "sade_fmax", "sade_crmin", "sade_crmax",
             "sade_conv", "sade_tol", "sade_stag",
             "constraint_policy",   # ← NEW
+            "algorithm_params",
         )},
         "problem": {
             "pipe_names":     list(problem_snapshot["pipe_names"]),
