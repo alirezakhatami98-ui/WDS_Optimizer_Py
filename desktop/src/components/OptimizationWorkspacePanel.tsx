@@ -11,8 +11,17 @@ export default function OptimizationWorkspacePanel() {
   const canRun = engine.status === "connected" && network.status === "loaded" &&
     Boolean(network.summary) && state.algorithmCatalogStatus === "ready" &&
     Boolean(selectedAlgorithm) && !busy;
-  const update = (field: keyof typeof config, value: string | boolean | string[]) =>
+  const update = (field: keyof typeof config, value: string | boolean | string[]) => {
     dispatch({ type: "config/updated", field, value });
+    if (field === "algorithm" && typeof value === "string") {
+      const algorithm = state.algorithmCatalog.find(item => item.id === value);
+      if (algorithm) dispatch({
+        type: "config/updated",
+        field: "constraintPolicy",
+        value: algorithm.constraint_policy,
+      });
+    }
+  };
   const updateParameter = (key: string, value: string | number | boolean) =>
     dispatch({ type: "algorithm-param/updated", algorithmId: config.algorithm, key, value });
   const request = (action: "run" | "cancel") =>
