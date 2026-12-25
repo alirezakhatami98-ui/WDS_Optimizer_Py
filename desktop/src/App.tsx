@@ -31,8 +31,7 @@ function EditorPanel(_props: IDockviewPanelProps) {
   return <section className="editor-panel">
     <div className="editor-toolbar"><div><span className="eyebrow">PYTHON EDITOR</span><strong>sample_algorithm.py</strong></div><span className="editor-file-state">Demonstration file · not saved</span></div>
     <div className="editor-body"><Suspense fallback={<div className="editor-loading">Loading Python editor…</div>}><CodeEditor value={code} onChange={setCode}/></Suspense></div>
-    <div className="editor-footer"><span>Python 3 · UTF-8</span><span>{code.split("
-").length} lines</span><span>Local editor preview</span></div>
+    <div className="editor-footer"><span>Python 3 · UTF-8</span><span>{code.split("\\n").length} lines</span><span>Local editor preview</span></div>
   </section>;
 }
 function MapPanel(_props: IDockviewPanelProps) {
