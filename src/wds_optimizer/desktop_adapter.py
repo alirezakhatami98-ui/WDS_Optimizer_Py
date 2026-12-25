@@ -18,7 +18,7 @@ from typing import Any
 PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 16 * 1024 * 1024
 MAX_ERROR_CHARS = 4000
-SUPPORTED_REQUESTS = {"load_network", "run_optimization", "cancel", "shutdown"}
+SUPPORTED_REQUESTS = {"load_network", "unload_network", "run_optimization", "cancel", "shutdown"}
 
 
 class ProtocolError(ValueError):
@@ -373,6 +373,18 @@ class Adapter:
                     self._cancel_event.set()
                 self._stopping = True
             self.emit("ack", request_id, {"shutting_down": True})
+            return
+
+        if kind == "unload_network":
+            with self._state_lock:
+                optimization_active = self._active_request_id is not None
+                if not optimization_active:
+                    self._loaded_network_path = None
+                    self._loaded_network_digest = None
+            if optimization_active:
+                self._error(request_id, "BUSY", "Cannot unload the network while optimization is running.")
+            else:
+                self.emit("ack", request_id, {"network_unloaded": True})
             return
 
         if kind == "load_network":
