@@ -11,7 +11,7 @@ export default function OptimizationWorkspacePanel() {
   const canRun = engine.status === "connected" && network.status === "loaded" &&
     Boolean(network.summary) && state.algorithmCatalogStatus === "ready" &&
     Boolean(selectedAlgorithm) && !busy;
-  const update = (field: keyof typeof config, value: string | boolean | string[]) => {
+  const update = <K extends keyof typeof config,>(field: K, value: typeof config[K]) => {
     dispatch({ type: "config/updated", field, value });
     if (field === "algorithm" && typeof value === "string") {
       const algorithm = state.algorithmCatalog.find(item => item.id === value);
