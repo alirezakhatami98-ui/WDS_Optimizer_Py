@@ -272,19 +272,13 @@ export default function PythonIntegrationPanel() {
     }
   };
 
-  const progressText = optimization.progress
-    ? String(optimization.progress.Algorithm ?? config.algorithm) +
-      " · generation " + String(optimization.progress.Generation ?? "—") +
-      "/" + String(optimization.progress.MaxGenerations ?? config.generations)
-    : "No active progress event.";
-
-  const statusMessage = engine.status === "error"
-    ? engine.message
-    : optimization.status === "cancelled"
-      ? "Optimization cancelled."
-      : optimization.error ?? network.error ??
-        (network.status === "loading" ? "Loading network…" :
-          network.status === "clearing" ? "Clearing active network…" : engine.message);
+  useEffect(() => {
+    const command = optimization.command;
+    if (!command) return;
+    dispatch({ type: "optimization/command-cleared", id: command.id });
+    if (command.action === "run") void runOptimization();
+    else void cancel();
+  }, [optimization.command]);
 
   return <section className="python-integration-panel">
     <div className="eyebrow">PYTHON ENGINE · M5</div>
@@ -304,29 +298,6 @@ export default function PythonIntegrationPanel() {
     </div>
     {network.summary && <div className="engine-progress"><b>{network.summary.name}</b><span>{network.summary.nodeCount} nodes · {network.summary.pipeCount} pipes</span><small>{network.summary.path}</small></div>}
 
-    <div className="engine-divider"/>
-    <div className="eyebrow">OPTIMIZATION INPUTS</div>
-    <label>Diameter options (D.txt)<input value={config.diameterPath} onChange={event => dispatch({ type: "config/updated", field: "diameterPath", value: event.target.value })} placeholder="C:/project/D.txt"/></label>
-    <label>Pipe costs (Cost.txt)<input value={config.costPath} onChange={event => dispatch({ type: "config/updated", field: "costPath", value: event.target.value })} placeholder="C:/project/Cost.txt"/></label>
-    <div className="engine-grid">
-      <label>Algorithm<select value={config.algorithm} onChange={event => dispatch({ type: "config/updated", field: "algorithm", value: event.target.value })}><option>GA</option><option>PSO</option><option>DE</option><option>SADE</option></select></label>
-      <label>D.txt unit<select value={config.diameterUnit} onChange={event => dispatch({ type: "config/updated", field: "diameterUnit", value: event.target.value })}><option value="mm">mm</option><option value="in">in</option></select></label>
-      <label>Population<input type="number" min="4" value={config.population} onChange={event => dispatch({ type: "config/updated", field: "population", value: event.target.value })}/></label>
-      <label>Generations<input type="number" min="5" value={config.generations} onChange={event => dispatch({ type: "config/updated", field: "generations", value: event.target.value })}/></label>
-      <label>Seed<input type="number" min="0" value={config.seed} onChange={event => dispatch({ type: "config/updated", field: "seed", value: event.target.value })}/></label>
-    </div>
-    <div className="engine-actions">
-      <button type="button" onClick={runOptimization} disabled={!connected || busy || network.status !== "loaded"}>Run optimization</button>
-      <button type="button" className="secondary" onClick={cancel} disabled={!busy || !optimization.activeRequestId}>Cancel</button>
-    </div>
 
-    <div className="engine-status" role="status">{statusMessage}</div>
-    <div className="engine-progress"><b>Progress</b><span>{progressText}</span></div>
-    {optimization.summary && <div className="engine-result">
-      <b>Best result</b>
-      <span>{optimization.summary.best_algorithm} · run {optimization.summary.best_run_index}</span>
-      <strong>{typeof optimization.summary.best_cost === "number" ? optimization.summary.best_cost.toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—"}</strong>
-      <span>{optimization.summary.feasible ? "Feasible" : "Not feasible"} · {Number(optimization.summary.elapsed_seconds ?? 0).toFixed(2)} s</span>
-    </div>}
   </section>;
 }
