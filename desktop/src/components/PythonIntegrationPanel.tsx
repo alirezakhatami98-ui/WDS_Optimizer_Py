@@ -30,6 +30,7 @@ export default function PythonIntegrationPanel() {
   const failAdapter = (message: string) => {
     if (fatalProtocolErrorRef.current) return;
     fatalProtocolErrorRef.current = true;
+    dispatch({ type: "engine/disconnecting" });
     pendingNetworkRequestRef.current = null;
     pendingNetworkClearRequestRef.current = null;
     activeOptimizationRequestRef.current = null;
