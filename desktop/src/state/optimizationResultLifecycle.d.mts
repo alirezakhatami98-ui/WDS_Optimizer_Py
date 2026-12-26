@@ -1,10 +1,12 @@
 type OptimizationResultState<TResult, TSummary> = {
   status: string;
   activeRequestId: string | null;
+  progress: unknown;
   summary: TSummary | null;
   result: TResult | null;
   selectedResultRunId: string | null;
-  [key: string]: unknown;
+  error: string | null;
+  command: unknown;
 };
 
 export function clearOptimizationResult<
@@ -12,7 +14,6 @@ export function clearOptimizationResult<
     summary: unknown;
     result: unknown;
     selectedResultRunId: string | null;
-    [key: string]: unknown;
   },
 >(optimization: T): T;
 
