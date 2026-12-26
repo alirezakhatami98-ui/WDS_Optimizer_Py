@@ -1,0 +1,189 @@
+import { useMemo, useState } from "react";
+import { useAppState, type OptimizationRunResult } from "../state/AppState";
+import "./ResultsAnalysisPanel.css";
+
+type StatusGroup = "Success" | "Partial" | "Failed" | "Cancelled" | "NotStarted" | "Other";
+type SortKey = "algorithm" | "run_index" | "seed" | "status" | "feasible" | "cost" | "elapsed_seconds" | "nfe" | "simulations";
+
+function classifyStatus(raw: string): StatusGroup {
+  const value = raw.trim().toLowerCase().replace(/[ _-]+/g, "");
+  if (["success", "succeeded", "complete", "completed"].includes(value)) return "Success";
+  if (value === "partial") return "Partial";
+  if (["failed", "failure", "error"].includes(value)) return "Failed";
+  if (["cancelled", "canceled"].includes(value)) return "Cancelled";
+  if (["notstarted", "pending", "queued"].includes(value)) return "NotStarted";
+  return "Other";
+}
+
+function displayNumber(value: number | null | undefined, digits = 3): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString(undefined, { maximumFractionDigits: digits })
+    : "—";
+}
+
+function statusLabel(run: OptimizationRunResult): string {
+  const group = classifyStatus(run.status);
+  return group === "Other" ? `Unclassified · ${run.status || "unknown"}` : group;
+}
+
+function StatusCount({ label, value }: { label: string; value: number }) {
+  return <div className="results-count"><span>{label}</span><strong>{value.toLocaleString()}</strong></div>;
+}
+
+export default function ResultsAnalysisPanel() {
+  const { state, dispatch } = useAppState();
+  const result = state.optimization.result;
+  const [filter, setFilter] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("run_index");
+  const [sortAscending, setSortAscending] = useState(true);
+  const runs = result?.runs ?? [];
+  const selectedRun = runs.find(run => run.id === state.optimization.selectedResultRunId) ?? null;
+
+  const counts = useMemo(() => {
+    const initial: Record<StatusGroup, number> = {
+      Success: 0, Partial: 0, Failed: 0, Cancelled: 0, NotStarted: 0, Other: 0,
+    };
+    for (const run of runs) initial[classifyStatus(run.status)] += 1;
+    const requested = result?.experiment.requested_run_count ?? runs.length;
+    const notStarted = Math.max(0, requested - runs.length);
+    initial.NotStarted += notStarted;
+    return { ...initial, requested, recorded: runs.length };
+  }, [runs, result?.experiment.requested_run_count]);
+
+  const totals = useMemo(() => {
+    const valid = (value: number) => Number.isFinite(value) && value >= 0;
+    const nfeValues = runs.map(run => run.nfe).filter(valid);
+    const simulationValues = runs.map(run => run.simulations).filter(valid);
+    return {
+      nfe: nfeValues.length ? nfeValues.reduce((sum, value) => sum + value, 0) : null,
+      simulations: simulationValues.length ? simulationValues.reduce((sum, value) => sum + value, 0) : null,
+    };
+  }, [runs]);
+
+  const visibleRuns = useMemo(() => {
+    const query = filter.trim().toLowerCase();
+    const filtered = runs.filter(run => !query || [
+      run.algorithm, String(run.run_index), String(run.seed), run.status,
+      run.error, run.cost === null ? "" : String(run.cost),
+    ].join(" ").toLowerCase().includes(query));
+    const compare = (a: OptimizationRunResult, b: OptimizationRunResult) => {
+      const left = a[sortKey];
+      const right = b[sortKey];
+      if (left === null || left === undefined) return right === null || right === undefined ? 0 : 1;
+      if (right === null || right === undefined) return -1;
+      if (typeof left === "number" && typeof right === "number") return left - right;
+      return String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: "base" });
+    };
+    return filtered.sort((a, b) => (sortAscending ? 1 : -1) * compare(a, b));
+  }, [runs, filter, sortKey, sortAscending]);
+
+  const changeSort = (key: SortKey) => {
+    if (sortKey === key) setSortAscending(value => !value);
+    else { setSortKey(key); setSortAscending(true); }
+  };
+  const sortMark = (key: SortKey) => sortKey === key ? (sortAscending ? " ↑" : " ↓") : "";
+
+  if (!result) {
+    const legacy = state.optimization.summary;
+    return <section className="results-panel">
+      <header className="results-header">
+        <div><div className="eyebrow">M8 · RESULTS</div><h2>Results &amp; Analysis</h2><p>Experiment overview and per-run inspection.</p></div>
+        <span className="results-state">{state.optimization.status}</span>
+      </header>
+      {legacy ? <div className="results-empty">
+        <strong>Legacy result received</strong>
+        <p>This result was produced by the M7 compatibility path. The summary is available, but this run did not include the M8 experiment DTO and cannot populate the run explorer.</p>
+        <p>Best algorithm: {legacy.best_algorithm ?? "—"} · Best run: {legacy.best_run_index ?? "—"} · Cost: {displayNumber(legacy.best_cost)}</p>
+      </div> : <div className="results-empty">
+        <strong>{state.optimization.status === "running" || state.optimization.status === "accepted" || state.optimization.status === "cancelling" ? "Optimization in progress" : "No experiment results yet"}</strong>
+        <p>{state.optimization.error ?? "Run an optimization from Optimization Workspace. Completed experiment results will appear here."}</p>
+      </div>}
+    </section>;
+  }
+
+  return <section className="results-panel">
+    <header className="results-header">
+      <div><div className="eyebrow">M8 · RESULTS</div><h2>Results &amp; Analysis</h2>
+        <p title={result.experiment.id}>{result.experiment.algorithms.join(", ") || "Experiment"} · {new Date(result.experiment.timestamp).toLocaleString()}</p>
+      </div>
+      <span className="results-state">{state.optimization.status}</span>
+    </header>
+
+    <section className="results-overview">
+      <div className="results-best">
+        <span className="results-kicker">EXPERIMENT BEST</span>
+        <strong>{displayNumber(result.best_run.cost)}</strong>
+        <span>{result.best_run.algorithm} · Run {result.best_run.run_index}</span>
+        <div className="results-flags">
+          <span className={result.best_run.feasible ? "is-good" : "is-warning"}>Feasibility: {result.best_run.feasible ? "Feasible" : "Infeasible"}</span>
+          <span className={result.best_run.hydraulics_converged ? "is-good" : "is-warning"}>Hydraulics: {result.best_run.hydraulics_converged ? "Converged" : "Not converged"}</span>
+        </div>
+      </div>
+      <div className="results-meta">
+        <div><span>Experiment elapsed</span><strong>{displayNumber(result.experiment.elapsed_seconds)} s</strong></div>
+        <div><span>Requested runs</span><strong>{counts.requested}</strong></div>
+        <div><span>Evaluations (sum)</span><strong>{displayNumber(totals.nfe, 0)}</strong></div>
+        <div><span>Hydraulic simulations (sum)</span><strong>{displayNumber(totals.simulations, 0)}</strong></div>
+      </div>
+    </section>
+
+    <section className="results-counts" aria-label="Run outcome counts">
+      <StatusCount label="Success" value={counts.Success}/>
+      <StatusCount label="Partial" value={counts.Partial}/>
+      <StatusCount label="Failed" value={counts.Failed}/>
+      <StatusCount label="Cancelled" value={counts.Cancelled}/>
+      <StatusCount label="Not started" value={counts.NotStarted}/>
+      {counts.Other > 0 && <StatusCount label="Unclassified" value={counts.Other}/>}
+    </section>
+
+    <section className="results-runs">
+      <div className="results-section-heading"><div><h3>Run explorer</h3><span>{counts.recorded} recorded of {counts.requested} requested</span></div>
+        <input aria-label="Filter runs" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter algorithm, run, seed, status…"/>
+      </div>
+      <div className="results-table-wrap">
+        <table className="results-table">
+          <thead><tr>
+            {([
+              ["algorithm", "Algorithm"], ["run_index", "Run"], ["seed", "Seed"], ["status", "Status"],
+              ["feasible", "Feasible"], ["cost", "Cost"], ["elapsed_seconds", "Time (s)"],
+              ["nfe", "NFE"], ["simulations", "Sims"],
+            ] as Array<[SortKey, string]>).map(([key, label]) =>
+              <th key={key}><button type="button" onClick={() => changeSort(key)}>{label}{sortMark(key)}</button></th>
+            )}
+          </tr></thead>
+          <tbody>
+            {visibleRuns.map(run => <tr key={run.id} className={run.id === state.optimization.selectedResultRunId ? "selected" : ""}>
+              <td><button className="results-run-select" type="button" onClick={() => dispatch({ type: "optimization/result-run-selected", runId: run.id })}>{run.algorithm}</button></td>
+              <td>{run.run_index}</td><td>{run.seed}</td>
+              <td><span className={"results-status status-" + classifyStatus(run.status).toLowerCase()}>{statusLabel(run)}</span></td>
+              <td>{run.feasible === null ? "—" : run.feasible ? "Yes" : "No"}</td>
+              <td>{displayNumber(run.cost)}</td><td>{displayNumber(run.elapsed_seconds)}</td>
+              <td>{displayNumber(run.nfe, 0)}</td><td>{displayNumber(run.simulations, 0)}</td>
+            </tr>)}
+            {visibleRuns.length === 0 && <tr><td colSpan={9} className="results-no-rows">No runs match this filter.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section className="results-selected">
+      <div className="results-section-heading"><div><h3>Selected run</h3><span>{selectedRun ? selectedRun.id : "No usable run selected"}</span></div>
+        {selectedRun && selectedRun.id === result.best_run.id && <span className="results-best-tag">Experiment best</span>}
+        {selectedRun && selectedRun.id !== result.best_run.id && <span className="results-alternate-tag">Alternate run</span>}
+      </div>
+      {selectedRun ? <>
+        <div className="results-selected-grid">
+          <div><span>Status</span><strong>{statusLabel(selectedRun)}</strong></div>
+          <div><span>Cost</span><strong>{displayNumber(selectedRun.cost)}</strong></div>
+          <div><span>Feasibility</span><strong>{selectedRun.feasible === null ? "Unavailable" : selectedRun.feasible ? "Feasible" : "Infeasible"}</strong></div>
+          <div><span>Elapsed</span><strong>{displayNumber(selectedRun.elapsed_seconds)} s</strong></div>
+          <div><span>NFE to best</span><strong>{displayNumber(selectedRun.nfe_to_best, 0)}</strong></div>
+          <div><span>Design data</span><strong>{selectedRun.design.status === "available" ? `${selectedRun.design.pipes.length} pipes` : "Unavailable"}</strong></div>
+          <div><span>Convergence</span><strong>{selectedRun.convergence.status === "available" ? `${selectedRun.convergence.values.length} samples` : selectedRun.convergence.status === "empty" ? "Empty" : "Unavailable"}</strong></div>
+        </div>
+        {selectedRun.error && <p className="results-run-error">{selectedRun.error}</p>}
+        {selectedRun.id !== result.best_run.id && <p className="results-note">Hydraulic pressure/velocity arrays and the map payload belong to the experiment-best run ({result.best_run.algorithm}, run {result.best_run.run_index}), not this alternate run. They are intentionally not attributed to the selected run.</p>}
+      </> : <p className="results-note">No run record is available for selection. The experiment may have ended before any run produced a record.</p>}
+    </section>
+  </section>;
+}
