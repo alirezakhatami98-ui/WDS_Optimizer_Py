@@ -96,7 +96,7 @@ export type OptimizationRunResult = {
   };
   convergence: {
     status: "available" | "unavailable" | "empty";
-    x_axis: "sample_index_zero_based";
+    x_axis: string;
     values: Array<number | null>;
   };
 };
