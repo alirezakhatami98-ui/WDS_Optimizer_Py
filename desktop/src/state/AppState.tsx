@@ -136,6 +136,7 @@ export type DesktopOptimizationResult = {
 };
 
 import type { NetworkElementSelection } from "../network/networkTypes";
+import { clearOptimizationResult, completeOptimizationRequest } from "./optimizationResultLifecycle.mjs";
 
 export type NetworkSummary = {
   name: string;
@@ -328,7 +329,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         network: { status: "empty", summary: null, selection: null, error: null },
         optimization: state.optimization.status === "accepted" || state.optimization.status === "running" || state.optimization.status === "cancelling"
           ? { status: "error", activeRequestId: null, progress: null, summary: null, result: null, selectedResultRunId: null, error: "Python adapter disconnected during optimization.", command: null }
-          : { ...state.optimization, result: null, summary: null },
+          : clearOptimizationResult(state.optimization),
       };
     case "engine/failed":
       return { ...state, engine: { status: "error", message: action.message } };
@@ -355,17 +356,19 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         network: { ...state.network, status: "loading", error: null },
+        optimization: clearOptimizationResult(state.optimization),
       };
     case "network/clearing":
       return {
         ...state,
         network: { ...state.network, status: "clearing", error: null },
+        optimization: clearOptimizationResult(state.optimization),
       };
     case "network/cleared":
       return {
         ...state,
         network: { status: "empty", summary: null, selection: null, error: null },
-        optimization: { ...state.optimization, result: null, summary: null },
+        optimization: clearOptimizationResult(state.optimization),
       };
     case "network/loaded":
       return {
@@ -448,25 +451,15 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           error: action.message,
         },
       };
-    case "optimization/completed":
-      if (state.optimization.activeRequestId !== action.requestId) return state;
-      return {
-        ...state,
-        optimization: {
-          status: action.summary.status === "cancelled" ? "cancelled" : "completed",
-          activeRequestId: null,
-          progress: state.optimization.progress,
-          summary: action.summary,
-          result: action.result,
-          selectedResultRunId: action.result?.runs.some(run => run.id === state.optimization.selectedResultRunId)
-            ? state.optimization.selectedResultRunId
-            : action.result?.runs.some(run => run.id === action.result?.best_run.id)
-              ? action.result.best_run.id
-              : null,
-          error: null,
-          command: null,
-        },
-      };
+    case "optimization/completed": {
+      const optimization = completeOptimizationRequest(
+        state.optimization,
+        action.requestId,
+        action.summary,
+        action.result,
+      );
+      return optimization === state.optimization ? state : { ...state, optimization };
+    }
     case "optimization/cancelled":
       if (state.optimization.activeRequestId !== action.requestId) return state;
       return {
