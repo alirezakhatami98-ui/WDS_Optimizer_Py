@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -67,7 +68,7 @@ def validate_archive(archive: Any) -> dict:
     name = _required_text(archive.get("name"), "Archive name", MAX_NAME_CHARS)
     created_at = _required_text(archive.get("created_at"), "Creation timestamp", 64)
     status = archive.get("status")
-    if status not in _VALID_STATUSES:
+    if not isinstance(status, str) or status not in _VALID_STATUSES:
         raise DesktopArchiveError(f"Unsupported archive status: {status!r}.")
     network_name = _required_text(archive.get("network_name"), "Network name", 512)
 
@@ -157,8 +158,16 @@ class DesktopArchiveStore:
         connection.execute("PRAGMA busy_timeout = 10000")
         return connection
 
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -169,7 +178,10 @@ class DesktopArchiveStore:
                 row = connection.execute(
                     "SELECT value FROM app_metadata WHERE key = 'schema_version'"
                 ).fetchone()
-                current = int(row["value"]) if row else 0
+                try:
+                    current = int(row["value"]) if row else 0
+                except (TypeError, ValueError) as exc:
+                    raise DesktopArchiveError("Archive database schema version is corrupt.") from exc
                 if current > DATABASE_SCHEMA_VERSION:
                     raise DesktopArchiveError(
                         f"Archive database schema {current} is newer than supported "
@@ -224,7 +236,7 @@ class DesktopArchiveStore:
         fingerprints_json = _json_bytes(
             item["input_fingerprints"], "Input fingerprints"
         ).decode("utf-8")
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 connection.execute(
@@ -258,7 +270,9 @@ class DesktopArchiveStore:
         """Return metadata only; large snapshot JSON is fetched separately."""
         if not isinstance(query, str) or len(query) > MAX_QUERY_CHARS:
             raise DesktopArchiveError("History search text is too long.")
-        if status is not None and status not in _VALID_STATUSES:
+        if status is not None and (
+            not isinstance(status, str) or status not in _VALID_STATUSES
+        ):
             raise DesktopArchiveError(f"Unsupported history status: {status!r}.")
         if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
             raise DesktopArchiveError(f"History page size must be between 1 and {MAX_PAGE_SIZE}.")
@@ -282,7 +296,7 @@ class DesktopArchiveStore:
             " ORDER BY created_at DESC, id LIMIT ? OFFSET ?"
         )
         params.extend((limit, offset))
-        with self._connect() as connection:
+        with self._connection() as connection:
             rows = connection.execute(sql, params).fetchall()
         result = []
         for row in rows:
@@ -309,7 +323,7 @@ class DesktopArchiveStore:
 
     def get_archive(self, archive_id: str) -> dict:
         archive_id = _required_text(archive_id, "Archive ID", 128)
-        with self._connect() as connection:
+        with self._connection() as connection:
             row = connection.execute(
                 "SELECT * FROM experiments WHERE id = ?", (archive_id,)
             ).fetchone()
@@ -340,7 +354,7 @@ class DesktopArchiveStore:
     def rename_archive(self, archive_id: str, name: str) -> None:
         archive_id = _required_text(archive_id, "Archive ID", 128)
         name = _required_text(name, "Archive name", MAX_NAME_CHARS)
-        with self._connect() as connection:
+        with self._connection() as connection:
             cursor = connection.execute(
                 "UPDATE experiments SET name = ? WHERE id = ?", (name, archive_id)
             )
@@ -349,7 +363,7 @@ class DesktopArchiveStore:
 
     def delete_archive(self, archive_id: str) -> None:
         archive_id = _required_text(archive_id, "Archive ID", 128)
-        with self._connect() as connection:
+        with self._connection() as connection:
             cursor = connection.execute(
                 "DELETE FROM experiments WHERE id = ?", (archive_id,)
             )
