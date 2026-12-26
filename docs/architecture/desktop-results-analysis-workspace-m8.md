@@ -1,6 +1,6 @@
 # Desktop Results & Analysis Workspace — M8
 
-**Status:** M8.1 locally validated; M8.2 run explorer and structured query/autocomplete implementation committed, local validation pending.
+**Status:** M8.1 and the original M8.2 run explorer/query implementation locally validated by the project owner. Multi-algorithm Optimization Workspace support is implemented and awaiting local validation.
 **Base:** `feature/tauri-python-m7-optimization-workspace`
 **Implementation branch:** `feature/tauri-python-m8-results-analysis`
 
@@ -70,10 +70,11 @@ Acceptance: a real optimization result can cross IPC with all supported run reco
 - [x] Allow selecting a run and show its own metrics plus explicit convergence/design availability indicators; clearly distinguish selected run from experiment-best run. Hydraulic arrays/map are explicitly attributed only to the best run. Detailed convergence visualization and engineering tables remain M8.3/M8.4.
 - [x] Default selection is the best run; selection is held in central AppState so hiding/reopening the Dockview panel does not reset it.
 - [ ] Handle experiments with no usable best run, all failed runs, and partial cancellation without crashing or presenting misleading empty states.
-- [x] Result DTO and run explorer support multiple algorithms with a shared run count; Optimization Workspace selection support is being added in this follow-up.
+- [x] Result DTO and run explorer support multiple algorithms with a shared run count.
+- [ ] Verify the desktop can configure and execute multiple selected algorithms with one shared run count and inspect all resulting run records.
 - [ ] Results remain in memory for the current application session only; no persistence/history in M8.
 
-Acceptance: user can inspect all run outcomes, select any usable run, and understand the experiment's aggregate and per-run status without leaving the desktop app. The run explorer and structured query bar are implemented; frontend build and manual acceptance remain pending. The detailed convergence chart and design/hydraulic tables are intentionally deferred to M8.3/M8.4.
+Acceptance: user can inspect all run outcomes, select any usable run, and understand the experiment's aggregate and per-run status without leaving the desktop app. The run explorer and structured query bar are locally validated; desktop multi-algorithm configuration remains pending local validation. The detailed convergence chart and design/hydraulic tables are intentionally deferred to M8.3/M8.4.
 
 ## M8.3 — Convergence and performance analysis
 
