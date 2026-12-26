@@ -12,7 +12,7 @@ const PythonIntegrationPanel = lazy(() => import("./components/PythonIntegration
 const OptimizationWorkspacePanel = lazy(() => import("./components/OptimizationWorkspacePanel"));
 const ResultsAnalysisPanel = lazy(() => import("./components/ResultsAnalysisPanel"));
 const STORAGE_KEY = "wds.desktop.workspace.v1";
-const VERSION = 4;
+const VERSION = 3;
 
 const SAMPLE_PYTHON = `from math import sqrt
 
