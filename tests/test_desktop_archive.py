@@ -11,6 +11,7 @@ from wds_optimizer.persistence.desktop_archive import (
     DATABASE_SCHEMA_VERSION,
     DesktopArchiveError,
     DesktopArchiveStore,
+    default_archive_database_path,
     validate_archive,
 )
 
@@ -143,3 +144,17 @@ def test_pagination_is_bounded(tmp_path):
         store.list_archives(limit=501)
     with pytest.raises(DesktopArchiveError, match="offset"):
         store.list_archives(offset=-1)
+
+
+
+def test_default_database_path_uses_host_app_data_directory(monkeypatch, tmp_path):
+    monkeypatch.setenv("WDS_DESKTOP_DATA_DIR", str(tmp_path))
+    assert default_archive_database_path() == (
+        tmp_path.resolve() / "history" / "desktop-history.sqlite3"
+    )
+
+
+def test_default_database_path_requires_host_configuration(monkeypatch):
+    monkeypatch.delenv("WDS_DESKTOP_DATA_DIR", raising=False)
+    with pytest.raises(DesktopArchiveError, match="WDS_DESKTOP_DATA_DIR"):
+        default_archive_database_path()
