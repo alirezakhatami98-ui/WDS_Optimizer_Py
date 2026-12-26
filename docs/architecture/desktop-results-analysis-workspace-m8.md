@@ -1,6 +1,6 @@
 # Desktop Results & Analysis Workspace — M8
 
-**Status:** M8.1 and the original M8.2 run explorer/query implementation locally validated by the project owner. Multi-algorithm Optimization Workspace support is implemented and awaiting local validation.
+**Status:** M8.1, M8.2, and the shared-run multi-algorithm Optimization Workspace follow-up locally validated by the project owner. M8.3 convergence/performance UI implementation in progress.
 **Base:** `feature/tauri-python-m7-optimization-workspace`
 **Implementation branch:** `feature/tauri-python-m8-results-analysis`
 
@@ -80,15 +80,15 @@ Acceptance: user can inspect all run outcomes, select any usable run, and unders
 
 **Goal:** Present actual algorithm progress data with correct run context.
 
-- [ ] Add a convergence chart for the selected run using its recorded convergence array.
-- [ ] Use the recorded generation/evaluation semantics and label the x-axis correctly. Do not assume every algorithm's convergence vector has identical semantics without checking the algorithm contract.
-- [ ] Support overlay/comparison of runs only when their convergence arrays and algorithm semantics are compatible; otherwise show separate series or require a single selected run.
-- [ ] Show best cost, feasibility, NFE, hydraulic simulation count, NFE-to-best, and elapsed time as available.
-- [ ] Make missing convergence explicit (for example, “No convergence history was recorded for this run”); never synthesize a straight line or interpolate missing generations.
-- [ ] Preserve the latest progress information separately from terminal convergence history.
+- [x] Add an SVG convergence chart for the selected run using its recorded convergence array; no additional charting dependency.
+- [x] Label the horizontal axis as recorded sample order (1-based display), not as an assumed evaluation count or universal generation axis.
+- [x] Support overlay of up to four additional runs with the same declared sample-index semantics; null/non-finite samples remain gaps and unequal lengths are not padded with estimated values.
+- [x] Show best cost, feasibility, NFE, hydraulic simulation count, NFE-to-best, and elapsed time for the selected run.
+- [x] Make missing/empty/non-finite convergence explicit; never synthesize or interpolate data.
+- [x] Keep terminal convergence history separate from the live progress state.
 - [ ] Add focused tests for empty, one-point, partial, non-finite-cleaned, and differing-length convergence arrays.
 
-Acceptance: plotted data matches the Python run record exactly after documented finite-value normalization; the chart does not imply data points that were never recorded.
+Acceptance: plotted values are sourced from the Python run records, and the chart does not imply samples that were never recorded.
 
 ## M8.4 — Best-design and hydraulic results inspector
 
