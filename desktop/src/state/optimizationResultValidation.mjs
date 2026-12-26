@@ -17,8 +17,9 @@ function hasFiniteNumber(value) {
 function validateMeasurement(value) {
   return isRecord(value) &&
     hasString(value.id) &&
-    isFiniteOrNull(value.value) &&
-    ["available", "missing", "invalid"].includes(value.status);
+    (value.status === "available"
+      ? hasFiniteNumber(value.value)
+      : ["missing", "invalid"].includes(value.status) && value.value === null);
 }
 
 /**
@@ -53,8 +54,8 @@ export function validateDesktopOptimizationResult(value) {
         !hasString(run.status) ||
         !(run.feasible === null || typeof run.feasible === "boolean") ||
         !isFiniteOrNull(run.cost) || !isFiniteOrNull(run.elapsed_seconds) ||
-        !hasFiniteNumber(run.nfe) || !hasFiniteNumber(run.simulations) ||
-        !hasFiniteNumber(run.nfe_to_best) || !hasString(run.error) ||
+        !Number.isInteger(run.nfe) || !Number.isInteger(run.simulations) ||
+        !Number.isInteger(run.nfe_to_best) || !hasString(run.error) ||
         !isRecord(run.design) ||
         !["available", "unavailable"].includes(run.design.status) ||
         !Array.isArray(run.design.pipes) ||
@@ -88,7 +89,8 @@ export function validateDesktopOptimizationResult(value) {
   }
   for (const [key, constraint] of Object.entries(value.experiment.constraints)) {
     if (!isRecord(constraint) || typeof constraint.enabled !== "boolean" ||
-        !isFiniteOrNull(constraint.value) || !hasString(constraint.unit)) {
+        !(constraint.enabled ? hasFiniteNumber(constraint.value) : constraint.value === null) ||
+        !hasString(constraint.unit)) {
       return "Optimization result contains malformed constraint metadata.";
     }
   }
