@@ -77,6 +77,7 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 - Expose Pmin, Pmax, Vmin, and Vmax with independent enable toggles, values, and explicit units derived from the loaded network.
 - Validate enabled constraint values and pairwise bounds before sending a request; Python remains the final validator.
 - Expose run count, seed, population, and maximum generations.
+- Desktop multi-algorithm follow-up: select multiple algorithms with one shared run count and common experiment settings; keep algorithm-specific parameters independent.
 - Expose fixed-pipe selection using actual pipe identities from the loaded network inventory; translate identities to the API's documented fixed-pipe representation without relying on users to infer zero-/one-based indices.
 - Expose the selected algorithm's supported constraint policy, defaulting to its metadata declaration.
 - Keep advanced algorithm-specific settings grouped separately from core problem settings.
@@ -103,7 +104,7 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 - Algorithm import/trust management UI (M10).
 - Sensitivity analysis (M11).
 - Full process-tree containment, installer hardening, or general performance optimization (M12).
-- Parallel multi-algorithm experiment orchestration beyond the existing API's supported request semantics.
+- Parallel multi-algorithm experiment orchestration; the desktop submits the existing sequential multi-algorithm experiment contract and does not add parallel execution.
 
 ## Validation and acceptance
 
@@ -113,7 +114,8 @@ Each sub-milestone must add focused automated tests. Final M7 acceptance require
 2. Desktop TypeScript/Vite production build passes.
 3. Rust `cargo check` passes.
 4. Tauri development app launches on Windows.
-5. The user can select the active INP, browse D.txt and Cost.txt, configure constraints/units, choose an algorithm, edit its declared parameters, configure runs/seed/population/generations/fixed pipes/policy, and start optimization.
+5. The user can select the active INP, browse D.txt and Cost.txt, configure constraints/units, select one or more algorithms, edit each selected algorithm's parameters independently, configure one shared run count/seed/population/generations/fixed pipes/policy, and start optimization.
+6. For N selected algorithms and R runs, the experiment executes exactly N × R runs, using the same generated seed at each run index across algorithms.
 6. Invalid form values are caught before submission with actionable messages; the adapter/API independently rejects invalid requests.
 7. Progress updates are correlated to the active request; cancellation followed by a new run works and never leaves Run/Cancel stuck disabled.
 8. Successful results update the network map and show a coherent best-run/per-run summary.
