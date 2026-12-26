@@ -1,0 +1,135 @@
+# Desktop Persistence, History & Reports — M9
+
+**Status:** Architecture baseline; implementation not started.
+**Base:** `feature/tauri-python-m8-results-stabilization`
+**Implementation branch:** `feature/tauri-python-m9-persistence`
+
+## Objective
+
+Make desktop experiments durable across application restarts, browsable as a history, reopenable without rerunning optimization, and exportable as reproducible artifacts.
+
+M9 is a persistence and presentation milestone. It must not change optimizer algorithms, hydraulic calculations, feasibility rules, or best-run selection.
+
+## Existing capabilities to reuse
+
+The Python codebase already contains substantial persistence/reporting primitives:
+
+- `OptimizationResult.to_json(include_inputs=True)` builds a versioned, self-contained JSON snapshot and can embed the exact INP, diameter, and cost input contents.
+- `wds_optimizer.persistence.snapshot` provides snapshot construction, JSON save/load, and `restore_experiment`.
+- `wds_optimizer.history` provides `HistoryEntry`, stable entry IDs, automatic naming, JSON serialization, and single-entry/history load-save functions.
+- `OptimizationResult.to_csv()` and `to_excel()` produce run-level exports.
+- `OptimizationResult.to_report_zip()` produces the full report bundle, but report generation requires the optional Matplotlib dependency (`wds-optimizer[report]`).
+
+These are the compatibility baseline, not a reason to duplicate the Python data model in TypeScript. Before implementing a desktop persistence operation, extend or adapt these primitives where possible and add contract tests around any new behavior.
+
+## Architecture decisions
+
+1. **Python owns scientific serialization and restoration.** React must not reconstruct an optimizer result from presentation DTO fields. The desktop adapter translates versioned IPC requests and responses; it does not recalculate scientific data.
+2. **Use SQLite from Python's standard library for the local history catalog.** This avoids a new native/Rust database dependency and gives atomic transactions, indexed history queries, and schema migrations. SQLite stores immutable experiment snapshot JSON plus indexed metadata; it is not a second scientific source of truth.
+3. **Keep portable snapshots as JSON.** The existing snapshot format remains the interchange format for explicit save/open and future sharing. The local SQLite catalog is the desktop's searchable history, not a proprietary replacement for portable snapshots.
+4. **Use the Tauri application-data directory.** The Rust host resolves the platform app-data directory and passes it to the Python adapter through a dedicated environment variable. The adapter must not infer the persistent location from the process working directory. Development and packaged modes must use the same path contract.
+5. **Archive the exact input provenance.** A stored experiment must preserve input contents (or clearly record that embedding was declined/unavailable), original display paths, and SHA-256 fingerprints. Reopening must never silently substitute a different file found at the old path.
+6. **Validate on write and read.** Enforce snapshot schema/version, bounded payload sizes, safe JSON, valid IDs, and input digest consistency. Unknown future versions must fail with an actionable diagnostic; never partially load them.
+7. **Make writes crash-safe.** SQLite writes use transactions. Snapshot export to a user-selected path uses a temporary sibling file, flush/close, then atomic replacement where supported. Never report success before the write completes.
+8. **Do not silently delete history.** Delete is an explicit user action with confirmation. Rename changes display metadata only; stored scientific data remains immutable.
+9. **Reports remain optional.** CSV and XLSX use existing Python export methods. ZIP report generation is exposed only when the optional reporting dependency is available; missing Matplotlib yields a clear install/build diagnostic and must not break the rest of the app.
+10. **No automatic cloud sync or telemetry.** M9 data remains local unless the user explicitly exports a portable file.
+
+## Data model baseline
+
+The local catalog should use a small, versioned schema. Initial logical entities:
+
+- `experiments`: stable experiment ID, display name, creation timestamp, terminal status, network name, input fingerprints, algorithms, requested/completed run counts, best-run summary, snapshot schema version, and immutable snapshot JSON.
+- `app_metadata`: database schema version and migration metadata.
+
+Avoid storing duplicate per-run scientific columns unless required for indexed filtering. The snapshot JSON remains canonical; metadata columns are a query index and must be derivable/checked against the snapshot.
+
+The exact schema, indexes, retention behavior, and migration policy must be finalized in M9.1 tests before UI work begins.
+
+## M9.1 — Persistence contract and storage foundation
+
+**Goal:** Establish a durable, testable storage boundary before wiring UI.
+
+- [ ] Inspect and document the existing snapshot/history formats and backward-compatibility constraints.
+- [ ] Define a versioned desktop archive envelope that carries the full Python snapshot, source-input fingerprints, and desktop metadata without modifying scientific values.
+- [ ] Implement a standard-library SQLite repository with schema versioning, transactional insert/update/delete, indexed list/search, and bounded snapshot reads.
+- [ ] Resolve the persistent data directory from the Tauri host and pass it to the adapter in both development and packaged modes.
+- [ ] Add atomic portable snapshot save and validated snapshot open operations.
+- [ ] Add tests for first-run DB creation, reopen after process restart, duplicate IDs, rename, delete, corrupt/truncated rows, unknown schema versions, migration, and failed-write rollback.
+- [ ] Add tests proving embedded inputs are byte/content-identical to the files used for the experiment and that missing/changed external paths are never silently substituted.
+
+Acceptance: storage can create, close, reopen, query, and validate experiment archives without a live optimization process; failed operations leave the previous durable state intact.
+
+## M9.2 — Automatic experiment history
+
+**Goal:** Preserve each terminal experiment and make prior results inspectable.
+
+- [ ] Archive completed and user-cancelled experiments automatically after the terminal result has passed DTO validation.
+- [ ] Record execution failures with request/config metadata and diagnostics even when no usable result snapshot exists; distinguish these from result-bearing experiments.
+- [ ] Add a History panel with search, sort, status, date, algorithm, and network filters.
+- [ ] Support rename and explicit delete with confirmation.
+- [ ] Open a historical experiment into Results Analysis without rerunning optimization.
+- [ ] Preserve the current live experiment when merely browsing history; define explicit behavior when switching the active displayed result.
+- [ ] Show source-input availability and fingerprint status; never imply an archived result is reproducible if required inputs are absent.
+- [ ] Test restart persistence, empty history, large history, corrupt record isolation, and historical/live selection boundaries.
+
+Acceptance: after closing and reopening the desktop app, the user can find and inspect a prior result with the same run records, convergence, design, hydraulic values, units, and provenance.
+
+## M9.3 — Portable snapshots and project handoff
+
+**Goal:** Allow users to save, reopen, and transfer experiments independently of the local history database.
+
+- [ ] Save the selected experiment as a portable versioned JSON snapshot using the established Python snapshot contract.
+- [ ] Open supported existing snapshot versions and migrate them through explicit, tested compatibility adapters.
+- [ ] Use native file dialogs and actionable validation errors for open/save.
+- [ ] Preserve embedded input contents and verify their fingerprints on open.
+- [ ] If a snapshot has no embedded inputs, ask the user to locate each missing input explicitly; verify fingerprints before treating them as the original source.
+- [ ] Never overwrite an existing file without explicit confirmation.
+- [ ] Test round-trip fidelity for run records, seeds, convergence, best-run identity, designs, hydraulics, constraints, units, and inputs.
+
+Acceptance: save → close app → open snapshot restores the same inspectable scientific result without rerunning the optimizer or relying on stale absolute paths.
+
+## M9.4 — Exports and reproducibility reports
+
+**Goal:** Expose the existing Python export formats from the desktop.
+
+- [ ] Export all runs to CSV.
+- [ ] Export summary and per-algorithm sheets to XLSX.
+- [ ] Generate the existing ZIP report with figures and data when the reporting extra is installed.
+- [ ] Make report availability discoverable and provide a clear diagnostic when Matplotlib is unavailable.
+- [ ] Ensure exports can target a historical experiment, not only the current live run.
+- [ ] Use native save dialogs, safe filenames, and atomic writes.
+- [ ] Test exported files for non-empty content, expected members/sheets/columns, Unicode paths, and failure cleanup.
+
+Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the full ZIP report for a selected historical or current experiment.
+
+## M9.5 — Integration and stabilization
+
+- [ ] Verify automatic history insertion for success, partial completion, and cancellation.
+- [ ] Verify execution failures are represented without fabricating a result.
+- [ ] Verify history survives application and operating-system restarts.
+- [ ] Verify opening a historical result does not mutate the live network or trigger a new optimization.
+- [ ] Verify current and historical experiment selection cannot become cross-attributed.
+- [ ] Verify portable snapshot round-trip and backward compatibility.
+- [ ] Verify CSV, XLSX, and optional ZIP exports for both current and historical results.
+- [ ] Run focused Python persistence/adapter tests, full Python suite, frontend tests/build, Rust cargo check, and Windows Tauri manual acceptance.
+- [ ] Update architecture docs and acceptance checklist.
+
+## Explicitly out of scope
+
+- Cloud synchronization, accounts, remote databases, collaboration, and telemetry.
+- Automatic discovery or relocation of source files.
+- Re-execution of historical experiments from the history panel (loading configuration for a new run may be considered later).
+- Scientific algorithm, solver, objective, constraint, or result-selection changes.
+- Full project workspace/session layout persistence unless separately approved; M9 archives experiments and portable snapshots, not arbitrary Dockview layouts.
+- Advanced cross-experiment statistical comparison (M11).
+- Plugin import/trust management (M10).
+
+## Validation principles
+
+- The persisted snapshot, not the UI summary, is the source of truth.
+- A historical result must be read-only; editing a configuration and running again creates a new experiment.
+- Best-run hydraulic arrays retain their explicit run attribution from M8.
+- Missing, invalid, unavailable, or non-converged values remain explicit after save/load.
+- Any schema migration must be deterministic, tested, and non-destructive.
+- No silent data loss, silent input substitution, or silent scientific-value normalization is permitted.
