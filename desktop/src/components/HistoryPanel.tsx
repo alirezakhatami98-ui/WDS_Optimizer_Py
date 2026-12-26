@@ -48,6 +48,7 @@ export default function HistoryPanel() {
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [subscribed, setSubscribed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [archive, setArchive] = useState<HistoryArchive | null>(null);
@@ -85,6 +86,7 @@ export default function HistoryPanel() {
 
   useEffect(() => {
     if (!connected) {
+      setSubscribed(false);
       setEntries([]);
       setArchive(null);
       setSelectedId(null);
@@ -136,16 +138,21 @@ export default function HistoryPanel() {
     }).then(stop => {
       if (active) {
         unlisten = stop;
-        void requestList(0, false);
+        setSubscribed(true);
       } else stop();
     }).catch(reason => {
       if (active) setError(reason instanceof Error ? reason.message : "Could not subscribe to history events.");
     });
     return () => {
       active = false;
+      setSubscribed(false);
       unlisten?.();
     };
-  }, [connected, requestList]);
+  }, [connected]);
+
+  useEffect(() => {
+    if (connected && subscribed) void requestList(0, false);
+  }, [connected, subscribed, requestList]);
 
   const openItem = async (id: string) => {
     selectedIdRef.current = id;
