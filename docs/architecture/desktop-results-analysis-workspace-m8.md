@@ -74,7 +74,7 @@ Acceptance: a real optimization result can cross IPC with all supported run reco
 - [x] Verify the desktop can configure and execute multiple selected algorithms with one shared run count and inspect all resulting run records.
 - [ ] Results remain in memory for the current application session only; no persistence/history in M8.
 
-Acceptance: user can inspect all run outcomes, select any usable run, and understand the experiment's aggregate and per-run status without leaving the desktop app. The run explorer and structured query bar are locally validated; desktop multi-algorithm configuration remains pending local validation. The detailed convergence chart and design/hydraulic tables are intentionally deferred to M8.3/M8.4.
+Acceptance: user can inspect all run outcomes, select any usable run, and understand the experiment's aggregate and per-run status without leaving the desktop app. The run explorer, structured query bar, and shared-run multi-algorithm configuration are locally validated. The detailed convergence chart and design/hydraulic tables are intentionally deferred to M8.3/M8.4.
 
 ## M8.3 — Convergence and performance analysis
 
