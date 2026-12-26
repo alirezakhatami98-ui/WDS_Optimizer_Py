@@ -26,6 +26,7 @@ SUPPORTED_REQUESTS = {
     "list_algorithms", "load_network", "unload_network", "run_optimization",
     "cancel", "shutdown", "list_history", "get_history_item",
     "rename_history_item", "delete_history_item", "open_history_result",
+    "export_history_snapshot", "import_history_snapshot",
 }
 
 
@@ -980,6 +981,44 @@ class Adapter:
                     "result": result,
                     "network_matches": network_matches,
                 })
+            elif kind == "export_history_snapshot":
+                from wds_optimizer.persistence.desktop_archive import (
+                    portable_snapshot_from_archive, save_portable_snapshot,
+                )
+                archive = store.get_archive(payload.get("id"))
+                destination = payload.get("path")
+                if not isinstance(destination, str) or not destination.strip():
+                    raise ProtocolError("A native snapshot export destination is required.")
+                snapshot = portable_snapshot_from_archive(archive)
+                saved = save_portable_snapshot(snapshot, destination, overwrite=False)
+                self.emit("history_snapshot_exported", request_id, {
+                    "archive_id": archive["id"], "file_name": saved.name,
+                })
+            elif kind == "import_history_snapshot":
+                from wds_optimizer.persistence.desktop_archive import (
+                    archive_from_portable_snapshot, load_portable_snapshot,
+                )
+                source = payload.get("path")
+                if not isinstance(source, str) or not source.strip():
+                    raise ProtocolError("A native snapshot import source is required.")
+                snapshot = load_portable_snapshot(source)
+                archive = archive_from_portable_snapshot(snapshot)
+                # Reuse the authoritative Python restoration path before the
+                # imported record is committed to local history.
+                _build_desktop_result_dto_from_archive(archive)
+                store.insert_archive(archive)
+                metadata = {
+                    key: archive.get(key) for key in (
+                        "id", "name", "created_at", "status", "network_name",
+                        "algorithms", "requested_run_count", "completed_run_count",
+                        "best_algorithm", "best_run_index", "best_cost", "feasible",
+                        "input_fingerprints",
+                    )
+                }
+                metadata["has_snapshot"] = True
+                self.emit("history_snapshot_imported", request_id, {
+                    "archive": metadata, "file_name": Path(source).name,
+                })
             elif kind == "rename_history_item":
                 store.rename_archive(payload.get("id"), payload.get("name"))
                 self.emit("ack", request_id, {"history_item_renamed": True})
@@ -1000,6 +1039,7 @@ class Adapter:
         if kind in {
             "list_history", "get_history_item",
             "rename_history_item", "delete_history_item", "open_history_result",
+            "export_history_snapshot", "import_history_snapshot",
         }:
             self._dispatch_history(request_id, kind, payload)
             return
