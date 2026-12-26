@@ -7,6 +7,7 @@ import {
   type AdapterMessage,
 } from "../services/pythonBridge";
 import { useAppState, type AlgorithmMetadata, type OptimizationSummary, type DesktopOptimizationResult } from "../state/AppState";
+import { validateDesktopOptimizationResult } from "../state/optimizationResultValidation.mjs";
 
 type PythonEngineControllerValue = {
   connect: () => Promise<void>;
@@ -24,7 +25,7 @@ export function usePythonEngineController() {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function PythonEngineController({ children }: PropsWithChildren) {
@@ -148,12 +149,16 @@ export function PythonEngineController({ children }: PropsWithChildren) {
         if (!message.request_id || message.request_id !== activeOptimizationRequestRef.current) return;
         activeOptimizationRequestRef.current = null;
         const result = message.payload.result;
-        if (!isRecord(mapPayload) ||
-            (result !== undefined && (!isRecord(result) || result.result_schema_version !== 1))) {
+        const resultError = result === undefined
+          ? null
+          : validateDesktopOptimizationResult(result);
+        if (!isRecord(mapPayload) || resultError !== null) {
           dispatch({
             type: "optimization/failed",
             requestId: message.request_id,
-            message: "Python returned an unsupported or malformed optimization result payload.",
+            message: resultError
+              ? "Python returned an invalid optimization result: " + resultError
+              : "Python returned an invalid network-map payload.",
           });
           return;
         }
