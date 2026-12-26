@@ -10,21 +10,25 @@ export default function OptimizationWorkspacePanel() {
   const { config, engine, network, optimization } = state;
   const busy = optimization.status === "accepted" || optimization.status === "running" || optimization.status === "cancelling";
   const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
+  const selectedAlgorithms = state.algorithmCatalog.filter(item => config.selectedAlgorithms.includes(item.id));
   const canRun = engine.status === "connected" && network.status === "loaded" &&
     Boolean(network.summary) && state.algorithmCatalogStatus === "ready" &&
-    Boolean(selectedAlgorithm) && !busy &&
+    selectedAlgorithms.length > 0 && selectedAlgorithms.length === config.selectedAlgorithms.length &&
+    Boolean(selectedAlgorithm) && config.selectedAlgorithms.includes(config.algorithm) && !busy &&
     config.fixedPipeIds.length < (network.summary?.pipeIds.length ?? 0);
   const update = <K extends keyof OptimizationConfig,>(field: K, value: OptimizationConfig[K]) => {
     // Preserve the field/value relationship for callers; TypeScript cannot
     // always retain a mapped-union correlation through a generic callback.
     dispatch({ type: "config/updated", field, value } as AppAction);
-    if (field === "algorithm" && typeof value === "string") {
-      const algorithm = state.algorithmCatalog.find(item => item.id === value);
-      if (algorithm) dispatch({
-        type: "config/updated",
-        field: "constraintPolicy",
-        value: algorithm.constraint_policy,
-      });
+  };
+  const toggleAlgorithm = (algorithmId: string, checked: boolean) => {
+    const next = checked
+      ? [...config.selectedAlgorithms, algorithmId]
+      : config.selectedAlgorithms.filter(id => id !== algorithmId);
+    if (next.length === 0) return;
+    dispatch({ type: "config/updated", field: "selectedAlgorithms", value: next });
+    if (!next.includes(config.algorithm)) {
+      dispatch({ type: "config/updated", field: "algorithm", value: next[0] });
     }
   };
   const updateParameter = (key: string, value: string | number | boolean) =>
@@ -104,13 +108,28 @@ export default function OptimizationWorkspacePanel() {
 
       <section className="optimization-section">
         <h3>Algorithm and run settings</h3>
-        <label>Algorithm
-          <select value={config.algorithm} onChange={event => update("algorithm", event.target.value)} disabled={busy || state.algorithmCatalogStatus !== "ready" || state.algorithmCatalog.length === 0}>
-            {state.algorithmCatalog.map(algorithm =>
-              <option key={algorithm.id} value={algorithm.id}>{algorithm.display_name} · {algorithm.id}</option>
-            )}
-          </select>
-        </label>
+        <div className="optimization-algorithm-heading">
+          <b>Selected algorithms</b>
+          <span>{config.selectedAlgorithms.length} selected</span>
+        </div>
+        <div className="optimization-algorithm-list">
+          {state.algorithmCatalog.map(algorithm =>
+            <label className="optimization-algorithm-option" key={algorithm.id}>
+              <input
+                type="checkbox"
+                checked={config.selectedAlgorithms.includes(algorithm.id)}
+                onChange={event => toggleAlgorithm(algorithm.id, event.target.checked)}
+                disabled={busy || state.algorithmCatalogStatus !== "ready"}
+              />
+              <span><b>{algorithm.display_name}</b><small>{algorithm.id}</small></span>
+            </label>
+          )}
+          {state.algorithmCatalog.length === 0 && <small className="muted">No algorithms are available in the active Python registry.</small>}
+        </div>
+        <small className="optimization-help">
+          All selected algorithms use the same run count and common experiment settings.
+          Expected total runs: {config.selectedAlgorithms.length} × {Number.isInteger(Number(config.runs)) && Number(config.runs) > 0 ? Number(config.runs) : "—"} = {Number.isInteger(Number(config.runs)) && Number(config.runs) > 0 ? config.selectedAlgorithms.length * Number(config.runs) : "—"}.
+        </small>
         {state.algorithmCatalogStatus === "loading" && <small className="muted">Loading algorithms from Python…</small>}
         {state.algorithmCatalogStatus === "error" && <small className="optimization-error">{state.algorithmCatalogError ?? "Could not load algorithm catalog."}</small>}
         {state.algorithmCatalogWarnings.map((warning, index) =>
@@ -192,10 +211,18 @@ export default function OptimizationWorkspacePanel() {
       <div className="optimization-section-heading">
         <div>
           <h3>Algorithm parameters</h3>
-          <p>{selectedAlgorithm?.description ?? "Select an algorithm to inspect its declared parameters."}</p>
+          <p>Parameters are maintained independently for each selected algorithm.</p>
         </div>
-        {selectedAlgorithm && <span className="optimization-policy">Algorithm default: {selectedAlgorithm.constraint_policy}</span>}
+        <span className="optimization-policy">Shared constraint policy</span>
       </div>
+      <label className="optimization-parameter-target">Edit parameters for
+        <select value={config.algorithm} onChange={event => update("algorithm", event.target.value)} disabled={busy || selectedAlgorithms.length === 0}>
+          {selectedAlgorithms.map(algorithm =>
+            <option key={algorithm.id} value={algorithm.id}>{algorithm.display_name} · {algorithm.id}</option>
+          )}
+        </select>
+      </label>
+      {selectedAlgorithm && <p className="optimization-help">{selectedAlgorithm.description}</p>}
       {selectedAlgorithm && selectedAlgorithm.params.length > 0
         ? <div className="optimization-parameter-grid">
             {selectedAlgorithm.params.map(spec => {
