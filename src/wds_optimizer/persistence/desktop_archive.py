@@ -208,7 +208,7 @@ def decode_snapshot_nonfinite_floats(snapshot: Any) -> Any:
                 if set(item) != {_NONFINITE_MARKER_KEY}:
                     raise DesktopArchiveError("Malformed non-finite snapshot number tag.")
                 token = item[_NONFINITE_MARKER_KEY]
-                if token not in tokens:
+                if not isinstance(token, str) or token not in tokens:
                     raise DesktopArchiveError("Unknown non-finite snapshot number tag.")
                 return tokens[token]
             return {key: decode(child) for key, child in item.items()}
