@@ -41,7 +41,7 @@ function formatCost(value: number | null): string {
 }
 
 export default function HistoryPanel() {
-  const { state } = useAppState();
+  const { state, dispatch } = useAppState();
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
@@ -56,10 +56,12 @@ export default function HistoryPanel() {
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [openingResult, setOpeningResult] = useState(false);
   const [deleteCandidate, setDeleteCandidate] = useState<HistoryEntry | null>(null);
   const listRequestRef = useRef<string | null>(null);
   const itemRequestRef = useRef<string | null>(null);
   const mutationRequestRef = useRef<string | null>(null);
+  const openResultRequestRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const connected = state.engine.status === "connected";
 
@@ -113,6 +115,21 @@ export default function HistoryPanel() {
         const value = message.payload.archive;
         if (isRecord(value)) setArchive(value as unknown as HistoryArchive);
         else setError("Python returned an invalid history archive.");
+      } else if (message.type === "history_result" && message.request_id === openResultRequestRef.current) {
+        openResultRequestRef.current = null;
+        setOpeningResult(false);
+        const archiveMeta = message.payload.archive;
+        const result = message.payload.result;
+        if (isRecord(archiveMeta) && isRecord(result)) {
+          dispatch({
+            type: "history/result-opened",
+            archive: archiveMeta as unknown as import("../state/AppState").HistoricalResultView["archive"],
+            result: result as unknown as import("../state/AppState").DesktopOptimizationResult,
+            networkMatches: message.payload.network_matches === true,
+          });
+        } else {
+          setError("Python returned an invalid historical result payload.");
+        }
       } else if (message.type === "ack" && message.request_id === mutationRequestRef.current) {
         mutationRequestRef.current = null;
         setPendingId(null);
@@ -125,7 +142,7 @@ export default function HistoryPanel() {
           setArchive(null);
         }
       } else if (message.type === "error" &&
-          [listRequestRef.current, itemRequestRef.current, mutationRequestRef.current].includes(message.request_id)) {
+          [listRequestRef.current, itemRequestRef.current, mutationRequestRef.current, openResultRequestRef.current].includes(message.request_id)) {
         const failedId = message.request_id;
         if (failedId === listRequestRef.current) {
           listRequestRef.current = null;
@@ -135,6 +152,10 @@ export default function HistoryPanel() {
         if (failedId === mutationRequestRef.current) {
           mutationRequestRef.current = null;
           setPendingId(null);
+        }
+        if (failedId === openResultRequestRef.current) {
+          openResultRequestRef.current = null;
+          setOpeningResult(false);
         }
         setError(String(message.payload.message ?? "History operation failed."));
       }
@@ -169,6 +190,21 @@ export default function HistoryPanel() {
     } catch (reason) {
       itemRequestRef.current = null;
       setError(reason instanceof Error ? reason.message : "Could not open history item.");
+    }
+  };
+
+  const openHistoricalResult = async (id: string) => {
+    if (openingResult) return;
+    const requestId = crypto.randomUUID();
+    openResultRequestRef.current = requestId;
+    setOpeningResult(true);
+    setError(null);
+    try {
+      await sendAdapterMessage("open_history_result", { id }, requestId);
+    } catch (reason) {
+      openResultRequestRef.current = null;
+      setOpeningResult(false);
+      setError(reason instanceof Error ? reason.message : "Could not restore historical experiment.");
     }
   };
 
@@ -284,7 +320,13 @@ export default function HistoryPanel() {
               <span>{key === "inp" ? "INP" : key === "diameter" ? "Diameter" : "Cost"}</span>
               <code>{archive.input_fingerprints?.[key] ?? "Unavailable"}</code>
             </div>)}
-            <p className="history-detail-note">This view is read-only. Opening an archived experiment in Results Analysis and portable snapshot handoff are handled in a later M9 step.</p>
+            {archive.snapshot
+              ? <button type="button" className="history-open-result" onClick={() => void openHistoricalResult(archive.id)}
+                  disabled={openingResult || !connected}>
+                  {openingResult ? "Restoring result…" : "Open in Results Analysis"}
+                </button>
+              : <p className="history-detail-note">This archive has no result snapshot to restore. Its metadata remains available for inspection.</p>}
+            <p className="history-detail-note">The historical result opens separately from the live experiment and never reruns optimization or changes the loaded network.</p>
           </>}
         </aside>
       </div>
