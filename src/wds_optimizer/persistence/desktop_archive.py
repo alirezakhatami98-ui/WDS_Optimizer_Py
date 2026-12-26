@@ -6,6 +6,7 @@ Only the Python standard library is required.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -146,6 +147,82 @@ def validate_archive(archive: Any) -> dict:
         "snapshot": snapshot,
     })
     return normalized
+
+
+def build_archive_from_optimization_result(result: Any, result_dto: dict) -> dict:
+    """Capture a completed/cancelled OptimizationResult without rebuilding science in the UI."""
+    request = result.request
+    experiment = result.experiment
+    snapshot_bytes = result.to_json(include_inputs=True)
+    try:
+        snapshot = json.loads(snapshot_bytes.decode("utf-8"))
+    except (AttributeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DesktopArchiveError(f"Python produced an invalid experiment snapshot: {exc}") from exc
+
+    input_paths = {
+        "inp": str(request.inp_path),
+        "diameter": str(request.d_path),
+        "cost": str(request.cost_path),
+    }
+    fingerprints = {}
+    for key, raw_path in input_paths.items():
+        try:
+            fingerprints[key] = hashlib.sha256(Path(raw_path).read_bytes()).hexdigest()
+        except OSError:
+            fingerprints[key] = None
+
+    run_records = [
+        record
+        for records in experiment.runs.values()
+        for record in records
+    ]
+    statuses = [str(record.status) for record in run_records]
+    if bool(getattr(experiment, "cancelled", False)):
+        status = "cancelled"
+    elif statuses and all(item == "Failed" for item in statuses):
+        status = "failed"
+    elif any(item in {"Partial", "NotStarted"} for item in statuses):
+        status = "partial"
+    else:
+        status = "completed"
+
+    best_cost = result.best_score
+    if isinstance(best_cost, bool) or not isinstance(best_cost, (int, float)) or not math.isfinite(float(best_cost)):
+        best_cost = None
+
+    algorithms = [str(item) for item in experiment.algorithms]
+    network_name = Path(input_paths["inp"]).stem or "network"
+    try:
+        from wds_optimizer.history import auto_name
+        name = auto_name(
+            algorithms=algorithms, inp_path=input_paths["inp"],
+            ns=int(experiment.NS), seed=int(experiment.experiment_seed),
+        )
+    except Exception:
+        name = f"{'+'.join(algorithms)} / {network_name} / seed={experiment.experiment_seed}"
+
+    timestamp = result_dto.get("experiment", {}).get("timestamp")
+    if not isinstance(timestamp, str) or not timestamp:
+        timestamp = experiment.timestamp.isoformat()
+
+    return validate_archive({
+        "archive_schema_version": ARCHIVE_SCHEMA_VERSION,
+        "id": str(experiment.experiment_id),
+        "name": name,
+        "created_at": timestamp,
+        "status": status,
+        "network_name": network_name,
+        "algorithms": algorithms,
+        "requested_run_count": int(experiment.number_of_runs) * len(algorithms),
+        "completed_run_count": sum(item != "NotStarted" for item in statuses),
+        "best_algorithm": str(result.best_algo) if result.best_algo else None,
+        "best_run_index": int(result.best_run_index) if result.best_run_index is not None else None,
+        "best_cost": best_cost,
+        "feasible": bool(result.best_feasible) if result.best_algo else None,
+        "input_fingerprints": fingerprints,
+        "source_inputs": input_paths,
+        "snapshot": snapshot,
+    })
 
 
 def save_portable_snapshot(
