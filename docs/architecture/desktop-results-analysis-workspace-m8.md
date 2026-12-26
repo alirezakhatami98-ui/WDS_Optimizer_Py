@@ -1,8 +1,8 @@
 # Desktop Results & Analysis Workspace — M8
 
-**Status:** M8.1 and M8.2 locally validated by the project owner. M8.3 automated edge-case tests are implemented; final visual acceptance is pending. M8.4 engineering-results inspector implementation is ready for local validation.
+**Status:** M8.1–M8.4 locally validated by the project owner. M8.5 lifecycle hardening and integrated acceptance are in progress.
 **Base:** `feature/tauri-python-m7-optimization-workspace`
-**Implementation branch:** `feature/tauri-python-m8-engineering-results`
+**Implementation branch:** `feature/tauri-python-m8-results-stabilization`
 
 ## Objective
 
@@ -106,6 +106,12 @@ Acceptance: plotted values are sourced from the Python run records, and the char
 Acceptance: the selected run's design and hydraulic data are traceable to exact network element IDs, and map/table selections remain synchronized.
 
 ## M8.5 — Integration and stabilization
+
+**Lifecycle hardening implemented in this branch:**
+- A network load/clear transition immediately invalidates the displayed experiment result and selected-run ID; a failed network load therefore cannot leave results visibly attached to the wrong network.
+- Engine disconnect/fault cleanup also clears the selected-run ID together with the result and summary.
+- Terminal completion is handled by a pure, independently tested transition helper. A completion carrying an older request ID is ignored; a valid completion preserves an explicit alternate-run selection only when that run exists, otherwise it selects the best run only when that row exists.
+- If the DTO contains no run row matching its declared best-run identity, the experiment remains inspectable but no phantom run is selected.
 
 - [ ] Verify a single-run and multi-run experiment.
 - [ ] Verify mixed run outcomes (success, partial, failed, cancelled/not-started) using controlled test fixtures.
