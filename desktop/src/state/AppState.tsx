@@ -318,7 +318,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         engine: { status: "disconnected", message: action.message },
         network: { status: "empty", summary: null, selection: null, error: null },
         optimization: state.optimization.status === "accepted" || state.optimization.status === "running" || state.optimization.status === "cancelling"
-          ? { status: "error", activeRequestId: null, progress: null, summary: null, result: null, error: "Python adapter disconnected during optimization.", command: null }
+          ? { status: "error", activeRequestId: null, progress: null, summary: null, result: null, selectedResultRunId: null, error: "Python adapter disconnected during optimization.", command: null }
           : { ...state.optimization, result: null, summary: null },
       };
     case "engine/failed":
@@ -336,6 +336,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
                 progress: state.optimization.progress,
                 summary: null,
                 result: null,
+                selectedResultRunId: null,
                 error: action.message,
                 command: null,
               }
