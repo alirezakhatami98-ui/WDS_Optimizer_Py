@@ -74,7 +74,7 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId, readOn
   readOnly?: boolean;
 }) {
   const { state, dispatch } = useAppState();
-  const result = state.optimization.result;
+  const result = state.historicalResult?.result ?? state.optimization.result;
   const mapPayload = state.network.summary?.mapPayload as unknown as NetworkMapPayload | null;
   const pipeIds = new Set(mapPayload?.inventory.links.map(pipe => pipe.id) ?? state.network.summary?.pipeIds ?? []);
   const junctionIds = new Set(mapPayload?.inventory.nodes.filter(node => node.kind === "junction").map(node => node.id) ?? []);
@@ -156,7 +156,7 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId, readOn
         {hydraulics.velocity.status === "available"
           ? <EngineeringTable title={`Pipe velocity · ${hydraulics.velocity.unit || "unit unavailable"}`}
               headers={["Pipe ID", "Velocity", "Unit", "Value status"]} rows={velocityRows}
-              activeSelection={state.network.selection} onSelect={select}/>
+              activeSelection={state.network.selection} onSelect={select} readOnly={readOnly}/>
           : <p className="engineering-empty">Pipe velocity data is unavailable.</p>}
       </>}
     </section>
