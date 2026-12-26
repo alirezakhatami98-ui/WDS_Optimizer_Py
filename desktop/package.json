@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "build:python": "python -m PyInstaller --clean --noconfirm ../WDS_Desktop.spec --distpath python-runtime/dist --workpath ../build/pyinstaller-desktop",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:convergence": "node --test tests/convergenceChart.test.mjs"
   },
   "dependencies": {
     "@codemirror/lang-python": "^6.2.1",
