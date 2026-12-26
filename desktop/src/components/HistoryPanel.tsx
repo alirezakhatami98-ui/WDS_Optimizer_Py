@@ -1,0 +1,267 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { sendAdapterMessage, subscribeAdapter, type AdapterMessage } from "../services/pythonBridge";
+import { useAppState } from "../state/AppState";
+import "./HistoryPanel.css";
+
+type HistoryEntry = {
+  id: string;
+  name: string;
+  created_at: string;
+  status: "completed" | "partial" | "cancelled" | "failed";
+  network_name: string;
+  algorithms: string[];
+  requested_run_count: number;
+  completed_run_count: number;
+  best_algorithm: string | null;
+  best_run_index: number | null;
+  best_cost: number | null;
+  feasible: boolean | null;
+  input_fingerprints: Record<string, string | null>;
+};
+
+type HistoryArchive = HistoryEntry & {
+  snapshot: Record<string, unknown> | null;
+};
+
+const PAGE_SIZE = 50;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+function formatCost(value: number | null): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString(undefined, { maximumFractionDigits: 3 })
+    : "—";
+}
+
+export default function HistoryPanel() {
+  const { state } = useAppState();
+  const [entries, setEntries] = useState<HistoryEntry[]>([]);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [archive, setArchive] = useState<HistoryArchive | null>(null);
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const listRequestRef = useRef<string | null>(null);
+  const itemRequestRef = useRef<string | null>(null);
+  const mutationRequestRef = useRef<string | null>(null);
+  const connected = state.engine.status === "connected";
+
+  const requestList = useCallback(async (nextOffset = 0, append = false) => {
+    if (!connected) return;
+    const requestId = crypto.randomUUID();
+    listRequestRef.current = requestId;
+    setLoading(true);
+    setError(null);
+    try {
+      await sendAdapterMessage("list_history", {
+        query: query.trim(),
+        status: status || null,
+        limit: PAGE_SIZE,
+        offset: nextOffset,
+      }, requestId);
+    } catch (reason) {
+      if (listRequestRef.current === requestId) {
+        listRequestRef.current = null;
+        setLoading(false);
+        setError(reason instanceof Error ? reason.message : "Could not request experiment history.");
+      }
+    }
+    if (!append) setOffset(0);
+  }, [connected, query, status]);
+
+  useEffect(() => {
+    if (!connected) {
+      setEntries([]);
+      setArchive(null);
+      setSelectedId(null);
+      setError(null);
+      return;
+    }
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void subscribeAdapter((message: AdapterMessage) => {
+      if (!active || !message.request_id) return;
+      if (message.type === "history_list" && message.request_id === listRequestRef.current) {
+        listRequestRef.current = null;
+        const rows = Array.isArray(message.payload.entries) ? message.payload.entries : [];
+        const safeRows = rows.filter(isRecord) as unknown as HistoryEntry[];
+        const requestedOffset = Number(message.payload.offset ?? 0);
+        setEntries(current => requestedOffset > 0 ? [...current, ...safeRows] : safeRows);
+        setOffset(requestedOffset);
+        setHasMore(safeRows.length === PAGE_SIZE);
+        setLoading(false);
+      } else if (message.type === "history_item" && message.request_id === itemRequestRef.current) {
+        itemRequestRef.current = null;
+        const value = message.payload.archive;
+        if (isRecord(value)) setArchive(value as unknown as HistoryArchive);
+        else setError("Python returned an invalid history archive.");
+      } else if (message.type === "ack" && message.request_id === mutationRequestRef.current) {
+        mutationRequestRef.current = null;
+        setPendingId(null);
+        setRenameId(null);
+        void requestList(0, false);
+        if (selectedId) {
+          setSelectedId(null);
+          setArchive(null);
+        }
+      } else if (message.type === "error" &&
+          [listRequestRef.current, itemRequestRef.current, mutationRequestRef.current].includes(message.request_id)) {
+        const failedId = message.request_id;
+        if (failedId === listRequestRef.current) {
+          listRequestRef.current = null;
+          setLoading(false);
+        }
+        if (failedId === itemRequestRef.current) itemRequestRef.current = null;
+        if (failedId === mutationRequestRef.current) {
+          mutationRequestRef.current = null;
+          setPendingId(null);
+        }
+        setError(String(message.payload.message ?? "History operation failed."));
+      }
+    }).then(stop => {
+      if (active) unlisten = stop;
+      else stop();
+    }).catch(reason => {
+      if (active) setError(reason instanceof Error ? reason.message : "Could not subscribe to history events.");
+    });
+    void requestList(0, false);
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [connected, requestList, selectedId]);
+
+  const openItem = async (id: string) => {
+    setSelectedId(id);
+    setArchive(null);
+    setError(null);
+    const requestId = crypto.randomUUID();
+    itemRequestRef.current = requestId;
+    try {
+      await sendAdapterMessage("get_history_item", { id }, requestId);
+    } catch (reason) {
+      itemRequestRef.current = null;
+      setError(reason instanceof Error ? reason.message : "Could not open history item.");
+    }
+  };
+
+  const renameItem = async (id: string) => {
+    const name = renameValue.trim();
+    if (!name || name.length > 256) {
+      setError("Name must contain 1–256 characters.");
+      return;
+    }
+    const requestId = crypto.randomUUID();
+    mutationRequestRef.current = requestId;
+    setPendingId(id);
+    try {
+      await sendAdapterMessage("rename_history_item", { id, name }, requestId);
+    } catch (reason) {
+      mutationRequestRef.current = null;
+      setPendingId(null);
+      setError(reason instanceof Error ? reason.message : "Could not rename experiment.");
+    }
+  };
+
+  const deleteItem = async (entry: HistoryEntry) => {
+    if (!window.confirm(`Delete “${entry.name}” from local history? This cannot be undone.`)) return;
+    const requestId = crypto.randomUUID();
+    mutationRequestRef.current = requestId;
+    setPendingId(entry.id);
+    try {
+      await sendAdapterMessage("delete_history_item", { id: entry.id }, requestId);
+    } catch (reason) {
+      mutationRequestRef.current = null;
+      setPendingId(null);
+      setError(reason instanceof Error ? reason.message : "Could not delete experiment.");
+    }
+  };
+
+  return <section className="history-panel">
+    <header className="history-header">
+      <div><div className="eyebrow">M9 · LOCAL STORAGE</div><h2>Experiment History</h2>
+        <p>Archived experiments on this device. History remains available after restarting the app.</p></div>
+      <button type="button" onClick={() => void requestList(0, false)} disabled={!connected || loading}>Refresh</button>
+    </header>
+
+    {!connected ? <div className="history-empty">Connect the Python Engine to browse local experiment history.</div> : <>
+      <div className="history-toolbar">
+        <input aria-label="Search experiment history" value={query} placeholder="Search name, network or algorithm"
+          onChange={event => setQuery(event.target.value)}
+          onKeyDown={event => { if (event.key === "Enter") void requestList(0, false); }}/>
+        <select aria-label="Filter history by status" value={status}
+          onChange={event => { setStatus(event.target.value); setOffset(0); }}>
+          <option value="">All statuses</option>
+          <option value="completed">Completed</option>
+          <option value="partial">Partial</option>
+          <option value="cancelled">Cancelled</option>
+          <option value="failed">Failed</option>
+        </select>
+        <button type="button" onClick={() => void requestList(0, false)} disabled={loading}>Search</button>
+      </div>
+      {error && <p className="history-error" role="alert">{error}</p>}
+      <div className="history-layout">
+        <div className="history-list" aria-busy={loading}>
+          {entries.map(entry => <article key={entry.id} className={"history-entry" + (selectedId === entry.id ? " selected" : "")}>
+            <button type="button" className="history-entry-main" onClick={() => void openItem(entry.id)}>
+              <span className={"history-status status-" + entry.status}>{entry.status}</span>
+              <strong>{entry.name}</strong>
+              <span>{entry.network_name} · {entry.algorithms.join(", ")}</span>
+              <small>{formatDate(entry.created_at)} · {entry.completed_run_count}/{entry.requested_run_count} runs</small>
+              <small>Best: {entry.best_algorithm ?? "—"} · {formatCost(entry.best_cost)}</small>
+            </button>
+            <div className="history-entry-actions">
+              <button type="button" onClick={() => { setRenameId(entry.id); setRenameValue(entry.name); }} disabled={pendingId !== null}>Rename</button>
+              <button type="button" onClick={() => void deleteItem(entry)} disabled={pendingId !== null}>Delete</button>
+            </div>
+            {renameId === entry.id && <form className="history-rename" onSubmit={event => { event.preventDefault(); void renameItem(entry.id); }}>
+              <input aria-label="New experiment name" autoFocus maxLength={256} value={renameValue} onChange={event => setRenameValue(event.target.value)}/>
+              <button type="submit" disabled={pendingId !== null}>Save</button>
+              <button type="button" onClick={() => setRenameId(null)}>Cancel</button>
+            </form>}
+          </article>)}
+          {!entries.length && !loading && <div className="history-empty">No archived experiments match this search.</div>}
+          {loading && <div className="history-loading">Loading history…</div>}
+          {hasMore && <button className="history-load-more" type="button" disabled={loading}
+            onClick={() => void requestList(offset + PAGE_SIZE, true)}>Load more</button>}
+        </div>
+
+        <aside className="history-detail">
+          {!archive ? <div className="history-detail-empty">Select an experiment to inspect its archived metadata and input provenance.</div> : <>
+            <div className="eyebrow">ARCHIVE DETAILS</div>
+            <h3>{archive.name}</h3>
+            <dl>
+              <dt>Status</dt><dd>{archive.status}</dd>
+              <dt>Created</dt><dd>{formatDate(archive.created_at)}</dd>
+              <dt>Network</dt><dd>{archive.network_name}</dd>
+              <dt>Algorithms</dt><dd>{archive.algorithms.join(", ")}</dd>
+              <dt>Runs</dt><dd>{archive.completed_run_count} / {archive.requested_run_count}</dd>
+              <dt>Best run</dt><dd>{archive.best_algorithm ?? "—"} · {archive.best_run_index ?? "—"}</dd>
+              <dt>Best cost</dt><dd>{formatCost(archive.best_cost)}</dd>
+              <dt>Feasible</dt><dd>{archive.feasible === null ? "Unavailable" : archive.feasible ? "Yes" : "No"}</dd>
+            </dl>
+            <h4>Source input fingerprints</h4>
+            {(["inp", "diameter", "cost"] as const).map(key => <div className="history-fingerprint" key={key}>
+              <span>{key === "inp" ? "INP" : key === "diameter" ? "Diameter" : "Cost"}</span>
+              <code>{archive.input_fingerprints?.[key] ?? "Unavailable"}</code>
+            </div>)}
+            <p className="history-detail-note">This view is read-only. Opening an archived experiment in Results Analysis and portable snapshot handoff are handled in a later M9 step.</p>
+          </>}
+        </aside>
+      </div>
+    </>}
+  </section>;
+}
