@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { matchesResultFilter, parseResultFilter, resultFilterSuggestions } from "./resultRunFilter";
-import { buildConvergencePath, finiteConvergenceValues } from "./convergenceChart.mjs";
+import { buildConvergencePath, finiteConvergenceValues, isolatedConvergenceSamples } from "./convergenceChart.mjs";
 import { useAppState, type OptimizationRunResult } from "../state/AppState";
 import "./ResultsAnalysisPanel.css";
 
@@ -138,6 +138,9 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
               const values = item.run.convergence.values;
               return <g key={item.run.id} className={colorClass}>
                 <path d={buildConvergencePath(values, x, y)} className="chart-series-line"/>
+                {isolatedConvergenceSamples(values).map(sample =>
+                  <circle key={sample.index} cx={x(sample.index)} cy={y(sample.value)} r={3.2} className="chart-series-point"/>
+                )}
               </g>;
             })}
             <text x={(left+width-right)/2} y={height-10} textAnchor="middle" className="chart-axis-title">Recorded sample number (1-based display)</text>
