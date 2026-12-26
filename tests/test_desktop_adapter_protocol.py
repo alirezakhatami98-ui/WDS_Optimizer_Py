@@ -505,7 +505,7 @@ def _desktop_result_fixture():
     }
     experiment = SimpleNamespace(
         experiment_id="exp-1", timestamp=datetime(2026, 1, 2, 3, 4, 5),
-        algorithms=["GA"], number_of_runs=3, experiment_seed=7,
+        algorithms=["GA"], number_of_runs=5, experiment_seed=7,
         NS=10, MaxGen=5, constraint_policy="deb_prefers",
         cancelled=True, runs=runs,
     )
@@ -556,7 +556,7 @@ def test_desktop_result_dto_marks_missing_hydraulics_explicitly():
     result.pipe_velocities_ms = None
     dto = _build_desktop_result_dto(
         result, ["P-1", "P-2"], ["J-1", "J-2"], units,
-        {1}, {"schema_version": 1},
+        {1},
     )
 
     assert dto["hydraulics"]["status"] == "unavailable"
