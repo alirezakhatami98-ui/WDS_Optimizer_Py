@@ -125,7 +125,8 @@ export default function HistoryPanel() {
             type: "history/result-opened",
             archive: archiveMeta as unknown as import("../state/AppState").HistoricalResultView["archive"],
             result: result as unknown as import("../state/AppState").DesktopOptimizationResult,
-            networkMatches: message.payload.network_matches === true,
+            networkMatches: typeof message.payload.network_matches === "boolean"
+              ? message.payload.network_matches : null,
           });
         } else {
           setError("Python returned an invalid historical result payload.");
