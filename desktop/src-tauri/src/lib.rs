@@ -49,6 +49,12 @@ fn adapter_command(app: &tauri::AppHandle) -> Result<Command, String> {
         .ok()
         .filter(|value| !value.trim().is_empty());
     let use_source_runtime = override_python.is_some() || cfg!(debug_assertions);
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Could not resolve the application data directory: {error}"))?;
+    std::fs::create_dir_all(&app_data)
+        .map_err(|error| format!("Could not create the application data directory: {error}"))?;
 
     let mut command;
     if use_source_runtime {
@@ -60,6 +66,7 @@ fn adapter_command(app: &tauri::AppHandle) -> Result<Command, String> {
             .arg("-m")
             .arg("wds_optimizer.desktop_adapter")
             .current_dir(&root)
+            .env("WDS_DESKTOP_DATA_DIR", &app_data)
             .env("PYTHONPATH", {
                 let source = root.join("src");
                 match std::env::var_os("PYTHONPATH") {
@@ -85,14 +92,11 @@ fn adapter_command(app: &tauri::AppHandle) -> Result<Command, String> {
                 executable.display()
             ));
         }
-        let app_data = app
-            .path()
-            .app_data_dir()
-            .map_err(|error| format!("Could not resolve the application data directory: {error}"))?;
-        std::fs::create_dir_all(&app_data)
-            .map_err(|error| format!("Could not create the application data directory: {error}"))?;
         command = Command::new(executable);
-        command.arg("--desktop-adapter").current_dir(app_data);
+        command
+            .arg("--desktop-adapter")
+            .current_dir(&app_data)
+            .env("WDS_DESKTOP_DATA_DIR", &app_data);
     }
 
     command
