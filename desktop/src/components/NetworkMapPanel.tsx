@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import rendererScriptUrl from "../../../src/wds_optimizer/app/static/network_map_renderer.js?url";
 import rendererStylesUrl from "../../../src/wds_optimizer/app/static/network_map_renderer.css?url";
 import { useAppState } from "../state/AppState";
+import { mapResultAttribution } from "./engineeringResults.mjs";
 import type { NetworkElementSelection } from "../network/networkTypes";
 import "./NetworkMapPanel.css";
 
@@ -178,6 +179,10 @@ export default function NetworkMapPanel() {
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const serverPayload = (state.network.summary?.mapPayload ?? null) as MapPayload | null;
+  const optimizationResult = state.optimization.result;
+  const mapAttribution = optimizationResult
+    ? mapResultAttribution(state.optimization.selectedResultRunId, optimizationResult.best_run.id)
+    : null;
 
   useEffect(() => {
     setMode("preview");
@@ -235,6 +240,11 @@ export default function NetworkMapPanel() {
         {MODE_LABELS.map(item => <button key={item.value} type="button" className={mode === item.value ? "active" : ""} aria-pressed={mode === item.value} onClick={() => setMode(item.value)}>{item.label}</button>)}
       </div>
     </div>
+    {serverPayload && optimizationResult && <div className="network-map-result-attribution">
+      <strong>Map data: experiment best</strong>
+      <span>{optimizationResult.best_run.algorithm} · Run {optimizationResult.best_run.run_index}</span>
+      {mapAttribution === "experiment-best-only" && <span>Selected run is different; map values remain attributed to the experiment-best run.</span>}
+    </div>}
     <div className="network-map-host" ref={rootRef}/>
     {error && <div className="network-map-error" role="alert">{error}</div>}
   </section>;
