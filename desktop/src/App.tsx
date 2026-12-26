@@ -10,8 +10,9 @@ const NetworkExplorerPanel = lazy(() => import("./components/NetworkExplorerPane
 const NetworkInspectorPanel = lazy(() => import("./components/NetworkInspectorPanel"));
 const PythonIntegrationPanel = lazy(() => import("./components/PythonIntegrationPanel"));
 const OptimizationWorkspacePanel = lazy(() => import("./components/OptimizationWorkspacePanel"));
+const ResultsAnalysisPanel = lazy(() => import("./components/ResultsAnalysisPanel"));
 const STORAGE_KEY = "wds.desktop.workspace.v1";
-const VERSION = 3;
+const VERSION = 4;
 
 const SAMPLE_PYTHON = `from math import sqrt
 
@@ -27,7 +28,7 @@ function ProjectPanel(_props: IDockviewPanelProps) {
 function OptimizationPanel(_props: IDockviewPanelProps) {
   return <Suspense fallback={<div className="panel-loading">Loading optimization workspace…</div>}><OptimizationWorkspacePanel/></Suspense>;
 }
-function EditorPanel(_props: IDockviewPanelProps) {
+function ResultsPanel(_props: IDockviewPanelProps) {\n  return <Suspense fallback={<div className="panel-loading">Loading results & analysis…</div>}><ResultsAnalysisPanel/></Suspense>;\n}\nfunction EditorPanel(_props: IDockviewPanelProps) {
   const [code, setCode] = useState(SAMPLE_PYTHON);
   return <section className="editor-panel">
     <div className="editor-toolbar"><div><span className="eyebrow">PYTHON EDITOR</span><strong>sample_algorithm.py</strong></div><span className="editor-file-state">Demonstration file · not saved</span></div>
@@ -44,14 +45,14 @@ function NetworkExplorer(_props: IDockviewPanelProps) {
 function InspectorPanel(_props: IDockviewPanelProps) {
   return <Suspense fallback={<div className="panel-loading">Loading inspector…</div>}><NetworkInspectorPanel/></Suspense>;
 }
-const components = { project: ProjectPanel, editor: EditorPanel, map: MapPanel, inspector: InspectorPanel, networkExplorer: NetworkExplorer, optimization: OptimizationPanel };
+const components = { project: ProjectPanel, editor: EditorPanel, map: MapPanel, inspector: InspectorPanel, networkExplorer: NetworkExplorer, optimization: OptimizationPanel, results: ResultsPanel };
 function addDefaultPanels(api: DockviewApi) {
   api.addPanel({ id:"project-explorer", component:"project", title:"Python Engine", minimumWidth:270, initialWidth:330 });
   api.addPanel({ id:"network-explorer", component:"networkExplorer", title:"Network Explorer", position:{ referencePanel:"project-explorer", direction:"below" }, minimumWidth:230, minimumHeight:180 });
   api.addPanel({ id:"python-editor", component:"editor", title:"sample_algorithm.py", position:{ referencePanel:"project-explorer", direction:"right" }, minimumWidth:420 });
   api.addPanel({ id:"network-map", component:"map", title:"Network Map", position:{ referencePanel:"python-editor", direction:"below" }, minimumWidth:420 });
   api.addPanel({ id:"inspector", component:"inspector", title:"Inspector", position:{ referencePanel:"python-editor", direction:"right" }, minimumWidth:220, initialWidth:270 });
-  api.addPanel({ id:"optimization-workspace", component:"optimization", title:"Optimization Workspace", position:{ referencePanel:"network-map", direction:"below" }, minimumWidth:420, minimumHeight:240 });
+  api.addPanel({ id:"optimization-workspace", component:"optimization", title:"Optimization Workspace", position:{ referencePanel:"network-map", direction:"below" }, minimumWidth:420, minimumHeight:240 });\n  api.addPanel({ id:"results-analysis", component:"results", title:"Results & Analysis", position:{ referencePanel:"optimization-workspace", direction:"right" }, minimumWidth:460, minimumHeight:260 });
 }
 function loadLayout(): {version:number; layout: ReturnType<DockviewApi["toJSON"]>} | null {
   try {
