@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { sendAdapterMessage, subscribeAdapter, type AdapterMessage } from "../services/pythonBridge";
 import {
   useAppState,
@@ -55,6 +56,8 @@ export default function HistoryPanel() {
   const [subscribed, setSubscribed] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [archive, setArchive] = useState<HistoryArchive | null>(null);
   const [renameId, setRenameId] = useState<string | null>(null);
@@ -66,6 +69,7 @@ export default function HistoryPanel() {
   const itemRequestRef = useRef<string | null>(null);
   const mutationRequestRef = useRef<string | null>(null);
   const openResultRequestRef = useRef<string | null>(null);
+  const snapshotRequestRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const connected = state.engine.status === "connected";
 
@@ -99,8 +103,11 @@ export default function HistoryPanel() {
       setArchive(null);
       setSelectedId(null);
       openResultRequestRef.current = null;
+      snapshotRequestRef.current = null;
       setOpeningResult(false);
+      setSnapshotBusy(false);
       setError(null);
+      setNotice(null);
       return;
     }
     let active = true;
@@ -137,6 +144,26 @@ export default function HistoryPanel() {
         } else {
           setError("Python returned an invalid historical result payload.");
         }
+      } else if (message.type === "history_snapshot_exported" && message.request_id === snapshotRequestRef.current) {
+        snapshotRequestRef.current = null;
+        setSnapshotBusy(false);
+        setError(null);
+        setNotice(`Portable snapshot exported: ${String(message.payload.file_name ?? "file")}`);
+      } else if (message.type === "history_snapshot_imported" && message.request_id === snapshotRequestRef.current) {
+        snapshotRequestRef.current = null;
+        setSnapshotBusy(false);
+        setError(null);
+        const value = message.payload.archive;
+        if (isRecord(value)) {
+          const imported = value as unknown as HistoryArchive;
+          selectedIdRef.current = imported.id;
+          setSelectedId(imported.id);
+          setArchive(imported);
+          setNotice(`Imported snapshot: ${imported.name}`);
+          setRefreshVersion(version => version + 1);
+        } else {
+          setError("Python imported the snapshot but returned invalid archive metadata.");
+        }
       } else if (message.type === "ack" && message.request_id === mutationRequestRef.current) {
         mutationRequestRef.current = null;
         setPendingId(null);
@@ -149,7 +176,7 @@ export default function HistoryPanel() {
           setArchive(null);
         }
       } else if (message.type === "error" &&
-          [listRequestRef.current, itemRequestRef.current, mutationRequestRef.current, openResultRequestRef.current].includes(message.request_id)) {
+          [listRequestRef.current, itemRequestRef.current, mutationRequestRef.current, openResultRequestRef.current, snapshotRequestRef.current].includes(message.request_id)) {
         const failedId = message.request_id;
         if (failedId === listRequestRef.current) {
           listRequestRef.current = null;
@@ -164,6 +191,11 @@ export default function HistoryPanel() {
           openResultRequestRef.current = null;
           setOpeningResult(false);
         }
+        if (failedId === snapshotRequestRef.current) {
+          snapshotRequestRef.current = null;
+          setSnapshotBusy(false);
+        }
+        setNotice(null);
         setError(String(message.payload.message ?? "History operation failed."));
       }
     }).then(stop => {
@@ -215,6 +247,55 @@ export default function HistoryPanel() {
     }
   };
 
+  const importPortableSnapshot = async () => {
+    if (!connected || snapshotBusy) return;
+    try {
+      const selected = await openDialog({
+        title: "Import WDS Optimizer snapshot",
+        multiple: false,
+        directory: false,
+        filters: [{ name: "WDS Optimizer snapshot", extensions: ["wdsnapshot", "json"] }],
+      });
+      if (!selected || Array.isArray(selected)) return;
+      const requestId = crypto.randomUUID();
+      snapshotRequestRef.current = requestId;
+      setSnapshotBusy(true);
+      setError(null);
+      setNotice(null);
+      await sendAdapterMessage("import_history_snapshot", { path: selected }, requestId);
+    } catch (reason) {
+      snapshotRequestRef.current = null;
+      setSnapshotBusy(false);
+      setError(reason instanceof Error ? reason.message : "Could not import portable snapshot.");
+    }
+  };
+
+  const exportPortableSnapshot = async (entry: HistoryArchive) => {
+    if (!connected || snapshotBusy || !entry.has_snapshot) return;
+    const safeName = entry.name.replace(/[<>:"/\\|?*]/g, "-").trim().slice(0, 120) || "experiment";
+    try {
+      const destination = await saveDialog({
+        title: "Export portable WDS Optimizer snapshot",
+        defaultPath: `${safeName}.wdsnapshot`,
+        filters: [{ name: "WDS Optimizer snapshot", extensions: ["wdsnapshot", "json"] }],
+      });
+      if (!destination) return;
+      const requestId = crypto.randomUUID();
+      snapshotRequestRef.current = requestId;
+      setSnapshotBusy(true);
+      setError(null);
+      setNotice(null);
+      await sendAdapterMessage("export_history_snapshot", {
+        id: entry.id,
+        path: destination,
+      }, requestId);
+    } catch (reason) {
+      snapshotRequestRef.current = null;
+      setSnapshotBusy(false);
+      setError(reason instanceof Error ? reason.message : "Could not export portable snapshot.");
+    }
+  };
+
   const renameItem = async (id: string) => {
     const name = renameValue.trim();
     if (!name || name.length > 256) {
@@ -253,7 +334,12 @@ export default function HistoryPanel() {
     <header className="history-header">
       <div><div className="eyebrow">M9 · LOCAL STORAGE</div><h2>Experiment History</h2>
         <p>Archived experiments on this device. History remains available after restarting the app.</p></div>
-      <button type="button" onClick={() => void requestList(0, false)} disabled={!connected || loading}>Refresh</button>
+      <div className="history-header-actions">
+        <button type="button" onClick={() => void importPortableSnapshot()} disabled={!connected || snapshotBusy}>
+          {snapshotBusy ? "Processing snapshot…" : "Import snapshot"}
+        </button>
+        <button type="button" onClick={() => void requestList(0, false)} disabled={!connected || loading}>Refresh</button>
+      </div>
     </header>
 
     {!connected ? <div className="history-empty">Connect the Python Engine to browse local experiment history.</div> : <>
@@ -272,6 +358,7 @@ export default function HistoryPanel() {
         <button type="button" onClick={() => void requestList(0, false)} disabled={loading}>Search</button>
       </div>
       {error && <p className="history-error" role="alert">{error}</p>}
+      {notice && <p className="history-notice" role="status">{notice}</p>}
       <div className="history-layout">
         <div className="history-list" aria-busy={loading}>
           {entries.map(entry => <article key={entry.id} className={"history-entry" + (selectedId === entry.id ? " selected" : "")}>
@@ -328,10 +415,16 @@ export default function HistoryPanel() {
               <code>{archive.input_fingerprints?.[key] ?? "Unavailable"}</code>
             </div>)}
             {archive.has_snapshot
-              ? <button type="button" className="history-open-result" onClick={() => void openHistoricalResult(archive.id)}
-                  disabled={openingResult || !connected}>
-                  {openingResult ? "Restoring result…" : "Open in Results Analysis"}
-                </button>
+              ? <>
+                  <button type="button" className="history-open-result" onClick={() => void openHistoricalResult(archive.id)}
+                    disabled={openingResult || !connected}>
+                    {openingResult ? "Restoring result…" : "Open in Results Analysis"}
+                  </button>
+                  <button type="button" className="history-export-snapshot" onClick={() => void exportPortableSnapshot(archive)}
+                    disabled={snapshotBusy || !connected}>
+                    Export portable snapshot
+                  </button>
+                </>
               : <p className="history-detail-note">This archive has no result snapshot to restore. Its metadata remains available for inspection.</p>}
             <p className="history-detail-note">The historical result opens separately from the live experiment and never reruns optimization or changes the loaded network.</p>
           </>}
