@@ -154,9 +154,6 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
               const values = item.run.convergence.values;
               return <g key={item.run.id} className={colorClass}>
                 <path d={pathFor(values)} className="chart-series-line"/>
-                {values.map((value, sampleIndex) => typeof value === "number" && Number.isFinite(value)
-                  ? <circle key={sampleIndex} cx={x(sampleIndex)} cy={y(value)} r="2.7" className="chart-series-point"/>
-                  : null)}
               </g>;
             })}
             <text x={(left+width-right)/2} y={height-10} textAnchor="middle" className="chart-axis-title">Recorded sample number (1-based display)</text>
