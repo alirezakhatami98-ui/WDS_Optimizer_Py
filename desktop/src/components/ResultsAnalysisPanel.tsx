@@ -265,9 +265,11 @@ export default function ResultsAnalysisPanel() {
     {isHistorical && <section className="results-history-banner">
       <div><strong>HISTORICAL EXPERIMENT · READ ONLY</strong>
         <span>{state.historicalResult!.archive.name} · {state.historicalResult!.archive.network_name} · {formatDateForHistory(state.historicalResult!.archive.created_at)}</span>
-        <small>{state.historicalResult!.networkMatches
+        <small>{state.historicalResult!.networkMatches === true
           ? "The currently loaded INP fingerprint matches this archive. Historical rows remain read-only and do not change network selection."
-          : "The current network does not match this archive (or no network is loaded). Historical engineering data is isolated from the current network and map."}</small>
+          : state.historicalResult!.networkMatches === false
+            ? "The currently loaded INP fingerprint differs from this archive. Historical engineering data is isolated from the current network and map."
+            : "Network compatibility is not currently verified (no matching loaded fingerprint or the network changed after opening). Historical rows remain read-only."}</small>
       </div>
       <button type="button" onClick={() => dispatch({ type: "history/result-closed" })}>Return to live results</button>
     </section>}
