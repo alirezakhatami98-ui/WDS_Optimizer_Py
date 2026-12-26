@@ -610,3 +610,87 @@ def test_desktop_result_dto_rejects_excessive_run_collection():
         _build_desktop_result_dto(
             result, ["P-1", "P-2"], ["J-1", "J-2"], units, {1}
         )
+
+
+
+def test_history_list_request_returns_bounded_metadata(monkeypatch):
+    adapter = Adapter()
+    emitted = []
+
+    class Store:
+        def list_archives(self, **kwargs):
+            assert kwargs == {"query": "Hanoi", "status": None, "limit": 25, "offset": 0}
+            return [{"id": "exp-1", "name": "Hanoi"}]
+
+    monkeypatch.setattr(adapter, "_archive_store", lambda: Store())
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+    adapter._dispatch({
+        "request_id": "history-list-1",
+        "type": "list_history",
+        "payload": {"query": "Hanoi", "limit": 25},
+    })
+    assert emitted == [(
+        "history_list", "history-list-1",
+        {"entries": [{"id": "exp-1", "name": "Hanoi"}], "limit": 25, "offset": 0},
+    )]
+
+
+def test_history_item_read_and_rename_delete_requests(monkeypatch):
+    adapter = Adapter()
+    emitted = []
+    calls = []
+
+    class Store:
+        def get_archive(self, archive_id):
+            calls.append(("get", archive_id))
+            return {"id": archive_id, "snapshot": {"version": "0.4.0"}}
+
+        def rename_archive(self, archive_id, name):
+            calls.append(("rename", archive_id, name))
+
+        def delete_archive(self, archive_id):
+            calls.append(("delete", archive_id))
+
+    monkeypatch.setattr(adapter, "_archive_store", lambda: Store())
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    for request_id, kind, payload in (
+        ("get-1", "get_history_item", {"id": "exp-1"}),
+        ("rename-1", "rename_history_item", {"id": "exp-1", "name": "Renamed"}),
+        ("delete-1", "delete_history_item", {"id": "exp-1"}),
+    ):
+        adapter._dispatch({"request_id": request_id, "type": kind, "payload": payload})
+
+    assert calls == [
+        ("get", "exp-1"),
+        ("rename", "exp-1", "Renamed"),
+        ("delete", "exp-1"),
+    ]
+    assert [item[0] for item in emitted] == ["history_item", "ack", "ack"]
+
+
+def test_history_store_errors_are_reported_as_actionable_ipc_errors(monkeypatch):
+    adapter = Adapter()
+    emitted = []
+    monkeypatch.setattr(
+        adapter, "_archive_store",
+        lambda: (_ for _ in ()).throw(RuntimeError("database is unavailable")),
+    )
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+    adapter._dispatch({
+        "request_id": "history-error-1",
+        "type": "list_history",
+        "payload": {},
+    })
+    assert emitted[0][0:2] == ("error", "history-error-1")
+    assert emitted[0][2]["code"] == "HISTORY_FAILED"
+    assert "database is unavailable" in emitted[0][2]["message"]
+
+
+def test_decode_accepts_history_requests():
+    for kind in (
+        "list_history", "get_history_item",
+        "rename_history_item", "delete_history_item",
+    ):
+        decoded = decode_frame(encode_frame(envelope(type=kind, payload={})).rstrip(b"\\n"))
+        assert decoded["type"] == kind
