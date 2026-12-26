@@ -66,3 +66,15 @@ test("rejects non-finite numeric values instead of letting them leak into UI", (
   result.runs[0].cost = Number.POSITIVE_INFINITY;
   assert.match(validateDesktopOptimizationResult(result), /malformed run record/);
 });
+
+test("rejects a measurement marked available when its numeric value is missing", () => {
+  const result = validResult();
+  result.hydraulics.pressure.values[0].value = null;
+  assert.match(validateDesktopOptimizationResult(result), /hydraulic measurements/);
+});
+
+test("rejects an enabled constraint with no finite threshold", () => {
+  const result = validResult();
+  result.experiment.constraints.Pmin.value = null;
+  assert.match(validateDesktopOptimizationResult(result), /constraint metadata/);
+});
