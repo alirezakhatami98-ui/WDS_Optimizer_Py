@@ -4,6 +4,7 @@ import {
   alignResultRows,
   hydraulicsBelongToSelectedRun,
   mapResultAttribution,
+  measurementStatusLabel,
 } from "../src/components/engineeringResults.mjs";
 
 test("result rows preserve source order and values while flagging unmatched identities", () => {
@@ -29,4 +30,11 @@ test("map attribution distinguishes the experiment-best run from alternate selec
   assert.equal(mapResultAttribution("GA:1", "GA:1"), "selected-best");
   assert.equal(mapResultAttribution("DE:2", "GA:1"), "experiment-best-only");
   assert.equal(mapResultAttribution(null, "GA:1"), "experiment-best-only");
+});
+
+test("measurement availability never converts missing or invalid values to zero", () => {
+  assert.equal(measurementStatusLabel("available", 12.5), "Available");
+  assert.equal(measurementStatusLabel("missing", null), "Missing");
+  assert.equal(measurementStatusLabel("available", null), "Missing");
+  assert.equal(measurementStatusLabel("invalid", null), "Invalid");
 });
