@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** SQLite storage, portable snapshot I/O, initial history IPC operations, and automatic archiving for result-bearing completed/cancelled experiments are implemented. Local validation and frontend integration pending.
+**Status:** SQLite storage, portable snapshot I/O, initial history IPC operations, automatic result-bearing experiment archiving, and the first local History panel (search, status filter, details, rename, delete) are implemented. Expanded local validation and historical-result activation remain pending.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -67,10 +67,10 @@ Acceptance: storage can create, close, reopen, query, and validate experiment ar
 
 - [x] Archive completed and user-cancelled experiments automatically after the terminal result has passed DTO validation.
 - [ ] Record execution failures with request/config metadata and diagnostics even when no usable result snapshot exists; distinguish these from result-bearing experiments.
-- [ ] Add a History panel with search, sort, status, date, algorithm, and network filters.
-- [ ] Support rename and explicit delete with confirmation.
-- [ ] Open a historical experiment into Results Analysis without rerunning optimization.
-- [ ] Preserve the current live experiment when merely browsing history; define explicit behavior when switching the active displayed result.
+- [x] Add an initial History panel with text search, status filter, metadata details, and pagination. Sorting and dedicated date/algorithm/network filters remain pending.
+- [x] Support rename and explicit delete with confirmation.
+- [ ] Open a historical experiment into Results Analysis without rerunning optimization (requires a validated snapshot-to-desktop-DTO restoration path).
+- [ ] Preserve the current live experiment when merely browsing history; define explicit behavior when switching the active displayed result. The initial History panel is isolated from live optimization state.
 - [ ] Show source-input availability and fingerprint status; never imply an archived result is reproducible if required inputs are absent.
 - [ ] Test restart persistence, empty history, large history, corrupt record isolation, and historical/live selection boundaries.
 
