@@ -20,7 +20,11 @@ MAX_FRAME_BYTES = 16 * 1024 * 1024
 MAX_ERROR_CHARS = 4000
 MAX_DESKTOP_RESULT_RUNS = 10000
 MAX_DESKTOP_RESULT_ELEMENTS = 100000
-SUPPORTED_REQUESTS = {"list_algorithms", "load_network", "unload_network", "run_optimization", "cancel", "shutdown"}
+SUPPORTED_REQUESTS = {
+    "list_algorithms", "load_network", "unload_network", "run_optimization",
+    "cancel", "shutdown", "list_history", "get_history_item",
+    "rename_history_item", "delete_history_item",
+}
 
 
 class ProtocolError(ValueError):
@@ -770,6 +774,40 @@ class Adapter:
             message_type, message_payload = terminal_message
             self.emit(message_type, request_id, message_payload)
 
+    def _archive_store(self):
+        from wds_optimizer.persistence.desktop_archive import (
+            DesktopArchiveStore, default_archive_database_path,
+        )
+        return DesktopArchiveStore(default_archive_database_path())
+
+    def _dispatch_history(self, request_id: str, kind: str, payload: dict) -> None:
+        """Serve bounded local-history operations; scientific snapshots stay in Python."""
+        try:
+            store = self._archive_store()
+            if kind == "list_history":
+                query = payload.get("query", "")
+                status = payload.get("status")
+                limit = payload.get("limit", 100)
+                offset = payload.get("offset", 0)
+                entries = store.list_archives(
+                    query=query, status=status, limit=limit, offset=offset,
+                )
+                self.emit("history_list", request_id, {
+                    "entries": entries, "limit": limit, "offset": offset,
+                })
+            elif kind == "get_history_item":
+                archive_id = payload.get("id")
+                archive = store.get_archive(archive_id)
+                self.emit("history_item", request_id, {"archive": archive})
+            elif kind == "rename_history_item":
+                store.rename_archive(payload.get("id"), payload.get("name"))
+                self.emit("ack", request_id, {"history_item_renamed": True})
+            elif kind == "delete_history_item":
+                store.delete_archive(payload.get("id"))
+                self.emit("ack", request_id, {"history_item_deleted": True})
+        except Exception as exc:
+            self._error(request_id, "HISTORY_FAILED", str(exc))
+
     def _dispatch(self, message: dict) -> None:
         if "protocol_error" in message:
             self.emit("protocol_error", None, {"message": message["protocol_error"]})
@@ -777,6 +815,13 @@ class Adapter:
         request_id = message["request_id"]
         kind = message["type"]
         payload = message["payload"]
+
+        if kind in {
+            "list_history", "get_history_item",
+            "rename_history_item", "delete_history_item",
+        }:
+            self._dispatch_history(request_id, kind, payload)
+            return
 
         if kind == "list_algorithms":
             with self._state_lock:
