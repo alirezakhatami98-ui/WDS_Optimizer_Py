@@ -81,7 +81,7 @@ export default function ResultsAnalysisPanel() {
 
   const applySuggestion = (insert: string) => {
     const prefix = filter.slice(0, filter.lastIndexOf(" ") + 1);
-    setFilter(prefix + insert + " ");
+    setFilter(prefix + insert + (insert.endsWith(":") ? "" : " "));
     setSuggestionsOpen(true);
     setActiveSuggestion(0);
     filterInput.current?.focus();
