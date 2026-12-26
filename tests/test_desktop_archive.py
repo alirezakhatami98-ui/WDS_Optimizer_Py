@@ -8,6 +8,7 @@ import pytest
 
 from wds_optimizer.persistence.desktop_archive import (
     ARCHIVE_SCHEMA_VERSION,
+    archive_from_portable_snapshot,
     build_archive_from_optimization_result,
     DATABASE_SCHEMA_VERSION,
     DesktopArchiveError,
@@ -15,6 +16,7 @@ from wds_optimizer.persistence.desktop_archive import (
     default_archive_database_path,
     decode_snapshot_nonfinite_floats,
     load_portable_snapshot,
+    portable_snapshot_from_archive,
     save_portable_snapshot,
     validate_archive,
 )
@@ -381,3 +383,63 @@ def test_snapshot_nonfinite_decoder_rejects_malformed_tag():
     }
     with pytest.raises(DesktopArchiveError, match="Unknown non-finite"):
         decode_snapshot_nonfinite_floats(malformed)
+
+
+def _portable_experiment_snapshot():
+    return {
+        "version": "0.4.0",
+        "timestamp": "2026-12-26T10:00:00",
+        "problem": {"network_name": "Hanoi"},
+        "experiment": {
+            "experiment_id": "portable-exp-001",
+            "number_of_runs": 1,
+            "algorithms": ["GA"],
+            "runs": {"GA": [{
+                "algorithm": "GA", "run_index": 1, "score": 942000.0,
+                "feasible": True, "status": "Success",
+            }]},
+        },
+        "best": {"algorithm": "GA", "run_index": 1},
+        "inputs": {
+            "inp": "[TITLE]\\nHanoi\\n[END]\\n",
+            "D_txt": "diameters",
+            "cost_txt": "costs",
+        },
+    }
+
+
+def test_portable_snapshot_preserves_archive_provenance_and_roundtrips():
+    archive = _archive("portable-exp-001")
+    archive["snapshot"] = _portable_experiment_snapshot()
+    portable = portable_snapshot_from_archive(archive)
+
+    restored = archive_from_portable_snapshot(portable)
+    assert restored["id"] == archive["id"]
+    assert restored["name"] == archive["name"]
+    assert restored["created_at"] == archive["created_at"]
+    assert restored["input_fingerprints"] == archive["input_fingerprints"]
+    assert restored["snapshot"] == portable
+
+
+def test_portable_snapshot_import_derives_metadata_for_legacy_snapshot():
+    snapshot = _portable_experiment_snapshot()
+    restored = archive_from_portable_snapshot(snapshot)
+
+    assert restored["id"] == "portable-exp-001"
+    assert restored["network_name"] == "Hanoi"
+    assert restored["status"] == "completed"
+    assert restored["best_algorithm"] == "GA"
+    assert restored["best_run_index"] == 1
+    assert restored["input_fingerprints"]["inp"] is not None
+    assert restored["input_fingerprints"]["diameter"] is not None
+    assert restored["input_fingerprints"]["cost"] is not None
+
+
+def test_portable_snapshot_import_rejects_provenance_mismatch():
+    archive = _archive("portable-exp-001")
+    archive["snapshot"] = _portable_experiment_snapshot()
+    portable = portable_snapshot_from_archive(archive)
+    portable["best"]["run_index"] = 99
+
+    with pytest.raises(DesktopArchiveError, match="best-run identity"):
+        archive_from_portable_snapshot(portable)
