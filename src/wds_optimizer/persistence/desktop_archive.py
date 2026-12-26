@@ -372,6 +372,146 @@ def load_portable_snapshot(source: str | Path) -> dict:
     return value
 
 
+
+def portable_snapshot_from_archive(archive: dict) -> dict:
+    """Return a Python snapshot carrying the desktop archive provenance envelope."""
+    item = validate_archive(archive)
+    if item["snapshot"] is None:
+        raise DesktopArchiveError("This history entry has no result snapshot to export.")
+    snapshot = dict(item["snapshot"])
+    metadata_key = "__wds_optimizer_desktop_metadata_v1__"
+    metadata = snapshot.get(metadata_key, {})
+    if not isinstance(metadata, dict):
+        raise DesktopArchiveError("Snapshot desktop metadata is malformed.")
+    archive_fields = (
+        "archive_schema_version", "id", "name", "created_at", "status",
+        "network_name", "algorithms", "requested_run_count",
+        "completed_run_count", "best_algorithm", "best_run_index",
+        "best_cost", "feasible", "input_fingerprints",
+    )
+    metadata = dict(metadata)
+    metadata["archive"] = {key: item[key] for key in archive_fields}
+    snapshot[metadata_key] = metadata
+    _json_bytes(snapshot, "Portable snapshot")
+    return snapshot
+
+
+def archive_from_portable_snapshot(snapshot: Any) -> dict:
+    """Validate a portable snapshot and reconstruct its local archive metadata."""
+    if not isinstance(snapshot, dict) or snapshot.get("version") not in {"0.3.0", "0.4.0"}:
+        version = snapshot.get("version") if isinstance(snapshot, dict) else None
+        raise DesktopArchiveError(f"Unsupported portable snapshot version: {version!r}.")
+    _json_bytes(snapshot, "Portable snapshot")
+
+    metadata_key = "__wds_optimizer_desktop_metadata_v1__"
+    desktop_metadata = snapshot.get(metadata_key, {})
+    if not isinstance(desktop_metadata, dict):
+        raise DesktopArchiveError("Snapshot desktop metadata is malformed.")
+    archived_metadata = desktop_metadata.get("archive")
+    if archived_metadata is not None:
+        if not isinstance(archived_metadata, dict):
+            raise DesktopArchiveError("Portable archive provenance metadata is malformed.")
+        fields = (
+            "archive_schema_version", "id", "name", "created_at", "status",
+            "network_name", "algorithms", "requested_run_count",
+            "completed_run_count", "best_algorithm", "best_run_index",
+            "best_cost", "feasible", "input_fingerprints",
+        )
+        archive = {key: archived_metadata.get(key) for key in fields}
+        archive["snapshot"] = snapshot
+        item = validate_archive(archive)
+        if item["id"] != str(snapshot.get("experiment", {}).get("experiment_id", "")):
+            raise DesktopArchiveError("Portable snapshot ID does not match its provenance metadata.")
+        if item["algorithms"] != snapshot.get("experiment", {}).get("algorithms"):
+            raise DesktopArchiveError("Portable snapshot algorithms do not match its provenance metadata.")
+        best = snapshot.get("best")
+        if not isinstance(best, dict) or (
+            best.get("algorithm") != item["best_algorithm"]
+            or best.get("run_index") != item["best_run_index"]
+        ):
+            raise DesktopArchiveError("Portable snapshot best-run identity does not match its provenance metadata.")
+        if snapshot.get("timestamp") != item["created_at"]:
+            raise DesktopArchiveError("Portable snapshot timestamp does not match its provenance metadata.")
+        return item
+
+    experiment = snapshot.get("experiment")
+    best = snapshot.get("best")
+    if not isinstance(experiment, dict) or not isinstance(best, dict):
+        raise DesktopArchiveError("Portable snapshot is missing experiment or best-run metadata.")
+    experiment_id = experiment.get("experiment_id")
+    algorithms = experiment.get("algorithms")
+    timestamp = snapshot.get("timestamp")
+    runs = experiment.get("runs")
+    if (not isinstance(experiment_id, str) or not experiment_id
+            or not isinstance(algorithms, list) or not algorithms
+            or not isinstance(timestamp, str) or not timestamp
+            or not isinstance(runs, dict)):
+        raise DesktopArchiveError("Portable snapshot contains invalid experiment metadata.")
+
+    records = [record for group in runs.values() if isinstance(group, list)
+               for record in group if isinstance(record, dict)]
+    statuses = [record.get("status") for record in records]
+    if bool(experiment.get("cancelled", False)):
+        status = "cancelled"
+    elif not statuses or all(value == "Failed" for value in statuses):
+        status = "failed"
+    elif any(value in {"Partial", "NotStarted"} for value in statuses):
+        status = "partial"
+    else:
+        status = "completed"
+
+    best_algorithm = best.get("algorithm")
+    best_run_index = best.get("run_index")
+    best_record = next((
+        record for record in records
+        if record.get("algorithm") == best_algorithm
+        and record.get("run_index") == best_run_index
+    ), {})
+    best_cost = best_record.get("score")
+    if (isinstance(best_cost, bool) or not isinstance(best_cost, (int, float))
+            or not math.isfinite(float(best_cost))):
+        best_cost = None
+
+    inputs = snapshot.get("inputs", {})
+    if not isinstance(inputs, dict):
+        inputs = {}
+    fingerprints = {}
+    for key, input_key in (("inp", "inp"), ("diameter", "D_txt"), ("cost", "cost_txt")):
+        content = inputs.get(input_key)
+        fingerprints[key] = (
+            hashlib.sha256(content.encode("utf-8")).hexdigest()
+            if isinstance(content, str) else None
+        )
+
+    problem = snapshot.get("problem", {})
+    network_name = (
+        problem.get("network_name") if isinstance(problem, dict) else None
+    ) or "Imported network"
+    requested = experiment.get("number_of_runs", 0)
+    if type(requested) is not int or requested < 0:
+        raise DesktopArchiveError("Portable snapshot has an invalid requested run count.")
+    requested *= len(algorithms)
+    completed = sum(value != "NotStarted" for value in statuses)
+    archive = {
+        "archive_schema_version": ARCHIVE_SCHEMA_VERSION,
+        "id": experiment_id,
+        "name": f"Imported experiment — {network_name}",
+        "created_at": timestamp,
+        "status": status,
+        "network_name": network_name,
+        "algorithms": algorithms,
+        "requested_run_count": requested,
+        "completed_run_count": min(completed, requested),
+        "best_algorithm": best_algorithm,
+        "best_run_index": best_run_index,
+        "best_cost": best_cost,
+        "feasible": best_record.get("feasible") if isinstance(best_record.get("feasible"), bool) else None,
+        "input_fingerprints": fingerprints,
+        "snapshot": snapshot,
+    }
+    return validate_archive(archive)
+
+
 def default_archive_database_path(data_dir: str | Path | None = None) -> Path:
     """Resolve the desktop database beneath the Tauri-provided app-data root."""
     root = data_dir if data_dir is not None else os.environ.get("WDS_DESKTOP_DATA_DIR")
