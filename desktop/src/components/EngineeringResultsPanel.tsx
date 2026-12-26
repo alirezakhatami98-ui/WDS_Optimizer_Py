@@ -100,6 +100,7 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId }: {
     : [];
 
   const hydraulics = result.hydraulics;
+  const hydraulicsRunMatches = selectedRun.id === hydraulics.run_id;
   const hydraulicsMatch = hydraulicsBelongToSelectedRun(selectedRun.id, hydraulics.run_id, hydraulics.status);
   const pressureRows = hydraulicsMatch && hydraulics.pressure.status === "available"
     ? unavailableRows(hydraulics.pressure.values, junctionIds, hydraulics.pressure.unit, "node")
@@ -134,12 +135,12 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId }: {
 
     <section className="engineering-hydraulics">
       <div className="engineering-table-heading"><h4>Hydraulic results</h4>
-        <span>{hydraulicsMatch ? (hydraulics.converged ? "Solver converged" : "Solver did not converge") : "Not available for selected run"}</span>
+        <span>{hydraulicsRunMatches ? (hydraulics.converged ? "Solver converged" : "Solver did not converge") : "Not available for selected run"}</span>
       </div>
-      {!hydraulicsMatch ? <p className="results-note">
+      {!hydraulicsRunMatches ? <p className="results-note">
         Hydraulic pressure and velocity arrays are recorded for the experiment-best run only
         ({result.best_run.algorithm} · Run {result.best_run.run_index}). They are not shown as data for this alternate run.
-      </p> : <>
+      </p> : !hydraulicsMatch ? <p className="engineering-empty">Hydraulic arrays are unavailable for this experiment-best run.</p> : <>
         {!hydraulics.converged && <p className="results-note">The hydraulic solver did not converge. Any values shown below retain their source status and must not be interpreted as a converged hydraulic solution.</p>}
         {hydraulics.status !== "available" && <p className="engineering-empty">Hydraulic result arrays are unavailable.</p>}
         <EngineeringTable title={`Junction pressure · ${hydraulics.pressure.unit || "unit unavailable"}`}
