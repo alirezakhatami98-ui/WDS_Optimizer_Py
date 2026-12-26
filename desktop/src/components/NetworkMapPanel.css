@@ -10,3 +10,7 @@
 .network-map-host>.wds-map{height:100%}
 .network-map-error{position:absolute;inset:auto 12px 12px;padding:9px 12px;border:1px solid #8e4545;border-radius:5px;color:#ffdada;background:#4b2525;font-size:11px}
 @media(max-width:760px){.network-map-modebar{align-items:flex-start;flex-direction:column}}
+
+.network-map-result-attribution{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:7px 12px;border-bottom:1px solid #6c5835;background:#2b261c;color:#d9c18e;font-size:10px}
+.network-map-result-attribution strong{color:#f0d9a6}
+.network-map-result-attribution span{color:#cbb98e}
