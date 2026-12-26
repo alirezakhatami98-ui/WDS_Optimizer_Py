@@ -7,6 +7,9 @@ from wds_optimizer.desktop_adapter import (
 )
 from wds_optimizer.persistence.desktop_archive import (
     _encode_snapshot_nonfinite_floats,
+    load_portable_snapshot,
+    portable_snapshot_from_archive,
+    save_portable_snapshot,
 )
 
 
@@ -269,3 +272,88 @@ def test_history_restore_rejects_unknown_snapshot_version():
     snapshot["version"] = "99.0.0"
     with pytest.raises(ProtocolError, match="Unsupported historical snapshot version"):
         _build_desktop_result_dto_from_archive(_archive(snapshot))
+
+
+def test_export_history_snapshot_writes_portable_python_snapshot(tmp_path):
+    archive = _archive()
+
+    class Store:
+        def get_archive(self, _archive_id):
+            return archive
+
+    adapter = Adapter()
+    adapter._archive_store = lambda: Store()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+    destination = tmp_path / "historical-run.wdsnapshot"
+
+    adapter._dispatch({
+        "protocol_version": 1,
+        "request_id": "export-snapshot-1",
+        "type": "export_history_snapshot",
+        "payload": {"id": archive["id"], "path": str(destination)},
+    })
+
+    portable = load_portable_snapshot(destination)
+    assert portable["version"] == "0.4.0"
+    assert portable["__wds_optimizer_desktop_metadata_v1__"]["archive"]["id"] == archive["id"]
+    assert emitted[0][0:2] == ("history_snapshot_exported", "export-snapshot-1")
+    assert emitted[0][2]["file_name"] == destination.name
+
+
+def test_import_history_snapshot_validates_before_inserting(tmp_path):
+    archive = _archive()
+    portable = portable_snapshot_from_archive(archive)
+    source = tmp_path / "portable.wdsnapshot"
+    save_portable_snapshot(portable, source)
+    inserted = []
+    emitted = []
+
+    class Store:
+        def insert_archive(self, value):
+            inserted.append(value)
+
+    adapter = Adapter()
+    adapter._archive_store = lambda: Store()
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._dispatch({
+        "protocol_version": 1,
+        "request_id": "import-snapshot-1",
+        "type": "import_history_snapshot",
+        "payload": {"path": str(source)},
+    })
+
+    assert len(inserted) == 1
+    assert inserted[0]["id"] == archive["id"]
+    assert emitted[0][0:2] == ("history_snapshot_imported", "import-snapshot-1")
+    assert emitted[0][2]["archive"]["has_snapshot"] is True
+
+
+def test_import_history_snapshot_rejects_duplicate_or_invalid_restore_before_insert(tmp_path):
+    archive = _archive()
+    portable = portable_snapshot_from_archive(archive)
+    portable["best"]["run_index"] = 999
+    source = tmp_path / "invalid.wdsnapshot"
+    save_portable_snapshot(portable, source)
+    inserted = []
+    emitted = []
+
+    class Store:
+        def insert_archive(self, value):
+            inserted.append(value)
+
+    adapter = Adapter()
+    adapter._archive_store = lambda: Store()
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._dispatch({
+        "protocol_version": 1,
+        "request_id": "import-snapshot-invalid",
+        "type": "import_history_snapshot",
+        "payload": {"path": str(source)},
+    })
+
+    assert inserted == []
+    assert emitted[0][0:2] == ("error", "import-snapshot-invalid")
+    assert "best-run identity" in emitted[0][2]["message"]
