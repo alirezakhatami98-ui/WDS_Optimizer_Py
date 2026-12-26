@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** SQLite storage, portable snapshot I/O primitives, automatic result-bearing experiment archiving, History panel management, and isolated historical-result restoration into Results Analysis are implemented. Historical restoration uses the Python snapshot restore path and the versioned desktop DTO; live optimization state and network selection remain separate. Snapshot non-finite floats are preserved with reversible tagged JSON values. Local regression and Windows UI validation are pending.
+**Status:** SQLite storage, automatic result-bearing experiment archiving, History panel management, isolated historical-result restoration, and native-dialog portable snapshot import/export are implemented. Portable files retain the versioned Python snapshot as their root document and carry archive provenance in a reserved desktop metadata extension. Import validates the snapshot through the authoritative Python restoration/DTO path before inserting it into local history. Local regression and Windows UI validation for portable snapshots are pending.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -80,13 +80,13 @@ Acceptance: after closing and reopening the desktop app, the user can find and i
 
 **Goal:** Allow users to save, reopen, and transfer experiments independently of the local history database.
 
-- [ ] Save the selected experiment as a portable versioned JSON snapshot using the established Python snapshot contract.
-- [ ] Open supported existing snapshot versions and migrate them through explicit, tested compatibility adapters.
-- [ ] Use native file dialogs and actionable validation errors for open/save.
-- [ ] Preserve embedded input contents and verify their fingerprints on open.
+- [x] Save the selected experiment as a portable versioned JSON snapshot using the established Python snapshot contract; archive provenance and input fingerprints are embedded in the reserved desktop metadata extension.
+- [x] Open supported snapshot versions 0.3.0 and 0.4.0; reject unknown versions and inconsistent archive provenance before import.
+- [x] Use Tauri native open/save dialogs and actionable validation errors for open/save.
+- [x] Preserve embedded input contents and archive SHA-256 fingerprints through export/import; snapshots without embedded input content retain unavailable fingerprints rather than substituting files.
 - [ ] If a snapshot has no embedded inputs, ask the user to locate each missing input explicitly; verify fingerprints before treating them as the original source.
-- [ ] Never overwrite an existing file without explicit confirmation.
-- [ ] Test round-trip fidelity for run records, seeds, convergence, best-run identity, designs, hydraulics, constraints, units, and inputs.
+- [x] Never overwrite an existing export file; atomic no-overwrite write fails safely and asks the user to choose another filename.
+- [x] Add portable provenance round-trip, legacy metadata derivation, mismatch rejection, and adapter import/export contract tests. Full scientific DTO round-trip remains part of local validation.
 
 Acceptance: save → close app → open snapshot restores the same inspectable scientific result without rerunning the optimizer or relying on stale absolute paths.
 
@@ -152,3 +152,11 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 - Historical experiment elapsed time is retained in a reserved desktop metadata extension inside newly created archive snapshots. Older archive entries without that extension display the value as unavailable.
 - The adapter sends only bounded result DTO and archive metadata to the frontend; the full snapshot remains in Python/SQLite.
 - Added focused tests for DTO fidelity, original timestamp, elapsed time, non-finite convergence gaps, missing best-run rejection, and INP fingerprint matching/mismatch. Local execution is still required.
+
+### Portable snapshot implementation notes
+- The History panel provides **Import snapshot** and **Export portable snapshot** actions backed by Tauri's native file dialogs.
+- Export writes the existing Python snapshot root (`version`, `problem`, `experiment`, `best`, `hydraulics`, and embedded `inputs`) rather than serializing the React DTO. The reserved `__wds_optimizer_desktop_metadata_v1__` extension carries the local archive identity, display metadata, status, and original input fingerprints.
+- IEEE-754 non-finite values remain represented by the existing reversible tagged encoding, so portable files remain strict finite JSON.
+- Import accepts supported Python snapshot versions 0.3.0 and 0.4.0. It validates metadata consistency and runs the same Python restoration/DTO validation used by History before committing the archive to SQLite. Duplicate experiment IDs are rejected; imports never overwrite an existing history entry.
+- Export uses an atomic no-overwrite write. If the chosen destination already exists, the operation fails without changing that file; choose a new filename to export.
+- When importing a legacy snapshot without the desktop provenance extension, archive metadata is derived from its Python experiment/result sections. Missing embedded inputs remain unavailable; the application does not search old absolute paths or substitute local files.
