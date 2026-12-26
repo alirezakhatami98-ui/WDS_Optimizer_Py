@@ -376,7 +376,10 @@ export default function ResultsAnalysisPanel() {
       </> : <p className="results-note">No run record is available for selection. The experiment may have ended before any run produced a record.</p>}
     </section>
 
-    <ConvergenceAnalysis key={result.experiment.timestamp} selectedRun={selectedRun} runs={runs}/>
+    <ConvergenceAnalysis key={isHistorical
+      ? "history:" + state.historicalResult!.archive.id
+      : "live:" + result.experiment.timestamp}
+      selectedRun={selectedRun} runs={runs}/>
     <EngineeringResultsPanel selectedRun={selectedRun} bestRunId={result.best_run.id} readOnly={isHistorical}/>
   </section>;
 }
