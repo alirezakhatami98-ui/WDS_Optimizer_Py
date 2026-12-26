@@ -31,3 +31,10 @@
 .history-detail-note{margin:14px 0 0}.history-empty,.history-loading,.history-detail-empty{padding:22px;text-align:center}
 .history-load-more{width:100%;margin:4px 0 12px}
 @media(max-width:850px){.history-layout{grid-template-columns:1fr}.history-detail{position:static}.history-toolbar{flex-wrap:wrap}.history-toolbar input{flex-basis:100%}}
+
+.history-delete-confirm{margin:0 10px 10px;padding:10px;border:1px solid #8a6250;border-radius:5px;background:#302721}
+.history-delete-confirm p{margin:0 0 9px;color:#f0d7c8;font-size:10px;line-height:1.5}
+.history-delete-confirm>div{display:flex;justify-content:flex-end;gap:6px}
+.history-delete-confirm button{border:1px solid #526174;border-radius:4px;padding:5px 8px;color:#dce7f1;background:#202d3b;font-size:10px;cursor:pointer}
+.history-delete-confirm button.history-delete-confirm-action{border-color:#a45e50;color:#ffe0d8;background:#572f2c}
+.history-delete-confirm button:disabled{opacity:.5;cursor:default}
