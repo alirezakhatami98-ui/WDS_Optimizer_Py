@@ -914,7 +914,16 @@ class Adapter:
             elif kind == "get_history_item":
                 archive_id = payload.get("id")
                 archive = store.get_archive(archive_id)
-                self.emit("history_item", request_id, {"archive": archive})
+                metadata = {
+                    key: archive[key] for key in (
+                        "id", "name", "created_at", "status", "network_name",
+                        "algorithms", "requested_run_count", "completed_run_count",
+                        "best_algorithm", "best_run_index", "best_cost", "feasible",
+                        "input_fingerprints",
+                    )
+                }
+                metadata["has_snapshot"] = archive["snapshot"] is not None
+                self.emit("history_item", request_id, {"archive": metadata})
             elif kind == "open_history_result":
                 archive = store.get_archive(payload.get("id"))
                 result = _build_desktop_result_dto_from_archive(archive)
