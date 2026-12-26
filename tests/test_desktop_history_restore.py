@@ -234,3 +234,27 @@ def test_history_restore_preserves_pre_pmax_vmin_snapshot_defaults():
     assert constraints["Vmin"]["enabled"] is False
     assert constraints["Vmax"]["enabled"] is True
     assert constraints["Vmax"]["value"] == 2.5
+
+
+
+def test_open_history_result_reports_unknown_when_no_network_is_loaded(monkeypatch):
+    archive = _archive()
+
+    class Store:
+        def get_archive(self, _archive_id):
+            return archive
+
+    adapter = Adapter()
+    adapter._archive_store = lambda: Store()
+    adapter._loaded_network_digest = None
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._dispatch({
+        "protocol_version": 1,
+        "request_id": "open-history-no-network",
+        "type": "open_history_result",
+        "payload": {"id": "history-exp-1"},
+    })
+
+    assert emitted[0][2]["network_matches"] is None
