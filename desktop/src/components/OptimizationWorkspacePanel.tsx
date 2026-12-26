@@ -55,6 +55,8 @@ export default function OptimizationWorkspacePanel() {
   const visiblePipeIds = matchingPipeIds.slice(0, 200);
   const progressText = optimization.progress
     ? String(optimization.progress.Algorithm ?? config.algorithm) +
+      " · run " + String(optimization.progress.RunIndex ?? "—") +
+      "/" + String(optimization.progress.NumberOfRuns ?? config.runs) +
       " · generation " + String(optimization.progress.Generation ?? "—") +
       "/" + String(optimization.progress.MaxGenerations ?? config.generations)
     : "No active progress event.";
@@ -129,6 +131,7 @@ export default function OptimizationWorkspacePanel() {
         <small className="optimization-help">
           All selected algorithms use the same run count and common experiment settings.
           Expected total runs: {config.selectedAlgorithms.length} × {Number.isInteger(Number(config.runs)) && Number(config.runs) > 0 ? Number(config.runs) : "—"} = {Number.isInteger(Number(config.runs)) && Number(config.runs) > 0 ? config.selectedAlgorithms.length * Number(config.runs) : "—"}.
+          Corresponding run indices use the same generated seed across algorithms.
         </small>
         {state.algorithmCatalogStatus === "loading" && <small className="muted">Loading algorithms from Python…</small>}
         {state.algorithmCatalogStatus === "error" && <small className="optimization-error">{state.algorithmCatalogError ?? "Could not load algorithm catalog."}</small>}
