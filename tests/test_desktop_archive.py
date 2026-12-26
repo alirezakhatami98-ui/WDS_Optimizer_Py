@@ -158,3 +158,22 @@ def test_default_database_path_requires_host_configuration(monkeypatch):
     monkeypatch.delenv("WDS_DESKTOP_DATA_DIR", raising=False)
     with pytest.raises(DesktopArchiveError, match="WDS_DESKTOP_DATA_DIR"):
         default_archive_database_path()
+
+
+
+def test_failed_execution_archive_can_exist_without_scientific_snapshot(tmp_path):
+    store = DesktopArchiveStore(tmp_path / "history.sqlite3")
+    failed = _archive("failed-001")
+    failed.update({
+        "status": "failed",
+        "completed_run_count": 0,
+        "best_algorithm": None,
+        "best_run_index": None,
+        "best_cost": None,
+        "feasible": None,
+        "snapshot": None,
+    })
+    store.insert_archive(failed)
+    restored = store.get_archive("failed-001")
+    assert restored["status"] == "failed"
+    assert restored["snapshot"] is None
