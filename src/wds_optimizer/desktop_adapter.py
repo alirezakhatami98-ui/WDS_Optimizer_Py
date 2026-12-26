@@ -360,6 +360,11 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
     if item["snapshot"] is None:
         raise ProtocolError("This history entry has no result snapshot to open.")
     snapshot = decode_snapshot_nonfinite_floats(item["snapshot"])
+    snapshot_version = snapshot.get("version")
+    if snapshot_version not in {"0.3.0", "0.4.0"}:
+        raise ProtocolError(
+            f"Unsupported historical snapshot version: {snapshot_version!r}."
+        )
     try:
         problem = snapshot["problem"]
         best = snapshot["best"]
