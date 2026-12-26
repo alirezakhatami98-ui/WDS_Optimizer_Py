@@ -57,6 +57,7 @@ export default function HistoryPanel() {
   const listRequestRef = useRef<string | null>(null);
   const itemRequestRef = useRef<string | null>(null);
   const mutationRequestRef = useRef<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
   const connected = state.engine.status === "connected";
 
   const requestList = useCallback(async (nextOffset = 0, append = false) => {
@@ -113,7 +114,8 @@ export default function HistoryPanel() {
         setPendingId(null);
         setRenameId(null);
         void requestList(0, false);
-        if (selectedId) {
+        if (selectedIdRef.current) {
+          selectedIdRef.current = null;
           setSelectedId(null);
           setArchive(null);
         }
@@ -132,19 +134,21 @@ export default function HistoryPanel() {
         setError(String(message.payload.message ?? "History operation failed."));
       }
     }).then(stop => {
-      if (active) unlisten = stop;
-      else stop();
+      if (active) {
+        unlisten = stop;
+        void requestList(0, false);
+      } else stop();
     }).catch(reason => {
       if (active) setError(reason instanceof Error ? reason.message : "Could not subscribe to history events.");
     });
-    void requestList(0, false);
     return () => {
       active = false;
       unlisten?.();
     };
-  }, [connected, requestList, selectedId]);
+  }, [connected, requestList]);
 
   const openItem = async (id: string) => {
+    selectedIdRef.current = id;
     setSelectedId(id);
     setArchive(null);
     setError(null);
