@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { matchesResultFilter, parseResultFilter, resultFilterSuggestions } from "./resultRunFilter";
 import { useAppState, type OptimizationRunResult } from "../state/AppState";
 import "./ResultsAnalysisPanel.css";
 
@@ -34,6 +35,9 @@ export default function ResultsAnalysisPanel() {
   const { state, dispatch } = useAppState();
   const result = state.optimization.result;
   const [filter, setFilter] = useState("");
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [activeSuggestion, setActiveSuggestion] = useState(0);
+  const filterInput = useRef<HTMLInputElement>(null);
   const [sortKey, setSortKey] = useState<SortKey>("run_index");
   const [sortAscending, setSortAscending] = useState(true);
   const runs = result?.runs ?? [];
@@ -60,12 +64,10 @@ export default function ResultsAnalysisPanel() {
     };
   }, [runs]);
 
+  const parsedFilter = useMemo(() => parseResultFilter(filter), [filter]);
+  const suggestions = useMemo(() => resultFilterSuggestions(filter, runs), [filter, runs]);
   const visibleRuns = useMemo(() => {
-    const query = filter.trim().toLowerCase();
-    const filtered = runs.filter(run => !query || [
-      run.algorithm, String(run.run_index), String(run.seed), run.status,
-      run.error, run.cost === null ? "" : String(run.cost),
-    ].join(" ").toLowerCase().includes(query));
+    const filtered = runs.filter(run => !filter.trim() || matchesResultFilter(run, parsedFilter));
     const compare = (a: OptimizationRunResult, b: OptimizationRunResult) => {
       const left = a[sortKey];
       const right = b[sortKey];
@@ -75,8 +77,15 @@ export default function ResultsAnalysisPanel() {
       return String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: "base" });
     };
     return filtered.sort((a, b) => (sortAscending ? 1 : -1) * compare(a, b));
-  }, [runs, filter, sortKey, sortAscending]);
+  }, [runs, filter, parsedFilter, sortKey, sortAscending]);
 
+  const applySuggestion = (insert: string) => {
+    const prefix = filter.slice(0, filter.lastIndexOf(" ") + 1);
+    setFilter(prefix + insert + " ");
+    setSuggestionsOpen(true);
+    setActiveSuggestion(0);
+    filterInput.current?.focus();
+  };
   const changeSort = (key: SortKey) => {
     if (sortKey === key) setSortAscending(value => !value);
     else { setSortKey(key); setSortAscending(true); }
@@ -138,8 +147,32 @@ export default function ResultsAnalysisPanel() {
 
     <section className="results-runs">
       <div className="results-section-heading"><div><h3>Run explorer</h3><span>{counts.recorded} recorded of {counts.requested} requested</span></div>
-        <input aria-label="Filter runs" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter algorithm, run, seed, status…"/>
+        <div className="results-filter">
+          <input ref={filterInput} aria-label="Filter runs" role="combobox" aria-autocomplete="list"
+            aria-expanded={suggestionsOpen && suggestions.length > 0} aria-controls="results-filter-suggestions"
+            value={filter} onFocus={() => setSuggestionsOpen(true)}
+            onChange={event => { setFilter(event.target.value); setSuggestionsOpen(true); setActiveSuggestion(0); }}
+            onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 120)}
+            onKeyDown={event => {
+              if (event.key === "ArrowDown" && suggestions.length) { event.preventDefault(); setSuggestionsOpen(true); setActiveSuggestion(index => (index + 1) % suggestions.length); }
+              else if (event.key === "ArrowUp" && suggestions.length) { event.preventDefault(); setActiveSuggestion(index => (index - 1 + suggestions.length) % suggestions.length); }
+              else if (event.key === "Enter" && suggestionsOpen && suggestions[activeSuggestion]) { event.preventDefault(); applySuggestion(suggestions[activeSuggestion].insert); }
+              else if (event.key === "Escape") setSuggestionsOpen(false);
+            }}
+            placeholder="Filter: run:5,6 algorithm:GA,DE status:Failed…"/>
+          {filter && <button type="button" className="results-filter-clear" onClick={() => { setFilter(""); filterInput.current?.focus(); }} aria-label="Clear filter">×</button>}
+          {suggestionsOpen && suggestions.length > 0 && <div className="results-filter-suggestions" id="results-filter-suggestions" role="listbox">
+            {suggestions.map((item, index) => <button type="button" role="option" aria-selected={index === activeSuggestion}
+              className={index === activeSuggestion ? "active" : ""} key={item.label + item.insert}
+              onMouseDown={event => event.preventDefault()} onClick={() => applySuggestion(item.insert)}>
+              <strong>{item.label}</strong><span>{item.detail}</span>
+            </button>)}
+          </div>}
+        </div>
       </div>
+      {parsedFilter.error && <p className="results-filter-error" role="alert">{parsedFilter.error}</p>}
+      <p className="results-filter-help">Comma-separated values mean OR within a field; separate fields mean AND. Example: <code>algorithm:GA,DE status:Success,Partial run:5,6</code>.</p>
+      <div className="results-filter-count" role="status">{visibleRuns.length} of {runs.length} runs match</div>
       <div className="results-table-wrap">
         <table className="results-table">
           <thead><tr>
