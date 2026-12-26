@@ -243,7 +243,7 @@ export default function NetworkMapPanel() {
     {serverPayload && optimizationResult && <div className="network-map-result-attribution">
       <strong>Map data: experiment best</strong>
       <span>{optimizationResult.best_run.algorithm} · Run {optimizationResult.best_run.run_index}</span>
-      {mapAttribution === "experiment-best-only" && <span>Selected run is different; map values remain attributed to the experiment-best run.</span>}
+      {mapAttribution === "experiment-best-only" && <span>{state.optimization.selectedResultRunId ? "Selected run is different; map values remain attributed to the experiment-best run." : "No run is selected; map values remain attributed to the experiment-best run."}</span>}
     </div>}
     <div className="network-map-host" ref={rootRef}/>
     {error && <div className="network-map-error" role="alert">{error}</div>}
