@@ -31,6 +31,151 @@ function StatusCount({ label, value }: { label: string; value: number }) {
   return <div className="results-count"><span>{label}</span><strong>{value.toLocaleString()}</strong></div>;
 }
 
+
+type ConvergenceSeries = {
+  run: OptimizationRunResult;
+  values: number[];
+};
+
+const SERIES_CLASSES = ["series-a", "series-b", "series-c", "series-d", "series-e"];
+
+function ConvergenceAnalysis({ selectedRun, runs }: {
+  selectedRun: OptimizationRunResult | null;
+  runs: OptimizationRunResult[];
+}) {
+  const [comparisonIds, setComparisonIds] = useState<string[]>([]);
+  const candidates = runs.filter(run =>
+    run.id !== selectedRun?.id &&
+    run.convergence.status === "available" &&
+    run.convergence.values.some(value => typeof value === "number" && Number.isFinite(value))
+  );
+  const comparisonRuns = comparisonIds
+    .map(id => candidates.find(run => run.id === id))
+    .filter((run): run is OptimizationRunResult => Boolean(run));
+  const series: ConvergenceSeries[] = [
+    ...(selectedRun && selectedRun.convergence.status === "available" ? [{
+      run: selectedRun,
+      values: selectedRun.convergence.values.filter((value): value is number =>
+        typeof value === "number" && Number.isFinite(value)
+      ),
+    }] : []),
+    ...comparisonRuns.map(run => ({
+      run,
+      values: run.convergence.values.filter((value): value is number =>
+        typeof value === "number" && Number.isFinite(value)
+      ),
+    })),
+  ];
+  const sampleCount = Math.max(0, ...series.map(item => item.run.convergence.values.length));
+  const allValues = series.flatMap(item => item.values);
+  const minValue = allValues.length ? Math.min(...allValues) : 0;
+  const maxValue = allValues.length ? Math.max(...allValues) : 1;
+  const range = maxValue - minValue || Math.max(Math.abs(maxValue) * 0.05, 1);
+  const yMin = minValue - range * 0.08;
+  const yMax = maxValue + range * 0.08;
+  const width = 820;
+  const height = 330;
+  const left = 78;
+  const right = 22;
+  const top = 22;
+  const bottom = 54;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const x = (index: number) => left + (sampleCount <= 1 ? plotWidth / 2 : index * plotWidth / (sampleCount - 1));
+  const y = (value: number) => top + (yMax - value) * plotHeight / (yMax - yMin);
+  const yTicks = Array.from({ length: 5 }, (_, index) => yMin + (yMax - yMin) * index / 4);
+  const xTicks = [...new Set([0, Math.floor((sampleCount - 1) / 2), sampleCount - 1])]
+    .filter(index => index >= 0 && index < sampleCount);
+  const pathFor = (values: Array<number | null>) => {
+    let path = "";
+    let drawing = false;
+    values.forEach((value, index) => {
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        drawing = false;
+        return;
+      }
+      path += `${drawing ? " L" : " M"} ${x(index).toFixed(2)} ${y(value).toFixed(2)}`;
+      drawing = true;
+    });
+    return path.trim();
+  };
+  const toggleComparison = (id: string, checked: boolean) => {
+    setComparisonIds(current => checked
+      ? current.length < 4 ? [...current, id] : current
+      : current.filter(value => value !== id));
+  };
+
+  return <section className="results-convergence">
+    <div className="results-section-heading">
+      <div><h3>Convergence &amp; Performance</h3>
+        <span>{selectedRun ? `Selected: ${selectedRun.algorithm} · Run ${selectedRun.run_index}` : "Select a run to inspect its convergence history."}</span>
+      </div>
+      {selectedRun && <span className="results-chart-count">{selectedRun.convergence.status === "available" ? `${selectedRun.convergence.values.length} recorded samples` : selectedRun.convergence.status === "empty" ? "Empty history" : "History unavailable"}</span>}
+    </div>
+    {!selectedRun ? <p className="results-note">No run is selected. Select a usable run in the Run explorer.</p>
+      : selectedRun.convergence.status !== "available" ? <p className="results-note">No convergence history was recorded for this run. The chart will not fabricate or interpolate missing samples.</p>
+      : !selectedRun.convergence.values.some(value => typeof value === "number" && Number.isFinite(value)) ? <p className="results-note">The recorded convergence history contains no finite cost samples to plot.</p>
+      : <>
+        <div className="results-chart-controls">
+          <span>Compare up to four additional runs with the same recorded sample-index axis.</span>
+          <details>
+            <summary>Compare runs ({comparisonRuns.length}/4)</summary>
+            <div className="results-compare-options">
+              {candidates.map(run => <label key={run.id}>
+                <input type="checkbox" checked={comparisonIds.includes(run.id)}
+                  disabled={!comparisonIds.includes(run.id) && comparisonIds.length >= 4}
+                  onChange={event => toggleComparison(run.id, event.target.checked)}/>
+                <span>{run.algorithm} · Run {run.run_index}</span>
+              </label>)}
+              {candidates.length === 0 && <small>No other runs have compatible convergence data.</small>}
+            </div>
+          </details>
+        </div>
+        <div className="results-chart-wrap">
+          <svg className="results-convergence-svg" viewBox={`0 0 ${width} ${height}`} role="img"
+            aria-label="Best cost convergence plotted against recorded sample number">
+            {yTicks.map((tick, index) => <g key={index}>
+              <line x1={left} x2={width-right} y1={y(tick)} y2={y(tick)} className="chart-grid"/>
+              <text x={left-10} y={y(tick)+4} textAnchor="end" className="chart-axis-label">{displayNumber(tick, 2)}</text>
+            </g>)}
+            {xTicks.map(index => <g key={index}>
+              <line x1={x(index)} x2={x(index)} y1={top} y2={height-bottom} className="chart-grid chart-grid-vertical"/>
+              <text x={x(index)} y={height-bottom+20} textAnchor="middle" className="chart-axis-label">{index+1}</text>
+            </g>)}
+            <line x1={left} x2={width-right} y1={height-bottom} y2={height-bottom} className="chart-axis"/>
+            <line x1={left} x2={left} y1={top} y2={height-bottom} className="chart-axis"/>
+            {series.map((item, index) => {
+              const colorClass = SERIES_CLASSES[index % SERIES_CLASSES.length];
+              const values = item.run.convergence.values;
+              return <g key={item.run.id} className={colorClass}>
+                <path d={pathFor(values)} className="chart-series-line"/>
+                {values.map((value, sampleIndex) => typeof value === "number" && Number.isFinite(value)
+                  ? <circle key={sampleIndex} cx={x(sampleIndex)} cy={y(value)} r="2.7" className="chart-series-point"/>
+                  : null)}
+              </g>;
+            })}
+            <text x={(left+width-right)/2} y={height-10} textAnchor="middle" className="chart-axis-title">Recorded sample number (1-based display)</text>
+            <text transform={`translate(18 ${top+plotHeight/2}) rotate(-90)`} textAnchor="middle" className="chart-axis-title">Best recorded cost</text>
+          </svg>
+        </div>
+        <div className="results-chart-legend">
+          {series.map((item, index) => <span key={item.run.id} className={SERIES_CLASSES[index % SERIES_CLASSES.length]}>
+            <i/> {item.run.algorithm} · Run {item.run.run_index} ({item.values.length} finite samples)
+          </span>)}
+        </div>
+        <p className="results-chart-footnote">Each point is an actual value from the Python run record. Null/non-finite samples create gaps; unequal history lengths are not padded with estimated values. The horizontal axis is the recorded sample order, not an assumed evaluation count.</p>
+      </>}
+    {selectedRun && <div className="results-performance-grid">
+      <div><span>Best cost</span><strong>{displayNumber(selectedRun.cost)}</strong></div>
+      <div><span>Feasibility</span><strong>{selectedRun.feasible === null ? "Unavailable" : selectedRun.feasible ? "Feasible" : "Infeasible"}</strong></div>
+      <div><span>NFE</span><strong>{displayNumber(selectedRun.nfe, 0)}</strong></div>
+      <div><span>Hydraulic simulations</span><strong>{displayNumber(selectedRun.simulations, 0)}</strong></div>
+      <div><span>NFE to best</span><strong>{displayNumber(selectedRun.nfe_to_best, 0)}</strong></div>
+      <div><span>Elapsed</span><strong>{displayNumber(selectedRun.elapsed_seconds)} s</strong></div>
+    </div>}
+  </section>;
+}
+
 export default function ResultsAnalysisPanel() {
   const { state, dispatch } = useAppState();
   const result = state.optimization.result;
@@ -210,6 +355,8 @@ export default function ResultsAnalysisPanel() {
           <div><span>Cost</span><strong>{displayNumber(selectedRun.cost)}</strong></div>
           <div><span>Feasibility</span><strong>{selectedRun.feasible === null ? "Unavailable" : selectedRun.feasible ? "Feasible" : "Infeasible"}</strong></div>
           <div><span>Elapsed</span><strong>{displayNumber(selectedRun.elapsed_seconds)} s</strong></div>
+          <div><span>NFE</span><strong>{displayNumber(selectedRun.nfe, 0)}</strong></div>
+          <div><span>Hydraulic simulations</span><strong>{displayNumber(selectedRun.simulations, 0)}</strong></div>
           <div><span>NFE to best</span><strong>{displayNumber(selectedRun.nfe_to_best, 0)}</strong></div>
           <div><span>Design data</span><strong>{selectedRun.design.status === "available" ? `${selectedRun.design.pipes.length} pipes` : "Unavailable"}</strong></div>
           <div><span>Convergence</span><strong>{selectedRun.convergence.status === "available" ? `${selectedRun.convergence.values.length} samples` : selectedRun.convergence.status === "empty" ? "Empty" : "Unavailable"}</strong></div>
@@ -218,5 +365,7 @@ export default function ResultsAnalysisPanel() {
         {selectedRun.id !== result.best_run.id && <p className="results-note">Hydraulic pressure/velocity arrays and the map payload belong to the experiment-best run ({result.best_run.algorithm}, run {result.best_run.run_index}), not this alternate run. They are intentionally not attributed to the selected run.</p>}
       </> : <p className="results-note">No run record is available for selection. The experiment may have ended before any run produced a record.</p>}
     </section>
+
+    <ConvergenceAnalysis selectedRun={selectedRun} runs={runs}/>
   </section>;
 }
