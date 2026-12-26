@@ -50,6 +50,12 @@ def test_decode_rejects_unknown_request_type():
         decode_frame(json.dumps(envelope(type="execute_shell")).encode())
 
 
+def test_decode_accepts_portable_snapshot_requests():
+    for request_type in ("export_history_snapshot", "import_history_snapshot"):
+        decoded = decode_frame(json.dumps(envelope(type=request_type)).encode())
+        assert decoded["type"] == request_type
+
+
 def test_decode_rejects_non_object_payload():
     with pytest.raises(ProtocolError, match="payload"):
         decode_frame(json.dumps(envelope(payload=[])).encode())
