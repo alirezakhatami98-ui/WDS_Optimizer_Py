@@ -147,18 +147,16 @@ export function PythonEngineController({ children }: PropsWithChildren) {
       if (message.payload.operation === "run_optimization") {
         if (!message.request_id || message.request_id !== activeOptimizationRequestRef.current) return;
         activeOptimizationRequestRef.current = null;
-        if (isRecord(mapPayload)) {
-          dispatch({ type: "network/map-updated", mapPayload });
-        }
         const result = message.payload.result;
-        if (!isRecord(result) || result.result_schema_version !== 1) {
+        if (!isRecord(result) || result.result_schema_version !== 1 || !isRecord(mapPayload)) {
           dispatch({
             type: "optimization/failed",
             requestId: message.request_id,
-            message: "Python returned an unsupported or malformed optimization result schema.",
+            message: "Python returned an unsupported or malformed optimization result payload.",
           });
           return;
         }
+        dispatch({ type: "network/map-updated", mapPayload });
         dispatch({
           type: "optimization/completed",
           requestId: message.request_id,

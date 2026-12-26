@@ -316,7 +316,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         network: { status: "empty", summary: null, selection: null, error: null },
         optimization: state.optimization.status === "accepted" || state.optimization.status === "running" || state.optimization.status === "cancelling"
           ? { status: "error", activeRequestId: null, progress: null, summary: null, result: null, error: "Python adapter disconnected during optimization.", command: null }
-          : state.optimization,
+          : { ...state.optimization, result: null, summary: null },
       };
     case "engine/failed":
       return { ...state, engine: { status: "error", message: action.message } };
@@ -336,7 +336,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
                 error: action.message,
                 command: null,
               }
-            : state.optimization,
+            : { ...state.optimization, result: null, summary: null },
       };
     case "network/loading":
       return {
@@ -358,9 +358,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         network: { status: "loaded", summary: action.summary, selection: null, error: null },
-        optimization: state.network.summary?.path === action.summary.path
-          ? state.optimization
-          : { ...state.optimization, result: null, summary: null },
+        optimization: { ...state.optimization, result: null, summary: null },
         config: state.network.summary?.path === action.summary.path
           ? state.config
           : { ...state.config, fixedPipeIds: [] },
