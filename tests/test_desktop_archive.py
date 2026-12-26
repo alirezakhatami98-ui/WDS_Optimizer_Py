@@ -258,6 +258,8 @@ def test_portable_snapshot_does_not_overwrite_existing_file_without_opt_in(tmp_p
 
 
 def _optimization_result_fixture(tmp_path, *, cancelled=False, run_status="Success"):
+    cancelled_value = cancelled
+
     class Request:
         inp_path = str(tmp_path / "hanoi.inp")
         d_path = str(tmp_path / "D.txt")
@@ -274,7 +276,7 @@ def _optimization_result_fixture(tmp_path, *, cancelled=False, run_status="Succe
         experiment_seed = 42
         NS = 20
         runs = {"GA": [Record(), Record()]}
-        cancelled = cancelled
+        cancelled = cancelled_value
 
     class Result:
         request = Request()
