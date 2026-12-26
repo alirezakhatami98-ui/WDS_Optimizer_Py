@@ -175,7 +175,9 @@ export default function ResultsAnalysisPanel() {
   const { state, dispatch } = useAppState();
   const isHistorical = state.historicalResult !== null;
   const result = state.historicalResult?.result ?? state.optimization.result;
-  const selectedResultRunId = state.historicalResult?.selectedRunId ?? state.optimization.selectedResultRunId;
+  const selectedResultRunId = isHistorical
+    ? state.historicalResult?.selectedRunId ?? null
+    : state.optimization.selectedResultRunId;
   const [filter, setFilter] = useState("");
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [activeSuggestion, setActiveSuggestion] = useState(0);
