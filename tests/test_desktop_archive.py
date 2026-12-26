@@ -13,6 +13,7 @@ from wds_optimizer.persistence.desktop_archive import (
     DesktopArchiveError,
     DesktopArchiveStore,
     default_archive_database_path,
+    decode_snapshot_nonfinite_floats,
     load_portable_snapshot,
     save_portable_snapshot,
     validate_archive,
@@ -257,9 +258,14 @@ def test_portable_snapshot_does_not_overwrite_existing_file_without_opt_in(tmp_p
 
 
 
-def _optimization_result_fixture(tmp_path, *, cancelled=False, run_status="Success"):
+def _optimization_result_fixture(tmp_path, *, cancelled=False, run_status="Success", snapshot=None):
     cancelled_value = cancelled
     run_status_value = run_status
+    snapshot_value = snapshot if snapshot is not None else {
+        "version": "0.4.0",
+        "inputs": {"inp": "[TITLE]\\nHanoi\\n[END]\\n", "D_txt": "diameters", "cost_txt": "costs"},
+        "experiment": {"runs": {"GA": [{"seed": 42}]}},
+    }
 
     class Request:
         inp_path = str(tmp_path / "hanoi.inp")
@@ -333,3 +339,53 @@ def test_archive_builder_distinguishes_cancelled_and_partial_experiments(tmp_pat
         {"experiment": {"timestamp": "2026-12-26T12:00:00"}},
     )
     assert partial["status"] == "partial"
+
+
+
+def test_archive_builder_roundtrips_nonfinite_snapshot_values_as_explicit_tags(tmp_path):
+    original = {
+        "version": "0.4.0",
+        "diagnostics": {
+            "positive": float("inf"),
+            "negative": float("-inf"),
+            "not_a_number": float("nan"),
+            "nested": [1.25, float("inf")],
+        },
+    }
+    archive = build_archive_from_optimization_result(
+        _optimization_result_fixture(tmp_path, snapshot=original),
+        {"experiment": {"timestamp": "2026-12-26T12:00:00"}},
+    )
+    encoded = archive["snapshot"]
+    assert encoded["__wds_optimizer_snapshot_encoding__"] == "tagged-nonfinite-v1"
+    assert encoded["diagnostics"]["positive"] == {
+        "__wds_optimizer_nonfinite_float_v1__": "positive_infinity"
+    }
+    restored = decode_snapshot_nonfinite_floats(encoded)
+    assert restored["diagnostics"]["positive"] == float("inf")
+    assert restored["diagnostics"]["negative"] == float("-inf")
+    assert restored["diagnostics"]["not_a_number"] != restored["diagnostics"]["not_a_number"]
+    assert restored["diagnostics"]["nested"] == [1.25, float("inf")]
+    assert json.dumps(encoded, allow_nan=False)
+
+
+def test_archive_builder_rejects_reserved_snapshot_encoding_keys(tmp_path):
+    original = {
+        "version": "0.4.0",
+        "__wds_optimizer_snapshot_encoding__": "user-data",
+    }
+    with pytest.raises(DesktopArchiveError, match="reserved archive metadata key"):
+        build_archive_from_optimization_result(
+            _optimization_result_fixture(tmp_path, snapshot=original),
+            {"experiment": {"timestamp": "2026-12-26T12:00:00"}},
+        )
+
+
+def test_snapshot_nonfinite_decoder_rejects_malformed_tag():
+    malformed = {
+        "version": "0.4.0",
+        "__wds_optimizer_snapshot_encoding__": "tagged-nonfinite-v1",
+        "value": {"__wds_optimizer_nonfinite_float_v1__": ["inf"]},
+    }
+    with pytest.raises(DesktopArchiveError, match="Unknown non-finite"):
+        decode_snapshot_nonfinite_floats(malformed)
