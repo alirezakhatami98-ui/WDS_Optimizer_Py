@@ -86,7 +86,7 @@ Acceptance: user can inspect all run outcomes, select any usable run, and unders
 - [x] Show best cost, feasibility, NFE, hydraulic simulation count, NFE-to-best, and elapsed time for the selected run.
 - [x] Make missing/empty/non-finite convergence explicit; never synthesize or interpolate data.
 - [x] Keep terminal convergence history separate from the live progress state.
-- [x] Add dependency-free Node.js tests for empty, one-point, partial/null, non-finite, no-finite-sample, and differing-length convergence arrays.
+- [x] Add dependency-free Node.js tests for empty, one-point/isolated, continuous, partial/null, non-finite, no-finite-sample, and differing-length convergence arrays; render markers only for isolated samples so continuous traces remain marker-free.
 
 Acceptance: plotted values are sourced from the Python run records, and the chart does not imply samples that were never recorded.
 
