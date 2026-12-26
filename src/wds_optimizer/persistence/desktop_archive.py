@@ -179,7 +179,7 @@ def build_archive_from_optimization_result(result: Any, result_dto: dict) -> dic
     statuses = [str(record.status) for record in run_records]
     if bool(getattr(experiment, "cancelled", False)):
         status = "cancelled"
-    elif statuses and all(item == "Failed" for item in statuses):
+    elif not statuses or all(item == "Failed" for item in statuses):
         status = "failed"
     elif any(item in {"Partial", "NotStarted"} for item in statuses):
         status = "partial"
