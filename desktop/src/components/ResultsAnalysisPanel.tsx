@@ -47,6 +47,7 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
   const candidates = runs.filter(run =>
     run.id !== selectedRun?.id &&
     run.convergence.status === "available" &&
+    run.convergence.x_axis === selectedRun?.convergence.x_axis &&
     run.convergence.values.some(value => typeof value === "number" && Number.isFinite(value))
   );
   const comparisonRuns = comparisonIds
@@ -68,8 +69,12 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
   ];
   const sampleCount = Math.max(0, ...series.map(item => item.run.convergence.values.length));
   const allValues = series.flatMap(item => item.values);
-  const minValue = allValues.length ? Math.min(...allValues) : 0;
-  const maxValue = allValues.length ? Math.max(...allValues) : 1;
+  const minValue = allValues.length
+    ? allValues.reduce((minimum, value) => Math.min(minimum, value), Number.POSITIVE_INFINITY)
+    : 0;
+  const maxValue = allValues.length
+    ? allValues.reduce((maximum, value) => Math.max(maximum, value), Number.NEGATIVE_INFINITY)
+    : 1;
   const range = maxValue - minValue || Math.max(Math.abs(maxValue) * 0.05, 1);
   const yMin = minValue - range * 0.08;
   const yMax = maxValue + range * 0.08;
@@ -117,7 +122,7 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
       : !selectedRun.convergence.values.some(value => typeof value === "number" && Number.isFinite(value)) ? <p className="results-note">The recorded convergence history contains no finite cost samples to plot.</p>
       : <>
         <div className="results-chart-controls">
-          <span>Compare up to four additional runs with the same recorded sample-index axis.</span>
+          <span>Compare up to four additional runs with the same recorded axis semantics.</span>
           <details>
             <summary>Compare runs ({comparisonRuns.length}/4)</summary>
             <div className="results-compare-options">
