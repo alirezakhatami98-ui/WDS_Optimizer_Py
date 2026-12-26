@@ -83,6 +83,9 @@ function AppWorkspace() {
     if (!api.panels.some(panel => panel.id === "optimization-workspace")) {
       api.addPanel({ id:"optimization-workspace", component:"optimization", title:"Optimization Workspace", position:{ referencePanel:"network-map", direction:"below" }, minimumWidth:420, minimumHeight:240 });
     }
+    if (!api.panels.some(panel => panel.id === "results-analysis")) {
+      api.addPanel({ id:"results-analysis", component:"results", title:"Results & Analysis", position:{ referencePanel:"optimization-workspace", direction:"right" }, minimumWidth:460, minimumHeight:260 });
+    }
     api.onDidLayoutChange(() => save(api)); save(api);
   }, [save]);
   const reset = useCallback(() => {
