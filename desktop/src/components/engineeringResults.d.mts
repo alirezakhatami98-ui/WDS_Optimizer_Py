@@ -11,3 +11,7 @@ export function mapResultAttribution(
   selectedRunId: string | null,
   bestRunId: string,
 ): "selected-best" | "experiment-best-only";
+export function measurementStatusLabel(
+  status: "available" | "missing" | "invalid",
+  value: number | null,
+): "Available" | "Missing" | "Invalid";
