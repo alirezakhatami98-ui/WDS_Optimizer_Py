@@ -136,7 +136,7 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId, readOn
 
     {selectedRun.design.status === "available"
       ? <EngineeringTable title="Pipe design" headers={["Pipe ID", "Selected diameter", "Unit", "Type", "Value status"]}
-          rows={designRows} activeSelection={state.network.selection} onSelect={select} readOnly={readOnly}/>
+          rows={designRows} activeSelection={readOnly ? null : state.network.selection} onSelect={select} readOnly={readOnly}/>
       : <p className="engineering-empty">Pipe design data is unavailable for this run.</p>}
 
     <section className="engineering-hydraulics">
