@@ -96,3 +96,11 @@
 .results-performance-grid span{color:#8fa3b9;font-size:10px}
 .results-performance-grid strong{color:#e5edf7;font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 @media(max-width:850px){.results-performance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.results-chart-controls{align-items:flex-start;flex-direction:column}}
+
+/* Only isolated samples get markers; continuous convergence traces stay clean. */
+.chart-series-point{stroke:#0c1521;stroke-width:1}
+.series-a .chart-series-point{fill:#62b6f2}
+.series-b .chart-series-point{fill:#e6b65c}
+.series-c .chart-series-point{fill:#78c99b}
+.series-d .chart-series-point{fill:#c49bea}
+.series-e .chart-series-point{fill:#e58e9b}
