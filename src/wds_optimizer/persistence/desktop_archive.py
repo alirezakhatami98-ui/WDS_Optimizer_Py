@@ -116,11 +116,15 @@ def validate_archive(archive: Any) -> dict:
         normalized_fingerprints[key] = digest.lower() if digest else None
 
     snapshot = archive.get("snapshot")
-    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("version"), str):
+    if snapshot is None:
+        if status not in {"failed", "cancelled"}:
+            raise DesktopArchiveError(
+                "A result-bearing archive must include its Python snapshot."
+            )
+    elif not isinstance(snapshot, dict) or not isinstance(snapshot.get("version"), str):
         raise DesktopArchiveError("Archive snapshot is missing its supported Python snapshot version.")
-    snapshot_json = _json_bytes(snapshot, "Snapshot")
-    if not snapshot_json:
-        raise DesktopArchiveError("Snapshot cannot be empty.")
+    else:
+        _json_bytes(snapshot, "Snapshot")
 
     normalized = dict(archive)
     normalized.update({
