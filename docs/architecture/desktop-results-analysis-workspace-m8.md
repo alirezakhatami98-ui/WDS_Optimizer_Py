@@ -2,7 +2,7 @@
 
 **Status:** M8.1, M8.2, and the shared-run multi-algorithm Optimization Workspace follow-up locally validated by the project owner. M8.3 convergence/performance UI implementation in progress.
 **Base:** `feature/tauri-python-m7-optimization-workspace`
-**Implementation branch:** `feature/tauri-python-m8-results-analysis`
+**Implementation branch:** `feature/tauri-python-m8-convergence-analysis`
 
 ## Objective
 
@@ -71,7 +71,7 @@ Acceptance: a real optimization result can cross IPC with all supported run reco
 - [x] Default selection is the best run; selection is held in central AppState so hiding/reopening the Dockview panel does not reset it.
 - [ ] Handle experiments with no usable best run, all failed runs, and partial cancellation without crashing or presenting misleading empty states.
 - [x] Result DTO and run explorer support multiple algorithms with a shared run count.
-- [ ] Verify the desktop can configure and execute multiple selected algorithms with one shared run count and inspect all resulting run records.
+- [x] Verify the desktop can configure and execute multiple selected algorithms with one shared run count and inspect all resulting run records.
 - [ ] Results remain in memory for the current application session only; no persistence/history in M8.
 
 Acceptance: user can inspect all run outcomes, select any usable run, and understand the experiment's aggregate and per-run status without leaving the desktop app. The run explorer and structured query bar are locally validated; desktop multi-algorithm configuration remains pending local validation. The detailed convergence chart and design/hydraulic tables are intentionally deferred to M8.3/M8.4.
