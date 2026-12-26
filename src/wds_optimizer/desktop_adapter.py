@@ -12,7 +12,9 @@ import os
 import sys
 import threading
 import traceback
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 PROTOCOL_VERSION = 1
@@ -23,7 +25,7 @@ MAX_DESKTOP_RESULT_ELEMENTS = 100000
 SUPPORTED_REQUESTS = {
     "list_algorithms", "load_network", "unload_network", "run_optimization",
     "cancel", "shutdown", "list_history", "get_history_item",
-    "rename_history_item", "delete_history_item",
+    "rename_history_item", "delete_history_item", "open_history_result",
 }
 
 
@@ -343,6 +345,92 @@ def _build_desktop_result_dto(result, pipe_names: list[str],
         "runs": run_items,
         "hydraulics": hydraulics,
     }
+
+
+
+def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
+    """Restore a validated Python snapshot and project it through the live DTO builder."""
+    from wds_optimizer.persistence.desktop_archive import (
+        decode_snapshot_nonfinite_floats, validate_archive,
+    )
+    from wds_optimizer.persistence.snapshot import restore_experiment
+    import numpy as np
+
+    item = validate_archive(archive)
+    if item["snapshot"] is None:
+        raise ProtocolError("This history entry has no result snapshot to open.")
+    snapshot = decode_snapshot_nonfinite_floats(item["snapshot"])
+    try:
+        problem = snapshot["problem"]
+        best = snapshot["best"]
+        hydraulics_data = snapshot["hydraulics"]
+        units = problem["Units"]
+        pipe_names = list(problem["pipe_names"])
+        junction_names = list(problem["junction_names"])
+        best_algorithm = best["algorithm"]
+        best_run_index = int(best["run_index"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ProtocolError(f"Historical snapshot is missing required result data: {exc}") from exc
+
+    required_units = {"DiameterUnit", "PressureUnit", "VelocityUnit"}
+    if not isinstance(units, dict) or not required_units.issubset(units):
+        raise ProtocolError("Historical snapshot has incomplete engineering unit metadata.")
+    if (len(pipe_names) > MAX_DESKTOP_RESULT_ELEMENTS
+            or len(junction_names) > MAX_DESKTOP_RESULT_ELEMENTS):
+        raise ProtocolError("Historical network exceeds the desktop result element limit.")
+
+    try:
+        experiment = restore_experiment(snapshot)
+        timestamp = snapshot.get("timestamp")
+        if isinstance(timestamp, str):
+            experiment.timestamp = datetime.fromisoformat(timestamp)
+        best_records = [
+            record for record in experiment.runs.get(best_algorithm, [])
+            if int(record.run_index) == best_run_index
+        ]
+        if len(best_records) != 1:
+            raise ProtocolError("Historical snapshot does not contain its declared best run.")
+        best_record = best_records[0]
+        if best_record.position is None:
+            raise ProtocolError("Historical best run has no recorded design vector.")
+
+        constraints = {}
+        for key in ("Pmin", "Pmax", "Vmin", "Vmax"):
+            constraints[key] = {
+                "enabled": bool(problem.get(f"use_{key.lower()}", False)),
+                "value": float(problem.get(key, 0.0)),
+            }
+        request = SimpleNamespace(constraints=constraints)
+        result = SimpleNamespace(
+            experiment=experiment,
+            request=request,
+            best_algo=best_algorithm,
+            best_run_index=best_run_index,
+            best_position_m=np.asarray(best["position"], dtype=float),
+            best_score=best_record.score,
+            best_feasible=best_record.feasible,
+            node_pressures_m=(
+                None if hydraulics_data.get("node_pressures") is None
+                else np.asarray(hydraulics_data["node_pressures"], dtype=float)
+            ),
+            pipe_velocities_ms=(
+                None if hydraulics_data.get("pipe_velocities") is None
+                else np.asarray(hydraulics_data["pipe_velocities"], dtype=float)
+            ),
+            hydraulics_converged=bool(hydraulics_data.get("converged", False)),
+            elapsed_seconds=None,
+        )
+        fixed_indices = {int(value) for value in problem.get("FixedPipes", [])}
+        dto = _build_desktop_result_dto(
+            result, pipe_names, junction_names, units, fixed_indices,
+        )
+        _validate_result_frame_size("historical-result", dto)
+        return dto
+    except ProtocolError:
+        raise
+    except Exception as exc:
+        raise ProtocolError(f"Historical snapshot could not be restored: {exc}") from exc
+
 
 
 def _validate_result_frame_size(request_id: str, payload: dict) -> None:
@@ -823,6 +911,27 @@ class Adapter:
                 archive_id = payload.get("id")
                 archive = store.get_archive(archive_id)
                 self.emit("history_item", request_id, {"archive": archive})
+            elif kind == "open_history_result":
+                archive = store.get_archive(payload.get("id"))
+                result = _build_desktop_result_dto_from_archive(archive)
+                metadata = {
+                    key: archive[key] for key in (
+                        "id", "name", "created_at", "status", "network_name",
+                        "algorithms", "requested_run_count", "completed_run_count",
+                        "best_algorithm", "best_run_index", "best_cost", "feasible",
+                        "input_fingerprints",
+                    )
+                }
+                expected_digest = archive["input_fingerprints"].get("inp")
+                network_matches = bool(
+                    expected_digest and self._loaded_network_digest
+                    and expected_digest == self._loaded_network_digest
+                )
+                self.emit("history_result", request_id, {
+                    "archive": metadata,
+                    "result": result,
+                    "network_matches": network_matches,
+                })
             elif kind == "rename_history_item":
                 store.rename_archive(payload.get("id"), payload.get("name"))
                 self.emit("ack", request_id, {"history_item_renamed": True})
@@ -842,7 +951,7 @@ class Adapter:
 
         if kind in {
             "list_history", "get_history_item",
-            "rename_history_item", "delete_history_item",
+            "rename_history_item", "delete_history_item", "open_history_result",
         }:
             self._dispatch_history(request_id, kind, payload)
             return
