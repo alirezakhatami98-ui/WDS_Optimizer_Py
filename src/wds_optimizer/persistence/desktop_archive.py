@@ -22,6 +22,9 @@ MAX_ARCHIVE_JSON_BYTES = 64 * 1024 * 1024
 MAX_NAME_CHARS = 256
 MAX_QUERY_CHARS = 256
 MAX_PAGE_SIZE = 500
+_NONFINITE_MARKER_KEY = "__wds_optimizer_nonfinite_float_v1__"
+_SNAPSHOT_ENCODING_KEY = "__wds_optimizer_snapshot_encoding__"
+_SNAPSHOT_ENCODING = "tagged-nonfinite-v1"
 _VALID_STATUSES = {"completed", "partial", "cancelled", "failed"}
 
 
@@ -149,6 +152,78 @@ def validate_archive(archive: Any) -> dict:
     return normalized
 
 
+
+def _encode_snapshot_nonfinite_floats(value: Any) -> dict:
+    """Encode IEEE-754 non-finite values as explicit, reversible JSON tags."""
+    if not isinstance(value, dict):
+        raise DesktopArchiveError("Python experiment snapshot root must be an object.")
+    if _SNAPSHOT_ENCODING_KEY in value:
+        raise DesktopArchiveError("Python experiment snapshot uses a reserved archive metadata key.")
+
+    def encode(item: Any) -> Any:
+        if isinstance(item, float) and not math.isfinite(item):
+            if math.isnan(item):
+                token = "nan"
+            elif item > 0:
+                token = "positive_infinity"
+            else:
+                token = "negative_infinity"
+            return {_NONFINITE_MARKER_KEY: token}
+        if isinstance(item, dict):
+            if _NONFINITE_MARKER_KEY in item:
+                raise DesktopArchiveError(
+                    "Python experiment snapshot uses a reserved non-finite encoding key."
+                )
+            return {key: encode(child) for key, child in item.items()}
+        if isinstance(item, list):
+            return [encode(child) for child in item]
+        if isinstance(item, tuple):
+            return [encode(child) for child in item]
+        return item
+
+    normalized = encode(value)
+    normalized[_SNAPSHOT_ENCODING_KEY] = _SNAPSHOT_ENCODING
+    return normalized
+
+
+def decode_snapshot_nonfinite_floats(snapshot: Any) -> Any:
+    """Reverse the archive's tagged IEEE-754 values when restoring a snapshot."""
+    if not isinstance(snapshot, dict):
+        raise DesktopArchiveError("Archived Python snapshot must be an object.")
+    encoding = snapshot.get(_SNAPSHOT_ENCODING_KEY)
+    if encoding is None:
+        return snapshot
+    if encoding != _SNAPSHOT_ENCODING:
+        raise DesktopArchiveError(f"Unsupported snapshot numeric encoding: {encoding!r}.")
+
+    tokens = {
+        "nan": float("nan"),
+        "positive_infinity": float("inf"),
+        "negative_infinity": float("-inf"),
+    }
+
+    def decode(item: Any) -> Any:
+        if isinstance(item, dict):
+            if _NONFINITE_MARKER_KEY in item:
+                if set(item) != {_NONFINITE_MARKER_KEY}:
+                    raise DesktopArchiveError("Malformed non-finite snapshot number tag.")
+                token = item[_NONFINITE_MARKER_KEY]
+                if token not in tokens:
+                    raise DesktopArchiveError("Unknown non-finite snapshot number tag.")
+                return tokens[token]
+            return {key: decode(child) for key, child in item.items()}
+        if isinstance(item, list):
+            return [decode(child) for child in item]
+        return item
+
+    result = {
+        key: decode(value)
+        for key, value in snapshot.items()
+        if key != _SNAPSHOT_ENCODING_KEY
+    }
+    return result
+
+
 def build_archive_from_optimization_result(result: Any, result_dto: dict) -> dict:
     """Capture a completed/cancelled OptimizationResult without rebuilding science in the UI."""
     request = result.request
@@ -158,6 +233,8 @@ def build_archive_from_optimization_result(result: Any, result_dto: dict) -> dic
         snapshot = json.loads(snapshot_bytes.decode("utf-8"))
     except (AttributeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise DesktopArchiveError(f"Python produced an invalid experiment snapshot: {exc}") from exc
+
+    snapshot = _encode_snapshot_nonfinite_floats(snapshot)
 
     input_paths = {
         "inp": str(request.inp_path),
