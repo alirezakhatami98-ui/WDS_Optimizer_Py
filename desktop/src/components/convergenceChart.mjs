@@ -9,6 +9,21 @@ export function finiteConvergenceValues(values) {
 }
 
 /**
+ * Return finite samples that have no finite neighbor on either side.
+ * These isolated samples need a marker because an SVG move-only path is invisible.
+ * @param {readonly (number | null)[]} values
+ * @returns {{ index: number, value: number }[]}
+ */
+export function isolatedConvergenceSamples(values) {
+  return values.flatMap((value, index) => {
+    if (typeof value !== "number" || !Number.isFinite(value)) return [];
+    const previousIsFinite = index > 0 && typeof values[index - 1] === "number" && Number.isFinite(values[index - 1]);
+    const nextIsFinite = index + 1 < values.length && typeof values[index + 1] === "number" && Number.isFinite(values[index + 1]);
+    return previousIsFinite || nextIsFinite ? [] : [{ index, value }];
+  });
+}
+
+/**
  * Build an SVG path without bridging missing or non-finite samples.
  * Each valid segment starts with M; subsequent adjacent valid samples use L.
  * @param {readonly (number | null)[]} values
