@@ -118,20 +118,23 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId }: {
 
     <section className="engineering-table-section">
       <div className="engineering-table-heading"><h4>Optimization constraints</h4><span>Experiment configuration</span></div>
-      {constraints.length === 0 ? <p className="engineering-empty">No constraint metadata was recorded.</p> :
-        <div className="engineering-constraints">
-          {constraints.map(([key, item]) => <div key={key}>
-            <span>{key.replaceAll("_", " ")}</span>
-            <strong>{item.enabled ? displayNumber(item.value) + (item.unit ? " " + item.unit : "") : "Disabled"}</strong>
-          </div>)}
-          <div><span>Constraint policy</span><strong>{result.experiment.constraint_policy || "—"}</strong></div>
-          <div><span>Design diameter unit</span><strong>{selectedRun.design.pipes[0]?.unit || state.network.summary?.units?.DiameterUnit || "—"}</strong></div>
-        </div>}
+      <div className="engineering-constraints">
+        {constraints.map(([key, item]) => <div key={key}>
+          <span>{key.replaceAll("_", " ")}</span>
+          <strong>{item.enabled ? displayNumber(item.value) + (item.unit ? " " + item.unit : "") : "Disabled"}</strong>
+        </div>)}
+        {constraints.length === 0 && <p className="engineering-empty">No constraint metadata was recorded.</p>}
+        <div><span>Constraint policy</span><strong>{result.experiment.constraint_policy || "—"}</strong></div>
+        <div><span>Design diameter unit</span><strong>{selectedRun.design.pipes[0]?.unit || state.network.summary?.units?.DiameterUnit || "—"}</strong></div>
+        <div><span>Pressure unit</span><strong>{hydraulics.pressure.unit || state.network.summary?.units?.PressureUnit || "—"}</strong></div>
+        <div><span>Velocity unit</span><strong>{hydraulics.velocity.unit || state.network.summary?.units?.VelocityUnit || "—"}</strong></div>
+      </div>
     </section>
 
-    <EngineeringTable title="Pipe design" headers={["Pipe ID", "Selected diameter", "Unit", "Type", "Value status"]}
-      rows={designRows} activeSelection={state.network.selection} onSelect={select}/>
-    {selectedRun.design.status !== "available" && <p className="engineering-empty">Pipe design data is unavailable for this run.</p>}
+    {selectedRun.design.status === "available"
+      ? <EngineeringTable title="Pipe design" headers={["Pipe ID", "Selected diameter", "Unit", "Type", "Value status"]}
+          rows={designRows} activeSelection={state.network.selection} onSelect={select}/>
+      : <p className="engineering-empty">Pipe design data is unavailable for this run.</p>}
 
     <section className="engineering-hydraulics">
       <div className="engineering-table-heading"><h4>Hydraulic results</h4>
@@ -142,14 +145,16 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId }: {
         ({result.best_run.algorithm} · Run {result.best_run.run_index}). They are not shown as data for this alternate run.
       </p> : !hydraulicsMatch ? <p className="engineering-empty">Hydraulic arrays are unavailable for this experiment-best run.</p> : <>
         {!hydraulics.converged && <p className="results-note">The hydraulic solver did not converge. Any values shown below retain their source status and must not be interpreted as a converged hydraulic solution.</p>}
-        <EngineeringTable title={`Junction pressure · ${hydraulics.pressure.unit || "unit unavailable"}`}
-          headers={["Junction ID", "Pressure", "Unit", "Value status"]} rows={pressureRows}
-          activeSelection={state.network.selection} onSelect={select}/>
-        {hydraulics.pressure.status !== "available" && <p className="engineering-empty">Junction pressure data is unavailable.</p>}
-        <EngineeringTable title={`Pipe velocity · ${hydraulics.velocity.unit || "unit unavailable"}`}
-          headers={["Pipe ID", "Velocity", "Unit", "Value status"]} rows={velocityRows}
-          activeSelection={state.network.selection} onSelect={select}/>
-        {hydraulics.velocity.status !== "available" && <p className="engineering-empty">Pipe velocity data is unavailable.</p>}
+        {hydraulics.pressure.status === "available"
+          ? <EngineeringTable title={`Junction pressure · ${hydraulics.pressure.unit || "unit unavailable"}`}
+              headers={["Junction ID", "Pressure", "Unit", "Value status"]} rows={pressureRows}
+              activeSelection={state.network.selection} onSelect={select}/>
+          : <p className="engineering-empty">Junction pressure data is unavailable.</p>}
+        {hydraulics.velocity.status === "available"
+          ? <EngineeringTable title={`Pipe velocity · ${hydraulics.velocity.unit || "unit unavailable"}`}
+              headers={["Pipe ID", "Velocity", "Unit", "Value status"]} rows={velocityRows}
+              activeSelection={state.network.selection} onSelect={select}/>
+          : <p className="engineering-empty">Pipe velocity data is unavailable.</p>}
       </>}
     </section>
   </section>;
