@@ -329,40 +329,53 @@ export function PythonEngineController({ children }: PropsWithChildren) {
       dispatch({ type: "optimization/failed", message: "The fixed-pipe selection no longer matches the loaded network. Reload the network and review the selection." });
       return;
     }
-    const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
-    if (!selectedAlgorithm) {
-      dispatch({ type: "optimization/failed", message: "The selected algorithm is not present in the Python catalog. Refresh the engine connection." });
+    const selectedAlgorithmIds = [...new Set(config.selectedAlgorithms)];
+    if (selectedAlgorithmIds.length === 0 || selectedAlgorithmIds.length !== config.selectedAlgorithms.length) {
+      dispatch({ type: "optimization/failed", message: "Select at least one unique algorithm." });
       return;
     }
-    const selectedParams = state.algorithmParams[config.algorithm] ?? {};
-    for (const spec of selectedAlgorithm.params) {
-      const value = selectedParams[spec.key] ?? spec.default;
-      if (spec.type === "int" && (typeof value !== "number" || !Number.isInteger(value))) {
-        dispatch({ type: "optimization/failed", message: spec.display_name + " must be an integer." });
-        return;
+    const selectedAlgorithms = selectedAlgorithmIds.map(id =>
+      state.algorithmCatalog.find(item => item.id === id)
+    );
+    if (selectedAlgorithms.some(item => !item)) {
+      dispatch({ type: "optimization/failed", message: "One or more selected algorithms are not present in the Python catalog. Refresh the engine connection." });
+      return;
+    }
+    const selectedParamsByAlgorithm: Record<string, Record<string, string | number | boolean>> = {};
+    for (const algorithm of selectedAlgorithms) {
+      if (!algorithm) continue;
+      const selectedParams = state.algorithmParams[algorithm.id] ?? {};
+      for (const spec of algorithm.params) {
+        const value = selectedParams[spec.key] ?? spec.default;
+        const prefix = algorithm.display_name + " · ";
+        if (spec.type === "int" && (typeof value !== "number" || !Number.isInteger(value))) {
+          dispatch({ type: "optimization/failed", message: prefix + spec.display_name + " must be an integer." });
+          return;
+        }
+        if (spec.type === "float" && (typeof value !== "number" || !Number.isFinite(value))) {
+          dispatch({ type: "optimization/failed", message: prefix + spec.display_name + " must be a finite number." });
+          return;
+        }
+        if (spec.type === "bool" && typeof value !== "boolean") {
+          dispatch({ type: "optimization/failed", message: prefix + spec.display_name + " must be true or false." });
+          return;
+        }
+        if (spec.type === "str" && typeof value !== "string") {
+          dispatch({ type: "optimization/failed", message: prefix + spec.display_name + " must be text." });
+          return;
+        }
+        if (spec.type === "choice" && !(spec.choices ?? []).some(choice => Object.is(choice, value))) {
+          dispatch({ type: "optimization/failed", message: "Choose a valid value for " + prefix + spec.display_name + "." });
+          return;
+        }
+        if ((spec.type === "int" || spec.type === "float") &&
+            ((spec.min !== undefined && Number(value) < spec.min) ||
+             (spec.max !== undefined && Number(value) > spec.max))) {
+          dispatch({ type: "optimization/failed", message: prefix + spec.display_name + " is outside its declared bounds." });
+          return;
+        }
       }
-      if (spec.type === "float" && (typeof value !== "number" || !Number.isFinite(value))) {
-        dispatch({ type: "optimization/failed", message: spec.display_name + " must be a finite number." });
-        return;
-      }
-      if (spec.type === "bool" && typeof value !== "boolean") {
-        dispatch({ type: "optimization/failed", message: spec.display_name + " must be true or false." });
-        return;
-      }
-      if (spec.type === "str" && typeof value !== "string") {
-        dispatch({ type: "optimization/failed", message: spec.display_name + " must be text." });
-        return;
-      }
-      if (spec.type === "choice" && !(spec.choices ?? []).some(choice => Object.is(choice, value))) {
-        dispatch({ type: "optimization/failed", message: "Choose a valid value for " + spec.display_name + "." });
-        return;
-      }
-      if ((spec.type === "int" || spec.type === "float") &&
-          ((spec.min !== undefined && Number(value) < spec.min) ||
-           (spec.max !== undefined && Number(value) > spec.max))) {
-        dispatch({ type: "optimization/failed", message: spec.display_name + " is outside its declared bounds." });
-        return;
-      }
+      selectedParamsByAlgorithm[algorithm.id] = selectedParams;
     }
     const requestId = crypto.randomUUID();
     try {
@@ -373,9 +386,9 @@ export function PythonEngineController({ children }: PropsWithChildren) {
         inp_path: network.summary.path,
         d_path: config.diameterPath.trim(),
         cost_path: config.costPath.trim(),
-        algorithms: [config.algorithm],
+        algorithms: selectedAlgorithmIds,
         constraint_policy: config.constraintPolicy,
-        algorithm_params: { [config.algorithm]: selectedParams },
+        algorithm_params: selectedParamsByAlgorithm,
         n_runs: runs,
         seed,
         ns: population,
