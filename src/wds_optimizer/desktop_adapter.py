@@ -123,6 +123,239 @@ def decode_frame(data: bytes) -> dict:
     }
 
 
+
+def _finite_result_number(value: Any) -> float | None:
+    """Return a finite JSON number, or None when the source is unavailable/invalid."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _result_vector(values: Any, names: list[str], label: str, unit: str,
+                   converter=None) -> dict:
+    """Normalize an identity-aligned scientific vector without inventing values."""
+    if values is None:
+        return {
+            "status": "unavailable",
+            "unit": unit,
+            "values": [
+                {"id": str(name), "value": None, "status": "missing"}
+                for name in names
+            ],
+        }
+    shape = getattr(values, "shape", None)
+    if shape is not None and len(shape) != 1:
+        raise ValueError(f"{label} result must be a one-dimensional vector.")
+    try:
+        vector = values.tolist() if hasattr(values, "tolist") else list(values)
+    except TypeError as exc:
+        raise ValueError(f"{label} result must be a one-dimensional vector.") from exc
+    if len(vector) != len(names):
+        raise ValueError(
+            f"{label} result is misaligned: expected {len(names)} value(s), "
+            f"received {len(vector)}."
+        )
+    items = []
+    for name, raw in zip(names, vector):
+        number = _finite_result_number(raw)
+        if number is None:
+            status = "missing" if raw is None else "invalid"
+            value = None
+        else:
+            value = float(converter(number)) if converter else number
+            if not math.isfinite(value):
+                value = None
+                status = "invalid"
+            else:
+                status = "available"
+        items.append({"id": str(name), "value": value, "status": status})
+    return {
+        "status": "available" if any(item["status"] == "available" for item in items)
+                  else "unavailable",
+        "unit": unit,
+        "values": items,
+    }
+
+
+def _build_desktop_result_dto(result, pipe_names: list[str],
+                              junction_names: list[str], units: dict,
+                              fixed_indices: set[int]) -> dict:
+    """Build the versioned desktop DTO from authoritative API result records."""
+    from wds_optimizer.hydraulics.units import (
+        diameter_to_display, pressure_from_si, velocity_from_si,
+    )
+
+    diameter_unit = units["DiameterUnit"]
+    pressure_unit = units["PressureUnit"]
+    velocity_unit = units["VelocityUnit"]
+    fixed_ids = {
+        str(name) for index, name in enumerate(pipe_names) if index in fixed_indices
+    }
+    total_runs = sum(len(records) for records in result.experiment.runs.values())
+    if total_runs > MAX_DESKTOP_RESULT_RUNS:
+        raise ProtocolError(
+            f"Optimization result contains {total_runs} runs; the desktop limit is "
+            f"{MAX_DESKTOP_RESULT_RUNS}. Reduce the requested run count and retry."
+        )
+    if len(pipe_names) > MAX_DESKTOP_RESULT_ELEMENTS or len(junction_names) > MAX_DESKTOP_RESULT_ELEMENTS:
+        raise ProtocolError(
+            f"Network result exceeds the desktop element limit of "
+            f"{MAX_DESKTOP_RESULT_ELEMENTS} per element type."
+        )
+
+    run_items = []
+    for algorithm, records in result.experiment.runs.items():
+        for record in records:
+            run_id = f"{algorithm}:{int(record.run_index)}"
+            position = record.position
+            if position is None:
+                design = {"status": "unavailable", "pipes": []}
+            else:
+                shape = getattr(position, "shape", None)
+                if shape is not None and len(shape) != 1:
+                    raise ValueError(f"Run {run_id} design must be a one-dimensional vector.")
+                vector = position.tolist() if hasattr(position, "tolist") else list(position)
+                if len(vector) != len(pipe_names):
+                    raise ValueError(
+                        f"Run {run_id} design is misaligned: expected "
+                        f"{len(pipe_names)} pipe value(s), received {len(vector)}."
+                    )
+                pipes = []
+                for pipe_id, raw in zip(pipe_names, vector):
+                    diameter_m = _finite_result_number(raw)
+                    diameter = (
+                        diameter_to_display(diameter_m, units)
+                        if diameter_m is not None else None
+                    )
+                    valid = diameter is not None and math.isfinite(float(diameter))
+                    pipes.append({
+                        "id": str(pipe_id),
+                        "value": float(diameter) if valid else None,
+                        "unit": diameter_unit,
+                        "status": "available" if valid else ("missing" if raw is None else "invalid"),
+                        "design_status": "fixed" if str(pipe_id) in fixed_ids else "variable",
+                    })
+                design = {"status": "available", "pipes": pipes}
+
+            convergence_source = record.convergence
+            if convergence_source is None:
+                convergence = {
+                    "status": "unavailable",
+                    "x_axis": "sample_index_zero_based",
+                    "values": [],
+                }
+            else:
+                shape = getattr(convergence_source, "shape", None)
+                if shape is not None and len(shape) != 1:
+                    raise ValueError(f"Run {run_id} convergence must be a one-dimensional vector.")
+                values = convergence_source.tolist() if hasattr(convergence_source, "tolist") else list(convergence_source)
+                normalized = [_finite_result_number(value) for value in values]
+                convergence = {
+                    "status": "available" if normalized else "empty",
+                    "x_axis": "sample_index_zero_based",
+                    "values": normalized,
+                }
+
+            has_design = position is not None
+            run_items.append({
+                "id": run_id,
+                "algorithm": str(algorithm),
+                "run_index": int(record.run_index),
+                "seed": int(record.seed),
+                "status": str(record.status),
+                "feasible": bool(record.feasible) if has_design else None,
+                "cost": _finite_result_number(record.score),
+                "elapsed_seconds": _finite_result_number(record.execution_time),
+                "nfe": int(record.nfe),
+                "simulations": int(record.n_sim),
+                "nfe_to_best": int(record.nfe_to_best),
+                "error": str(record.error_message or "")[:MAX_ERROR_CHARS],
+                "design": design,
+                "convergence": convergence,
+            })
+
+    best_run_id = f"{result.best_algo}:{int(result.best_run_index)}"
+    experiment = result.experiment
+    constraints = result.request.constraints
+    constraint_dto = {}
+    for key, converter, unit in (
+        ("Pmin", pressure_from_si, pressure_unit),
+        ("Pmax", pressure_from_si, pressure_unit),
+        ("Vmin", velocity_from_si, velocity_unit),
+        ("Vmax", velocity_from_si, velocity_unit),
+    ):
+        item = constraints[key]
+        constraint_dto[key] = {
+            "enabled": bool(item["enabled"]),
+            "value": float(converter(item["value"], units)) if item["enabled"] else None,
+            "unit": unit,
+        }
+
+    hydraulics = {
+        "run_id": best_run_id,
+        "converged": bool(result.hydraulics_converged),
+        "pressure": _result_vector(
+            result.node_pressures_m, junction_names, "Junction pressure",
+            pressure_unit, lambda value: pressure_from_si(value, units),
+        ),
+        "velocity": _result_vector(
+            result.pipe_velocities_ms, pipe_names, "Pipe velocity",
+            velocity_unit, lambda value: velocity_from_si(value, units),
+        ),
+    }
+    hydraulics["status"] = (
+        "available"
+        if hydraulics["pressure"]["status"] == "available"
+        or hydraulics["velocity"]["status"] == "available"
+        else "unavailable"
+    )
+
+    return {
+        "result_schema_version": 1,
+        "experiment": {
+            "id": str(experiment.experiment_id),
+            "timestamp": experiment.timestamp.isoformat(),
+            "algorithms": [str(item) for item in experiment.algorithms],
+            "requested_runs_per_algorithm": int(experiment.number_of_runs),
+            "requested_run_count": int(experiment.number_of_runs) * len(experiment.algorithms),
+            "experiment_seed": int(experiment.experiment_seed),
+            "population": int(experiment.NS),
+            "max_generations": int(experiment.MaxGen),
+            "constraint_policy": str(experiment.constraint_policy),
+            "constraints": constraint_dto,
+            "cancelled": bool(experiment.cancelled),
+            "elapsed_seconds": _finite_result_number(result.elapsed_seconds),
+        },
+        "best_run": {
+            "id": best_run_id,
+            "algorithm": str(result.best_algo),
+            "run_index": int(result.best_run_index),
+            "cost": _finite_result_number(result.best_score),
+            "feasible": bool(result.best_feasible),
+            "hydraulics_converged": bool(result.hydraulics_converged),
+        },
+        "runs": run_items,
+        "hydraulics": hydraulics,
+    }
+
+
+def _validate_result_frame_size(request_id: str, payload: dict) -> None:
+    """Fail explicitly rather than silently truncating scientific result data."""
+    try:
+        encode_frame({
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": request_id,
+            "type": "result",
+            "payload": payload,
+        })
+    except ProtocolError as exc:
+        raise ProtocolError(
+            "Optimization result exceeds the configured 16 MiB IPC size limit; "
+            "reduce the run count or network size and retry. No result data was truncated."
+        ) from exc
+
 class Adapter:
     def __init__(self) -> None:
         self._write_lock = threading.Lock()
