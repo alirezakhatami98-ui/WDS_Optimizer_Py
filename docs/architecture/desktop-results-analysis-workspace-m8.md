@@ -50,7 +50,7 @@ Python remains the source of truth. React must not reconstruct optimizer interna
 - [x] Forward best-run hydraulic result series keyed by element identity: junction pressure and pipe velocity with explicit units and availability/convergence status. Non-finite values are explicit null/invalid measurements.
 - [x] Forward best-run identity, cost, feasibility, elapsed time, and hydraulic convergence. Preserve the existing map payload once in the terminal envelope (avoid duplicating its potentially large geometry inside the DTO).
 - [x] Include explicit availability/status for optional hydraulic arrays, per-run design, and convergence; no synthetic measurements.
-- [x] Preflight the complete result frame against the existing 16 MiB IPC limit. Oversized results fail explicitly; scientific arrays are never silently truncated.
+- [x] Bound run and element collections, then preflight the complete result frame against the existing 16 MiB IPC limit. Oversized results fail with an actionable diagnostic; scientific arrays are never silently truncated.
 - [x] Add adapter tests for schema version, finite-number normalization, missing/partial/failed runs, pipe identity alignment, convergence preservation, and frame-size rejection.
 - [x] Add frontend result types and request-correlated reducer state; controller rejects unsupported result schema versions.
 - [ ] Verify backward compatibility of existing M7 terminal result handling during the transition (requires local build and manual run).

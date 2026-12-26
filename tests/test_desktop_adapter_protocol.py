@@ -595,3 +595,18 @@ def test_desktop_result_dto_rejects_misaligned_hydraulic_series():
         _build_desktop_result_dto(
             result, ["P-1", "P-2"], ["J-1", "J-2"], units, {1}
         )
+
+
+def test_desktop_result_dto_rejects_excessive_run_collection():
+    from wds_optimizer.desktop_adapter import (
+        MAX_DESKTOP_RESULT_RUNS, ProtocolError, _build_desktop_result_dto,
+    )
+
+    result, units = _desktop_result_fixture()
+    result.experiment.runs = {
+        "GA": [result.experiment.runs["GA"][0]] * (MAX_DESKTOP_RESULT_RUNS + 1)
+    }
+    with pytest.raises(ProtocolError, match="desktop limit"):
+        _build_desktop_result_dto(
+            result, ["P-1", "P-2"], ["J-1", "J-2"], units, {1}
+        )

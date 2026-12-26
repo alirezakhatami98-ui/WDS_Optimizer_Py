@@ -18,6 +18,8 @@ from typing import Any
 PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 16 * 1024 * 1024
 MAX_ERROR_CHARS = 4000
+MAX_DESKTOP_RESULT_RUNS = 10000
+MAX_DESKTOP_RESULT_ELEMENTS = 100000
 SUPPORTED_REQUESTS = {"list_algorithms", "load_network", "unload_network", "run_optimization", "cancel", "shutdown"}
 
 
