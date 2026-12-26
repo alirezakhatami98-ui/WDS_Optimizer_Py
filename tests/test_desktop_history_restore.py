@@ -131,12 +131,15 @@ def test_history_snapshot_restores_tagged_nonfinite_convergence_as_gap():
 def test_history_snapshot_rejects_missing_best_run():
     snapshot = _snapshot()
     snapshot["best"]["run_index"] = 2
+    archive = _archive(snapshot)
+    archive["best_run_index"] = 2
     with pytest.raises(ProtocolError, match="declared best run"):
-        _build_desktop_result_dto_from_archive(_archive(snapshot))
+        _build_desktop_result_dto_from_archive(archive)
 
 
 def test_history_snapshot_without_result_is_not_openable():
     archive = _archive()
+    archive["status"] = "failed"
     archive["snapshot"] = None
     with pytest.raises(ProtocolError, match="no result snapshot"):
         _build_desktop_result_dto_from_archive(archive)
