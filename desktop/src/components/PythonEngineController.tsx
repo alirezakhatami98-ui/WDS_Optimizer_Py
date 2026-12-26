@@ -148,7 +148,8 @@ export function PythonEngineController({ children }: PropsWithChildren) {
         if (!message.request_id || message.request_id !== activeOptimizationRequestRef.current) return;
         activeOptimizationRequestRef.current = null;
         const result = message.payload.result;
-        if (!isRecord(result) || result.result_schema_version !== 1 || !isRecord(mapPayload)) {
+        if (!isRecord(mapPayload) ||
+            (result !== undefined && (!isRecord(result) || result.result_schema_version !== 1))) {
           dispatch({
             type: "optimization/failed",
             requestId: message.request_id,
@@ -161,7 +162,7 @@ export function PythonEngineController({ children }: PropsWithChildren) {
           type: "optimization/completed",
           requestId: message.request_id,
           summary: message.payload as OptimizationSummary,
-          result: result as unknown as DesktopOptimizationResult,
+          result: isRecord(result) ? result as unknown as DesktopOptimizationResult : null,
         });
       } else {
         if (message.request_id !== pendingNetworkRequestRef.current) return;

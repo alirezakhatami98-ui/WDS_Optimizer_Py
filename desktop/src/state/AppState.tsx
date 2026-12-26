@@ -208,7 +208,7 @@ export type AppAction =
   | { type: "optimization/progress"; requestId: string; progress: Record<string, unknown> }
   | { type: "optimization/cancelling"; requestId: string }
   | { type: "optimization/cancel-failed"; requestId: string; message: string }
-  | { type: "optimization/completed"; requestId: string; summary: OptimizationSummary; result: DesktopOptimizationResult }
+  | { type: "optimization/completed"; requestId: string; summary: OptimizationSummary; result: DesktopOptimizationResult | null }
   | { type: "optimization/cancelled"; requestId: string }
   | { type: "optimization/failed"; requestId?: string; message: string }
   | { type: "optimization/clear" };

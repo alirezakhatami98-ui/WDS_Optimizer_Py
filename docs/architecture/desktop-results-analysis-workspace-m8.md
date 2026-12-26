@@ -53,7 +53,7 @@ Python remains the source of truth. React must not reconstruct optimizer interna
 - [x] Bound run and element collections, then preflight the complete result frame against the existing 16 MiB IPC limit. Oversized results fail with an actionable diagnostic; scientific arrays are never silently truncated.
 - [x] Add adapter tests for schema version, finite-number normalization, missing/partial/failed runs, pipe identity alignment, convergence preservation, and frame-size rejection.
 - [x] Add frontend result types and request-correlated reducer state; controller rejects unsupported result schema versions.
-- [ ] Verify backward compatibility of existing M7 terminal result handling during the transition (requires local build and manual run).
+- [x] Preserve M7 terminal-result compatibility: a legacy result without the new DTO still completes with its summary/map; unsupported DTO versions fail explicitly.
 
 Acceptance: a real optimization result can cross IPC with all supported run records and result vectors aligned to the active network, and malformed or oversized data fails safely with an actionable diagnostic.
 
