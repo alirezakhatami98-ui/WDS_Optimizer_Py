@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -139,6 +140,16 @@ def validate_archive(archive: Any) -> dict:
         "snapshot": snapshot,
     })
     return normalized
+
+
+def default_archive_database_path(data_dir: str | Path | None = None) -> Path:
+    """Resolve the desktop database beneath the Tauri-provided app-data root."""
+    root = data_dir if data_dir is not None else os.environ.get("WDS_DESKTOP_DATA_DIR")
+    if root is None or not str(root).strip():
+        raise DesktopArchiveError(
+            "WDS_DESKTOP_DATA_DIR is not configured by the desktop host."
+        )
+    return Path(root).expanduser().resolve() / "history" / "desktop-history.sqlite3"
 
 
 class DesktopArchiveStore:
