@@ -23,6 +23,7 @@ export type OptimizationConfig = {
   diameterPath: string;
   costPath: string;
   algorithm: string;
+  selectedAlgorithms: string[];
   diameterUnit: "mm" | "in";
   population: string;
   generations: string;
@@ -233,6 +234,7 @@ export const initialAppState: AppState = {
     diameterPath: "",
     costPath: "",
     algorithm: "GA",
+    selectedAlgorithms: ["GA"],
     diameterUnit: "mm",
     population: "20",
     generations: "20",
@@ -270,6 +272,14 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         }
         params[algorithm.id] = current;
       }
+      const availableIds = new Set(action.algorithms.map(item => item.id));
+      const selectedAlgorithms = state.config.selectedAlgorithms.filter(id => availableIds.has(id));
+      const normalizedSelection = selectedAlgorithms.length
+        ? selectedAlgorithms
+        : action.algorithms[0] ? [action.algorithms[0].id] : [];
+      const activeAlgorithm = normalizedSelection.includes(state.config.algorithm)
+        ? state.config.algorithm
+        : normalizedSelection[0] ?? "";
       return {
         ...state,
         algorithmCatalog: action.algorithms,
@@ -277,15 +287,14 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         algorithmCatalogWarnings: action.warnings,
         algorithmCatalogError: null,
         algorithmParams: params,
-        config: action.algorithms.some(item => item.id === state.config.algorithm)
-          ? state.config
-          : action.algorithms[0]
-            ? {
-                ...state.config,
-                algorithm: action.algorithms[0].id,
-                constraintPolicy: action.algorithms[0].constraint_policy,
-              }
-            : { ...state.config, algorithm: "" },
+        config: {
+          ...state.config,
+          selectedAlgorithms: normalizedSelection,
+          algorithm: activeAlgorithm,
+          constraintPolicy: state.config.constraintPolicy ||
+            action.algorithms.find(item => item.id === activeAlgorithm)?.constraint_policy ||
+            "deb_prefers",
+        },
       };
     }
     case "algorithm-catalog/failed":
