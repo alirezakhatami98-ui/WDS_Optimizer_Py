@@ -406,10 +406,12 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
             raise ProtocolError("Historical best run has no recorded design vector.")
 
         constraints = {}
+        legacy_enabled = {"Pmin": True, "Pmax": False, "Vmin": False, "Vmax": True}
+        legacy_values = {"Pmin": 0.0, "Pmax": 100.0, "Vmin": 0.0, "Vmax": 0.0}
         for key in ("Pmin", "Pmax", "Vmin", "Vmax"):
             constraints[key] = {
-                "enabled": bool(problem.get(f"use_{key.lower()}", False)),
-                "value": float(problem.get(key, 0.0)),
+                "enabled": bool(problem.get(f"use_{key.lower()}", legacy_enabled[key])),
+                "value": float(problem.get(key, legacy_values[key])),
             }
         request = SimpleNamespace(constraints=constraints)
         result = SimpleNamespace(
