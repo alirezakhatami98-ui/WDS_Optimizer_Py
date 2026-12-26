@@ -20,7 +20,7 @@ type HistoryEntry = {
 };
 
 type HistoryArchive = HistoryEntry & {
-  snapshot: Record<string, unknown> | null;
+  has_snapshot: boolean;
 };
 
 const PAGE_SIZE = 50;
@@ -320,7 +320,7 @@ export default function HistoryPanel() {
               <span>{key === "inp" ? "INP" : key === "diameter" ? "Diameter" : "Cost"}</span>
               <code>{archive.input_fingerprints?.[key] ?? "Unavailable"}</code>
             </div>)}
-            {archive.snapshot
+            {archive.has_snapshot
               ? <button type="button" className="history-open-result" onClick={() => void openHistoricalResult(archive.id)}
                   disabled={openingResult || !connected}>
                   {openingResult ? "Restoring result…" : "Open in Results Analysis"}
