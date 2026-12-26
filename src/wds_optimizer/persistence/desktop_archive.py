@@ -235,6 +235,16 @@ def build_archive_from_optimization_result(result: Any, result_dto: dict) -> dic
         raise DesktopArchiveError(f"Python produced an invalid experiment snapshot: {exc}") from exc
 
     snapshot = _encode_snapshot_nonfinite_floats(snapshot)
+    if "__wds_optimizer_desktop_metadata_v1__" in snapshot:
+        raise DesktopArchiveError("Python experiment snapshot uses a reserved desktop metadata key.")
+    elapsed = getattr(result, "elapsed_seconds", None)
+    snapshot["__wds_optimizer_desktop_metadata_v1__"] = {
+        "elapsed_seconds": (
+            float(elapsed) if isinstance(elapsed, (int, float))
+            and not isinstance(elapsed, bool) and math.isfinite(float(elapsed))
+            else None
+        ),
+    }
 
     input_paths = {
         "inp": str(request.inp_path),
