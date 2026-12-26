@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** Architecture baseline; implementation not started.
+**Status:** M9.1 storage foundation implemented; local validation and adapter integration pending.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -50,12 +50,12 @@ The exact schema, indexes, retention behavior, and migration policy must be fina
 
 **Goal:** Establish a durable, testable storage boundary before wiring UI.
 
-- [ ] Inspect and document the existing snapshot/history formats and backward-compatibility constraints.
-- [ ] Define a versioned desktop archive envelope that carries the full Python snapshot, source-input fingerprints, and desktop metadata without modifying scientific values.
-- [ ] Implement a standard-library SQLite repository with schema versioning, transactional insert/update/delete, indexed list/search, and bounded snapshot reads.
-- [ ] Resolve the persistent data directory from the Tauri host and pass it to the adapter in both development and packaged modes.
+- [x] Inspect and document the existing snapshot/history formats and backward-compatibility constraints.
+- [x] Define a versioned desktop archive envelope that carries the full Python snapshot, source-input fingerprints, and desktop metadata without modifying scientific values.
+- [x] Implement the standard-library SQLite repository foundation with schema versioning, transactional insert/rename/delete, indexed list/search, and bounded snapshot reads.
+- [x] Resolve the persistent data directory from the Tauri host and pass it to the adapter in both development and packaged modes.
 - [ ] Add atomic portable snapshot save and validated snapshot open operations.
-- [ ] Add tests for first-run DB creation, reopen after process restart, duplicate IDs, rename, delete, corrupt/truncated rows, unknown schema versions, migration, and failed-write rollback.
+- [ ] Complete tests for first-run DB creation, reopen after process restart, duplicate IDs, rename, delete, corrupt/truncated rows, unknown schema versions, migration, and failed-write rollback.
 - [ ] Add tests proving embedded inputs are byte/content-identical to the files used for the experiment and that missing/changed external paths are never silently substituted.
 
 Acceptance: storage can create, close, reopen, query, and validate experiment archives without a live optimization process; failed operations leave the previous durable state intact.
