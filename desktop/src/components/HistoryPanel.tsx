@@ -272,7 +272,7 @@ export default function HistoryPanel() {
 
   const exportPortableSnapshot = async (entry: HistoryArchive) => {
     if (!connected || snapshotBusy || !entry.has_snapshot) return;
-    const safeName = entry.name.replace(/[<>:"/\\|?*]/g, "-").trim().slice(0, 120) || "experiment";
+    const safeName = entry.name.replace(/[<>:"\\/\\\\|?*]/g, "-").trim().slice(0, 120) || "experiment";
     try {
       const destination = await saveDialog({
         title: "Export portable WDS Optimizer snapshot",
