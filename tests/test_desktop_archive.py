@@ -259,6 +259,7 @@ def test_portable_snapshot_does_not_overwrite_existing_file_without_opt_in(tmp_p
 
 def _optimization_result_fixture(tmp_path, *, cancelled=False, run_status="Success"):
     cancelled_value = cancelled
+    run_status_value = run_status
 
     class Request:
         inp_path = str(tmp_path / "hanoi.inp")
@@ -266,7 +267,7 @@ def _optimization_result_fixture(tmp_path, *, cancelled=False, run_status="Succe
         cost_path = str(tmp_path / "Cost.txt")
 
     class Record:
-        status = run_status
+        status = run_status_value
 
     class Experiment:
         experiment_id = "experiment-auto-001"
