@@ -9,7 +9,9 @@
     "build:python": "python -m PyInstaller --clean --noconfirm ../WDS_Desktop.spec --distpath python-runtime/dist --workpath ../build/pyinstaller-desktop",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test:convergence": "node --test tests/convergenceChart.test.mjs"
+    "test:convergence": "node --test tests/convergenceChart.test.mjs",
+    "test:engineering": "node --test tests/engineeringResults.test.mjs",
+    "test:results": "node --test tests/convergenceChart.test.mjs tests/engineeringResults.test.mjs"
   },
   "dependencies": {
     "@codemirror/lang-python": "^6.2.1",
