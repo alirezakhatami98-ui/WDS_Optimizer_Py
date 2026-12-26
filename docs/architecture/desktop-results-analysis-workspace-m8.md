@@ -69,7 +69,8 @@ Acceptance: a real optimization result can cross IPC with all supported run reco
 - [x] Distinguish Success, Partial, Failed, Cancelled, NotStarted, and unclassified source statuses. Unknown source values remain explicitly unclassified.
 - [x] Allow selecting a run and show its own metrics plus explicit convergence/design availability indicators; clearly distinguish selected run from experiment-best run. Hydraulic arrays/map are explicitly attributed only to the best run. Detailed convergence visualization and engineering tables remain M8.3/M8.4.
 - [x] Default selection is the best run; selection is held in central AppState so hiding/reopening the Dockview panel does not reset it.
-- [ ] Handle experiments with no usable best run, all failed runs, partial cancellation, or multiple algorithms without crashing or presenting misleading empty states.
+- [ ] Handle experiments with no usable best run, all failed runs, and partial cancellation without crashing or presenting misleading empty states.
+- [x] Result DTO and run explorer support multiple algorithms with a shared run count; Optimization Workspace selection support is being added in this follow-up.
 - [ ] Results remain in memory for the current application session only; no persistence/history in M8.
 
 Acceptance: user can inspect all run outcomes, select any usable run, and understand the experiment's aggregate and per-run status without leaving the desktop app. The run explorer and structured query bar are implemented; frontend build and manual acceptance remain pending. The detailed convergence chart and design/hydraulic tables are intentionally deferred to M8.3/M8.4.
