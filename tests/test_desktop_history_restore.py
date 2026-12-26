@@ -217,3 +217,20 @@ def test_history_details_return_metadata_without_transferring_snapshot(monkeypat
     assert emitted[0][0:2] == ("history_item", "history-detail-1")
     assert metadata["has_snapshot"] is True
     assert "snapshot" not in metadata
+
+
+
+def test_history_restore_preserves_pre_pmax_vmin_snapshot_defaults():
+    snapshot = _snapshot()
+    snapshot["version"] = "0.3.0"
+    for key in ("Pmax", "Vmin", "use_pmin", "use_pmax", "use_vmin", "use_vmax"):
+        snapshot["problem"].pop(key, None)
+    dto = _build_desktop_result_dto_from_archive(_archive(snapshot))
+
+    constraints = dto["experiment"]["constraints"]
+    assert constraints["Pmin"]["enabled"] is True
+    assert constraints["Pmin"]["value"] == 30.0
+    assert constraints["Pmax"]["enabled"] is False
+    assert constraints["Vmin"]["enabled"] is False
+    assert constraints["Vmax"]["enabled"] is True
+    assert constraints["Vmax"]["value"] == 2.5
