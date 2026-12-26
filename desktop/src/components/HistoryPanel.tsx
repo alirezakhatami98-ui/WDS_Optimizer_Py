@@ -56,6 +56,7 @@ export default function HistoryPanel() {
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [deleteCandidate, setDeleteCandidate] = useState<HistoryEntry | null>(null);
   const listRequestRef = useRef<string | null>(null);
   const itemRequestRef = useRef<string | null>(null);
   const mutationRequestRef = useRef<string | null>(null);
@@ -116,6 +117,7 @@ export default function HistoryPanel() {
         mutationRequestRef.current = null;
         setPendingId(null);
         setRenameId(null);
+        setDeleteCandidate(null);
         setRefreshVersion(value => value + 1);
         if (selectedIdRef.current) {
           selectedIdRef.current = null;
@@ -188,11 +190,13 @@ export default function HistoryPanel() {
     }
   };
 
-  const deleteItem = async (entry: HistoryEntry) => {
-    if (!window.confirm(`Delete “${entry.name}” from local history? This cannot be undone.`)) return;
+  const confirmDelete = async () => {
+    const entry = deleteCandidate;
+    if (!entry || pendingId !== null) return;
     const requestId = crypto.randomUUID();
     mutationRequestRef.current = requestId;
     setPendingId(entry.id);
+    setError(null);
     try {
       await sendAdapterMessage("delete_history_item", { id: entry.id }, requestId);
     } catch (reason) {
@@ -237,8 +241,18 @@ export default function HistoryPanel() {
             </button>
             <div className="history-entry-actions">
               <button type="button" onClick={() => { setRenameId(entry.id); setRenameValue(entry.name); }} disabled={pendingId !== null}>Rename</button>
-              <button type="button" onClick={() => void deleteItem(entry)} disabled={pendingId !== null}>Delete</button>
+              <button type="button" onClick={() => { setDeleteCandidate(entry); setRenameId(null); setError(null); }}
+                disabled={pendingId !== null}>Delete</button>
             </div>
+            {deleteCandidate?.id === entry.id && <div className="history-delete-confirm" role="group"
+              aria-label={`Confirm deletion of ${entry.name}`}>
+              <p>Delete “{entry.name}” from local history? This cannot be undone.</p>
+              <div>
+                <button type="button" className="history-delete-confirm-action" onClick={() => void confirmDelete()}
+                  disabled={pendingId !== null}>Confirm delete</button>
+                <button type="button" onClick={() => setDeleteCandidate(null)} disabled={pendingId !== null}>Cancel</button>
+              </div>
+            </div>}
             {renameId === entry.id && <form className="history-rename" onSubmit={event => { event.preventDefault(); void renameItem(entry.id); }}>
               <input aria-label="New experiment name" autoFocus maxLength={256} value={renameValue} onChange={event => setRenameValue(event.target.value)}/>
               <button type="submit" disabled={pendingId !== null}>Save</button>
