@@ -11,7 +11,8 @@
     "tauri": "tauri",
     "test:convergence": "node --test tests/convergenceChart.test.mjs",
     "test:engineering": "node --test tests/engineeringResults.test.mjs",
-    "test:results": "node --test tests/convergenceChart.test.mjs tests/engineeringResults.test.mjs"
+    "test:lifecycle": "node --test tests/optimizationResultLifecycle.test.mjs",
+    "test:results": "node --test tests/convergenceChart.test.mjs tests/engineeringResults.test.mjs tests/optimizationResultLifecycle.test.mjs"
   },
   "dependencies": {
     "@codemirror/lang-python": "^6.2.1",
