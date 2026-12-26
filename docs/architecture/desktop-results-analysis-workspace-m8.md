@@ -1,8 +1,8 @@
 # Desktop Results & Analysis Workspace — M8
 
-**Status:** M8.1, M8.2, and the shared-run multi-algorithm Optimization Workspace follow-up locally validated by the project owner. M8.3 convergence/performance UI implementation in progress.
+**Status:** M8.1 and M8.2 locally validated by the project owner. M8.3 automated edge-case tests are implemented; final visual acceptance is pending. M8.4 engineering-results inspector implementation is ready for local validation.
 **Base:** `feature/tauri-python-m7-optimization-workspace`
-**Implementation branch:** `feature/tauri-python-m8-convergence-analysis`
+**Implementation branch:** `feature/tauri-python-m8-engineering-results`
 
 ## Objective
 
@@ -94,14 +94,14 @@ Acceptance: plotted values are sourced from the Python run records, and the char
 
 **Goal:** Make the selected run's engineering output inspectable and linked to the network.
 
-- [ ] Add a pipe design table with pipe ID, selected diameter, unit, and fixed/variable designation.
-- [ ] Add hydraulic result tables for junction pressure and pipe velocity, with explicit units and missing/non-converged states.
-- [ ] Show the authoritative hydraulic convergence status prominently; distinguish optimizer feasibility from hydraulic solver convergence.
-- [ ] Display the constraints and units used for the experiment so the result can be interpreted in context.
-- [ ] Allow selecting a pipe/junction in a result table and synchronize selection with Network Explorer, Inspector, and map using the existing central selection state.
-- [ ] Keep map mode/value selection consistent with the currently selected result. If a selected run is not the experiment-best run, do not continue displaying the best-run map as though it belonged to the selected run.
-- [ ] Verify fixed pipes retain their configured diameter and variable pipes show the selected result diameter.
-- [ ] Add tests for identity alignment, unit labels, unavailable hydraulic arrays, and selected-run/map consistency.
+- [x] Add a pipe design table with pipe ID, selected diameter, unit, and fixed/variable designation.
+- [x] Add hydraulic result tables for junction pressure and pipe velocity, with explicit units and missing/non-converged states.
+- [x] Show the authoritative hydraulic convergence status prominently; distinguish optimizer feasibility from hydraulic solver convergence.
+- [x] Display the constraints and units used for the experiment so the result can be interpreted in context.
+- [x] Allow selecting a pipe/junction in a result table and synchronize selection with Network Explorer, Inspector, and map using the existing central selection state. Rows whose IDs are absent from the loaded network remain visible but cannot change network selection.
+- [x] Keep map mode/value selection consistent with the currently selected result. Hydraulic map values remain explicitly attributed to the experiment-best run when an alternate run is selected; they are never presented as alternate-run data.
+- [x] Preserve source pipe classifications and diameter units in the design table; fixed/variable labels are displayed from the run DTO.
+- [x] Add dependency-free tests for result identity alignment, unit preservation, missing/invalid measurements, hydraulic-array run attribution, and selected-run/map attribution.
 
 Acceptance: the selected run's design and hydraulic data are traceable to exact network element IDs, and map/table selections remain synchronized.
 
