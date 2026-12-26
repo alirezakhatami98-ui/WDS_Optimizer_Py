@@ -112,6 +112,8 @@ Acceptance: the selected run's design and hydraulic data are traceable to exact 
 - Engine disconnect/fault cleanup also clears the selected-run ID together with the result and summary.
 - Terminal completion is handled by a pure, independently tested transition helper. A completion carrying an older request ID is ignored; a valid completion preserves an explicit alternate-run selection only when that run exists, otherwise it selects the best run only when that row exists.
 - If the DTO contains no run row matching its declared best-run identity, the experiment remains inspectable but no phantom run is selected.
+- The frontend validates the versioned result DTO structure at the IPC boundary before dispatching it to result panels. Unsupported schemas, malformed run/design/convergence records, duplicate run IDs, invalid hydraulic measurements, and non-finite numeric fields fail the request with a diagnostic instead of reaching React consumers.
+- A malformed result is rejected before the optimization map payload is applied, preventing a partially accepted completion from updating only the map.
 
 - [ ] Verify a single-run and multi-run experiment.
 - [ ] Verify mixed run outcomes (success, partial, failed, cancelled/not-started) using controlled test fixtures.
