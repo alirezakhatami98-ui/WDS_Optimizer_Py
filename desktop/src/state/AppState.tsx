@@ -163,6 +163,7 @@ export type AppState = {
     progress: Record<string, unknown> | null;
     summary: OptimizationSummary | null;
     result: DesktopOptimizationResult | null;
+    selectedResultRunId: string | null;
     error: string | null;
     command: { id: string; action: "run" | "cancel" } | null;
   };
@@ -201,6 +202,7 @@ export type AppAction =
   | { type: "network/failed"; message: string }
   | { type: "network/map-updated"; mapPayload: Record<string, unknown> }
   | { type: "network/selection-changed"; selection: NetworkElementSelection | null }
+  | { type: "optimization/result-run-selected"; runId: string | null }
   | { type: "optimization/command-requested"; command: { id: string; action: "run" | "cancel" } }
   | { type: "optimization/command-cleared"; id: string }
   | { type: "optimization/started"; requestId: string }
@@ -222,6 +224,7 @@ export const initialAppState: AppState = {
     progress: null,
     summary: null,
     result: null,
+    selectedResultRunId: null,
     error: null,
     command: null,
   },
@@ -387,6 +390,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           (state.network.selection?.kind === action.selection?.kind &&
            state.network.selection?.id === action.selection?.id)) return state;
       return { ...state, network: { ...state.network, selection: action.selection } };
+    case "optimization/result-run-selected":
+      return state.optimization.result?.runs.some(run => run.id === action.runId)
+        ? { ...state, optimization: { ...state.optimization, selectedResultRunId: action.runId } }
+        : action.runId === null
+          ? { ...state, optimization: { ...state.optimization, selectedResultRunId: null } }
+          : state;
     case "optimization/command-requested":
       return { ...state, optimization: { ...state.optimization, command: action.command } };
     case "optimization/command-cleared":
@@ -402,6 +411,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: null,
           summary: null,
           result: null,
+          selectedResultRunId: null,
           error: null,
           command: null,
         },
@@ -438,6 +448,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: state.optimization.progress,
           summary: action.summary,
           result: action.result,
+          selectedResultRunId: action.result?.runs.some(run => run.id === state.optimization.selectedResultRunId)
+            ? state.optimization.selectedResultRunId
+            : action.result?.best_run.id ?? null,
           error: null,
           command: null,
         },
@@ -452,6 +465,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: state.optimization.progress,
           summary: null,
           result: null,
+          selectedResultRunId: null,
           error: null,
           command: null,
         },
@@ -468,6 +482,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: state.optimization.progress,
           summary: null,
           result: null,
+          selectedResultRunId: null,
           error: action.message,
           command: null,
         },
@@ -481,6 +496,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           progress: null,
           summary: null,
           result: null,
+          selectedResultRunId: null,
           error: null,
           command: null,
         },
