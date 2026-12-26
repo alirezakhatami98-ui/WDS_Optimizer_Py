@@ -30,3 +30,14 @@ export function hydraulicsBelongToSelectedRun(selectedRunId, hydraulicRunId, sta
 export function mapResultAttribution(selectedRunId, bestRunId) {
   return selectedRunId === bestRunId ? "selected-best" : "experiment-best-only";
 }
+
+/**
+ * Keep source measurement availability explicit; a null value is never shown as zero.
+ * @param {"available" | "missing" | "invalid"} status
+ * @param {number | null} value
+ */
+export function measurementStatusLabel(status, value) {
+  if (status === "invalid") return "Invalid";
+  if (status === "missing" || value === null || !Number.isFinite(value)) return "Missing";
+  return "Available";
+}
