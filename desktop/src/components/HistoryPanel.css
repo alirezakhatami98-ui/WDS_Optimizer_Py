@@ -38,3 +38,6 @@
 .history-delete-confirm button{border:1px solid #526174;border-radius:4px;padding:5px 8px;color:#dce7f1;background:#202d3b;font-size:10px;cursor:pointer}
 .history-delete-confirm button.history-delete-confirm-action{border-color:#a45e50;color:#ffe0d8;background:#572f2c}
 .history-delete-confirm button:disabled{opacity:.5;cursor:default}
+
+.history-open-result{width:100%;margin-top:14px;padding:9px 10px;border:1px solid #4d7892;border-radius:5px;background:#20384a;color:#c5e5f7;font-size:11px;cursor:pointer}
+.history-open-result:disabled{opacity:.55;cursor:default}
