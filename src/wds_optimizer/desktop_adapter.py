@@ -949,9 +949,10 @@ class Adapter:
                     )
                 }
                 expected_digest = archive["input_fingerprints"].get("inp")
-                network_matches = bool(
-                    expected_digest and self._loaded_network_digest
-                    and expected_digest == self._loaded_network_digest
+                network_matches = (
+                    expected_digest == self._loaded_network_digest
+                    if expected_digest and self._loaded_network_digest
+                    else None
                 )
                 self.emit("history_result", request_id, {
                     "archive": metadata,
