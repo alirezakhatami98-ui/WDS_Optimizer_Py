@@ -150,7 +150,21 @@ export function PythonEngineController({ children }: PropsWithChildren) {
         if (isRecord(mapPayload)) {
           dispatch({ type: "network/map-updated", mapPayload });
         }
-        dispatch({ type: "optimization/completed", requestId: message.request_id, summary: message.payload as OptimizationSummary });
+        const result = message.payload.result;
+        if (!isRecord(result) || result.result_schema_version !== 1) {
+          dispatch({
+            type: "optimization/failed",
+            requestId: message.request_id,
+            message: "Python returned an unsupported or malformed optimization result schema.",
+          });
+          return;
+        }
+        dispatch({
+          type: "optimization/completed",
+          requestId: message.request_id,
+          summary: message.payload as OptimizationSummary,
+          result: result as unknown as DesktopOptimizationResult,
+        });
       } else {
         if (message.request_id !== pendingNetworkRequestRef.current) return;
         pendingNetworkRequestRef.current = null;

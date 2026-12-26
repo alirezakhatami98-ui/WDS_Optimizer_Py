@@ -70,6 +70,71 @@ export type OptimizationSummary = {
   status?: string;
 };
 
+export type ResultMeasurement = {
+  id: string;
+  value: number | null;
+  status: "available" | "missing" | "invalid";
+};
+
+export type OptimizationRunResult = {
+  id: string;
+  algorithm: string;
+  run_index: number;
+  seed: number;
+  status: string;
+  feasible: boolean | null;
+  cost: number | null;
+  elapsed_seconds: number | null;
+  nfe: number;
+  simulations: number;
+  nfe_to_best: number;
+  error: string;
+  design: {
+    status: "available" | "unavailable";
+    pipes: Array<ResultMeasurement & { unit: string; design_status: "fixed" | "variable" }>;
+  };
+  convergence: {
+    status: "available" | "unavailable" | "empty";
+    x_axis: "sample_index_zero_based";
+    values: Array<number | null>;
+  };
+};
+
+export type DesktopOptimizationResult = {
+  result_schema_version: 1;
+  experiment: {
+    id: string;
+    timestamp: string;
+    algorithms: string[];
+    requested_runs_per_algorithm: number;
+    requested_run_count: number;
+    experiment_seed: number;
+    population: number;
+    max_generations: number;
+    constraint_policy: string;
+    constraints: Record<string, { enabled: boolean; value: number | null; unit: string }>;
+    cancelled: boolean;
+    elapsed_seconds: number | null;
+  };
+  best_run: {
+    id: string;
+    algorithm: string;
+    run_index: number;
+    cost: number | null;
+    feasible: boolean;
+    hydraulics_converged: boolean;
+  };
+  runs: OptimizationRunResult[];
+  hydraulics: {
+    status: "available" | "unavailable";
+    run_id: string;
+    converged: boolean;
+    pressure: { status: "available" | "unavailable"; unit: string; values: ResultMeasurement[] };
+    velocity: { status: "available" | "unavailable"; unit: string; values: ResultMeasurement[] };
+  };
+  map_payload: Record<string, unknown>;
+};
+
 import type { NetworkElementSelection } from "../network/networkTypes";
 
 export type NetworkSummary = {
@@ -98,6 +163,7 @@ export type AppState = {
     activeRequestId: string | null;
     progress: Record<string, unknown> | null;
     summary: OptimizationSummary | null;
+    result: DesktopOptimizationResult | null;
     error: string | null;
     command: { id: string; action: "run" | "cancel" } | null;
   };
@@ -143,7 +209,7 @@ export type AppAction =
   | { type: "optimization/progress"; requestId: string; progress: Record<string, unknown> }
   | { type: "optimization/cancelling"; requestId: string }
   | { type: "optimization/cancel-failed"; requestId: string; message: string }
-  | { type: "optimization/completed"; requestId: string; summary: OptimizationSummary }
+  | { type: "optimization/completed"; requestId: string; summary: OptimizationSummary; result: DesktopOptimizationResult }
   | { type: "optimization/cancelled"; requestId: string }
   | { type: "optimization/failed"; requestId?: string; message: string }
   | { type: "optimization/clear" };
@@ -156,6 +222,7 @@ export const initialAppState: AppState = {
     activeRequestId: null,
     progress: null,
     summary: null,
+    result: null,
     error: null,
     command: null,
   },
@@ -282,11 +349,18 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         network: { ...state.network, status: "clearing", error: null },
       };
     case "network/cleared":
-      return { ...state, network: { status: "empty", summary: null, selection: null, error: null } };
+      return {
+        ...state,
+        network: { status: "empty", summary: null, selection: null, error: null },
+        optimization: { ...state.optimization, result: null, summary: null },
+      };
     case "network/loaded":
       return {
         ...state,
         network: { status: "loaded", summary: action.summary, selection: null, error: null },
+        optimization: state.network.summary?.path === action.summary.path
+          ? state.optimization
+          : { ...state.optimization, result: null, summary: null },
         config: state.network.summary?.path === action.summary.path
           ? state.config
           : { ...state.config, fixedPipeIds: [] },
@@ -329,6 +403,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           activeRequestId: action.requestId,
           progress: null,
           summary: null,
+          result: null,
           error: null,
           command: null,
         },
@@ -364,6 +439,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           activeRequestId: null,
           progress: state.optimization.progress,
           summary: action.summary,
+          result: action.result,
           error: null,
           command: null,
         },
@@ -377,6 +453,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           activeRequestId: null,
           progress: state.optimization.progress,
           summary: null,
+          result: null,
           error: null,
           command: null,
         },

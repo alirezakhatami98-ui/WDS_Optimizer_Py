@@ -455,3 +455,119 @@ def test_optimization_terminal_event_is_emitted_after_worker_state_is_released()
     assert active_id is None
     assert cancel_event is None
     assert worker is None
+
+
+def _desktop_result_fixture():
+    from datetime import datetime
+    from types import SimpleNamespace
+    import numpy as np
+
+    request = SimpleNamespace(constraints={
+        "Pmin": {"enabled": True, "value": 30.0},
+        "Pmax": {"enabled": False, "value": 100.0},
+        "Vmin": {"enabled": False, "value": 0.0},
+        "Vmax": {"enabled": True, "value": 2.5},
+    })
+    runs = {
+        "GA": [
+            SimpleNamespace(
+                run_index=1, seed=101, status="Success", feasible=True,
+                score=12.5, execution_time=2.0, nfe=40, n_sim=18,
+                nfe_to_best=22, error_message="", position=np.array([0.1, 0.2]),
+                convergence=np.array([30.0, 20.0, 12.5]),
+            ),
+            SimpleNamespace(
+                run_index=2, seed=202, status="Partial", feasible=False,
+                score=18.0, execution_time=1.5, nfe=20, n_sim=10,
+                nfe_to_best=15, error_message="Stopped by user",
+                position=np.array([0.15, 0.25]),
+                convergence=np.array([35.0, np.nan]),
+            ),
+            SimpleNamespace(
+                run_index=3, seed=303, status="Failed", feasible=False,
+                score=np.nan, execution_time=np.nan, nfe=0, n_sim=0,
+                nfe_to_best=0, error_message="Synthetic failure",
+                position=None, convergence=None,
+            ),
+        ]
+    }
+    experiment = SimpleNamespace(
+        experiment_id="exp-1", timestamp=datetime(2026, 1, 2, 3, 4, 5),
+        algorithms=["GA"], number_of_runs=3, experiment_seed=7,
+        NS=10, MaxGen=5, constraint_policy="deb_prefers",
+        cancelled=True, runs=runs,
+    )
+    result = SimpleNamespace(
+        experiment=experiment, request=request, best_algo="GA",
+        best_run_index=1, best_score=12.5, best_feasible=True,
+        hydraulics_converged=True, elapsed_seconds=4.5,
+        node_pressures_m=np.array([30.0, np.nan]),
+        pipe_velocities_ms=np.array([1.2, 2.3]),
+    )
+    units = {
+        "DiameterUnit": "mm", "PressureUnit": "m",
+        "VelocityUnit": "m/s", "LengthUnit": "m", "FlowUnit": "LPS",
+    }
+    return result, units
+
+
+def test_desktop_result_dto_preserves_run_identity_design_and_convergence():
+    from wds_optimizer.desktop_adapter import _build_desktop_result_dto
+
+    result, units = _desktop_result_fixture()
+    dto = _build_desktop_result_dto(
+        result, ["P-1", "P-2"], ["J-1", "J-2"], units,
+        {1}, {"schema_version": 1},
+    )
+
+    assert dto["result_schema_version"] == 1
+    assert dto["experiment"]["requested_run_count"] == 3
+    assert dto["best_run"]["id"] == "GA:1"
+    assert [item["seed"] for item in dto["runs"]] == [101, 202, 303]
+    assert dto["runs"][0]["design"]["pipes"][0]["id"] == "P-1"
+    assert dto["runs"][0]["design"]["pipes"][0]["value"] == pytest.approx(100.0)
+    assert dto["runs"][0]["design"]["pipes"][1]["design_status"] == "fixed"
+    assert dto["runs"][0]["convergence"]["values"] == [30.0, 20.0, 12.5]
+    assert dto["runs"][1]["convergence"]["values"] == [35.0, None]
+    assert dto["runs"][2]["design"]["status"] == "unavailable"
+    assert dto["runs"][2]["feasible"] is None
+    assert dto["hydraulics"]["pressure"]["values"][1]["status"] == "invalid"
+    assert dto["hydraulics"]["run_id"] == "GA:1"
+
+
+def test_desktop_result_dto_marks_missing_hydraulics_explicitly():
+    from wds_optimizer.desktop_adapter import _build_desktop_result_dto
+
+    result, units = _desktop_result_fixture()
+    result.node_pressures_m = None
+    result.pipe_velocities_ms = None
+    dto = _build_desktop_result_dto(
+        result, ["P-1", "P-2"], ["J-1", "J-2"], units,
+        {1}, {"schema_version": 1},
+    )
+
+    assert dto["hydraulics"]["status"] == "unavailable"
+    assert dto["hydraulics"]["pressure"]["status"] == "unavailable"
+    assert all(item["status"] == "missing" for item in dto["hydraulics"]["pressure"]["values"])
+
+
+def test_desktop_result_dto_rejects_misaligned_run_design():
+    from wds_optimizer.desktop_adapter import _build_desktop_result_dto
+
+    result, units = _desktop_result_fixture()
+    result.experiment.runs["GA"][0].position = [0.1]
+    with pytest.raises(ValueError, match="design is misaligned"):
+        _build_desktop_result_dto(
+            result, ["P-1", "P-2"], ["J-1", "J-2"], units,
+            {1}, {"schema_version": 1},
+        )
+
+
+def test_desktop_result_frame_size_is_rejected_without_truncation():
+    from wds_optimizer.desktop_adapter import _validate_result_frame_size
+
+    with pytest.raises(ProtocolError, match="size limit"):
+        _validate_result_frame_size("large-result", {
+            "operation": "run_optimization",
+            "result": {"scientific_data": "x" * MAX_FRAME_BYTES},
+        })

@@ -479,21 +479,12 @@ class Adapter:
                     "The INP file changed while optimization results were being "
                     "prepared; reload the network before running again."
                 )
-            runs = []
-            for algorithm, records in result.experiment.runs.items():
-                for record in records:
-                    runs.append({
-                        "algorithm": algorithm,
-                        "run_index": record.run_index,
-                        "status": record.status,
-                        "feasible": record.feasible,
-                        "cost": record.score,
-                        "nfe": record.nfe,
-                        "simulations": record.n_sim,
-                        "elapsed_seconds": record.execution_time,
-                        "error": record.error_message,
-                    })
-            terminal_message = ("result", {
+            fixed_indices = set(int(item) for item in result.problem_snapshot["FixedPipes"])
+            result_dto = _build_desktop_result_dto(
+                result, pipe_names, junction_names, units,
+                fixed_indices, map_payload,
+            )
+            terminal_payload = {
                 "operation": "run_optimization",
                 "status": "cancelled" if result.experiment.cancelled else "completed",
                 "best_algorithm": result.best_algo,
@@ -502,9 +493,25 @@ class Adapter:
                 "feasible": result.best_feasible,
                 "hydraulics_converged": result.hydraulics_converged,
                 "elapsed_seconds": result.elapsed_seconds,
-                "runs": runs,
+                "runs": [
+                    {
+                        "algorithm": item["algorithm"],
+                        "run_index": item["run_index"],
+                        "status": item["status"],
+                        "feasible": item["feasible"],
+                        "cost": item["cost"],
+                        "nfe": item["nfe"],
+                        "simulations": item["simulations"],
+                        "elapsed_seconds": item["elapsed_seconds"],
+                        "error": item["error"],
+                    }
+                    for item in result_dto["runs"]
+                ],
+                "result": result_dto,
                 "map_payload": map_payload,
-            })
+            }
+            _validate_result_frame_size(request_id, terminal_payload)
+            terminal_message = ("result", terminal_payload)
         except ProtocolError as exc:
             terminal_message = ("error", {
                 "code": "INVALID_REQUEST",

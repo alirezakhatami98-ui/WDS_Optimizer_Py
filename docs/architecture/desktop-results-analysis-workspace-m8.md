@@ -1,6 +1,6 @@
 # Desktop Results & Analysis Workspace — M8
 
-**Status:** Design baseline approved for implementation; no M8 application code implemented yet.
+**Status:** M8.1 result DTO implementation committed; local validation pending.
 **Base:** `feature/tauri-python-m7-optimization-workspace`
 **Implementation branch:** `feature/tauri-python-m8-results-analysis`
 
@@ -43,17 +43,17 @@ Python remains the source of truth. React must not reconstruct optimizer interna
 
 **Goal:** Define and test the complete, bounded result contract before building result-heavy UI.
 
-- [ ] Add a versioned optimization-result DTO to the desktop adapter.
+- [x] Add a versioned optimization-result DTO to the desktop adapter (schema v1).
 - [ ] Forward experiment metadata needed to interpret the result: experiment ID/time where available, selected algorithms, requested run count, experiment seed, population, maximum generations, and constraint policy.
-- [ ] Forward every run's algorithm, run index, actual per-run seed, status, feasibility, cost, elapsed time, NFE, hydraulic simulation count, NFE-to-best, error message, and convergence series when present.
-- [ ] Forward the best design as pipe-ID keyed rows: pipe ID, selected diameter in the active display unit, fixed/variable status, and unit. Preserve the authoritative pipe ordering/identity from the loaded network.
-- [ ] Forward hydraulic result series keyed by element identity: junction pressure and pipe velocity with explicit units and availability/convergence status. Do not silently drop missing/non-finite values.
-- [ ] Forward best-run identity, cost, feasibility, elapsed time, hydraulic convergence, and the existing map payload.
-- [ ] Include a clear availability/status field for optional arrays and per-run convergence; do not emit fake empty data that could be mistaken for a measured zero.
-- [ ] Bound result payload size and collection lengths. If a section must be omitted/truncated to respect IPC limits, expose an explicit truncation/availability diagnostic; never silently truncate a scientific series.
-- [ ] Add adapter tests for schema version, finite-number normalization, missing/partial/failed/cancelled runs, pipe identity alignment, convergence preservation, and frame-size behavior.
-- [ ] Add frontend types and reducer state for the normalized current experiment result. Preserve request-ID correlation.
-- [ ] Verify backward compatibility of existing M7 terminal result handling during the transition.
+- [x] Forward every run's algorithm, run index, actual per-run seed, status, feasibility, cost, elapsed time, NFE, hydraulic simulation count, NFE-to-best, error message, and convergence series when present.
+- [x] Forward each usable run design as pipe-ID keyed rows: pipe ID, selected diameter in the active display unit, fixed/variable status, and unit. Preserve authoritative network pipe ordering.
+- [x] Forward best-run hydraulic result series keyed by element identity: junction pressure and pipe velocity with explicit units and availability/convergence status. Non-finite values are explicit null/invalid measurements.
+- [x] Forward best-run identity, cost, feasibility, elapsed time, hydraulic convergence, and the existing map payload.
+- [x] Include explicit availability/status for optional hydraulic arrays, per-run design, and convergence; no synthetic measurements.
+- [x] Preflight the complete result frame against the existing 16 MiB IPC limit. Oversized results fail explicitly; scientific arrays are never silently truncated.
+- [x] Add adapter tests for schema version, finite-number normalization, missing/partial/failed runs, pipe identity alignment, convergence preservation, and frame-size rejection.
+- [x] Add frontend result types and request-correlated reducer state; controller rejects unsupported result schema versions.
+- [ ] Verify backward compatibility of existing M7 terminal result handling during the transition (requires local build and manual run).
 
 Acceptance: a real optimization result can cross IPC with all supported run records and result vectors aligned to the active network, and malformed or oversized data fails safely with an actionable diagnostic.
 
