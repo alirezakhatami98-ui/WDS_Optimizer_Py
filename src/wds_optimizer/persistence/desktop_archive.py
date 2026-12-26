@@ -76,7 +76,8 @@ def validate_archive(archive: Any) -> dict:
     algorithms = archive.get("algorithms")
     if (not isinstance(algorithms, list) or not algorithms
             or len(algorithms) > 50
-            or any(not isinstance(item, str) or not item or len(item) > 128 for item in algorithms)):
+            or any(not isinstance(item, str) or not item or len(item) > 128 for item in algorithms)
+            or len(set(algorithms)) != len(algorithms)):
         raise DesktopArchiveError("Archive algorithms must be a non-empty array of at most 50 valid IDs.")
 
     requested = _nonnegative_int(archive.get("requested_run_count"), "Requested run count")
@@ -273,7 +274,9 @@ class DesktopArchiveStore:
                 connection.execute("COMMIT")
             except sqlite3.IntegrityError as exc:
                 connection.execute("ROLLBACK")
-                raise DesktopArchiveError(f"Archive {item['id']!r} already exists.") from exc
+                if "UNIQUE constraint failed: experiments.id" in str(exc):
+                    raise DesktopArchiveError(f"Archive {item['id']!r} already exists.") from exc
+                raise DesktopArchiveError(f"Archive could not be stored: {exc}") from exc
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
