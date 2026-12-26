@@ -451,7 +451,9 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           result: action.result,
           selectedResultRunId: action.result?.runs.some(run => run.id === state.optimization.selectedResultRunId)
             ? state.optimization.selectedResultRunId
-            : action.result?.best_run.id ?? null,
+            : action.result?.runs.some(run => run.id === action.result?.best_run.id)
+              ? action.result.best_run.id
+              : null,
           error: null,
           command: null,
         },
