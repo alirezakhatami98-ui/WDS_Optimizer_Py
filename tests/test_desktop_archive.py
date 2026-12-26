@@ -241,3 +241,15 @@ def test_portable_snapshot_rejects_missing_version(tmp_path):
     with pytest.raises(DesktopArchiveError, match="version"):
         save_portable_snapshot({"experiment": {}}, destination)
     assert not destination.exists()
+
+
+
+def test_portable_snapshot_does_not_overwrite_existing_file_without_opt_in(tmp_path):
+    destination = tmp_path / "existing.json"
+    destination.write_text('{"version":"old"}', encoding="utf-8")
+    with pytest.raises(DesktopArchiveError, match="Could not atomically save"):
+        save_portable_snapshot({"version": "0.4.0"}, destination)
+    assert destination.read_text(encoding="utf-8") == '{"version":"old"}'
+
+    save_portable_snapshot({"version": "0.4.0"}, destination, overwrite=True)
+    assert load_portable_snapshot(destination) == {"version": "0.4.0"}
