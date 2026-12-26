@@ -30,7 +30,8 @@ function OptimizationPanel(_props: IDockviewPanelProps) {
 }
 function ResultsPanel(_props: IDockviewPanelProps) {
   return <Suspense fallback={<div className="panel-loading">Loading results & analysis…</div>}><ResultsAnalysisPanel/></Suspense>;
-}\nfunction EditorPanel(_props: IDockviewPanelProps) {
+}
+function EditorPanel(_props: IDockviewPanelProps) {
   const [code, setCode] = useState(SAMPLE_PYTHON);
   return <section className="editor-panel">
     <div className="editor-toolbar"><div><span className="eyebrow">PYTHON EDITOR</span><strong>sample_algorithm.py</strong></div><span className="editor-file-state">Demonstration file · not saved</span></div>
