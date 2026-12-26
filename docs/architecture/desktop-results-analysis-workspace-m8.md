@@ -1,6 +1,6 @@
 # Desktop Results & Analysis Workspace — M8
 
-**Status:** M8.1 result DTO implementation committed; local validation pending.
+**Status:** M8.1 implemented and locally validated; M8.2 initial UI implementation committed, local validation pending.
 **Base:** `feature/tauri-python-m7-optimization-workspace`
 **Implementation branch:** `feature/tauri-python-m8-results-analysis`
 
@@ -44,7 +44,7 @@ Python remains the source of truth. React must not reconstruct optimizer interna
 **Goal:** Define and test the complete, bounded result contract before building result-heavy UI.
 
 - [x] Add a versioned optimization-result DTO to the desktop adapter (schema v1).
-- [ ] Forward experiment metadata needed to interpret the result: experiment ID/time where available, selected algorithms, requested run count, experiment seed, population, maximum generations, and constraint policy.
+- [x] Forward experiment metadata needed to interpret the result: experiment ID/time where available, selected algorithms, requested run count, experiment seed, population, maximum generations, and constraint policy.
 - [x] Forward every run's algorithm, run index, actual per-run seed, status, feasibility, cost, elapsed time, NFE, hydraulic simulation count, NFE-to-best, error message, and convergence series when present.
 - [x] Forward each usable run design as pipe-ID keyed rows: pipe ID, selected diameter in the active display unit, fixed/variable status, and unit. Preserve authoritative network pipe ordering.
 - [x] Forward best-run hydraulic result series keyed by element identity: junction pressure and pipe velocity with explicit units and availability/convergence status. Non-finite values are explicit null/invalid measurements.
@@ -61,16 +61,16 @@ Acceptance: a real optimization result can cross IPC with all supported run reco
 
 **Goal:** Make all outcomes of the current experiment inspectable.
 
-- [ ] Add a dedicated Results & Analysis Dockview panel and default layout integration.
-- [ ] Add an experiment overview with best algorithm/run, best cost, feasibility, hydraulic convergence, total elapsed time, requested/completed/partial/failed/cancelled run counts, and evaluation/simulation totals where valid.
-- [ ] Add a sortable/filterable run table showing algorithm, run number, seed, status, feasibility, cost, elapsed time, NFE, simulations, and error state.
-- [ ] Distinguish Success, Partial, Failed, Cancelled, and NotStarted. Do not classify a partial best-so-far result as a complete successful run.
-- [ ] Allow selecting a run. Show its own metrics and convergence/design data when available; clearly distinguish selected run from experiment-best run.
-- [ ] Default selection is the best run, but preserve an explicit user selection while the same experiment remains active.
+- [x] Add a dedicated Results & Analysis Dockview panel and default layout integration (workspace layout version 4; existing saved layouts receive the missing panel).
+- [x] Add an experiment overview with best algorithm/run, best cost, feasibility, hydraulic convergence, total elapsed time, requested/completed/partial/failed/cancelled/not-started run counts, and evaluation/simulation totals.
+- [x] Add a sortable/filterable run table showing algorithm, run number, seed, status, feasibility, cost, elapsed time, NFE, simulations, and error state.
+- [x] Distinguish Success, Partial, Failed, Cancelled, NotStarted, and unclassified source statuses. Unknown source values remain explicitly unclassified.
+- [x] Allow selecting a run and show its own metrics plus convergence/design availability; clearly distinguish selected run from experiment-best run. Hydraulic arrays/map are explicitly attributed only to the best run.
+- [x] Default selection is the best run; selection is held in central AppState so hiding/reopening the Dockview panel does not reset it.
 - [ ] Handle experiments with no usable best run, all failed runs, partial cancellation, or multiple algorithms without crashing or presenting misleading empty states.
 - [ ] Results remain in memory for the current application session only; no persistence/history in M8.
 
-Acceptance: user can inspect all run outcomes, select any usable run, and understand the experiment's aggregate and per-run status without leaving the desktop app.
+Acceptance: user can inspect all run outcomes, select any usable run, and understand the experiment's aggregate and per-run status without leaving the desktop app. Initial implementation is committed; frontend build and manual acceptance remain pending.
 
 ## M8.3 — Convergence and performance analysis
 
