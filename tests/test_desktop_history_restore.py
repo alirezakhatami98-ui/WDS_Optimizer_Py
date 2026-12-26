@@ -258,3 +258,11 @@ def test_open_history_result_reports_unknown_when_no_network_is_loaded(monkeypat
     })
 
     assert emitted[0][2]["network_matches"] is None
+
+
+
+def test_history_restore_rejects_unknown_snapshot_version():
+    snapshot = _snapshot()
+    snapshot["version"] = "99.0.0"
+    with pytest.raises(ProtocolError, match="Unsupported historical snapshot version"):
+        _build_desktop_result_dto_from_archive(_archive(snapshot))
