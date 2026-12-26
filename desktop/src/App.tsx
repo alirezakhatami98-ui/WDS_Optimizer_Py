@@ -28,7 +28,9 @@ function ProjectPanel(_props: IDockviewPanelProps) {
 function OptimizationPanel(_props: IDockviewPanelProps) {
   return <Suspense fallback={<div className="panel-loading">Loading optimization workspace…</div>}><OptimizationWorkspacePanel/></Suspense>;
 }
-function ResultsPanel(_props: IDockviewPanelProps) {\n  return <Suspense fallback={<div className="panel-loading">Loading results & analysis…</div>}><ResultsAnalysisPanel/></Suspense>;\n}\nfunction EditorPanel(_props: IDockviewPanelProps) {
+function ResultsPanel(_props: IDockviewPanelProps) {
+  return <Suspense fallback={<div className="panel-loading">Loading results & analysis…</div>}><ResultsAnalysisPanel/></Suspense>;
+}\nfunction EditorPanel(_props: IDockviewPanelProps) {
   const [code, setCode] = useState(SAMPLE_PYTHON);
   return <section className="editor-panel">
     <div className="editor-toolbar"><div><span className="eyebrow">PYTHON EDITOR</span><strong>sample_algorithm.py</strong></div><span className="editor-file-state">Demonstration file · not saved</span></div>
@@ -52,7 +54,8 @@ function addDefaultPanels(api: DockviewApi) {
   api.addPanel({ id:"python-editor", component:"editor", title:"sample_algorithm.py", position:{ referencePanel:"project-explorer", direction:"right" }, minimumWidth:420 });
   api.addPanel({ id:"network-map", component:"map", title:"Network Map", position:{ referencePanel:"python-editor", direction:"below" }, minimumWidth:420 });
   api.addPanel({ id:"inspector", component:"inspector", title:"Inspector", position:{ referencePanel:"python-editor", direction:"right" }, minimumWidth:220, initialWidth:270 });
-  api.addPanel({ id:"optimization-workspace", component:"optimization", title:"Optimization Workspace", position:{ referencePanel:"network-map", direction:"below" }, minimumWidth:420, minimumHeight:240 });\n  api.addPanel({ id:"results-analysis", component:"results", title:"Results & Analysis", position:{ referencePanel:"optimization-workspace", direction:"right" }, minimumWidth:460, minimumHeight:260 });
+  api.addPanel({ id:"optimization-workspace", component:"optimization", title:"Optimization Workspace", position:{ referencePanel:"network-map", direction:"below" }, minimumWidth:420, minimumHeight:240 });
+  api.addPanel({ id:"results-analysis", component:"results", title:"Results & Analysis", position:{ referencePanel:"optimization-workspace", direction:"right" }, minimumWidth:460, minimumHeight:260 });
 }
 function loadLayout(): {version:number; layout: ReturnType<DockviewApi["toJSON"]>} | null {
   try {
