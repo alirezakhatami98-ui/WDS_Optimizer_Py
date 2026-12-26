@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sendAdapterMessage, subscribeAdapter, type AdapterMessage } from "../services/pythonBridge";
-import { useAppState } from "../state/AppState";
+import {
+  useAppState,
+  type DesktopOptimizationResult,
+  type HistoricalResultView,
+} from "../state/AppState";
 import "./HistoryPanel.css";
 
 type HistoryEntry = {
@@ -123,8 +127,8 @@ export default function HistoryPanel() {
         if (isRecord(archiveMeta) && isRecord(result)) {
           dispatch({
             type: "history/result-opened",
-            archive: archiveMeta as unknown as import("../state/AppState").HistoricalResultView["archive"],
-            result: result as unknown as import("../state/AppState").DesktopOptimizationResult,
+            archive: archiveMeta as unknown as HistoricalResultView["archive"],
+            result: result as unknown as DesktopOptimizationResult,
             networkMatches: typeof message.payload.network_matches === "boolean"
               ? message.payload.network_matches : null,
           });
