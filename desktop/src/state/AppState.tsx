@@ -111,7 +111,7 @@ export type HistoricalResultView = {
     input_fingerprints: Record<string, string | null>;
   };
   result: DesktopOptimizationResult;
-  networkMatches: boolean;
+  networkMatches: boolean | null;
   selectedRunId: string | null;
 };
 
@@ -220,7 +220,7 @@ export type AppAction =
   | { type: "network/map-updated"; mapPayload: Record<string, unknown> }
   | { type: "network/selection-changed"; selection: NetworkElementSelection | null }
   | { type: "optimization/result-run-selected"; runId: string | null }
-  | { type: "history/result-opened"; archive: HistoricalResultView["archive"]; result: DesktopOptimizationResult; networkMatches: boolean }
+  | { type: "history/result-opened"; archive: HistoricalResultView["archive"]; result: DesktopOptimizationResult; networkMatches: boolean | null }
   | { type: "history/result-closed" }
   | { type: "history/result-run-selected"; runId: string | null }
   | { type: "optimization/command-requested"; command: { id: string; action: "run" | "cancel" } }
@@ -374,24 +374,28 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "network/loading":
       return {
         ...state,
+        historicalResult: state.historicalResult ? { ...state.historicalResult, networkMatches: null } : null,
         network: { ...state.network, status: "loading", error: null },
         optimization: clearOptimizationResult(state.optimization),
       };
     case "network/clearing":
       return {
         ...state,
+        historicalResult: state.historicalResult ? { ...state.historicalResult, networkMatches: null } : null,
         network: { ...state.network, status: "clearing", error: null },
         optimization: clearOptimizationResult(state.optimization),
       };
     case "network/cleared":
       return {
         ...state,
+        historicalResult: state.historicalResult ? { ...state.historicalResult, networkMatches: null } : null,
         network: { status: "empty", summary: null, selection: null, error: null },
         optimization: clearOptimizationResult(state.optimization),
       };
     case "network/loaded":
       return {
         ...state,
+        historicalResult: state.historicalResult ? { ...state.historicalResult, networkMatches: null } : null,
         network: { status: "loaded", summary: action.summary, selection: null, error: null },
         optimization: clearOptimizationResult(state.optimization),
         config: state.network.summary?.path === action.summary.path
