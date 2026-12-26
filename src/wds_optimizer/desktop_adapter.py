@@ -418,7 +418,11 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
                 else np.asarray(hydraulics_data["pipe_velocities"], dtype=float)
             ),
             hydraulics_converged=bool(hydraulics_data.get("converged", False)),
-            elapsed_seconds=None,
+            elapsed_seconds=(
+                snapshot.get("__wds_optimizer_desktop_metadata_v1__", {}).get("elapsed_seconds")
+                if isinstance(snapshot.get("__wds_optimizer_desktop_metadata_v1__"), dict)
+                else None
+            ),
         )
         fixed_indices = {int(value) for value in problem.get("FixedPipes", [])}
         dto = _build_desktop_result_dto(
