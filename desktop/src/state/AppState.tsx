@@ -101,6 +101,20 @@ export type OptimizationRunResult = {
   };
 };
 
+export type HistoricalResultView = {
+  archive: {
+    id: string;
+    name: string;
+    created_at: string;
+    status: string;
+    network_name: string;
+    input_fingerprints: Record<string, string | null>;
+  };
+  result: DesktopOptimizationResult;
+  networkMatches: boolean;
+  selectedRunId: string | null;
+};
+
 export type DesktopOptimizationResult = {
   result_schema_version: 1;
   experiment: {
@@ -159,6 +173,7 @@ export type AppState = {
     selection: NetworkElementSelection | null;
     error: string | null;
   };
+  historicalResult: HistoricalResultView | null;
   optimization: {
     status: OptimizationStatus;
     activeRequestId: string | null;
@@ -205,6 +220,9 @@ export type AppAction =
   | { type: "network/map-updated"; mapPayload: Record<string, unknown> }
   | { type: "network/selection-changed"; selection: NetworkElementSelection | null }
   | { type: "optimization/result-run-selected"; runId: string | null }
+  | { type: "history/result-opened"; archive: HistoricalResultView["archive"]; result: DesktopOptimizationResult; networkMatches: boolean }
+  | { type: "history/result-closed" }
+  | { type: "history/result-run-selected"; runId: string | null }
   | { type: "optimization/command-requested"; command: { id: string; action: "run" | "cancel" } }
   | { type: "optimization/command-cleared"; id: string }
   | { type: "optimization/started"; requestId: string }
@@ -218,6 +236,7 @@ export type AppAction =
   | { type: "optimization/clear" };
 
 export const initialAppState: AppState = {
+  historicalResult: null,
   engine: { status: "disconnected", message: "Python adapter is not connected." },
   network: { status: "empty", summary: null, selection: null, error: null },
   optimization: {
@@ -403,6 +422,25 @@ export function appReducer(state: AppState, action: AppAction): AppState {
           (state.network.selection?.kind === action.selection?.kind &&
            state.network.selection?.id === action.selection?.id)) return state;
       return { ...state, network: { ...state.network, selection: action.selection } };
+    case "history/result-opened":
+      return {
+        ...state,
+        historicalResult: {
+          archive: action.archive,
+          result: action.result,
+          networkMatches: action.networkMatches,
+          selectedRunId: action.result.runs.some(run => run.id === action.result.best_run.id)
+            ? action.result.best_run.id : action.result.runs[0]?.id ?? null,
+        },
+      };
+    case "history/result-closed":
+      return { ...state, historicalResult: null };
+    case "history/result-run-selected":
+      return state.historicalResult?.result.runs.some(run => run.id === action.runId)
+        ? { ...state, historicalResult: { ...state.historicalResult, selectedRunId: action.runId } }
+        : action.runId === null && state.historicalResult
+          ? { ...state, historicalResult: { ...state.historicalResult, selectedRunId: null } }
+          : state;
     case "optimization/result-run-selected":
       return state.optimization.result?.runs.some(run => run.id === action.runId)
         ? { ...state, optimization: { ...state.optimization, selectedResultRunId: action.runId } }
@@ -418,6 +456,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "optimization/started":
       return {
         ...state,
+        historicalResult: null,
         optimization: {
           status: "accepted",
           activeRequestId: action.requestId,
