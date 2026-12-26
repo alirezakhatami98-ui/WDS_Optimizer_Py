@@ -263,7 +263,7 @@ def _optimization_result_fixture(tmp_path, *, cancelled=False, run_status="Succe
     run_status_value = run_status
     snapshot_value = snapshot if snapshot is not None else {
         "version": "0.4.0",
-        "inputs": {"inp": "[TITLE]\\nHanoi\\n[END]\\n", "D_txt": "diameters", "cost_txt": "costs"},
+        "inputs": {"inp": "[TITLE]\nHanoi\n[END]\n", "D_txt": "diameters", "cost_txt": "costs"},
         "experiment": {"runs": {"GA": [{"seed": 42}]}},
     }
 
