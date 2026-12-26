@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { matchesResultFilter, parseResultFilter, resultFilterSuggestions } from "./resultRunFilter";
+import { buildConvergencePath, finiteConvergenceValues } from "./convergenceChart";
 import { useAppState, type OptimizationRunResult } from "../state/AppState";
 import "./ResultsAnalysisPanel.css";
 
@@ -56,15 +57,11 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
   const series: ConvergenceSeries[] = [
     ...(selectedRun && selectedRun.convergence.status === "available" ? [{
       run: selectedRun,
-      values: selectedRun.convergence.values.filter((value): value is number =>
-        typeof value === "number" && Number.isFinite(value)
-      ),
+      values: finiteConvergenceValues(selectedRun.convergence.values),
     }] : []),
     ...comparisonRuns.map(run => ({
       run,
-      values: run.convergence.values.filter((value): value is number =>
-        typeof value === "number" && Number.isFinite(value)
-      ),
+      values: finiteConvergenceValues(run.convergence.values),
     })),
   ];
   const sampleCount = Math.max(0, ...series.map(item => item.run.convergence.values.length));
@@ -91,19 +88,6 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
   const yTicks = Array.from({ length: 5 }, (_, index) => yMin + (yMax - yMin) * index / 4);
   const xTicks = [...new Set([0, Math.floor((sampleCount - 1) / 2), sampleCount - 1])]
     .filter(index => index >= 0 && index < sampleCount);
-  const pathFor = (values: Array<number | null>) => {
-    let path = "";
-    let drawing = false;
-    values.forEach((value, index) => {
-      if (typeof value !== "number" || !Number.isFinite(value)) {
-        drawing = false;
-        return;
-      }
-      path += `${drawing ? " L" : " M"} ${x(index).toFixed(2)} ${y(value).toFixed(2)}`;
-      drawing = true;
-    });
-    return path.trim();
-  };
   const toggleComparison = (id: string, checked: boolean) => {
     setComparisonIds(current => checked
       ? current.length < 4 ? [...current, id] : current
@@ -153,7 +137,7 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
               const colorClass = SERIES_CLASSES[index % SERIES_CLASSES.length];
               const values = item.run.convergence.values;
               return <g key={item.run.id} className={colorClass}>
-                <path d={pathFor(values)} className="chart-series-line"/>
+                <path d={buildConvergencePath(values, x, y)} className="chart-series-line"/>
               </g>;
             })}
             <text x={(left+width-right)/2} y={height-10} textAnchor="middle" className="chart-axis-title">Recorded sample number (1-based display)</text>
