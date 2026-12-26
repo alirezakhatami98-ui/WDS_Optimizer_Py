@@ -61,7 +61,7 @@ Acceptance: a real optimization result can cross IPC with all supported run reco
 
 **Goal:** Make all outcomes of the current experiment inspectable.
 
-- [x] Add a dedicated Results & Analysis Dockview panel and default layout integration (workspace layout version 4; existing saved layouts receive the missing panel).
+- [x] Add a dedicated Results & Analysis Dockview panel and default layout integration (existing saved layouts are preserved and receive the missing panel).
 - [x] Add an experiment overview with best algorithm/run, best cost, feasibility, hydraulic convergence, total elapsed time, requested/completed/partial/failed/cancelled/not-started run counts, and evaluation/simulation totals.
 - [x] Add a sortable/filterable run table showing algorithm, run number, seed, status, feasibility, cost, elapsed time, NFE, simulations, and error state.
 - [x] Distinguish Success, Partial, Failed, Cancelled, NotStarted, and unclassified source statuses. Unknown source values remain explicitly unclassified.
