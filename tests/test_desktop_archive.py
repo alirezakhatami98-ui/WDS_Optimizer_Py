@@ -410,6 +410,7 @@ def _portable_experiment_snapshot():
 
 def test_portable_snapshot_preserves_archive_provenance_and_roundtrips():
     archive = _archive("portable-exp-001")
+    archive["best_run_index"] = 1
     archive["snapshot"] = _portable_experiment_snapshot()
     portable = portable_snapshot_from_archive(archive)
 
