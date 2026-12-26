@@ -350,7 +350,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
                 error: action.message,
                 command: null,
               }
-            : { ...state.optimization, result: null, summary: null },
+            : clearOptimizationResult(state.optimization),
       };
     case "network/loading":
       return {
@@ -374,7 +374,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         network: { status: "loaded", summary: action.summary, selection: null, error: null },
-        optimization: { ...state.optimization, result: null, summary: null },
+        optimization: clearOptimizationResult(state.optimization),
         config: state.network.summary?.path === action.summary.path
           ? state.config
           : { ...state.config, fixedPipeIds: [] },
