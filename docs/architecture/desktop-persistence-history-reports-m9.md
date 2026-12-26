@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** SQLite storage, portable snapshot I/O, initial history IPC operations, automatic result-bearing experiment archiving, and the first local History panel (search, status filter, details, rename, delete) are implemented. Expanded local validation and historical-result activation remain pending.
+**Status:** SQLite storage, portable snapshot I/O, initial history IPC operations, automatic result-bearing experiment archiving, and the first local History panel (search, status filter, details, rename, delete) are implemented. Snapshot non-finite floats are preserved with reversible tagged JSON values; local regression validation is pending. Historical-result activation remains pending.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -134,3 +134,10 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 - Missing, invalid, unavailable, or non-converged values remain explicit after save/load.
 - Any schema migration must be deterministic, tested, and non-destructive.
 - No silent data loss, silent input substitution, or silent scientific-value normalization is permitted.
+
+
+### Snapshot numeric fidelity follow-up
+- Python snapshots can contain IEEE-754 NaN, positive infinity, or negative infinity (the standard Python JSON encoder may emit these non-standard JSON tokens).
+- Desktop archives encode these values as explicit tagged JSON objects under the reserved __wds_optimizer_nonfinite_float_v1__ key and mark the snapshot with __wds_optimizer_snapshot_encoding__ = tagged-nonfinite-v1.
+- decode_snapshot_nonfinite_floats restores the exact non-finite float category for a future snapshot activation path. Finite values are unchanged; no non-finite value is silently converted to zero or null.
+- Reserved-key collisions and malformed tags are rejected. The archive itself remains strict finite JSON (allow_nan=False).
