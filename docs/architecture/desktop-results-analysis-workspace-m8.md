@@ -48,7 +48,7 @@ Python remains the source of truth. React must not reconstruct optimizer interna
 - [x] Forward every run's algorithm, run index, actual per-run seed, status, feasibility, cost, elapsed time, NFE, hydraulic simulation count, NFE-to-best, error message, and convergence series when present.
 - [x] Forward each usable run design as pipe-ID keyed rows: pipe ID, selected diameter in the active display unit, fixed/variable status, and unit. Preserve authoritative network pipe ordering.
 - [x] Forward best-run hydraulic result series keyed by element identity: junction pressure and pipe velocity with explicit units and availability/convergence status. Non-finite values are explicit null/invalid measurements.
-- [x] Forward best-run identity, cost, feasibility, elapsed time, hydraulic convergence, and the existing map payload.
+- [x] Forward best-run identity, cost, feasibility, elapsed time, and hydraulic convergence. Preserve the existing map payload once in the terminal envelope (avoid duplicating its potentially large geometry inside the DTO).
 - [x] Include explicit availability/status for optional hydraulic arrays, per-run design, and convergence; no synthetic measurements.
 - [x] Preflight the complete result frame against the existing 16 MiB IPC limit. Oversized results fail explicitly; scientific arrays are never silently truncated.
 - [x] Add adapter tests for schema version, finite-number normalization, missing/partial/failed runs, pipe identity alignment, convergence preservation, and frame-size rejection.

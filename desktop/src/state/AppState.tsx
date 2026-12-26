@@ -132,7 +132,6 @@ export type DesktopOptimizationResult = {
     pressure: { status: "available" | "unavailable"; unit: string; values: ResultMeasurement[] };
     velocity: { status: "available" | "unavailable"; unit: string; values: ResultMeasurement[] };
   };
-  map_payload: Record<string, unknown>;
 };
 
 import type { NetworkElementSelection } from "../network/networkTypes";

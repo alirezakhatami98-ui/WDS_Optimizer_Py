@@ -482,7 +482,7 @@ class Adapter:
             fixed_indices = set(int(item) for item in result.problem_snapshot["FixedPipes"])
             result_dto = _build_desktop_result_dto(
                 result, pipe_names, junction_names, units,
-                fixed_indices, map_payload,
+                fixed_indices,
             )
             terminal_payload = {
                 "operation": "run_optimization",

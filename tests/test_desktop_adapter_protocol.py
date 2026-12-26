@@ -489,6 +489,18 @@ def _desktop_result_fixture():
                 nfe_to_best=0, error_message="Synthetic failure",
                 position=None, convergence=None,
             ),
+            SimpleNamespace(
+                run_index=4, seed=404, status="Cancelled", feasible=False,
+                score=np.nan, execution_time=np.nan, nfe=0, n_sim=0,
+                nfe_to_best=0, error_message="Cancelled before result",
+                position=None, convergence=None,
+            ),
+            SimpleNamespace(
+                run_index=5, seed=505, status="NotStarted", feasible=False,
+                score=np.nan, execution_time=np.nan, nfe=0, n_sim=0,
+                nfe_to_best=0, error_message="Experiment stopped",
+                position=None, convergence=None,
+            ),
         ]
     }
     experiment = SimpleNamespace(
@@ -517,13 +529,14 @@ def test_desktop_result_dto_preserves_run_identity_design_and_convergence():
     result, units = _desktop_result_fixture()
     dto = _build_desktop_result_dto(
         result, ["P-1", "P-2"], ["J-1", "J-2"], units,
-        {1}, {"schema_version": 1},
+        {1},
     )
 
     assert dto["result_schema_version"] == 1
-    assert dto["experiment"]["requested_run_count"] == 3
+    assert dto["experiment"]["requested_run_count"] == 5
     assert dto["best_run"]["id"] == "GA:1"
-    assert [item["seed"] for item in dto["runs"]] == [101, 202, 303]
+    assert [item["seed"] for item in dto["runs"]] == [101, 202, 303, 404, 505]
+    assert [item["status"] for item in dto["runs"][-2:]] == ["Cancelled", "NotStarted"]
     assert dto["runs"][0]["design"]["pipes"][0]["id"] == "P-1"
     assert dto["runs"][0]["design"]["pipes"][0]["value"] == pytest.approx(100.0)
     assert dto["runs"][0]["design"]["pipes"][1]["design_status"] == "fixed"
@@ -559,7 +572,7 @@ def test_desktop_result_dto_rejects_misaligned_run_design():
     with pytest.raises(ValueError, match="design is misaligned"):
         _build_desktop_result_dto(
             result, ["P-1", "P-2"], ["J-1", "J-2"], units,
-            {1}, {"schema_version": 1},
+            {1},
         )
 
 
@@ -571,3 +584,14 @@ def test_desktop_result_frame_size_is_rejected_without_truncation():
             "operation": "run_optimization",
             "result": {"scientific_data": "x" * MAX_FRAME_BYTES},
         })
+
+
+def test_desktop_result_dto_rejects_misaligned_hydraulic_series():
+    from wds_optimizer.desktop_adapter import _build_desktop_result_dto
+
+    result, units = _desktop_result_fixture()
+    result.pipe_velocities_ms = [1.0]
+    with pytest.raises(ValueError, match="Pipe velocity result is misaligned"):
+        _build_desktop_result_dto(
+            result, ["P-1", "P-2"], ["J-1", "J-2"], units, {1}
+        )
