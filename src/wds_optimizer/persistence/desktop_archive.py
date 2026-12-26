@@ -148,8 +148,10 @@ def validate_archive(archive: Any) -> dict:
     return normalized
 
 
-def save_portable_snapshot(snapshot: dict, destination: str | Path) -> Path:
-    """Atomically save a validated Python snapshot as portable UTF-8 JSON."""
+def save_portable_snapshot(
+    snapshot: dict, destination: str | Path, *, overwrite: bool = False,
+) -> Path:
+    """Atomically save a validated snapshot; existing files require explicit overwrite."""
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("version"), str):
         raise DesktopArchiveError("Portable snapshot has no supported version field.")
     encoded = _json_bytes(snapshot, "Portable snapshot")
@@ -165,8 +167,15 @@ def save_portable_snapshot(snapshot: dict, destination: str | Path) -> Path:
             stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary_path, target)
-        temporary_path = None
+        if overwrite:
+            os.replace(temporary_path, target)
+            temporary_path = None
+        else:
+            # Hard-link creation is atomic and fails if the destination exists.
+            # The temporary file is in the same directory/filesystem.
+            os.link(temporary_path, target)
+            temporary_path.unlink()
+            temporary_path = None
         return target
     except OSError as exc:
         raise DesktopArchiveError(f"Could not atomically save snapshot: {exc}") from exc
