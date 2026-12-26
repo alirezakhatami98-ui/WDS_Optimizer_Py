@@ -949,14 +949,14 @@ class Adapter:
                 archive_id = payload.get("id")
                 archive = store.get_archive(archive_id)
                 metadata = {
-                    key: archive[key] for key in (
+                    key: archive.get(key) for key in (
                         "id", "name", "created_at", "status", "network_name",
                         "algorithms", "requested_run_count", "completed_run_count",
                         "best_algorithm", "best_run_index", "best_cost", "feasible",
                         "input_fingerprints",
                     )
                 }
-                metadata["has_snapshot"] = archive["snapshot"] is not None
+                metadata["has_snapshot"] = archive.get("snapshot") is not None
                 self.emit("history_item", request_id, {"archive": metadata})
             elif kind == "open_history_result":
                 archive = store.get_archive(payload.get("id"))
