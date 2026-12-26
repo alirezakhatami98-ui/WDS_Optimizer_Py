@@ -375,9 +375,15 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
     required_units = {"DiameterUnit", "PressureUnit", "VelocityUnit"}
     if not isinstance(units, dict) or not required_units.issubset(units):
         raise ProtocolError("Historical snapshot has incomplete engineering unit metadata.")
+    if any(not isinstance(units[key], str) or not units[key] for key in required_units):
+        raise ProtocolError("Historical snapshot contains invalid engineering unit labels.")
     if (len(pipe_names) > MAX_DESKTOP_RESULT_ELEMENTS
             or len(junction_names) > MAX_DESKTOP_RESULT_ELEMENTS):
         raise ProtocolError("Historical network exceeds the desktop result element limit.")
+    for label, names in (("pipe", pipe_names), ("junction", junction_names)):
+        if (any(not isinstance(name, str) or not name or len(name) > 512 for name in names)
+                or len(set(names)) != len(names)):
+            raise ProtocolError(f"Historical snapshot contains invalid or duplicate {label} IDs.")
 
     try:
         experiment = restore_experiment(snapshot)
@@ -409,10 +415,14 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
         legacy_enabled = {"Pmin": True, "Pmax": False, "Vmin": False, "Vmax": True}
         legacy_values = {"Pmin": 0.0, "Pmax": 100.0, "Vmin": 0.0, "Vmax": 0.0}
         for key in ("Pmin", "Pmax", "Vmin", "Vmax"):
-            constraints[key] = {
-                "enabled": bool(problem.get(f"use_{key.lower()}", legacy_enabled[key])),
-                "value": float(problem.get(key, legacy_values[key])),
-            }
+            enabled = problem.get(f"use_{key.lower()}", legacy_enabled[key])
+            value = problem.get(key, legacy_values[key])
+            if not isinstance(enabled, bool):
+                raise ProtocolError(f"Historical constraint flag {key!r} is invalid.")
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))):
+                raise ProtocolError(f"Historical constraint value {key!r} is invalid.")
+            constraints[key] = {"enabled": enabled, "value": float(value)}
         request = SimpleNamespace(constraints=constraints)
         result = SimpleNamespace(
             experiment=experiment,
@@ -437,7 +447,13 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
                 else None
             ),
         )
-        fixed_indices = {int(value) for value in problem.get("FixedPipes", [])}
+        fixed_raw = problem.get("FixedPipes", [])
+        if (not isinstance(fixed_raw, list)
+                or any(type(value) is not int or value < 0 or value >= len(pipe_names)
+                       for value in fixed_raw)
+                or len(set(fixed_raw)) != len(fixed_raw)):
+            raise ProtocolError("Historical snapshot contains invalid fixed-pipe indices.")
+        fixed_indices = set(fixed_raw)
         dto = _build_desktop_result_dto(
             result, pipe_names, junction_names, units, fixed_indices,
         )
