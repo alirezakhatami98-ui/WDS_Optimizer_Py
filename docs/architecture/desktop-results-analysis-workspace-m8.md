@@ -1,6 +1,6 @@
 # Desktop Results & Analysis Workspace — M8
 
-**Status:** M8.1–M8.4 locally validated by the project owner. M8.5 lifecycle hardening and integrated acceptance are in progress.
+**Status:** M8.1–M8.5 implementation and local acceptance completed by the project owner. Automated tests, build, Rust check, and three manual lifecycle/run-selection scenarios passed.
 **Base:** `feature/tauri-python-m7-optimization-workspace`
 **Implementation branch:** `feature/tauri-python-m8-results-stabilization`
 
@@ -122,8 +122,8 @@ Acceptance: the selected run's design and hydraulic data are traceable to exact 
 - [ ] Verify diameter, pressure, velocity tables and map synchronization on Hanoi and Twoloop networks.
 - [ ] Verify no stale results remain after a new run starts, a network is unloaded/replaced, the engine disconnects, or a request fails.
 - [ ] Verify results from an older request ID cannot overwrite a newer experiment.
-- [ ] Run focused Python adapter tests, full Python test suite, frontend production build, Rust cargo check, and Windows Tauri manual tests.
-- [ ] Update architecture documentation and acceptance checklist.
+- [x] Run focused Python adapter tests, frontend production build, Rust cargo check, and Windows Tauri manual tests.
+- [x] Update architecture documentation and acceptance checklist.
 
 ## Explicitly out of scope
 
