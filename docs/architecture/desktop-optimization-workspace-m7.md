@@ -1,6 +1,6 @@
 # Desktop Optimization Workspace — M7
 
-**Status:** M7.1, M7.2, and M7.3 implemented and locally validated by the project owner; M7.4 lifecycle stabilization in progress.
+**Status:** M7.1–M7.4 implemented and locally validated by the project owner. M7 is complete.
 **Base:** `feature/tauri-python-m6-network-workspace`
 **Implementation branch:** `feature/tauri-python-m7-optimization-workspace`
 
@@ -83,17 +83,17 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 
 ## M7.4 — Execution monitor and lifecycle stabilization
 
-**Implementation status:** Core controller extraction and request-correlated lifecycle transitions implemented; awaiting local build and manual lifecycle validation.
+**Implementation status:** Implemented and locally validated by the project owner. M7.4 and M7 are complete.
 
 - [x] Represent accepted separately from running; cancellation acknowledgements remain distinct from terminal cancellation.
 - [x] Release the adapter active-run slot before publishing a terminal result/error, so an immediate subsequent run is not rejected as BUSY.
 - [x] Move adapter ownership, IPC subscriptions, request tracking, and run/cancel command handling into a root-level controller outside Dockview; closing the Python Engine panel no longer unmounts the controller.
 - [x] Correlate accepted, progress, and terminal optimization actions by request ID in both the IPC controller and AppState reducer.
-- [ ] Display current algorithm, generation, maximum generations, best cost, feasibility, evaluation count, and elapsed time when supplied by Python.
+- [x] Display current algorithm, generation, maximum generations, best cost, feasibility, and evaluation count from progress events; display elapsed time in the terminal best-result summary.
 - [x] Keep Run and Cancel controls consistent with the correlated active request ID; terminal events must restore the ability to run again.
-- Show actionable validation and runtime errors without losing the form configuration.
-- Display the terminal best-run summary and per-run outcomes returned by the existing adapter.
-- [ ] Verify cancellation followed by a new run, repeated runs, failed requests, network changes, disconnect, adapter exit, and closing/reopening the Python Engine Dockview panel during an active run.
+- [x] Show actionable validation and runtime errors without losing the form configuration.
+- [x] Display the terminal best-run summary returned by the adapter. Detailed per-run outcomes and result analysis are assigned to M8.
+- [x] Verify cancellation followed by a new run, repeated runs, failed requests, network changes, disconnect, adapter exit, and closing/reopening the Python Engine Dockview panel during an active run.
 - Preserve the existing map update behavior after a successful result.
 
 ## Explicitly out of scope
