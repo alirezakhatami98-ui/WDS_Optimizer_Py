@@ -10,7 +10,7 @@ export function parseResultFilter(source: string): ParsedResultFilter {
   const clauses: ResultFilterClause[] = [];
   const terms: string[] = [];
   // Spaces after commas are accepted, while whitespace still separates clauses.
-  const tokens = source.trim().replace(/,\\s+/g, ",").split(/\\s+/).filter(Boolean);
+  const tokens = source.trim().replace(/:\s+/g, ":").replace(/,\s+/g, ",").split(/\s+/).filter(Boolean);
   for (const token of tokens) {
     const colon = token.indexOf(":");
     if (colon < 0) { terms.push(token.toLocaleLowerCase()); continue; }
@@ -20,7 +20,7 @@ export function parseResultFilter(source: string): ParsedResultFilter {
     if (!raw) return { clauses, terms, error: `Add a value after "${field}:".` };
     const values = raw.split(",").map(value => value.trim()).filter(Boolean);
     if (!values.length) return { clauses, terms, error: `Add at least one value for "${field}:".` };
-    if ((field === "run" || field === "seed") && values.some(value => !/^\\d+$/.test(value)))
+    if ((field === "run" || field === "seed") && values.some(value => !/^\d+$/.test(value)))
       return { clauses, terms, error: `Values for "${field}:" must be whole numbers.` };
     if (field === "feasible" && values.some(value => !["true", "false"].includes(value.toLowerCase())))
       return { clauses, terms, error: 'Values for "feasible:" must be true or false.' };
