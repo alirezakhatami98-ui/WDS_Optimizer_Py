@@ -177,3 +177,37 @@ def test_failed_execution_archive_can_exist_without_scientific_snapshot(tmp_path
     restored = store.get_archive("failed-001")
     assert restored["status"] == "failed"
     assert restored["snapshot"] is None
+
+
+
+def test_newer_database_schema_is_not_opened_or_downgraded(tmp_path):
+    path = tmp_path / "history.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO app_metadata(key, value) VALUES('schema_version', '999')"
+        )
+    with pytest.raises(DesktopArchiveError, match="newer than supported"):
+        DesktopArchiveStore(path)
+    with sqlite3.connect(path) as db:
+        version = db.execute(
+            "SELECT value FROM app_metadata WHERE key='schema_version'"
+        ).fetchone()[0]
+    assert version == "999"
+
+
+def test_failed_insert_transaction_rolls_back_without_partial_row(tmp_path):
+    path = tmp_path / "history.sqlite3"
+    store = DesktopArchiveStore(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            """CREATE TRIGGER reject_archive BEFORE INSERT ON experiments
+               BEGIN SELECT RAISE(ABORT, 'forced test failure'); END"""
+        )
+    with pytest.raises(DesktopArchiveError):
+        store.insert_archive(_archive())
+    with sqlite3.connect(path) as db:
+        count = db.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]
+    assert count == 0
