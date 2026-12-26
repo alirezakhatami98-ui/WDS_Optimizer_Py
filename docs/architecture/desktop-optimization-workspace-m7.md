@@ -1,6 +1,6 @@
 # Desktop Optimization Workspace — M7
 
-**Status:** M7.1–M7.4 implemented and locally validated by the project owner. M7 is complete.
+**Status:** M7.1–M7.4 implemented and locally validated by the project owner. M7 is complete. A desktop multi-algorithm selection follow-up is implemented on the M8 branch and awaits local validation.
 **Base:** `feature/tauri-python-m6-network-workspace`
 **Implementation branch:** `feature/tauri-python-m7-optimization-workspace`
 
@@ -97,6 +97,23 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 - [x] Verify cancellation followed by a new run, repeated runs, failed requests, network changes, disconnect, adapter exit, and closing/reopening the Python Engine Dockview panel during an active run.
 - Preserve the existing map update behavior after a successful result.
 
+## Desktop follow-up — Multi-algorithm experiment selection
+
+**Implementation status:** Implemented on `feature/tauri-python-m8-results-analysis`; local build and manual acceptance pending.
+
+- [x] Replace the single-choice desktop algorithm selector with multi-selection from the active Python catalog.
+- [x] Retain one shared run count, seed, population, generation count, constraints, and constraint policy for the whole experiment.
+- [x] Preserve algorithm-specific parameter values independently and validate every selected algorithm before submission.
+- [x] Submit all selected algorithm IDs and their corresponding parameter maps through the existing desktop IPC request.
+- [x] Show the expected total run count (selected algorithms × shared runs) and the current algorithm/run index in progress.
+- [x] Keep execution sequential; no parallel scheduler or scientific algorithm changes are introduced.
+- [ ] Verify a single selected algorithm still behaves exactly as before.
+- [ ] Verify three selected algorithms with a shared run count produce exactly three times that many run records.
+- [ ] Verify each algorithm retains its own parameter values when switching the parameter editor.
+- [ ] Verify run cancellation, partial outcomes, result selection, and best-run/map attribution in a multi-algorithm experiment.
+
+The Python experiment runner already executes the requested algorithms with the same generated seed at each corresponding run index. This provides paired seeds for comparison without changing the scientific runner.
+
 ## Explicitly out of scope
 
 - Rewriting or changing GA, PSO, DE, SADE, WNTR, EPANET, objective functions, constraint calculations, or hydraulic simulation.
@@ -116,8 +133,8 @@ Each sub-milestone must add focused automated tests. Final M7 acceptance require
 4. Tauri development app launches on Windows.
 5. The user can select the active INP, browse D.txt and Cost.txt, configure constraints/units, select one or more algorithms, edit each selected algorithm's parameters independently, configure one shared run count/seed/population/generations/fixed pipes/policy, and start optimization.
 6. For N selected algorithms and R runs, the experiment executes exactly N × R runs, using the same generated seed at each run index across algorithms.
-6. Invalid form values are caught before submission with actionable messages; the adapter/API independently rejects invalid requests.
-7. Progress updates are correlated to the active request; cancellation followed by a new run works and never leaves Run/Cancel stuck disabled.
-8. Successful results update the network map and show a coherent best-run/per-run summary.
-9. Existing M5 engine lifecycle and M6 Network Workspace behavior remain intact.
-10. No changes to scientific outputs or existing CLI/Streamlit workflows are introduced.
+7. Invalid form values are caught before submission with actionable messages; the adapter/API independently rejects invalid requests.
+8. Progress updates are correlated to the active request; cancellation followed by a new run works and never leaves Run/Cancel stuck disabled.
+9. Successful results update the network map and show a coherent best-run/per-run summary.
+10. Existing M5 engine lifecycle and M6 Network Workspace behavior remain intact.
+11. No changes to scientific outputs or existing CLI/Streamlit workflows are introduced.
