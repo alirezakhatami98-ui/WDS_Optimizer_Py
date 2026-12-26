@@ -18,6 +18,11 @@ function classifyStatus(raw: string): StatusGroup {
   return "Other";
 }
 
+function formatDateForHistory(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
 function displayNumber(value: number | null | undefined, digits = 3): string {
   return typeof value === "number" && Number.isFinite(value)
     ? value.toLocaleString(undefined, { maximumFractionDigits: digits })
@@ -168,7 +173,9 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
 
 export default function ResultsAnalysisPanel() {
   const { state, dispatch } = useAppState();
-  const result = state.optimization.result;
+  const isHistorical = state.historicalResult !== null;
+  const result = state.historicalResult?.result ?? state.optimization.result;
+  const selectedResultRunId = state.historicalResult?.selectedRunId ?? state.optimization.selectedResultRunId;
   const [filter, setFilter] = useState("");
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [activeSuggestion, setActiveSuggestion] = useState(0);
@@ -176,7 +183,7 @@ export default function ResultsAnalysisPanel() {
   const [sortKey, setSortKey] = useState<SortKey>("run_index");
   const [sortAscending, setSortAscending] = useState(true);
   const runs = result?.runs ?? [];
-  const selectedRun = runs.find(run => run.id === state.optimization.selectedResultRunId) ?? null;
+  const selectedRun = runs.find(run => run.id === selectedResultRunId) ?? null;
 
   const counts = useMemo(() => {
     const initial: Record<StatusGroup, number> = {
@@ -232,7 +239,7 @@ export default function ResultsAnalysisPanel() {
     return <section className="results-panel">
       <header className="results-header">
         <div><div className="eyebrow">M8 · RESULTS</div><h2>Results &amp; Analysis</h2><p>Experiment overview and per-run inspection.</p></div>
-        <span className="results-state">{state.optimization.status}</span>
+        <span className="results-state">{isHistorical ? "Historical · read-only" : state.optimization.status}</span>
       </header>
       {legacy ? <div className="results-empty">
         <strong>Legacy result received</strong>
@@ -250,9 +257,18 @@ export default function ResultsAnalysisPanel() {
       <div><div className="eyebrow">M8 · RESULTS</div><h2>Results &amp; Analysis</h2>
         <p title={result.experiment.id}>{result.experiment.algorithms.join(", ") || "Experiment"} · {new Date(result.experiment.timestamp).toLocaleString()}</p>
       </div>
-      <span className="results-state">{state.optimization.status}</span>
+      <span className="results-state">{isHistorical ? "Historical · read-only" : state.optimization.status}</span>
     </header>
 
+    {isHistorical && <section className="results-history-banner">
+      <div><strong>HISTORICAL EXPERIMENT · READ ONLY</strong>
+        <span>{state.historicalResult!.archive.name} · {state.historicalResult!.archive.network_name} · {formatDateForHistory(state.historicalResult!.archive.created_at)}</span>
+        <small>{state.historicalResult!.networkMatches
+          ? "The currently loaded INP fingerprint matches this archive. Historical rows remain read-only and do not change network selection."
+          : "The current network does not match this archive (or no network is loaded). Historical engineering data is isolated from the current network and map."}</small>
+      </div>
+      <button type="button" onClick={() => dispatch({ type: "history/result-closed" })}>Return to live results</button>
+    </section>}
     <section className="results-overview">
       <div className="results-best">
         <span className="results-kicker">EXPERIMENT BEST</span>
@@ -320,8 +336,10 @@ export default function ResultsAnalysisPanel() {
             )}
           <th>Error</th></tr></thead>
           <tbody>
-            {visibleRuns.map(run => <tr key={run.id} className={run.id === state.optimization.selectedResultRunId ? "selected" : ""}>
-              <td><button className="results-run-select" type="button" onClick={() => dispatch({ type: "optimization/result-run-selected", runId: run.id })}>{run.algorithm}</button></td>
+            {visibleRuns.map(run => <tr key={run.id} className={run.id === selectedResultRunId ? "selected" : ""}>
+              <td><button className="results-run-select" type="button" onClick={() => dispatch(isHistorical
+                ? { type: "history/result-run-selected", runId: run.id }
+                : { type: "optimization/result-run-selected", runId: run.id })}>{run.algorithm}</button></td>
               <td>{run.run_index}</td><td>{run.seed}</td>
               <td><span className={"results-status status-" + classifyStatus(run.status).toLowerCase()}>{statusLabel(run)}</span></td>
               <td>{run.feasible === null ? "—" : run.feasible ? "Yes" : "No"}</td>
@@ -357,6 +375,6 @@ export default function ResultsAnalysisPanel() {
     </section>
 
     <ConvergenceAnalysis key={result.experiment.timestamp} selectedRun={selectedRun} runs={runs}/>
-    <EngineeringResultsPanel selectedRun={selectedRun} bestRunId={result.best_run.id}/>
+    <EngineeringResultsPanel selectedRun={selectedRun} bestRunId={result.best_run.id} readOnly={isHistorical}/>
   </section>;
 }
