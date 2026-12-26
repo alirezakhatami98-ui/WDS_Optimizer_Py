@@ -1,0 +1,357 @@
+"""Transactional local archive storage for desktop experiment snapshots.
+
+The snapshot remains the canonical scientific record. SQLite stores that
+immutable JSON plus a small indexed metadata projection for history queries.
+Only the Python standard library is required.
+"""
+from __future__ import annotations
+
+import json
+import math
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+ARCHIVE_SCHEMA_VERSION = 1
+DATABASE_SCHEMA_VERSION = 1
+MAX_ARCHIVE_JSON_BYTES = 64 * 1024 * 1024
+MAX_NAME_CHARS = 256
+MAX_QUERY_CHARS = 256
+MAX_PAGE_SIZE = 500
+_VALID_STATUSES = {"completed", "partial", "cancelled", "failed"}
+
+
+class DesktopArchiveError(ValueError):
+    """Invalid, unsupported, or unreadable desktop archive."""
+
+
+def _json_bytes(value: Any, label: str) -> bytes:
+    try:
+        encoded = json.dumps(
+            value, ensure_ascii=False, allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise DesktopArchiveError(f"{label} is not valid finite JSON: {exc}") from exc
+    if len(encoded) > MAX_ARCHIVE_JSON_BYTES:
+        raise DesktopArchiveError(
+            f"{label} exceeds the {MAX_ARCHIVE_JSON_BYTES}-byte archive limit."
+        )
+    return encoded
+
+
+def _required_text(value: Any, label: str, limit: int = 4096) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise DesktopArchiveError(f"{label} must be a non-empty string of at most {limit} characters.")
+    return value
+
+
+def _nonnegative_int(value: Any, label: str) -> int:
+    if type(value) is not int or value < 0:
+        raise DesktopArchiveError(f"{label} must be a non-negative integer.")
+    return value
+
+
+def validate_archive(archive: Any) -> dict:
+    """Validate and normalize the versioned desktop archive envelope."""
+    if not isinstance(archive, dict):
+        raise DesktopArchiveError("Archive must be a JSON object.")
+    if type(archive.get("archive_schema_version")) is not int:
+        raise DesktopArchiveError("Archive schema version is missing or invalid.")
+    if archive["archive_schema_version"] != ARCHIVE_SCHEMA_VERSION:
+        raise DesktopArchiveError(
+            f"Unsupported desktop archive schema version: {archive['archive_schema_version']}."
+        )
+
+    archive_id = _required_text(archive.get("id"), "Archive ID", 128)
+    name = _required_text(archive.get("name"), "Archive name", MAX_NAME_CHARS)
+    created_at = _required_text(archive.get("created_at"), "Creation timestamp", 64)
+    status = archive.get("status")
+    if status not in _VALID_STATUSES:
+        raise DesktopArchiveError(f"Unsupported archive status: {status!r}.")
+    network_name = _required_text(archive.get("network_name"), "Network name", 512)
+
+    algorithms = archive.get("algorithms")
+    if (not isinstance(algorithms, list) or not algorithms
+            or len(algorithms) > 50
+            or any(not isinstance(item, str) or not item or len(item) > 128 for item in algorithms)):
+        raise DesktopArchiveError("Archive algorithms must be a non-empty array of at most 50 valid IDs.")
+
+    requested = _nonnegative_int(archive.get("requested_run_count"), "Requested run count")
+    completed = _nonnegative_int(archive.get("completed_run_count"), "Completed run count")
+    if completed > requested:
+        raise DesktopArchiveError("Completed run count cannot exceed requested run count.")
+
+    best_algorithm = archive.get("best_algorithm")
+    if best_algorithm is not None and (
+        not isinstance(best_algorithm, str) or not best_algorithm or len(best_algorithm) > 128
+    ):
+        raise DesktopArchiveError("Best algorithm must be null or a valid algorithm ID.")
+    best_run_index = archive.get("best_run_index")
+    if best_run_index is not None and (type(best_run_index) is not int or best_run_index < 0):
+        raise DesktopArchiveError("Best run index must be null or a non-negative integer.")
+    best_cost = archive.get("best_cost")
+    if best_cost is not None and (
+        isinstance(best_cost, bool) or not isinstance(best_cost, (int, float))
+        or not math.isfinite(float(best_cost))
+    ):
+        raise DesktopArchiveError("Best cost must be null or a finite number.")
+    feasible = archive.get("feasible")
+    if feasible is not None and not isinstance(feasible, bool):
+        raise DesktopArchiveError("Feasibility must be null or a boolean.")
+
+    fingerprints = archive.get("input_fingerprints")
+    if not isinstance(fingerprints, dict) or set(fingerprints) - {"inp", "diameter", "cost"}:
+        raise DesktopArchiveError("Input fingerprints must be an object with inp, diameter, and cost keys.")
+    normalized_fingerprints = {}
+    for key in ("inp", "diameter", "cost"):
+        digest = fingerprints.get(key)
+        if digest is not None and (
+            not isinstance(digest, str) or len(digest) != 64
+            or any(ch not in "0123456789abcdef" for ch in digest.lower())
+        ):
+            raise DesktopArchiveError(f"Input fingerprint {key!r} must be null or a SHA-256 hex digest.")
+        normalized_fingerprints[key] = digest.lower() if digest else None
+
+    snapshot = archive.get("snapshot")
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("version"), str):
+        raise DesktopArchiveError("Archive snapshot is missing its supported Python snapshot version.")
+    snapshot_json = _json_bytes(snapshot, "Snapshot")
+    if not snapshot_json:
+        raise DesktopArchiveError("Snapshot cannot be empty.")
+
+    normalized = dict(archive)
+    normalized.update({
+        "id": archive_id,
+        "name": name,
+        "created_at": created_at,
+        "status": status,
+        "network_name": network_name,
+        "algorithms": list(algorithms),
+        "requested_run_count": requested,
+        "completed_run_count": completed,
+        "best_algorithm": best_algorithm,
+        "best_run_index": best_run_index,
+        "best_cost": float(best_cost) if best_cost is not None else None,
+        "feasible": feasible,
+        "input_fingerprints": normalized_fingerprints,
+        "snapshot": snapshot,
+    })
+    return normalized
+
+
+class DesktopArchiveStore:
+    """Small SQLite-backed archive catalog with transactional mutations."""
+
+    def __init__(self, database_path: str | Path):
+        self.database_path = Path(database_path).expanduser().resolve()
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            str(self.database_path), timeout=10.0, isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 10000")
+        return connection
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS app_metadata ("
+                    "key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+                )
+                row = connection.execute(
+                    "SELECT value FROM app_metadata WHERE key = 'schema_version'"
+                ).fetchone()
+                current = int(row["value"]) if row else 0
+                if current > DATABASE_SCHEMA_VERSION:
+                    raise DesktopArchiveError(
+                        f"Archive database schema {current} is newer than supported "
+                        f"schema {DATABASE_SCHEMA_VERSION}."
+                    )
+                if current < 1:
+                    connection.execute(
+                        """CREATE TABLE IF NOT EXISTS experiments (
+                            id TEXT PRIMARY KEY,
+                            name TEXT NOT NULL,
+                            created_at TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            network_name TEXT NOT NULL,
+                            algorithms_json TEXT NOT NULL,
+                            requested_run_count INTEGER NOT NULL,
+                            completed_run_count INTEGER NOT NULL,
+                            best_algorithm TEXT,
+                            best_run_index INTEGER,
+                            best_cost REAL,
+                            feasible INTEGER,
+                            archive_schema_version INTEGER NOT NULL,
+                            snapshot_json TEXT NOT NULL,
+                            input_fingerprints_json TEXT NOT NULL
+                        )"""
+                    )
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_experiments_created "
+                        "ON experiments(created_at DESC, id)"
+                    )
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_experiments_status "
+                        "ON experiments(status, created_at DESC)"
+                    )
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_experiments_network "
+                        "ON experiments(network_name, created_at DESC)"
+                    )
+                    connection.execute(
+                        "INSERT INTO app_metadata(key, value) VALUES('schema_version', '1') "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                    )
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+
+    def insert_archive(self, archive: dict) -> None:
+        """Insert a new immutable experiment; duplicate IDs are rejected."""
+        item = validate_archive(archive)
+        snapshot_json = _json_bytes(item["snapshot"], "Snapshot").decode("utf-8")
+        algorithms_json = _json_bytes(item["algorithms"], "Algorithms").decode("utf-8")
+        fingerprints_json = _json_bytes(
+            item["input_fingerprints"], "Input fingerprints"
+        ).decode("utf-8")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    """INSERT INTO experiments (
+                        id, name, created_at, status, network_name, algorithms_json,
+                        requested_run_count, completed_run_count, best_algorithm,
+                        best_run_index, best_cost, feasible, archive_schema_version,
+                        snapshot_json, input_fingerprints_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        item["id"], item["name"], item["created_at"], item["status"],
+                        item["network_name"], algorithms_json,
+                        item["requested_run_count"], item["completed_run_count"],
+                        item["best_algorithm"], item["best_run_index"], item["best_cost"],
+                        None if item["feasible"] is None else int(item["feasible"]),
+                        item["archive_schema_version"], snapshot_json, fingerprints_json,
+                    ),
+                )
+                connection.execute("COMMIT")
+            except sqlite3.IntegrityError as exc:
+                connection.execute("ROLLBACK")
+                raise DesktopArchiveError(f"Archive {item['id']!r} already exists.") from exc
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+
+    def list_archives(
+        self, *, query: str = "", status: str | None = None,
+        limit: int = 100, offset: int = 0,
+    ) -> list[dict]:
+        """Return metadata only; large snapshot JSON is fetched separately."""
+        if not isinstance(query, str) or len(query) > MAX_QUERY_CHARS:
+            raise DesktopArchiveError("History search text is too long.")
+        if status is not None and status not in _VALID_STATUSES:
+            raise DesktopArchiveError(f"Unsupported history status: {status!r}.")
+        if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
+            raise DesktopArchiveError(f"History page size must be between 1 and {MAX_PAGE_SIZE}.")
+        if type(offset) is not int or offset < 0:
+            raise DesktopArchiveError("History offset must be a non-negative integer.")
+
+        clauses, params = [], []
+        if query.strip():
+            pattern = f"%{query.strip()}%"
+            clauses.append("(name LIKE ? OR network_name LIKE ? OR algorithms_json LIKE ?)")
+            params.extend((pattern, pattern, pattern))
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        sql = (
+            "SELECT id, name, created_at, status, network_name, algorithms_json, "
+            "requested_run_count, completed_run_count, best_algorithm, best_run_index, "
+            "best_cost, feasible, archive_schema_version, input_fingerprints_json "
+            "FROM experiments" + where +
+            " ORDER BY created_at DESC, id LIMIT ? OFFSET ?"
+        )
+        params.extend((limit, offset))
+        with self._connect() as connection:
+            rows = connection.execute(sql, params).fetchall()
+        result = []
+        for row in rows:
+            try:
+                result.append({
+                    "id": row["id"], "name": row["name"],
+                    "created_at": row["created_at"], "status": row["status"],
+                    "network_name": row["network_name"],
+                    "algorithms": json.loads(row["algorithms_json"]),
+                    "requested_run_count": row["requested_run_count"],
+                    "completed_run_count": row["completed_run_count"],
+                    "best_algorithm": row["best_algorithm"],
+                    "best_run_index": row["best_run_index"],
+                    "best_cost": row["best_cost"],
+                    "feasible": None if row["feasible"] is None else bool(row["feasible"]),
+                    "archive_schema_version": row["archive_schema_version"],
+                    "input_fingerprints": json.loads(row["input_fingerprints_json"]),
+                })
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise DesktopArchiveError(
+                    f"History metadata for archive {row['id']!r} is corrupt."
+                ) from exc
+        return result
+
+    def get_archive(self, archive_id: str) -> dict:
+        archive_id = _required_text(archive_id, "Archive ID", 128)
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM experiments WHERE id = ?", (archive_id,)
+            ).fetchone()
+        if row is None:
+            raise DesktopArchiveError(f"Archive {archive_id!r} was not found.")
+        try:
+            archive = {
+                "archive_schema_version": row["archive_schema_version"],
+                "id": row["id"], "name": row["name"],
+                "created_at": row["created_at"], "status": row["status"],
+                "network_name": row["network_name"],
+                "algorithms": json.loads(row["algorithms_json"]),
+                "requested_run_count": row["requested_run_count"],
+                "completed_run_count": row["completed_run_count"],
+                "best_algorithm": row["best_algorithm"],
+                "best_run_index": row["best_run_index"],
+                "best_cost": row["best_cost"],
+                "feasible": None if row["feasible"] is None else bool(row["feasible"]),
+                "input_fingerprints": json.loads(row["input_fingerprints_json"]),
+                "snapshot": json.loads(row["snapshot_json"]),
+            }
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise DesktopArchiveError(
+                f"Stored archive {archive_id!r} is corrupt and cannot be opened."
+            ) from exc
+        return validate_archive(archive)
+
+    def rename_archive(self, archive_id: str, name: str) -> None:
+        archive_id = _required_text(archive_id, "Archive ID", 128)
+        name = _required_text(name, "Archive name", MAX_NAME_CHARS)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE experiments SET name = ? WHERE id = ?", (name, archive_id)
+            )
+        if cursor.rowcount == 0:
+            raise DesktopArchiveError(f"Archive {archive_id!r} was not found.")
+
+    def delete_archive(self, archive_id: str) -> None:
+        archive_id = _required_text(archive_id, "Archive ID", 128)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM experiments WHERE id = ?", (archive_id,)
+            )
+        if cursor.rowcount == 0:
+            raise DesktopArchiveError(f"Archive {archive_id!r} was not found.")
