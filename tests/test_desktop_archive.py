@@ -296,15 +296,7 @@ def _optimization_result_fixture(tmp_path, *, cancelled=False, run_status="Succe
         @staticmethod
         def to_json(*, include_inputs=True):
             assert include_inputs is True
-            return json.dumps({
-                "version": "0.4.0",
-                "inputs": {
-                    "inp": "[TITLE]\nHanoi\n[END]\n",
-                    "D_txt": "diameters",
-                    "cost_txt": "costs",
-                },
-                "experiment": {"runs": {"GA": [{"seed": 42}]}},
-            }).encode("utf-8")
+            return json.dumps(snapshot_value).encode("utf-8")
 
     (tmp_path / "hanoi.inp").write_text("[TITLE]\nHanoi\n[END]\n", encoding="utf-8")
     (tmp_path / "D.txt").write_text("diameters", encoding="utf-8")
