@@ -343,6 +343,11 @@ def save_portable_snapshot(
             temporary_path.unlink()
             temporary_path = None
         return target
+    except FileExistsError as exc:
+        raise DesktopArchiveError(
+            "Could not atomically save snapshot: destination already exists; "
+            "choose a different filename. The existing file was not changed."
+        ) from exc
     except OSError as exc:
         raise DesktopArchiveError(f"Could not atomically save snapshot: {exc}") from exc
     finally:
