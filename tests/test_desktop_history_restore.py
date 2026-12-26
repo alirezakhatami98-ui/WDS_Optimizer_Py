@@ -191,3 +191,29 @@ def test_open_history_result_does_not_match_a_different_loaded_network(monkeypat
     })
 
     assert emitted[0][2]["network_matches"] is False
+
+
+
+def test_history_details_return_metadata_without_transferring_snapshot(monkeypatch):
+    archive = _archive()
+
+    class Store:
+        def get_archive(self, _archive_id):
+            return archive
+
+    adapter = Adapter()
+    adapter._archive_store = lambda: Store()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._dispatch({
+        "protocol_version": 1,
+        "request_id": "history-detail-1",
+        "type": "get_history_item",
+        "payload": {"id": "history-exp-1"},
+    })
+
+    metadata = emitted[0][2]["archive"]
+    assert emitted[0][0:2] == ("history_item", "history-detail-1")
+    assert metadata["has_snapshot"] is True
+    assert "snapshot" not in metadata
