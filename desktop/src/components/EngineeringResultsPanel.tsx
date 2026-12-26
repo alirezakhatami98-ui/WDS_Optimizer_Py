@@ -17,12 +17,13 @@ type EngineeringRow = {
   selection: NetworkElementSelection;
 };
 
-function EngineeringTable({ title, headers, rows, activeSelection, onSelect }: {
+function EngineeringTable({ title, headers, rows, activeSelection, onSelect, readOnly = false }: {
   title: string;
   headers: string[];
   rows: EngineeringRow[];
   activeSelection: NetworkElementSelection | null;
   onSelect: (selection: NetworkElementSelection) => void;
+  readOnly?: boolean;
 }) {
   const [visibleCount, setVisibleCount] = useState(100);
   const visibleRows = rows.slice(0, visibleCount);
@@ -40,7 +41,7 @@ function EngineeringTable({ title, headers, rows, activeSelection, onSelect }: {
               const selected = activeSelection?.kind === row.selection.kind && activeSelection.id === row.id;
               return <tr key={row.id} className={selected ? "selected" : ""}>
                 {row.cells.map((cell, index) => <td key={index}>
-                  {index === 0 && row.selectable
+                  {index === 0 && row.selectable && !readOnly
                     ? <button type="button" className="engineering-element-select" aria-pressed={selected}
                         onClick={() => onSelect(row.selection)}>{cell}</button>
                     : cell}
@@ -67,17 +68,19 @@ function unavailableRows(values: readonly ResultMeasurement[], validIds: Readonl
   }));
 }
 
-export default function EngineeringResultsPanel({ selectedRun, bestRunId }: {
+export default function EngineeringResultsPanel({ selectedRun, bestRunId, readOnly = false }: {
   selectedRun: OptimizationRunResult | null;
   bestRunId: string;
+  readOnly?: boolean;
 }) {
   const { state, dispatch } = useAppState();
   const result = state.optimization.result;
   const mapPayload = state.network.summary?.mapPayload as unknown as NetworkMapPayload | null;
   const pipeIds = new Set(mapPayload?.inventory.links.map(pipe => pipe.id) ?? state.network.summary?.pipeIds ?? []);
   const junctionIds = new Set(mapPayload?.inventory.nodes.filter(node => node.kind === "junction").map(node => node.id) ?? []);
-  const select = (selection: NetworkElementSelection) =>
-    dispatch({ type: "network/selection-changed", selection });
+  const select = (selection: NetworkElementSelection) => {
+    if (!readOnly) dispatch({ type: "network/selection-changed", selection });
+  };
 
   if (!result || !selectedRun) return <section className="results-engineering">
     <div className="results-section-heading"><div><h3>Engineering results</h3><span>Design and hydraulic inspection</span></div></div>
@@ -133,7 +136,7 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId }: {
 
     {selectedRun.design.status === "available"
       ? <EngineeringTable title="Pipe design" headers={["Pipe ID", "Selected diameter", "Unit", "Type", "Value status"]}
-          rows={designRows} activeSelection={state.network.selection} onSelect={select}/>
+          rows={designRows} activeSelection={state.network.selection} onSelect={select} readOnly={readOnly}/>
       : <p className="engineering-empty">Pipe design data is unavailable for this run.</p>}
 
     <section className="engineering-hydraulics">
@@ -148,7 +151,7 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId }: {
         {hydraulics.pressure.status === "available"
           ? <EngineeringTable title={`Junction pressure · ${hydraulics.pressure.unit || "unit unavailable"}`}
               headers={["Junction ID", "Pressure", "Unit", "Value status"]} rows={pressureRows}
-              activeSelection={state.network.selection} onSelect={select}/>
+              activeSelection={state.network.selection} onSelect={select} readOnly={readOnly}/>
           : <p className="engineering-empty">Junction pressure data is unavailable.</p>}
         {hydraulics.velocity.status === "available"
           ? <EngineeringTable title={`Pipe velocity · ${hydraulics.velocity.unit || "unit unavailable"}`}
