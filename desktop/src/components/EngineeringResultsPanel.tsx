@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAppState, type OptimizationRunResult, type ResultMeasurement } from "../state/AppState";
 import type { NetworkMapPayload, NetworkElementSelection } from "../network/networkTypes";
-import { alignResultRows, hydraulicsBelongToSelectedRun } from "./engineeringResults.mjs";
+import { alignResultRows, hydraulicsBelongToSelectedRun, measurementStatusLabel } from "./engineeringResults.mjs";
 
 function displayNumber(value: number | null | undefined): string {
   return typeof value === "number" && Number.isFinite(value)
@@ -9,11 +9,6 @@ function displayNumber(value: number | null | undefined): string {
     : "—";
 }
 
-function measurementLabel(item: ResultMeasurement): string {
-  if (item.status === "invalid") return "Invalid";
-  if (item.status === "missing" || item.value === null || !Number.isFinite(item.value)) return "Missing";
-  return "Available";
-}
 
 type EngineeringRow = {
   id: string;
@@ -66,7 +61,7 @@ function EngineeringTable({ title, headers, rows, activeSelection, onSelect }: {
 function unavailableRows(values: readonly ResultMeasurement[], validIds: ReadonlySet<string>, unit: string, kind: "node" | "link"): EngineeringRow[] {
   return alignResultRows(values, validIds).map(item => ({
     id: item.id,
-    cells: [item.id, displayNumber(item.value), unit || "—", measurementLabel(item)],
+    cells: [item.id, displayNumber(item.value), unit || "—", measurementStatusLabel(item.status, item.value)],
     selectable: item.selectable,
     selection: { kind, id: item.id },
   }));
