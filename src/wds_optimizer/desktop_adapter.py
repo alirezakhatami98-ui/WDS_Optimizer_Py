@@ -382,8 +382,19 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
     try:
         experiment = restore_experiment(snapshot)
         timestamp = snapshot.get("timestamp")
-        if isinstance(timestamp, str):
+        if not isinstance(timestamp, str) or not timestamp:
+            raise ProtocolError("Historical snapshot has no original experiment timestamp.")
+        try:
             experiment.timestamp = datetime.fromisoformat(timestamp)
+        except ValueError as exc:
+            raise ProtocolError("Historical snapshot has an invalid experiment timestamp.") from exc
+        if str(experiment.experiment_id) != item["id"]:
+            raise ProtocolError("Historical snapshot ID does not match its archive record.")
+        if list(experiment.algorithms) != item["algorithms"]:
+            raise ProtocolError("Historical snapshot algorithms do not match archive metadata.")
+        if (best_algorithm != item["best_algorithm"]
+                or best_run_index != item["best_run_index"]):
+            raise ProtocolError("Historical best-run identity does not match archive metadata.")
         best_records = [
             record for record in experiment.runs.get(best_algorithm, [])
             if int(record.run_index) == best_run_index
@@ -406,7 +417,7 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
             request=request,
             best_algo=best_algorithm,
             best_run_index=best_run_index,
-            best_position_m=np.asarray(best["position"], dtype=float),
+            best_position_m=np.asarray(best_record.position, dtype=float),
             best_score=best_record.score,
             best_feasible=best_record.feasible,
             node_pressures_m=(
