@@ -150,7 +150,7 @@ export default function ResultsAnalysisPanel() {
             ] as Array<[SortKey, string]>).map(([key, label]) =>
               <th key={key}><button type="button" onClick={() => changeSort(key)}>{label}{sortMark(key)}</button></th>
             )}
-          </tr></thead>
+          <th>Error</th></tr></thead>
           <tbody>
             {visibleRuns.map(run => <tr key={run.id} className={run.id === state.optimization.selectedResultRunId ? "selected" : ""}>
               <td><button className="results-run-select" type="button" onClick={() => dispatch({ type: "optimization/result-run-selected", runId: run.id })}>{run.algorithm}</button></td>
@@ -158,9 +158,9 @@ export default function ResultsAnalysisPanel() {
               <td><span className={"results-status status-" + classifyStatus(run.status).toLowerCase()}>{statusLabel(run)}</span></td>
               <td>{run.feasible === null ? "—" : run.feasible ? "Yes" : "No"}</td>
               <td>{displayNumber(run.cost)}</td><td>{displayNumber(run.elapsed_seconds)}</td>
-              <td>{displayNumber(run.nfe, 0)}</td><td>{displayNumber(run.simulations, 0)}</td>
+              <td>{displayNumber(run.nfe, 0)}</td><td>{displayNumber(run.simulations, 0)}</td><td className="results-error-cell" title={run.error || ""}>{run.error ? run.error : "—"}</td>
             </tr>)}
-            {visibleRuns.length === 0 && <tr><td colSpan={9} className="results-no-rows">No runs match this filter.</td></tr>}
+            {visibleRuns.length === 0 && <tr><td colSpan={10} className="results-no-rows">No runs match this filter.</td></tr>}
           </tbody>
         </table>
       </div>
