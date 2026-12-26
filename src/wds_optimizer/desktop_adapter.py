@@ -723,6 +723,29 @@ class Adapter:
                 result, pipe_names, junction_names, units,
                 fixed_indices,
             )
+            history_archive = {"status": "not_saved"}
+            try:
+                from wds_optimizer.persistence.desktop_archive import (
+                    build_archive_from_optimization_result,
+                )
+                archive = build_archive_from_optimization_result(result, result_dto)
+                self._archive_store().insert_archive(archive)
+                history_archive = {
+                    "status": "saved",
+                    "id": archive["id"],
+                    "name": archive["name"],
+                }
+            except Exception as archive_error:
+                # A history-storage fault must never discard a valid scientific result.
+                history_archive = {
+                    "status": "failed",
+                    "message": str(archive_error)[:MAX_ERROR_CHARS],
+                }
+                print(
+                    f"[history] Could not archive experiment {request_id}: {archive_error}",
+                    file=sys.stderr, flush=True,
+                )
+
             terminal_payload = {
                 "operation": "run_optimization",
                 "status": "cancelled" if result.experiment.cancelled else "completed",
@@ -748,6 +771,7 @@ class Adapter:
                 ],
                 "result": result_dto,
                 "map_payload": map_payload,
+                "history_archive": history_archive,
             }
             _validate_result_frame_size(request_id, terminal_payload)
             terminal_message = ("result", terminal_payload)
