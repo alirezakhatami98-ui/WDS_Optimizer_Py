@@ -8,6 +8,7 @@ import pytest
 
 from wds_optimizer.persistence.desktop_archive import (
     ARCHIVE_SCHEMA_VERSION,
+    build_archive_from_optimization_result,
     DATABASE_SCHEMA_VERSION,
     DesktopArchiveError,
     DesktopArchiveStore,
@@ -253,3 +254,79 @@ def test_portable_snapshot_does_not_overwrite_existing_file_without_opt_in(tmp_p
 
     save_portable_snapshot({"version": "0.4.0"}, destination, overwrite=True)
     assert load_portable_snapshot(destination) == {"version": "0.4.0"}
+
+
+
+def _optimization_result_fixture(tmp_path, *, cancelled=False, run_status="Success"):
+    class Request:
+        inp_path = str(tmp_path / "hanoi.inp")
+        d_path = str(tmp_path / "D.txt")
+        cost_path = str(tmp_path / "Cost.txt")
+
+    class Record:
+        status = run_status
+
+    class Experiment:
+        experiment_id = "experiment-auto-001"
+        timestamp = __import__("datetime").datetime(2026, 12, 26, 12, 0, 0)
+        number_of_runs = 2
+        algorithms = ["GA"]
+        experiment_seed = 42
+        NS = 20
+        runs = {"GA": [Record(), Record()]}
+        cancelled = cancelled
+
+    class Result:
+        request = Request()
+        experiment = Experiment()
+        best_score = 942000.0
+        best_algo = "GA"
+        best_run_index = 1
+        best_feasible = True
+
+        @staticmethod
+        def to_json(*, include_inputs=True):
+            assert include_inputs is True
+            return json.dumps({
+                "version": "0.4.0",
+                "inputs": {
+                    "inp": "[TITLE]\nHanoi\n[END]\n",
+                    "D_txt": "diameters",
+                    "cost_txt": "costs",
+                },
+                "experiment": {"runs": {"GA": [{"seed": 42}]}},
+            }).encode("utf-8")
+
+    (tmp_path / "hanoi.inp").write_text("[TITLE]\nHanoi\n[END]\n", encoding="utf-8")
+    (tmp_path / "D.txt").write_text("diameters", encoding="utf-8")
+    (tmp_path / "Cost.txt").write_text("costs", encoding="utf-8")
+    return Result()
+
+
+def test_archive_builder_preserves_snapshot_and_hashes_source_inputs(tmp_path):
+    result = _optimization_result_fixture(tmp_path)
+    archive = build_archive_from_optimization_result(
+        result, {"experiment": {"timestamp": "2026-12-26T12:00:00"}}
+    )
+    assert archive["id"] == "experiment-auto-001"
+    assert archive["status"] == "completed"
+    assert archive["requested_run_count"] == 2
+    assert archive["completed_run_count"] == 2
+    assert archive["best_cost"] == 942000.0
+    assert archive["snapshot"]["inputs"]["inp"] == "[TITLE]\nHanoi\n[END]\n"
+    assert archive["source_inputs"]["inp"].endswith("hanoi.inp")
+    assert len(archive["input_fingerprints"]["inp"]) == 64
+
+
+def test_archive_builder_distinguishes_cancelled_and_partial_experiments(tmp_path):
+    cancelled = build_archive_from_optimization_result(
+        _optimization_result_fixture(tmp_path, cancelled=True),
+        {"experiment": {"timestamp": "2026-12-26T12:00:00"}},
+    )
+    assert cancelled["status"] == "cancelled"
+
+    partial = build_archive_from_optimization_result(
+        _optimization_result_fixture(tmp_path, run_status="Partial"),
+        {"experiment": {"timestamp": "2026-12-26T12:00:00"}},
+    )
+    assert partial["status"] == "partial"
