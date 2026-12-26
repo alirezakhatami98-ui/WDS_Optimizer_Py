@@ -1,6 +1,6 @@
 # Desktop Optimization Workspace — M7
 
-**Status:** M7.1–M7.4 implemented and locally validated by the project owner. M7 is complete. A desktop multi-algorithm selection follow-up is implemented on the M8 branch and awaits local validation.
+**Status:** M7.1–M7.4 and the desktop multi-algorithm selection follow-up implemented on the M8 branch have been locally validated by the project owner.
 **Base:** `feature/tauri-python-m6-network-workspace`
 **Implementation branch:** `feature/tauri-python-m7-optimization-workspace`
 
@@ -107,10 +107,10 @@ The current `PythonIntegrationPanel` combines engine connection, network loading
 - [x] Submit all selected algorithm IDs and their corresponding parameter maps through the existing desktop IPC request.
 - [x] Show the expected total run count (selected algorithms × shared runs) and the current algorithm/run index in progress.
 - [x] Keep execution sequential; no parallel scheduler or scientific algorithm changes are introduced.
-- [ ] Verify a single selected algorithm still behaves exactly as before.
-- [ ] Verify three selected algorithms with a shared run count produce exactly three times that many run records.
-- [ ] Verify each algorithm retains its own parameter values when switching the parameter editor.
-- [ ] Verify run cancellation, partial outcomes, result selection, and best-run/map attribution in a multi-algorithm experiment.
+- [x] Verify a single selected algorithm still behaves exactly as before.
+- [x] Verify three selected algorithms with a shared run count produce exactly three times that many run records.
+- [x] Verify each algorithm retains its own parameter values when switching the parameter editor.
+- [x] Verify run cancellation, partial outcomes, result selection, and best-run/map attribution in a multi-algorithm experiment.
 
 The Python experiment runner already executes the requested algorithms with the same generated seed at each corresponding run index. This provides paired seeds for comparison without changing the scientific runner.
 
