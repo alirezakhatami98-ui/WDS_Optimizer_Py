@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { matchesResultFilter, parseResultFilter, resultFilterSuggestions } from "./resultRunFilter";
 import { buildConvergencePath, finiteConvergenceValues, isolatedConvergenceSamples } from "./convergenceChart.mjs";
+import EngineeringResultsPanel from "./EngineeringResultsPanel";
 import { useAppState, type OptimizationRunResult } from "../state/AppState";
 import "./ResultsAnalysisPanel.css";
 
@@ -356,5 +357,6 @@ export default function ResultsAnalysisPanel() {
     </section>
 
     <ConvergenceAnalysis key={result.experiment.timestamp} selectedRun={selectedRun} runs={runs}/>
+    <EngineeringResultsPanel selectedRun={selectedRun} bestRunId={result.best_run.id}/>
   </section>;
 }
