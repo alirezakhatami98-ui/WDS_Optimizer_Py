@@ -68,3 +68,15 @@
 .optimization-file-input input{flex:1;min-width:0}
 .optimization-file-input button{flex:none;padding:8px 10px;border:1px solid #354a62;border-radius:5px;background:#1b2a3c;color:#c5d2e1;font-size:10px}
 .optimization-file-input button:disabled{opacity:.45}
+
+.optimization-algorithm-heading{display:flex;justify-content:space-between;gap:8px;margin:10px 0 7px;color:#dce7f3}
+.optimization-algorithm-heading span{color:#8da2b8;font-size:10px}
+.optimization-algorithm-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:190px;overflow:auto;padding:7px;border:1px solid #293d53;border-radius:5px;background:#0c1521}
+.optimization-algorithm-option{display:flex!important;flex-direction:row!important;align-items:center;gap:8px!important;margin:0!important;padding:7px;border:1px solid #26384d;border-radius:4px;background:#101c2a}
+.optimization-algorithm-option input{width:auto!important;accent-color:#5b9bd5}
+.optimization-algorithm-option span{display:flex;flex-direction:column;min-width:0;gap:2px}
+.optimization-algorithm-option b{color:#dce7f3;font-size:11px}
+.optimization-algorithm-option small{color:#8196ad;font-size:10px}
+.optimization-parameter-target{display:flex;flex-direction:row!important;align-items:center;gap:10px!important;max-width:480px}
+.optimization-parameter-target select{flex:1}
+@media(max-width:760px){.optimization-algorithm-list{grid-template-columns:1fr}}
