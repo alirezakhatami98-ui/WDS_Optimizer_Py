@@ -92,7 +92,7 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId }: {
           displayNumber(item.value),
           item.unit || "—",
           item.design_status === "fixed" ? "Fixed" : "Variable",
-          measurementLabel(item),
+          measurementStatusLabel(item.status, item.value),
         ],
         selectable: item.selectable,
         selection: { kind: "link" as const, id: item.id },
