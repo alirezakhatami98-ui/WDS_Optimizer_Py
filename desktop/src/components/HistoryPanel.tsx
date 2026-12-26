@@ -49,6 +49,7 @@ export default function HistoryPanel() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [archive, setArchive] = useState<HistoryArchive | null>(null);
@@ -115,7 +116,7 @@ export default function HistoryPanel() {
         mutationRequestRef.current = null;
         setPendingId(null);
         setRenameId(null);
-        void requestList(0, false);
+        setRefreshVersion(value => value + 1);
         if (selectedIdRef.current) {
           selectedIdRef.current = null;
           setSelectedId(null);
@@ -152,7 +153,7 @@ export default function HistoryPanel() {
 
   useEffect(() => {
     if (connected && subscribed) void requestList(0, false);
-  }, [connected, subscribed, requestList]);
+  }, [connected, subscribed, requestList, refreshVersion]);
 
   const openItem = async (id: string) => {
     selectedIdRef.current = id;
