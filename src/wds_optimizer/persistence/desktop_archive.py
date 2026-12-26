@@ -10,6 +10,7 @@ import json
 import math
 import os
 import sqlite3
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -145,6 +146,55 @@ def validate_archive(archive: Any) -> dict:
         "snapshot": snapshot,
     })
     return normalized
+
+
+def save_portable_snapshot(snapshot: dict, destination: str | Path) -> Path:
+    """Atomically save a validated Python snapshot as portable UTF-8 JSON."""
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("version"), str):
+        raise DesktopArchiveError("Portable snapshot has no supported version field.")
+    encoded = _json_bytes(snapshot, "Portable snapshot")
+    target = Path(destination).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", prefix=f".{target.name}.", suffix=".tmp",
+            dir=target.parent, delete=False,
+        ) as stream:
+            temporary_path = Path(stream.name)
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_path, target)
+        temporary_path = None
+        return target
+    except OSError as exc:
+        raise DesktopArchiveError(f"Could not atomically save snapshot: {exc}") from exc
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def load_portable_snapshot(source: str | Path) -> dict:
+    """Read and validate a bounded portable Python snapshot."""
+    path = Path(source).expanduser()
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise DesktopArchiveError(f"Could not read snapshot: {exc}") from exc
+    if len(raw) > MAX_ARCHIVE_JSON_BYTES:
+        raise DesktopArchiveError("Portable snapshot exceeds the archive size limit.")
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DesktopArchiveError(f"Portable snapshot is not valid UTF-8 JSON: {exc}") from exc
+    if not isinstance(value, dict) or not isinstance(value.get("version"), str):
+        raise DesktopArchiveError("Portable snapshot has no supported version field.")
+    _json_bytes(value, "Portable snapshot")
+    return value
 
 
 def default_archive_database_path(data_dir: str | Path | None = None) -> Path:
