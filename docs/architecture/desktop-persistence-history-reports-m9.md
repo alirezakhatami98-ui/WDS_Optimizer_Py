@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** M9.1 SQLite storage, portable snapshot I/O, and initial history IPC operations implemented; local validation and frontend integration pending.
+**Status:** SQLite storage, portable snapshot I/O, initial history IPC operations, and automatic archiving for result-bearing completed/cancelled experiments are implemented. Local validation and frontend integration pending.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -65,7 +65,7 @@ Acceptance: storage can create, close, reopen, query, and validate experiment ar
 
 **Goal:** Preserve each terminal experiment and make prior results inspectable.
 
-- [ ] Archive completed and user-cancelled experiments automatically after the terminal result has passed DTO validation.
+- [x] Archive completed and user-cancelled experiments automatically after the terminal result has passed DTO validation.
 - [ ] Record execution failures with request/config metadata and diagnostics even when no usable result snapshot exists; distinguish these from result-bearing experiments.
 - [ ] Add a History panel with search, sort, status, date, algorithm, and network filters.
 - [ ] Support rename and explicit delete with confirmation.
