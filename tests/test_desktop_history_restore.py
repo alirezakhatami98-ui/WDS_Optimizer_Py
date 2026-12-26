@@ -326,6 +326,9 @@ def test_import_history_snapshot_validates_before_inserting(tmp_path):
 
     assert len(inserted) == 1
     assert inserted[0]["id"] == archive["id"]
+    assert _build_desktop_result_dto_from_archive(inserted[0]) == (
+        _build_desktop_result_dto_from_archive(archive)
+    )
     assert emitted[0][0:2] == ("history_snapshot_imported", "import-snapshot-1")
     assert emitted[0][2]["archive"]["has_snapshot"] is True
 
