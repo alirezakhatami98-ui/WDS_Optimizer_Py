@@ -291,6 +291,8 @@ def build_archive_from_optimization_result(result: Any, result_dto: dict) -> dic
     timestamp = result_dto.get("experiment", {}).get("timestamp")
     if not isinstance(timestamp, str) or not timestamp:
         timestamp = experiment.timestamp.isoformat()
+    # The archive's experiment timestamp is authoritative for the restored DTO.
+    snapshot["timestamp"] = timestamp
 
     return validate_archive({
         "archive_schema_version": ARCHIVE_SCHEMA_VERSION,
