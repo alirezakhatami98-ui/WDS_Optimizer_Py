@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { matchesResultFilter, parseResultFilter, resultFilterSuggestions } from "./resultRunFilter";
-import { buildConvergencePath, finiteConvergenceValues } from "./convergenceChart";
+import { buildConvergencePath, finiteConvergenceValues } from "./convergenceChart.mjs";
 import { useAppState, type OptimizationRunResult } from "../state/AppState";
 import "./ResultsAnalysisPanel.css";
 
