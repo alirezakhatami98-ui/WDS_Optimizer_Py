@@ -420,9 +420,12 @@ def archive_from_portable_snapshot(snapshot: Any) -> dict:
         archive = {key: archived_metadata.get(key) for key in fields}
         archive["snapshot"] = snapshot
         item = validate_archive(archive)
-        if item["id"] != str(snapshot.get("experiment", {}).get("experiment_id", "")):
+        experiment_metadata = snapshot.get("experiment")
+        if not isinstance(experiment_metadata, dict):
+            raise DesktopArchiveError("Portable snapshot has no valid experiment metadata.")
+        if item["id"] != str(experiment_metadata.get("experiment_id", "")):
             raise DesktopArchiveError("Portable snapshot ID does not match its provenance metadata.")
-        if item["algorithms"] != snapshot.get("experiment", {}).get("algorithms"):
+        if item["algorithms"] != experiment_metadata.get("algorithms"):
             raise DesktopArchiveError("Portable snapshot algorithms do not match its provenance metadata.")
         best = snapshot.get("best")
         if not isinstance(best, dict) or (
@@ -495,7 +498,7 @@ def archive_from_portable_snapshot(snapshot: Any) -> dict:
     archive = {
         "archive_schema_version": ARCHIVE_SCHEMA_VERSION,
         "id": experiment_id,
-        "name": f"Imported experiment — {network_name}",
+        "name": f"Imported experiment — {network_name}"[:MAX_NAME_CHARS],
         "created_at": timestamp,
         "status": status,
         "network_name": network_name,
