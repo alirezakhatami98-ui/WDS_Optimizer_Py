@@ -1,0 +1,145 @@
+"""Tests for the SQLite-backed desktop experiment archive."""
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import pytest
+
+from wds_optimizer.persistence.desktop_archive import (
+    ARCHIVE_SCHEMA_VERSION,
+    DATABASE_SCHEMA_VERSION,
+    DesktopArchiveError,
+    DesktopArchiveStore,
+    validate_archive,
+)
+
+
+def _archive(archive_id="exp-001"):
+    return {
+        "archive_schema_version": ARCHIVE_SCHEMA_VERSION,
+        "id": archive_id,
+        "name": "GA / Hanoi / seed=42",
+        "created_at": "2026-12-26T10:00:00",
+        "status": "completed",
+        "network_name": "Hanoi",
+        "algorithms": ["GA"],
+        "requested_run_count": 3,
+        "completed_run_count": 3,
+        "best_algorithm": "GA",
+        "best_run_index": 2,
+        "best_cost": 942000.0,
+        "feasible": True,
+        "input_fingerprints": {
+            "inp": "a" * 64, "diameter": "b" * 64, "cost": "c" * 64,
+        },
+        "snapshot": {
+            "version": "0.4.0",
+            "inputs": {"inp": "[TITLE]\nHanoi\n[END]\n"},
+            "experiment": {"runs": {"GA": [{"run_index": 2, "score": 942000.0}]}},
+        },
+    }
+
+
+def test_store_initializes_versioned_database(tmp_path):
+    store = DesktopArchiveStore(tmp_path / "data" / "history.sqlite3")
+    assert store.list_archives() == []
+    with sqlite3.connect(store.database_path) as db:
+        version = db.execute(
+            "SELECT value FROM app_metadata WHERE key='schema_version'"
+        ).fetchone()[0]
+    assert int(version) == DATABASE_SCHEMA_VERSION
+
+
+def test_archive_survives_store_reopen_and_roundtrips(tmp_path):
+    path = tmp_path / "history.sqlite3"
+    DesktopArchiveStore(path).insert_archive(_archive())
+    reopened = DesktopArchiveStore(path)
+    loaded = reopened.get_archive("exp-001")
+    assert loaded == _archive()
+
+
+def test_list_returns_metadata_without_snapshot_and_supports_filters(tmp_path):
+    store = DesktopArchiveStore(tmp_path / "history.sqlite3")
+    store.insert_archive(_archive())
+    second = _archive("exp-002")
+    second["name"] = "SADE / Twoloop"
+    second["network_name"] = "Twoloop"
+    second["status"] = "cancelled"
+    store.insert_archive(second)
+
+    rows = store.list_archives(query="hanoi")
+    assert len(rows) == 1
+    assert rows[0]["id"] == "exp-001"
+    assert "snapshot" not in rows[0]
+    assert store.list_archives(status="cancelled")[0]["id"] == "exp-002"
+
+
+def test_duplicate_archive_id_is_rejected_without_overwriting(tmp_path):
+    store = DesktopArchiveStore(tmp_path / "history.sqlite3")
+    store.insert_archive(_archive())
+    duplicate = _archive()
+    duplicate["name"] = "replacement"
+    with pytest.raises(DesktopArchiveError, match="already exists"):
+        store.insert_archive(duplicate)
+    assert store.get_archive("exp-001")["name"] == "GA / Hanoi / seed=42"
+
+
+def test_rename_changes_only_display_name_and_delete_is_explicit(tmp_path):
+    store = DesktopArchiveStore(tmp_path / "history.sqlite3")
+    store.insert_archive(_archive())
+    store.rename_archive("exp-001", "Reviewed Hanoi run")
+    loaded = store.get_archive("exp-001")
+    assert loaded["name"] == "Reviewed Hanoi run"
+    assert loaded["snapshot"] == _archive()["snapshot"]
+    store.delete_archive("exp-001")
+    assert store.list_archives() == []
+
+
+def test_failed_validation_does_not_insert_partial_record(tmp_path):
+    store = DesktopArchiveStore(tmp_path / "history.sqlite3")
+    invalid = _archive()
+    invalid["snapshot"] = {"not_a_versioned_snapshot": True}
+    with pytest.raises(DesktopArchiveError):
+        store.insert_archive(invalid)
+    assert store.list_archives() == []
+
+
+def test_corrupt_snapshot_is_reported_without_crashing_history_list(tmp_path):
+    store = DesktopArchiveStore(tmp_path / "history.sqlite3")
+    store.insert_archive(_archive())
+    with sqlite3.connect(store.database_path) as db:
+        db.execute(
+            "UPDATE experiments SET snapshot_json = ? WHERE id = ?",
+            ("{broken", "exp-001"),
+        )
+    assert len(store.list_archives()) == 1
+    with pytest.raises(DesktopArchiveError, match="corrupt"):
+        store.get_archive("exp-001")
+
+
+def test_unknown_archive_schema_is_rejected():
+    invalid = _archive()
+    invalid["archive_schema_version"] = 999
+    with pytest.raises(DesktopArchiveError, match="Unsupported desktop archive schema"):
+        validate_archive(invalid)
+
+
+def test_invalid_numbers_and_fingerprints_are_rejected():
+    invalid = _archive()
+    invalid["best_cost"] = float("nan")
+    with pytest.raises(DesktopArchiveError, match="finite"):
+        validate_archive(invalid)
+
+    invalid = _archive()
+    invalid["input_fingerprints"]["inp"] = "not-a-sha256"
+    with pytest.raises(DesktopArchiveError, match="SHA-256"):
+        validate_archive(invalid)
+
+
+def test_pagination_is_bounded(tmp_path):
+    store = DesktopArchiveStore(tmp_path / "history.sqlite3")
+    with pytest.raises(DesktopArchiveError, match="page size"):
+        store.list_archives(limit=501)
+    with pytest.raises(DesktopArchiveError, match="offset"):
+        store.list_archives(offset=-1)
