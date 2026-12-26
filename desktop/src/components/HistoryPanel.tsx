@@ -98,6 +98,8 @@ export default function HistoryPanel() {
       setEntries([]);
       setArchive(null);
       setSelectedId(null);
+      openResultRequestRef.current = null;
+      setOpeningResult(false);
       setError(null);
       return;
     }
