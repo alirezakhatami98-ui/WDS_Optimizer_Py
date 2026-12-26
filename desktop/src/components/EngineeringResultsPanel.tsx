@@ -142,7 +142,6 @@ export default function EngineeringResultsPanel({ selectedRun, bestRunId }: {
         ({result.best_run.algorithm} · Run {result.best_run.run_index}). They are not shown as data for this alternate run.
       </p> : !hydraulicsMatch ? <p className="engineering-empty">Hydraulic arrays are unavailable for this experiment-best run.</p> : <>
         {!hydraulics.converged && <p className="results-note">The hydraulic solver did not converge. Any values shown below retain their source status and must not be interpreted as a converged hydraulic solution.</p>}
-        {hydraulics.status !== "available" && <p className="engineering-empty">Hydraulic result arrays are unavailable.</p>}
         <EngineeringTable title={`Junction pressure · ${hydraulics.pressure.unit || "unit unavailable"}`}
           headers={["Junction ID", "Pressure", "Unit", "Value status"]} rows={pressureRows}
           activeSelection={state.network.selection} onSelect={select}/>
