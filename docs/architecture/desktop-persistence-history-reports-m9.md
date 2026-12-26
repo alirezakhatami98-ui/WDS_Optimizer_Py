@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** M9.1 storage foundation implemented; local validation and adapter integration pending.
+**Status:** M9.1 SQLite storage, portable snapshot I/O, and initial history IPC operations implemented; local validation and frontend integration pending.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -54,8 +54,9 @@ The exact schema, indexes, retention behavior, and migration policy must be fina
 - [x] Define a versioned desktop archive envelope that carries the full Python snapshot, source-input fingerprints, and desktop metadata without modifying scientific values.
 - [x] Implement the standard-library SQLite repository foundation with schema versioning, transactional insert/rename/delete, indexed list/search, and bounded snapshot reads.
 - [x] Resolve the persistent data directory from the Tauri host and pass it to the adapter in both development and packaged modes.
-- [ ] Add atomic portable snapshot save and validated snapshot open operations.
-- [ ] Complete tests for first-run DB creation, reopen after process restart, duplicate IDs, rename, delete, corrupt/truncated rows, unknown schema versions, migration, and failed-write rollback.
+- [x] Add atomic portable snapshot save and validated snapshot open primitives (native file-dialog IPC wiring remains pending).
+- [x] Add initial IPC operations for bounded history listing, item retrieval, rename, and explicit deletion.
+- [ ] Complete local validation for first-run DB creation, reopen after process restart, duplicate IDs, rename, delete, corrupt/truncated rows, unknown schema versions, migration, and failed-write rollback.
 - [ ] Add tests proving embedded inputs are byte/content-identical to the files used for the experiment and that missing/changed external paths are never silently substituted.
 
 Acceptance: storage can create, close, reopen, query, and validate experiment archives without a live optimization process; failed operations leave the previous durable state intact.
