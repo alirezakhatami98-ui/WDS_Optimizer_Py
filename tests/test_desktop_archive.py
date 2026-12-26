@@ -12,6 +12,8 @@ from wds_optimizer.persistence.desktop_archive import (
     DesktopArchiveError,
     DesktopArchiveStore,
     default_archive_database_path,
+    load_portable_snapshot,
+    save_portable_snapshot,
     validate_archive,
 )
 
@@ -211,3 +213,31 @@ def test_failed_insert_transaction_rolls_back_without_partial_row(tmp_path):
     with sqlite3.connect(path) as db:
         count = db.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]
     assert count == 0
+
+
+
+def test_portable_snapshot_roundtrip_uses_atomic_writer(tmp_path):
+    snapshot = {
+        "version": "0.4.0",
+        "inputs": {"inp": "[TITLE]\nHanoi\n[END]\n"},
+        "experiment": {"runs": {"GA": [{"seed": 42, "score": 123.0}]}},
+    }
+    destination = tmp_path / "nested" / "experiment.json"
+    saved = save_portable_snapshot(snapshot, destination)
+    assert saved == destination.resolve()
+    assert load_portable_snapshot(destination) == snapshot
+    assert not list(destination.parent.glob("*.tmp"))
+
+
+def test_portable_snapshot_rejects_corrupt_json(tmp_path):
+    source = tmp_path / "corrupt.json"
+    source.write_text("{broken", encoding="utf-8")
+    with pytest.raises(DesktopArchiveError, match="valid UTF-8 JSON"):
+        load_portable_snapshot(source)
+
+
+def test_portable_snapshot_rejects_missing_version(tmp_path):
+    destination = tmp_path / "bad.json"
+    with pytest.raises(DesktopArchiveError, match="version"):
+        save_portable_snapshot({"experiment": {}}, destination)
+    assert not destination.exists()
