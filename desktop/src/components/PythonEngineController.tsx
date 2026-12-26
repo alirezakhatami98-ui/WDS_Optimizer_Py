@@ -6,7 +6,7 @@ import {
   subscribeAdapter,
   type AdapterMessage,
 } from "../services/pythonBridge";
-import { useAppState, type AlgorithmMetadata, type OptimizationSummary } from "../state/AppState";
+import { useAppState, type AlgorithmMetadata, type OptimizationSummary, type DesktopOptimizationResult } from "../state/AppState";
 
 type PythonEngineControllerValue = {
   connect: () => Promise<void>;
