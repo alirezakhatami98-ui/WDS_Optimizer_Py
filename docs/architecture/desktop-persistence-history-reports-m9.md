@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** SQLite storage, portable snapshot I/O, initial history IPC operations, automatic result-bearing experiment archiving, and the first local History panel (search, status filter, details, rename, delete) are implemented. Snapshot non-finite floats are preserved with reversible tagged JSON values; local regression validation is pending. Historical-result activation remains pending.
+**Status:** SQLite storage, portable snapshot I/O primitives, automatic result-bearing experiment archiving, History panel management, and isolated historical-result restoration into Results Analysis are implemented. Historical restoration uses the Python snapshot restore path and the versioned desktop DTO; live optimization state and network selection remain separate. Snapshot non-finite floats are preserved with reversible tagged JSON values. Local regression and Windows UI validation are pending.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -69,10 +69,10 @@ Acceptance: storage can create, close, reopen, query, and validate experiment ar
 - [ ] Record execution failures with request/config metadata and diagnostics even when no usable result snapshot exists; distinguish these from result-bearing experiments.
 - [x] Add an initial History panel with text search, status filter, metadata details, and pagination. Sorting and dedicated date/algorithm/network filters remain pending.
 - [x] Support rename and explicit delete with confirmation.
-- [ ] Open a historical experiment into Results Analysis without rerunning optimization (requires a validated snapshot-to-desktop-DTO restoration path).
-- [ ] Preserve the current live experiment when merely browsing history; define explicit behavior when switching the active displayed result. The initial History panel is isolated from live optimization state.
+- [x] Open a historical experiment into Results Analysis without rerunning optimization through Python snapshot restoration and the existing versioned desktop DTO builder.
+- [x] Preserve the current live experiment when opening a historical result; historical selection is held in a separate AppState slot, has an explicit return-to-live action, and a newly started optimization returns the Results panel to live mode.
 - [ ] Show source-input availability and fingerprint status; never imply an archived result is reproducible if required inputs are absent.
-- [ ] Test restart persistence, empty history, large history, corrupt record isolation, and historical/live selection boundaries.
+- [ ] Test restart persistence, empty history, large history, corrupt record isolation, and historical/live selection boundaries in the full Windows desktop workflow.
 
 Acceptance: after closing and reopening the desktop app, the user can find and inspect a prior result with the same run records, convergence, design, hydraulic values, units, and provenance.
 
@@ -141,3 +141,14 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 - Desktop archives encode these values as explicit tagged JSON objects under the reserved __wds_optimizer_nonfinite_float_v1__ key and mark the snapshot with __wds_optimizer_snapshot_encoding__ = tagged-nonfinite-v1.
 - decode_snapshot_nonfinite_floats restores the exact non-finite float category for a future snapshot activation path. Finite values are unchanged; no non-finite value is silently converted to zero or null.
 - Reserved-key collisions and malformed tags are rejected. The archive itself remains strict finite JSON (allow_nan=False).
+
+
+### Historical result restoration follow-up
+- The History panel now offers **Open in Results Analysis** for archives that contain a scientific snapshot.
+- Python decodes the archive's tagged non-finite values, restores the existing `ExperimentResult` model through `restore_experiment`, and builds the same versioned desktop DTO used by live optimization. React never reconstructs scientific results from snapshot fields.
+- The archived result is stored separately from `optimization.result`; browsing or opening history does not overwrite the live result. The Results panel identifies historical mode, supports a separate selected-run ID, and offers an explicit return-to-live action. Starting a new optimization exits historical display mode.
+- Historical engineering tables are read-only and cannot change the active network selection. The current network/map is not replaced by historical data.
+- The archive's INP SHA-256 fingerprint is compared with the currently loaded INP digest and the result view reports whether they match. A match does not make the historical view editable or trigger any network mutation.
+- Historical experiment elapsed time is retained in a reserved desktop metadata extension inside newly created archive snapshots. Older archive entries without that extension display the value as unavailable.
+- The adapter sends only bounded result DTO and archive metadata to the frontend; the full snapshot remains in Python/SQLite.
+- Added focused tests for DTO fidelity, original timestamp, elapsed time, non-finite convergence gaps, missing best-run rejection, and INP fingerprint matching/mismatch. Local execution is still required.
