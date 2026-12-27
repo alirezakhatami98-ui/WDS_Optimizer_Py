@@ -166,5 +166,10 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 - The Python adapter remains the export boundary. Live exports use the in-memory authoritative `OptimizationResult`; historical exports validate and restore the versioned Python snapshot and pass its `ExperimentResult` to the existing Python exporters. The frontend DTO is never used to reconstruct tabular scientific data.
 - CSV includes every recorded run, a stable header even when there are no run records, UTF-8 with BOM for Excel Unicode compatibility, status, feasibility, cost, NFE, hydraulic simulation count, elapsed time, NFE-to-best, seed, and error text. Missing/non-finite cost and time values remain empty rather than becoming zero.
 - XLSX includes a Summary sheet plus a per-algorithm run sheet. Worksheet names are sanitized to Excel's character/length constraints and made unique after sanitization.
-- Export files are written through a temporary file in the selected destination folder and atomically linked into place. Existing destinations are never overwritten; the user must choose a new filename.
+- Export files are written through a temporary file in the selected destination folder. If the native save dialog returns a destination after its overwrite confirmation, Python atomically replaces the old file with os.replace; without explicit confirmation, existing files are preserved. This keeps the Windows prompt and backend behavior consistent.
 - ZIP report generation is deliberately deferred to M9.4.2. Historical ZIP reports require a separate input-provenance design because the existing report builder expects filesystem input paths and must not silently use stale absolute paths.
+
+
+### M9.4.1 follow-up — overwrite confirmation and network browsing
+- The native Save dialog's Windows Replace confirmation is now honored. A returned path is treated as explicit approval; Python writes to a sibling temporary file and uses atomic os.replace. A request without the explicit confirmation flag cannot overwrite an existing destination.
+- The Python Engine panel now provides a native Browse button for .inp network files, using the same Tauri file-dialog plugin as the diameter and cost file pickers. The selected path updates the existing inpPath configuration field; loading remains an explicit separate action.
