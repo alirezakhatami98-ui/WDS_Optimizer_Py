@@ -53,6 +53,30 @@ export type AlgorithmParameterMetadata = {
   choices?: Array<string | number | boolean>;
 };
 
+export type AlgorithmManagerStatus =
+  | "builtin"
+  | "trusted"
+  | "pending_trust"
+  | "changed"
+  | "missing"
+  | "unavailable"
+  | "invalid";
+
+export type AlgorithmManagerEntry = {
+  id: string;
+  kind: "builtin" | "custom";
+  display_name: string;
+  description: string;
+  api_version: number;
+  status: AlgorithmManagerStatus;
+  source_path: string | null;
+  sha256: string | null;
+  current_sha256?: string | null;
+  trusted: boolean;
+  selectable: boolean;
+  error: string;
+};
+
 export type AlgorithmMetadata = {
   id: string;
   display_name: string;
@@ -186,6 +210,10 @@ export type AppState = {
   };
   config: OptimizationConfig;
   algorithmCatalog: AlgorithmMetadata[];
+  algorithmManagerCatalog: AlgorithmManagerEntry[];
+  algorithmManagerCatalogStatus: "idle" | "loading" | "ready" | "error";
+  algorithmManagerCatalogWarnings: string[];
+  algorithmManagerCatalogError: string | null;
   algorithmCatalogStatus: "idle" | "loading" | "ready" | "error";
   algorithmCatalogWarnings: string[];
   algorithmCatalogError: string | null;
@@ -205,6 +233,9 @@ export type AppAction =
   | { type: "algorithm-catalog/loading" }
   | { type: "algorithm-catalog/loaded"; algorithms: AlgorithmMetadata[]; warnings: string[] }
   | { type: "algorithm-catalog/failed"; message: string }
+  | { type: "algorithm-manager-catalog/loading" }
+  | { type: "algorithm-manager-catalog/loaded"; algorithms: AlgorithmManagerEntry[]; warnings: string[] }
+  | { type: "algorithm-manager-catalog/failed"; message: string }
   | { type: "algorithm-param/updated"; algorithmId: string; key: string; value: string | number | boolean }
   | { type: "engine/connecting" }
   | { type: "engine/connected"; message: string }
@@ -272,6 +303,10 @@ export const initialAppState: AppState = {
     constraintPolicy: "deb_prefers",
   },
   algorithmCatalog: [],
+  algorithmManagerCatalog: [],
+  algorithmManagerCatalogStatus: "idle",
+  algorithmManagerCatalogWarnings: [],
+  algorithmManagerCatalogError: null,
   algorithmCatalogStatus: "idle",
   algorithmCatalogWarnings: [],
   algorithmCatalogError: null,
@@ -319,6 +354,18 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
     case "algorithm-catalog/failed":
       return { ...state, algorithmCatalogStatus: "error", algorithmCatalogError: action.message };
+    case "algorithm-manager-catalog/loading":
+      return { ...state, algorithmManagerCatalogStatus: "loading", algorithmManagerCatalogError: null };
+    case "algorithm-manager-catalog/loaded":
+      return {
+        ...state,
+        algorithmManagerCatalog: action.algorithms,
+        algorithmManagerCatalogStatus: "ready",
+        algorithmManagerCatalogWarnings: action.warnings,
+        algorithmManagerCatalogError: null,
+      };
+    case "algorithm-manager-catalog/failed":
+      return { ...state, algorithmManagerCatalogStatus: "error", algorithmManagerCatalogError: action.message };
     case "algorithm-param/updated":
       return {
         ...state,
