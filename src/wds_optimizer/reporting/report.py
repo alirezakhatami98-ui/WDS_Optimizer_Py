@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import sys
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -46,7 +47,7 @@ def build_report_zip(
     try:
         wn = wntr.network.WaterNetworkModel(str(inp_path))
     except Exception as e:
-        print(f"[build_report_zip] WNTR load error: {e}")
+        print(f"[build_report_zip] WNTR load error: {e}", file=sys.stderr)
         wn = None
 
     pipe_names = list(problem_snapshot["pipe_names"])
@@ -66,7 +67,7 @@ def build_report_zip(
         try:
             figs[name] = fn(*args, **kw)
         except Exception as e:
-            print(f"[build_report_zip] figure {name} error: {e}")
+            print(f"[build_report_zip] figure {name} error: {e}", file=sys.stderr)
 
     _try("convergence.png", make_convergence_png, experiment)
     _try("cost_distribution.png", make_cost_distribution_png, experiment)
@@ -130,8 +131,8 @@ def build_report_zip(
             snapshot, indent=2, ensure_ascii=False
         ).encode("utf-8")
     except Exception as e:
-        print(f"[build_report_zip] snapshot error: {e}")
-        experiment_json = b"{}"
+        print(f"[build_report_zip] snapshot error: {e}", file=sys.stderr)
+        raise RuntimeError(f"Could not serialize the experiment snapshot: {e}") from e
 
     # ---- Statistics ----
     try:
@@ -213,7 +214,10 @@ def build_report_zip(
         nodes_rows.append({
             "Node_ID": i + 1, "Name": nname,
             p_col: f"{p_disp:.4f}",
-            "Status": "Violation" if p_si < pmin else "OK",
+            "Status": (
+                "Unavailable" if not np.isfinite(p_si)
+                else "Violation" if p_si < pmin else "OK"
+            ),
         })
 
     # ---- Markdown + README ----
@@ -243,7 +247,8 @@ def build_report_zip(
                 try:
                     zf.writestr(dst, Path(src).read_bytes())
                 except Exception as e:
-                    print(f"[build_report_zip] input copy error ({dst}): {e}")
+                    print(f"[build_report_zip] input copy error ({dst}): {e}", file=sys.stderr)
+                    raise RuntimeError(f"Could not include required input {dst}: {e}") from e
 
         zf.writestr("data/summary.csv",
                     _to_csv(summary_rows).encode("utf-8-sig"))
