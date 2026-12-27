@@ -1158,7 +1158,7 @@ class Adapter:
                         "id", "name", "created_at", "status", "network_name",
                         "algorithms", "requested_run_count", "completed_run_count",
                         "best_algorithm", "best_run_index", "best_cost", "feasible",
-                        "input_fingerprints",
+                        "input_fingerprints", "failure",
                     )
                 }
                 metadata["has_snapshot"] = archive.get("snapshot") is not None
