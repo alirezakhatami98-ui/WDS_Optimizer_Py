@@ -825,7 +825,7 @@ def test_algorithm_manager_catalog_reports_manifest_lifecycle_without_importing_
     missing = tmp_path / "missing.py"
     trusted = tmp_path / "trusted.py"
     for source in (pending, changed, missing, trusted):
-        source.write_text("# original revision\\n", encoding="utf-8")
+        source.write_text(f"# original revision: {source.stem}\\n", encoding="utf-8")
         register_plugin_source(
             source,
             metadata=metadata(source.stem.title().replace("_", "")),
