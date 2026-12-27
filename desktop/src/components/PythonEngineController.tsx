@@ -6,7 +6,7 @@ import {
   subscribeAdapter,
   type AdapterMessage,
 } from "../services/pythonBridge";
-import { useAppState, type AlgorithmMetadata, type OptimizationSummary, type DesktopOptimizationResult } from "../state/AppState";
+import { useAppState, type AlgorithmManagerEntry, type AlgorithmMetadata, type OptimizationSummary, type DesktopOptimizationResult } from "../state/AppState";
 import { validateDesktopOptimizationResult } from "../state/optimizationResultValidation.mjs";
 
 type PythonEngineControllerValue = {
@@ -36,6 +36,7 @@ export function PythonEngineController({ children }: PropsWithChildren) {
   const pendingNetworkRequestRef = useRef<string | null>(null);
   const pendingNetworkClearRequestRef = useRef<string | null>(null);
   const pendingCatalogRequestRef = useRef<string | null>(null);
+  const pendingManagerCatalogRequestRef = useRef<string | null>(null);
   const activeOptimizationRequestRef = useRef<string | null>(null);
   const fatalProtocolErrorRef = useRef(false);
   const connected = engine.status === "connected";
@@ -68,6 +69,15 @@ export function PythonEngineController({ children }: PropsWithChildren) {
         if (pendingCatalogRequestRef.current === catalogRequestId) {
           pendingCatalogRequestRef.current = null;
           dispatch({ type: "algorithm-catalog/failed", message: error instanceof Error ? error.message : "Could not load algorithm catalog." });
+        }
+      });
+      dispatch({ type: "algorithm-manager-catalog/loading" });
+      const managerCatalogRequestId = crypto.randomUUID();
+      pendingManagerCatalogRequestRef.current = managerCatalogRequestId;
+      void sendAdapterMessage("list_algorithm_manager", {}, managerCatalogRequestId).catch(error => {
+        if (pendingManagerCatalogRequestRef.current === managerCatalogRequestId) {
+          pendingManagerCatalogRequestRef.current = null;
+          dispatch({ type: "algorithm-manager-catalog/failed", message: error instanceof Error ? error.message : "Could not load Algorithm Manager catalog." });
         }
       });
       dispatch({
@@ -109,6 +119,9 @@ export function PythonEngineController({ children }: PropsWithChildren) {
       if (message.request_id && message.request_id === pendingCatalogRequestRef.current) {
         pendingCatalogRequestRef.current = null;
         dispatch({ type: "algorithm-catalog/failed", message: error });
+      } else if (message.request_id && message.request_id === pendingManagerCatalogRequestRef.current) {
+        pendingManagerCatalogRequestRef.current = null;
+        dispatch({ type: "algorithm-manager-catalog/failed", message: error });
       } else if (message.request_id && message.request_id === pendingNetworkRequestRef.current) {
         pendingNetworkRequestRef.current = null;
         dispatch({ type: "network/failed", message: error });
@@ -128,6 +141,22 @@ export function PythonEngineController({ children }: PropsWithChildren) {
       return;
     }
     if (message.type === "result") {
+      if (message.payload.operation === "algorithm_manager_catalog") {
+        if (message.request_id !== pendingManagerCatalogRequestRef.current) return;
+        pendingManagerCatalogRequestRef.current = null;
+        if (!Array.isArray(message.payload.algorithms)) {
+          dispatch({ type: "algorithm-manager-catalog/failed", message: "Python returned an invalid Algorithm Manager catalog." });
+          return;
+        }
+        dispatch({
+          type: "algorithm-manager-catalog/loaded",
+          algorithms: message.payload.algorithms as AlgorithmManagerEntry[],
+          warnings: Array.isArray(message.payload.warnings)
+            ? message.payload.warnings.filter((item): item is string => typeof item === "string")
+            : [],
+        });
+        return;
+      }
       if (message.payload.operation === "algorithm_catalog") {
         if (message.request_id !== pendingCatalogRequestRef.current) return;
         pendingCatalogRequestRef.current = null;
@@ -211,6 +240,7 @@ export function PythonEngineController({ children }: PropsWithChildren) {
           pendingNetworkRequestRef.current = null;
           pendingNetworkClearRequestRef.current = null;
           pendingCatalogRequestRef.current = null;
+          pendingManagerCatalogRequestRef.current = null;
           activeOptimizationRequestRef.current = null;
           if (!fatalProtocolErrorRef.current) {
             dispatch({ type: "engine/disconnected", message: "Python adapter process exited unexpectedly." });
@@ -235,6 +265,8 @@ export function PythonEngineController({ children }: PropsWithChildren) {
       await stopPythonAdapter();
       pendingNetworkRequestRef.current = null;
       pendingNetworkClearRequestRef.current = null;
+      pendingCatalogRequestRef.current = null;
+      pendingManagerCatalogRequestRef.current = null;
       activeOptimizationRequestRef.current = null;
       dispatch({ type: "engine/disconnected", message: "Python engine disconnected." });
     } catch (error) {
