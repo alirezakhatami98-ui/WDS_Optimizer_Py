@@ -58,6 +58,7 @@ export default function HistoryPanel() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [archive, setArchive] = useState<HistoryArchive | null>(null);
   const [renameId, setRenameId] = useState<string | null>(null);
@@ -70,6 +71,7 @@ export default function HistoryPanel() {
   const mutationRequestRef = useRef<string | null>(null);
   const openResultRequestRef = useRef<string | null>(null);
   const snapshotRequestRef = useRef<string | null>(null);
+  const exportRequestRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const connected = state.engine.status === "connected";
 
@@ -104,8 +106,10 @@ export default function HistoryPanel() {
       setSelectedId(null);
       openResultRequestRef.current = null;
       snapshotRequestRef.current = null;
+      exportRequestRef.current = null;
       setOpeningResult(false);
       setSnapshotBusy(false);
+      setExportBusy(false);
       setError(null);
       setNotice(null);
       return;
@@ -149,6 +153,11 @@ export default function HistoryPanel() {
         setSnapshotBusy(false);
         setError(null);
         setNotice(`Portable snapshot exported: ${String(message.payload.file_name ?? "file")}`);
+      } else if (message.type === "result_exported" && message.request_id === exportRequestRef.current) {
+        exportRequestRef.current = null;
+        setExportBusy(false);
+        setError(null);
+        setNotice(`${String(message.payload.format ?? "File").toUpperCase()} exported: ${String(message.payload.file_name ?? "file")}`);
       } else if (message.type === "history_snapshot_imported" && message.request_id === snapshotRequestRef.current) {
         snapshotRequestRef.current = null;
         setSnapshotBusy(false);
@@ -176,7 +185,7 @@ export default function HistoryPanel() {
           setArchive(null);
         }
       } else if (message.type === "error" &&
-          [listRequestRef.current, itemRequestRef.current, mutationRequestRef.current, openResultRequestRef.current, snapshotRequestRef.current].includes(message.request_id)) {
+          [listRequestRef.current, itemRequestRef.current, mutationRequestRef.current, openResultRequestRef.current, snapshotRequestRef.current, exportRequestRef.current].includes(message.request_id)) {
         const failedId = message.request_id;
         if (failedId === listRequestRef.current) {
           listRequestRef.current = null;
@@ -194,6 +203,10 @@ export default function HistoryPanel() {
         if (failedId === snapshotRequestRef.current) {
           snapshotRequestRef.current = null;
           setSnapshotBusy(false);
+        }
+        if (failedId === exportRequestRef.current) {
+          exportRequestRef.current = null;
+          setExportBusy(false);
         }
         setNotice(null);
         setError(String(message.payload.message ?? "History operation failed."));
@@ -293,6 +306,33 @@ export default function HistoryPanel() {
       snapshotRequestRef.current = null;
       setSnapshotBusy(false);
       setError(reason instanceof Error ? reason.message : "Could not export portable snapshot.");
+    }
+  };
+
+  const exportTabular = async (entry: HistoryArchive, format: "csv" | "xlsx") => {
+    if (!connected || exportBusy || !entry.has_snapshot) return;
+    const safeName = entry.name.replace(/[<>:"\\/|?*]/g, "-").trim().slice(0, 100) || "experiment";
+    try {
+      const destination = await saveDialog({
+        title: `Export experiment ${format.toUpperCase()}`,
+        defaultPath: `${safeName}.${format}`,
+        filters: [{ name: format.toUpperCase(), extensions: [format] }],
+      });
+      if (!destination) return;
+      const requestId = crypto.randomUUID();
+      exportRequestRef.current = requestId;
+      setExportBusy(true);
+      setError(null);
+      setNotice(null);
+      await sendAdapterMessage("export_result", {
+        archive_id: entry.id,
+        format,
+        path: destination,
+      }, requestId);
+    } catch (reason) {
+      exportRequestRef.current = null;
+      setExportBusy(false);
+      setError(reason instanceof Error ? reason.message : `Could not export ${format.toUpperCase()}.`);
     }
   };
 
@@ -420,10 +460,14 @@ export default function HistoryPanel() {
                     disabled={openingResult || !connected}>
                     {openingResult ? "Restoring result…" : "Open in Results Analysis"}
                   </button>
-                  <button type="button" className="history-export-snapshot" onClick={() => void exportPortableSnapshot(archive)}
-                    disabled={snapshotBusy || !connected}>
-                    Export portable snapshot
-                  </button>
+                  <div className="history-export-actions">
+                    <button type="button" onClick={() => void exportTabular(archive, "csv")}
+                      disabled={exportBusy || !connected}>{exportBusy ? "Exporting…" : "Export all runs · CSV"}</button>
+                    <button type="button" onClick={() => void exportTabular(archive, "xlsx")}
+                      disabled={exportBusy || !connected}>Export workbook · XLSX</button>
+                    <button type="button" className="history-export-snapshot" onClick={() => void exportPortableSnapshot(archive)}
+                      disabled={snapshotBusy || !connected}>Export portable snapshot</button>
+                  </div>
                 </>
               : <p className="history-detail-note">This archive has no result snapshot to restore. Its metadata remains available for inspection.</p>}
             <p className="history-detail-note">The historical result opens separately from the live experiment and never reruns optimization or changes the loaded network.</p>
