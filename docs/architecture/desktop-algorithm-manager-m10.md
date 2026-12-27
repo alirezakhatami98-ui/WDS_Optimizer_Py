@@ -1,6 +1,6 @@
 # Desktop Algorithm Manager — M10
 
-**Status:** Architecture accepted; implementation not started.  
+**Status:** Architecture accepted; M10.1 implementation in progress.  
 **Base:** `feature/tauri-python-m9-persistence` plus the M9.5 documentation closeout.  
 **Implementation branch:** `feature/tauri-python-m10-algorithm-manager`
 
@@ -48,6 +48,26 @@ The M9 branch already contains substantial backend capabilities. M10 must extend
 The current desktop adapter already restores explicitly registered plugins at startup and exposes the algorithm catalog. The desktop Manager should add narrowly scoped versioned IPC operations over these existing Python APIs. Do not duplicate the manifest, consent store, source hashing, inspection loader, or Worker.
 
 The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is not the target UI. Reuse its backend lifecycle and security rules; implement the user workflow in the Tauri desktop application.
+
+## M10.1 implementation notes
+
+- The existing protocol version 1 remains unchanged. A new request/response operation,
+  `list_algorithm_manager`, is separate from the existing executable
+  `list_algorithms` catalog.
+- The Manager catalog reads the built-in registry, explicit plugin manifest,
+  current source SHA-256, consent store, and restored runtime plugin IDs. It
+  does not inspect, import, or execute custom source.
+- Custom lifecycle states currently exposed are `trusted`,
+  `pending_trust`, `changed`, `missing`, `unavailable`, and `invalid`.
+  Built-ins use the immutable `builtin` state. Only built-ins and custom
+  entries confirmed active in the runtime are marked selectable.
+- React maintains Manager catalog state independently from the optimizer's
+  executable algorithm catalog. The desktop controller validates Manager
+  entries received over IPC before storing them.
+- Source-viewer size limits, inspection requests, and trust-record cleanup
+  remain assigned to M10.2/M10.3 respectively. Removing a registration must
+  also revoke the consent record for its registered digest; this is a required
+  M10.3 invariant, not yet implemented.
 
 ## Target user workflow
 
@@ -190,7 +210,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 
 These decisions must be resolved during M10.1 after inspecting the exact desktop IPC and catalog implementation; do not guess or add parallel abstractions:
 
-1. Whether catalog refresh is a request/response IPC call or a pushed adapter event. Prefer the existing request/response pattern unless there is a concrete need for push.
+1. **Resolved:** catalog refresh uses the existing request/response IPC pattern; no pushed event or protocol-version bump is needed.
 2. The minimal source-text size limit for the read-only viewer and whether large source files need an explicit truncation state.
 3. Whether trust records are retained as inert hash entries after a registration is removed, or safely garbage-collected when no registration references the digest.
 4. Whether the current Worker audit-hook/file-access controls meet the intended product threat model. If stronger protection from malicious file reads is required, design a separate OS-enforced sandbox spike rather than describing Job Objects as filesystem isolation.
