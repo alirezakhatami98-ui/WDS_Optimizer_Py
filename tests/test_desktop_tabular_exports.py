@@ -87,15 +87,21 @@ def test_xlsx_contains_summary_and_unique_safe_per_algorithm_sheets():
     ]
 
 
-def test_atomic_export_creates_file_and_never_overwrites(tmp_path):
+def test_atomic_export_replaces_only_after_explicit_native_confirmation(tmp_path):
     destination = tmp_path / "résultats.csv"
     saved = _atomic_save_export(b"first", str(destination), ".csv")
     assert saved == destination.resolve()
     assert destination.read_bytes() == b"first"
 
-    with pytest.raises(ProtocolError, match="already exists"):
+    with pytest.raises(ProtocolError, match="Confirm replacement"):
         _atomic_save_export(b"replacement", str(destination), ".csv")
     assert destination.read_bytes() == b"first"
+
+    saved = _atomic_save_export(
+        b"replacement", str(destination), ".csv", overwrite_confirmed=True,
+    )
+    assert saved == destination.resolve()
+    assert destination.read_bytes() == b"replacement"
     assert list(tmp_path.iterdir()) == [destination]
 
 
@@ -118,7 +124,7 @@ def test_adapter_exports_current_live_result_and_emits_completion(tmp_path, monk
     destination = tmp_path / "live.csv"
     adapter._dispatch_history(
         "export-1", "export_result",
-        {"format": "csv", "path": str(destination)},
+        {"format": "csv", "path": str(destination), "overwrite_confirmed": True},
     )
 
     assert destination.read_bytes() == b"Algorithm,Run\nGA,1\n"
@@ -177,7 +183,7 @@ def test_adapter_restores_historical_snapshot_before_export(tmp_path, monkeypatc
     destination = tmp_path / "historical.xlsx"
     adapter._dispatch_history(
         "export-history-1", "export_result",
-        {"archive_id": "history-1", "format": "xlsx", "path": str(destination)},
+        {"archive_id": "history-1", "format": "xlsx", "path": str(destination), "overwrite_confirmed": True},
     )
 
     assert destination.read_bytes() == b"restored:True"
