@@ -79,6 +79,13 @@ def test_xlsx_contains_summary_and_unique_safe_per_algorithm_sheets():
         assert {"Run", "Seed", "Status", "Cost", "Feasible", "Time (s)",
                 "NFE", "Simulations", "NFE to best", "Error"}.issubset(frame.columns)
 
+    empty_raw = OptimizationResult.to_excel(_exporter({"GA": []}))
+    empty_runs = pd.read_excel(io.BytesIO(empty_raw), sheet_name="GA_runs")
+    assert list(empty_runs.columns) == [
+        "Run", "Seed", "Status", "Cost", "Feasible", "Time (s)",
+        "NFE", "Simulations", "NFE to best", "Error",
+    ]
+
 
 def test_atomic_export_creates_file_and_never_overwrites(tmp_path):
     destination = tmp_path / "résultats.csv"
@@ -146,7 +153,6 @@ def test_adapter_live_export_reports_missing_result_without_creating_file(tmp_pa
 
 def test_adapter_restores_historical_snapshot_before_export(tmp_path, monkeypatch):
     from wds_optimizer import desktop_adapter
-    from wds_optimizer import persistence
     from wds_optimizer.api import OptimizationResult
     from wds_optimizer.persistence import desktop_archive, snapshot
 
