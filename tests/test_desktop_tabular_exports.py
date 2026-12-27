@@ -107,8 +107,6 @@ def test_atomic_export_rejects_wrong_extension_and_missing_folder(tmp_path):
 
 
 def test_adapter_exports_current_live_result_and_emits_completion(tmp_path, monkeypatch):
-    from wds_optimizer.api import OptimizationResult
-
     adapter = Adapter()
     adapter._last_result = object()
     adapter._archive_store = lambda: object()
