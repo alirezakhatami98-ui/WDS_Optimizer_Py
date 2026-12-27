@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 ARCHIVE_SCHEMA_VERSION = 1
-DATABASE_SCHEMA_VERSION = 1
+DATABASE_SCHEMA_VERSION = 2
 MAX_ARCHIVE_JSON_BYTES = 64 * 1024 * 1024
 MAX_NAME_CHARS = 256
 MAX_QUERY_CHARS = 256
@@ -121,6 +121,21 @@ def validate_archive(archive: Any) -> dict:
             raise DesktopArchiveError(f"Input fingerprint {key!r} must be null or a SHA-256 hex digest.")
         normalized_fingerprints[key] = digest.lower() if digest else None
 
+    failure = archive.get("failure")
+    if failure is not None:
+        if status not in {"failed", "cancelled"} or not isinstance(failure, dict):
+            raise DesktopArchiveError("Failure details are only valid for failed or cancelled archives.")
+        diagnostic = failure.get("diagnostic")
+        if not isinstance(diagnostic, str) or not diagnostic.strip() or len(diagnostic) > 4000:
+            raise DesktopArchiveError("Failure diagnostic must contain 1–4000 characters.")
+        configuration = failure.get("configuration", {})
+        if not isinstance(configuration, dict):
+            raise DesktopArchiveError("Failure configuration must be an object.")
+        _json_bytes(configuration, "Failure configuration")
+        failure = {"diagnostic": diagnostic, "configuration": configuration}
+    elif status in {"failed", "cancelled"} and archive.get("snapshot") is None:
+        failure = None
+
     snapshot = archive.get("snapshot")
     if snapshot is None:
         if status not in {"failed", "cancelled"}:
@@ -148,6 +163,7 @@ def validate_archive(archive: Any) -> dict:
         "feasible": feasible,
         "input_fingerprints": normalized_fingerprints,
         "snapshot": snapshot,
+        "failure": failure,
     })
     return normalized
 
@@ -311,6 +327,72 @@ def build_archive_from_optimization_result(result: Any, result_dto: dict) -> dic
         "input_fingerprints": fingerprints,
         "source_inputs": input_paths,
         "snapshot": snapshot,
+    })
+
+
+
+def build_failure_archive_from_request(
+    request: Any, *, diagnostic: str, status: str = "failed",
+) -> dict:
+    """Create metadata-only history for an execution that produced no result."""
+    import uuid
+    from datetime import datetime, timezone
+
+    if status not in {"failed", "cancelled"}:
+        raise DesktopArchiveError("Failure archive status must be failed or cancelled.")
+    message = str(diagnostic).strip()[:4000]
+    if not message:
+        message = "Optimization failed without a diagnostic message."
+
+    input_paths = {
+        "inp": str(request.inp_path),
+        "diameter": str(request.d_path),
+        "cost": str(request.cost_path),
+    }
+    fingerprints = {}
+    for key, raw_path in input_paths.items():
+        try:
+            fingerprints[key] = hashlib.sha256(Path(raw_path).read_bytes()).hexdigest()
+        except OSError:
+            fingerprints[key] = None
+
+    algorithms = [str(item) for item in request.algorithms]
+    network_name = Path(input_paths["inp"]).stem or "network"
+    timestamp = datetime.now(timezone.utc).isoformat()
+    seed = int(request.seed)
+    name = f"{status.title()} — {'+'.join(algorithms)} / {network_name} / seed={seed}"[:MAX_NAME_CHARS]
+    configuration = {
+        "input_paths": input_paths,
+        "diam_unit": str(request.diam_unit),
+        "algorithms": algorithms,
+        "runs_per_algorithm": int(request.n_runs),
+        "requested_run_count": int(request.n_runs) * len(algorithms),
+        "seed": seed,
+        "population_size": int(request.ns),
+        "max_generations": int(request.max_gen),
+        "constraints": request.constraints,
+        "fixed_pipe_indices": list(request.fixed_pipes)
+            if not isinstance(request.fixed_pipes, str) else request.fixed_pipes,
+        "constraint_policy": str(request.constraint_policy),
+        "algorithm_params": request.algorithm_params or {},
+    }
+    return validate_archive({
+        "archive_schema_version": ARCHIVE_SCHEMA_VERSION,
+        "id": str(uuid.uuid4()),
+        "name": name,
+        "created_at": timestamp,
+        "status": status,
+        "network_name": network_name,
+        "algorithms": algorithms,
+        "requested_run_count": int(request.n_runs) * len(algorithms),
+        "completed_run_count": 0,
+        "best_algorithm": None,
+        "best_run_index": None,
+        "best_cost": None,
+        "feasible": None,
+        "input_fingerprints": fingerprints,
+        "snapshot": None,
+        "failure": {"diagnostic": message, "configuration": configuration},
     })
 
 
@@ -612,6 +694,21 @@ class DesktopArchiveStore:
                         "INSERT INTO app_metadata(key, value) VALUES('schema_version', '1') "
                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
                     )
+                    current = 1
+                if current < 2:
+                    columns = {
+                        row["name"] for row in connection.execute(
+                            "PRAGMA table_info(experiments)"
+                        ).fetchall()
+                    }
+                    if "failure_json" not in columns:
+                        connection.execute(
+                            "ALTER TABLE experiments ADD COLUMN failure_json TEXT NOT NULL DEFAULT '{}'"
+                        )
+                    connection.execute(
+                        "INSERT INTO app_metadata(key, value) VALUES('schema_version', '2') "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                    )
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
@@ -625,6 +722,7 @@ class DesktopArchiveStore:
         fingerprints_json = _json_bytes(
             item["input_fingerprints"], "Input fingerprints"
         ).decode("utf-8")
+        failure_json = _json_bytes(item.get("failure"), "Failure details").decode("utf-8")
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -633,8 +731,8 @@ class DesktopArchiveStore:
                         id, name, created_at, status, network_name, algorithms_json,
                         requested_run_count, completed_run_count, best_algorithm,
                         best_run_index, best_cost, feasible, archive_schema_version,
-                        snapshot_json, input_fingerprints_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        snapshot_json, input_fingerprints_json, failure_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         item["id"], item["name"], item["created_at"], item["status"],
                         item["network_name"], algorithms_json,
@@ -642,6 +740,7 @@ class DesktopArchiveStore:
                         item["best_algorithm"], item["best_run_index"], item["best_cost"],
                         None if item["feasible"] is None else int(item["feasible"]),
                         item["archive_schema_version"], snapshot_json, fingerprints_json,
+                        failure_json,
                     ),
                 )
                 connection.execute("COMMIT")
@@ -735,6 +834,7 @@ class DesktopArchiveStore:
                 "feasible": None if row["feasible"] is None else bool(row["feasible"]),
                 "input_fingerprints": json.loads(row["input_fingerprints_json"]),
                 "snapshot": json.loads(row["snapshot_json"]),
+                "failure": json.loads(row["failure_json"]),
             }
         except (TypeError, json.JSONDecodeError) as exc:
             raise DesktopArchiveError(
