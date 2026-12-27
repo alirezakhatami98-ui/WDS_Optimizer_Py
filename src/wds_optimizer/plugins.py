@@ -522,7 +522,8 @@ def _unload_registered_plugin(short_id: str) -> None:
 
 
 def refresh_registered_plugin(
-    path: str | Path, *, verbose: bool = False
+    path: str | Path, *, verbose: bool = False,
+    expected_sha256: Optional[str] = None,
 ) -> LoadResult:
     """Re-inspect a changed registered source without granting execution trust.
 
@@ -538,6 +539,12 @@ def refresh_registered_plugin(
         return LoadResult("failed", error=str(exc))
     if entry is None:
         return LoadResult("failed", error="Plugin source is not registered")
+    if expected_sha256 is not None and entry.get("sha256") != expected_sha256:
+        return LoadResult(
+            "failed", short_id=entry.get("short_id", ""),
+            error="The registered revision changed; reload the catalog before refreshing.",
+            sha256=entry.get("sha256", ""),
+        )
 
     try:
         current_sha = file_sha256(source)

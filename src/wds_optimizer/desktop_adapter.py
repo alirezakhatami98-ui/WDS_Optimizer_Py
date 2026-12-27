@@ -1008,7 +1008,9 @@ class Adapter:
                     else result.error or f"Approval did not produce a ready plugin ({status})."
                 )
             elif kind == "refresh_registered_plugin":
-                result = refresh_registered_plugin(source)
+                result = refresh_registered_plugin(
+                    source, expected_sha256=expected_sha
+                )
                 status = result.status
                 message = result.error or (
                     "Source is unchanged; the registered revision remains current."

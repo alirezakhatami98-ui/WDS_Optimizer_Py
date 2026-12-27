@@ -411,3 +411,26 @@ def test_remove_revokes_registered_digest_not_changed_file_digest(
     assert not store.is_trusted(registered.sha256)
     assert not store.is_trusted(changed_sha)
     assert source.read_text(encoding="utf-8") == SOURCE + "\\n# changed bytes\\n"
+
+
+
+def test_refresh_rejects_stale_registered_digest_without_inspecting(
+        plugin_env, monkeypatch):
+    monkeypatch.setattr(plugins, "inspect_plugin", _refresh_inspection)
+    source = plugin_env / "refresh-stale.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+    registered_sha = plugins.list_registered_plugins()[0]["sha256"]
+    source.write_text(SOURCE + "\\n# revision changed\\n", encoding="utf-8")
+    monkeypatch.setattr(
+        plugins, "inspect_plugin",
+        lambda *_args, **_kwargs: pytest.fail("stale action must not inspect source"),
+    )
+
+    result = plugins.refresh_registered_plugin(
+        source, expected_sha256="0" * 64
+    )
+
+    assert result.status == "failed"
+    assert "registered revision changed" in result.error
+    assert plugins.list_registered_plugins()[0]["sha256"] == registered_sha
