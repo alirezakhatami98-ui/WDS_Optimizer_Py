@@ -30,7 +30,7 @@ export type AdapterMessage = {
   payload: Record<string, unknown>;
 };
 
-export type AdapterRequestType = "list_algorithms" | "list_algorithm_manager" | "inspect_plugin_source" | "register_inspected_plugin" | "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown" | "list_history" | "get_history_item" | "rename_history_item" | "delete_history_item" | "open_history_result" | "export_history_snapshot" | "import_history_snapshot" | "export_result" | "export_report" | "get_report_capability";
+export type AdapterRequestType = "list_algorithms" | "list_algorithm_manager" | "inspect_plugin_source" | "register_inspected_plugin" | "trust_registered_plugin" | "refresh_registered_plugin" | "revoke_registered_plugin" | "remove_registered_plugin" | "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown" | "list_history" | "get_history_item" | "rename_history_item" | "delete_history_item" | "open_history_result" | "export_history_snapshot" | "import_history_snapshot" | "export_result" | "export_report" | "get_report_capability";
 
 function protocolError(message: string): AdapterMessage {
   return {
