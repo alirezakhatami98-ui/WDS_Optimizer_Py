@@ -145,7 +145,7 @@ def build_report_zip(
             st_.tests_dataframe(analysis["pairwise"], formatted=False)
             .to_dict("records"))
     except Exception as e:
-        print(f"[build_report_zip] statistics error: {e}")
+        print(f"[build_report_zip] statistics error: {e}", file=sys.stderr)
         analysis, stats_desc_csv, stats_tests_csv = None, "", ""
 
     # ---- CSVs ----
