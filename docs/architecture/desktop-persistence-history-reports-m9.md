@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** M9.1–M9.3 are implemented and locally validated. M9.4.1 CSV/XLSX export is implemented for live and historical experiments; focused regression and Windows UI validation are pending. ZIP reproducibility reports remain in M9.4.2.
+**Status:** M9.1–M9.3 and M9.4.1 are implemented and locally validated. M9.4.2 ZIP report export is implemented for live and historical experiments; focused regression and Windows UI validation are pending. M9.5 integration and stabilization remains.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -167,7 +167,7 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 - CSV includes every recorded run, a stable header even when there are no run records, UTF-8 with BOM for Excel Unicode compatibility, status, feasibility, cost, NFE, hydraulic simulation count, elapsed time, NFE-to-best, seed, and error text. Missing/non-finite cost and time values remain empty rather than becoming zero.
 - XLSX includes a Summary sheet plus a per-algorithm run sheet. Worksheet names are sanitized to Excel's character/length constraints and made unique after sanitization.
 - Export files are written through a temporary file in the selected destination folder. If the native save dialog returns a destination after its overwrite confirmation, Python atomically replaces the old file with os.replace; without explicit confirmation, existing files are preserved. This keeps the Windows prompt and backend behavior consistent.
-- ZIP report generation is deliberately deferred to M9.4.2. Historical ZIP reports require a separate input-provenance design because the existing report builder expects filesystem input paths and must not silently use stale absolute paths.
+- ZIP report generation is implemented in M9.4.2. Historical ZIP reports use only embedded input content staged in a private temporary directory; stale absolute paths are never followed.
 
 
 ### M9.4.2 — Reproducibility ZIP report implementation notes
