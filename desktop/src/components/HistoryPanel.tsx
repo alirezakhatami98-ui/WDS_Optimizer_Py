@@ -26,6 +26,10 @@ type HistoryEntry = {
 
 type HistoryArchive = HistoryEntry & {
   has_snapshot: boolean;
+  failure?: {
+    diagnostic: string;
+    configuration: Record<string, unknown>;
+  } | null;
 };
 
 const PAGE_SIZE = 50;
@@ -122,6 +126,9 @@ export default function HistoryPanel() {
     let unlisten: (() => void) | null = null;
     void subscribeAdapter((message: AdapterMessage) => {
       if (!active || !message.request_id) return;
+      if (message.type === "error" && message.payload.operation === "run_optimization") {
+        setRefreshVersion(version => version + 1);
+      }
       if (message.type === "history_list" && message.request_id === listRequestRef.current) {
         listRequestRef.current = null;
         const rows = Array.isArray(message.payload.entries) ? message.payload.entries : [];
@@ -500,6 +507,14 @@ export default function HistoryPanel() {
               <span>{key === "inp" ? "INP" : key === "diameter" ? "Diameter" : "Cost"}</span>
               <code>{archive.input_fingerprints?.[key] ?? "Unavailable"}</code>
             </div>)}
+            {archive.failure?.diagnostic && <>
+              <h4>Execution diagnostic</h4>
+              <p className="history-detail-note">{archive.failure.diagnostic}</p>
+              <details className="history-detail-note">
+                <summary>Failed request configuration</summary>
+                <pre>{JSON.stringify(archive.failure.configuration, null, 2)}</pre>
+              </details>
+            </>}
             {archive.has_snapshot
               ? <>
                   <button type="button" className="history-open-result" onClick={() => void openHistoricalResult(archive.id)}
@@ -518,7 +533,7 @@ export default function HistoryPanel() {
                       disabled={snapshotBusy || !connected}>Export portable snapshot</button>
                   </div>
                 </>
-              : <p className="history-detail-note">This archive has no result snapshot to restore. Its metadata remains available for inspection.</p>}
+              : <p className="history-detail-note">This archive has no scientific result snapshot. Its request metadata and execution diagnostic are retained for inspection.</p>}
             <p className="history-detail-note">The historical result opens separately from the live experiment and never reruns optimization or changes the loaded network.</p>
           </>}
         </aside>
