@@ -703,7 +703,7 @@ class DesktopArchiveStore:
                     }
                     if "failure_json" not in columns:
                         connection.execute(
-                            "ALTER TABLE experiments ADD COLUMN failure_json TEXT NOT NULL DEFAULT '{}'"
+                            "ALTER TABLE experiments ADD COLUMN failure_json TEXT NOT NULL DEFAULT 'null'"
                         )
                     connection.execute(
                         "INSERT INTO app_metadata(key, value) VALUES('schema_version', '2') "
