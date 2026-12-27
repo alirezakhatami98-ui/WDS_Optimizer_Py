@@ -163,8 +163,9 @@ def validate_archive(archive: Any) -> dict:
         "feasible": feasible,
         "input_fingerprints": normalized_fingerprints,
         "snapshot": snapshot,
-        "failure": failure,
     })
+    if failure is not None:
+        normalized["failure"] = failure
     return normalized
 
 
@@ -834,8 +835,10 @@ class DesktopArchiveStore:
                 "feasible": None if row["feasible"] is None else bool(row["feasible"]),
                 "input_fingerprints": json.loads(row["input_fingerprints_json"]),
                 "snapshot": json.loads(row["snapshot_json"]),
-                "failure": json.loads(row["failure_json"]),
             }
+            failure = json.loads(row["failure_json"])
+            if failure is not None:
+                archive["failure"] = failure
         except (TypeError, json.JSONDecodeError) as exc:
             raise DesktopArchiveError(
                 f"Stored archive {archive_id!r} is corrupt and cannot be opened."
