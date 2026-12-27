@@ -1,6 +1,6 @@
 # Desktop Algorithm Manager — M10
 
-**Status:** Architecture accepted; M10.1 complete; M10.2 implementation in progress.  
+**Status:** Architecture accepted; M10.1 and M10.2 complete; M10.3 next.  
 **Base:** `feature/tauri-python-m9-persistence` plus the M9.5 documentation closeout.  
 **Implementation branch:** `feature/tauri-python-m10-algorithm-manager`
 
@@ -146,7 +146,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 
 **Acceptance:** PASSED. The desktop displays the authoritative catalog and distinguishes built-in, registered, trusted, pending-trust, changed, missing, unavailable, and invalid custom entries without executing custom source. Automated, frontend, CI, and manual desktop checks are complete.
 
-### M10.2 — Source selection, Worker inspection, and registration
+### M10.2 — Source selection, Worker inspection, and registration — COMPLETE
 
 - Add the native `.py` file picker and explicit selected-source state.
 - Wire inspection to the existing Worker inspection API with time/resource bounds.
@@ -155,7 +155,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 - Register only after successful inspection and a second digest check; preserve original-path semantics.
 - Do not grant execution trust during inspection or registration.
 
-**Acceptance:** valid and invalid sources can be inspected safely; successful registration survives restart; the source file is never copied, moved, modified, or deleted.
+**Acceptance:** PASSED. The user completed source selection, Worker inspection, registration, changed-revision re-registration, application-restart restoration (`Trusted · ready`), and confirmed the custom algorithm appears in the Optimization Workspace algorithm list. Focused Python tests passed (82); frontend results tests passed (24); frontend build passed; GitHub `lint` and `tests` workflows both succeeded for commit `1faaf7c15b600dd6d8fc9dedfeead86cb0659779`.
 
 ### M10.3 — Hash-bound trust, refresh, revoke, and removal
 
