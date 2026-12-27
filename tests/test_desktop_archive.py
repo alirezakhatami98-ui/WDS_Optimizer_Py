@@ -10,6 +10,7 @@ from wds_optimizer.persistence.desktop_archive import (
     ARCHIVE_SCHEMA_VERSION,
     archive_from_portable_snapshot,
     build_archive_from_optimization_result,
+    build_failure_archive_from_request,
     DATABASE_SCHEMA_VERSION,
     DesktopArchiveError,
     DesktopArchiveStore,
@@ -218,6 +219,143 @@ def test_failed_insert_transaction_rolls_back_without_partial_row(tmp_path):
         count = db.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]
     assert count == 0
 
+
+
+
+
+def test_failure_archive_captures_request_without_fabricating_snapshot(tmp_path):
+    inp = tmp_path / "Hanoi.inp"
+    diameter = tmp_path / "D.txt"
+    cost = tmp_path / "Cost.txt"
+    inp.write_text("[TITLE]\\nHanoi\\n", encoding="utf-8")
+    diameter.write_text("diameters", encoding="utf-8")
+    cost.write_text("costs", encoding="utf-8")
+
+    class Request:
+        inp_path = str(inp)
+        d_path = str(diameter)
+        cost_path = str(cost)
+        diam_unit = "mm"
+        algorithms = ("GA", "SADE")
+        n_runs = 4
+        seed = 42
+        ns = 30
+        max_gen = 80
+        constraints = {
+            "Pmin": {"enabled": True, "value": 30.0},
+            "Pmax": {"enabled": False, "value": 100.0},
+            "Vmin": {"enabled": False, "value": 0.0},
+            "Vmax": {"enabled": True, "value": 2.5},
+        }
+        fixed_pipes = (1, 3)
+        constraint_policy = "deb_prefers"
+        algorithm_params = {"GA": {"pc": 0.8}}
+
+    archive = build_failure_archive_from_request(
+        Request(), diagnostic="RuntimeError: hydraulic solver failed",
+    )
+    assert archive["status"] == "failed"
+    assert archive["snapshot"] is None
+    assert archive["requested_run_count"] == 8
+    assert archive["completed_run_count"] == 0
+    assert archive["best_algorithm"] is None
+    assert archive["failure"]["diagnostic"] == "RuntimeError: hydraulic solver failed"
+    config = archive["failure"]["configuration"]
+    assert config["seed"] == 42
+    assert config["population_size"] == 30
+    assert config["max_generations"] == 80
+    assert config["fixed_pipe_indices"] == [1, 3]
+    assert config["algorithm_params"] == {"GA": {"pc": 0.8}}
+    assert archive["input_fingerprints"]["inp"] is not None
+
+    cancelled = build_failure_archive_from_request(
+        Request(), diagnostic="Cancelled by user", status="cancelled",
+    )
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["snapshot"] is None
+
+
+def test_failure_archive_roundtrips_diagnostic_and_configuration(tmp_path):
+    store = DesktopArchiveStore(tmp_path / "history.sqlite3")
+    failed = _archive("failed-with-diagnostic")
+    failed.update({
+        "status": "failed",
+        "completed_run_count": 0,
+        "best_algorithm": None,
+        "best_run_index": None,
+        "best_cost": None,
+        "feasible": None,
+        "snapshot": None,
+        "failure": {
+            "diagnostic": "RuntimeError: solver initialization failed",
+            "configuration": {"seed": 17, "population_size": 24},
+        },
+    })
+    store.insert_archive(failed)
+    restored = store.get_archive("failed-with-diagnostic")
+    assert restored["snapshot"] is None
+    assert restored["failure"] == failed["failure"]
+
+
+def test_failure_archive_rejects_unbounded_or_malformed_diagnostics():
+    failed = _archive("bad-failure")
+    failed.update({
+        "status": "failed", "completed_run_count": 0,
+        "best_algorithm": None, "best_run_index": None,
+        "best_cost": None, "feasible": None, "snapshot": None,
+        "failure": {"diagnostic": "x" * 4001, "configuration": {}},
+    })
+    with pytest.raises(DesktopArchiveError, match="diagnostic"):
+        validate_archive(failed)
+
+
+def test_schema_v1_migrates_to_v2_without_losing_existing_history(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    item = _archive("legacy-v1")
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO app_metadata(key, value) VALUES('schema_version', '1')"
+        )
+        db.execute(
+            """CREATE TABLE experiments (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL,
+                status TEXT NOT NULL, network_name TEXT NOT NULL,
+                algorithms_json TEXT NOT NULL, requested_run_count INTEGER NOT NULL,
+                completed_run_count INTEGER NOT NULL, best_algorithm TEXT,
+                best_run_index INTEGER, best_cost REAL, feasible INTEGER,
+                archive_schema_version INTEGER NOT NULL, snapshot_json TEXT NOT NULL,
+                input_fingerprints_json TEXT NOT NULL
+            )"""
+        )
+        db.execute(
+            """INSERT INTO experiments VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            )""",
+            (
+                item["id"], item["name"], item["created_at"], item["status"],
+                item["network_name"], json.dumps(item["algorithms"]),
+                item["requested_run_count"], item["completed_run_count"],
+                item["best_algorithm"], item["best_run_index"], item["best_cost"],
+                1, item["archive_schema_version"], json.dumps(item["snapshot"]),
+                json.dumps(item["input_fingerprints"]),
+            ),
+        )
+
+    store = DesktopArchiveStore(path)
+    restored = store.get_archive("legacy-v1")
+    assert restored["snapshot"] == item["snapshot"]
+    assert restored["failure"] is None
+    with sqlite3.connect(path) as db:
+        version = db.execute(
+            "SELECT value FROM app_metadata WHERE key='schema_version'"
+        ).fetchone()[0]
+        columns = {row[1] for row in db.execute("PRAGMA table_info(experiments)")}
+    assert version == "2"
+    assert "failure_json" in columns
+    assert len(store.list_archives()) == 1
 
 
 def test_portable_snapshot_roundtrip_uses_atomic_writer(tmp_path):
