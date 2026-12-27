@@ -27,6 +27,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import re
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -552,32 +553,37 @@ class OptimizationResult:
         return json.dumps(snap, indent=2, ensure_ascii=False).encode("utf-8")
 
     def to_csv(self) -> bytes:
-        """Per-run table (matches the GUI's All Runs export)."""
+        """Export every recorded run as Excel-compatible UTF-8 CSV."""
         import csv as _csv
-        rows = []
+
+        fieldnames = [
+            "Algorithm", "Run", "Seed", "Status", "Feasible", "Cost",
+            "NFE", "Simulations", "NFE_to_best", "Time_s", "Error",
+        ]
+        buf = io.StringIO(newline="")
+        writer = _csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="raise")
+        writer.writeheader()
         for algo, runs in self.experiment.runs.items():
-            for r in runs:
-                rows.append({
+            for record in runs:
+                score = record.score
+                elapsed = record.execution_time
+                writer.writerow({
                     "Algorithm": algo,
-                    "Run": r.run_index,
-                    "Seed": r.seed,
-                    "Status": r.status,
-                    "Feasible": "Yes" if r.feasible else "No",
-                    "Cost": ("" if not np.isfinite(r.score)
-                             else f"{r.score:.2f}"),
-                    "NFE": r.nfe,
-                    "Simulations": r.n_sim,
-                    "NFE_to_best": r.nfe_to_best,
-                    "Time_s": (f"{r.execution_time:.3f}"
-                               if np.isfinite(r.execution_time) else ""),
-                    "Error": r.error_message,
+                    "Run": record.run_index,
+                    "Seed": record.seed,
+                    "Status": record.status,
+                    "Feasible": (
+                        "" if record.feasible is None
+                        else "Yes" if record.feasible else "No"
+                    ),
+                    "Cost": f"{score:.2f}" if np.isfinite(score) else "",
+                    "NFE": record.nfe,
+                    "Simulations": record.n_sim,
+                    "NFE_to_best": record.nfe_to_best,
+                    "Time_s": f"{elapsed:.3f}" if np.isfinite(elapsed) else "",
+                    "Error": record.error_message or "",
                 })
-        buf = io.StringIO()
-        if rows:
-            w = _csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
-            w.writeheader()
-            w.writerows(rows)
-        # utf-8-sig: BOM so Excel opens the file with correct encoding
+        # utf-8-sig: BOM keeps Unicode headers and values readable in Excel.
         return buf.getvalue().encode("utf-8-sig")
 
     def to_excel(self) -> bytes:
@@ -589,6 +595,7 @@ class OptimizationResult:
             pd.DataFrame(s_rows).to_excel(
                 writer, sheet_name="Summary", index=False
             )
+            used_names = {"summary"}
             for algo, runs in self.experiment.runs.items():
                 rows = [{
                     "Run": r.run_index, "Seed": r.seed,
@@ -600,8 +607,18 @@ class OptimizationResult:
                     "NFE to best": r.nfe_to_best,
                     "Error": r.error_message,
                 } for r in runs]
+                # Excel limits sheet names to 31 chars and forbids []:*?/\\.
+                base = re.sub(r"[\\[\\]:*?/\\\\]", "_", f"{algo}_runs").strip("'")[:31]
+                base = base or "algorithm_runs"
+                sheet_name = base
+                suffix = 2
+                while sheet_name.casefold() in used_names:
+                    tail = f"_{suffix}"
+                    sheet_name = f"{base[:31 - len(tail)]}{tail}"
+                    suffix += 1
+                used_names.add(sheet_name.casefold())
                 pd.DataFrame(rows).to_excel(
-                    writer, sheet_name=f"{algo}_runs", index=False
+                    writer, sheet_name=sheet_name, index=False
                 )
         return buf.getvalue()
 
