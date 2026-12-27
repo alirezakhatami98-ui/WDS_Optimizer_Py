@@ -808,7 +808,7 @@ def test_algorithm_manager_catalog_reports_manifest_lifecycle_without_importing_
 
     data_dir = tmp_path / "user-data"
     monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(data_dir))
-    monkeypatch.setattr(plugins, "_PLUGIN_SHORT_IDS", {"TrustedAlgo"})
+    monkeypatch.setattr(plugins, "_PLUGIN_SHORT_IDS", {"Trusted"})
     monkeypatch.setattr(plugins, "plugins_enabled", lambda: True)
 
     def metadata(short_id):
@@ -847,7 +847,7 @@ def test_algorithm_manager_catalog_reports_manifest_lifecycle_without_importing_
 
     registry_entries = {
         "GA": {"run": FakeRun(), "meta": {"short_id": "GA", "display_name": "Genetic Algorithm", "description": "Built in."}},
-        "TrustedAlgo": {"run": FakeRun(), "meta": metadata("TrustedAlgo")},
+        "Trusted": {"run": FakeRun(), "meta": metadata("Trusted")},
     }
     monkeypatch.setattr(registry, "ALGORITHM_REGISTRY", registry_entries)
     monkeypatch.setattr(
