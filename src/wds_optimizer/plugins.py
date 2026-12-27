@@ -80,6 +80,7 @@ from .plugin_manifest import (
 CURRENT_API_VERSION = 2
 SUPPORTED_API_VERSIONS = (1, 2)
 _REQUIRED_RUN_KWARGS = ("progress_callback", "cancel_callback", "meta")
+MAX_PLUGIN_SOURCE_BYTES = 2 * 1024 * 1024
 
 
 @dataclass
@@ -406,6 +407,11 @@ def inspect_plugin_file(
     if source.suffix.lower() != ".py":
         return LoadResult("failed", error="Plugin source must be a .py file")
     try:
+        if source.stat().st_size > MAX_PLUGIN_SOURCE_BYTES:
+            return LoadResult(
+                "failed",
+                error=f"Plugin source exceeds the {MAX_PLUGIN_SOURCE_BYTES // (1024 * 1024)} MiB inspection limit",
+            )
         sha = file_sha256(source)
     except OSError as exc:
         return LoadResult("failed", error=f"{type(exc).__name__}: {exc}")

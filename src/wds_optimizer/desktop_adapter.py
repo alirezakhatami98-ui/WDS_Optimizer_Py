@@ -6,13 +6,16 @@ versioned desktop protocol into existing WDS Python API calls.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
 import os
 import sys
 import tempfile
 import threading
+import tokenize
 import traceback
+import uuid
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +27,8 @@ MAX_ERROR_CHARS = 4000
 MAX_DESKTOP_RESULT_RUNS = 10000
 MAX_DESKTOP_RESULT_ELEMENTS = 100000
 SUPPORTED_REQUESTS = {
-    "list_algorithms", "list_algorithm_manager", "load_network", "unload_network", "run_optimization",
+    "list_algorithms", "list_algorithm_manager", "inspect_plugin_source",
+    "register_inspected_plugin", "load_network", "unload_network", "run_optimization",
     "cancel", "shutdown", "list_history", "get_history_item",
     "rename_history_item", "delete_history_item", "open_history_result",
     "export_history_snapshot", "import_history_snapshot", "export_result",
@@ -665,6 +669,9 @@ class Adapter:
         self._loaded_network_path: str | None = None
         self._loaded_network_digest: str | None = None
         self._last_result = None
+        # Inspection capabilities are process-local, short-lived, and bound
+        # to the exact path and digest inspected by the Worker.
+        self._manager_inspections: dict[str, dict] = {}
 
     def emit(self, message_type: str, request_id: str | None, payload: dict) -> None:
         envelope = {
@@ -805,6 +812,118 @@ class Adapter:
             "operation": "algorithm_catalog",
             "algorithms": algorithms,
             "warnings": warnings[:100],
+        })
+
+    def _inspect_manager_plugin_source(self, request_id: str, payload: dict) -> None:
+        from wds_optimizer.plugins import (
+            MAX_PLUGIN_SOURCE_BYTES, inspect_plugin_file,
+        )
+
+        raw_path = payload.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip() or len(raw_path) > 4096:
+            self._error(request_id, "INVALID_PLUGIN_PATH", "Select one valid Python source file.")
+            return
+        source = Path(raw_path).expanduser()
+        if not source.is_absolute():
+            self._error(request_id, "INVALID_PLUGIN_PATH", "The native file picker must provide an absolute source path.")
+            return
+        source = source.resolve()
+        if source.suffix.lower() != ".py":
+            self._error(request_id, "INVALID_PLUGIN_PATH", "Plugin source must be a .py file.")
+            return
+        try:
+            if not source.is_file():
+                raise FileNotFoundError(source)
+            if source.stat().st_size > MAX_PLUGIN_SOURCE_BYTES:
+                raise ValueError(
+                    f"Plugin source exceeds the {MAX_PLUGIN_SOURCE_BYTES // (1024 * 1024)} MiB inspection limit."
+                )
+        except (OSError, ValueError) as exc:
+            self._error(request_id, "PLUGIN_SOURCE_UNAVAILABLE", str(exc))
+            return
+
+        inspected = inspect_plugin_file(source)
+        if inspected.status != "inspected" or not inspected.metadata:
+            self._error(
+                request_id, "PLUGIN_INSPECTION_FAILED",
+                inspected.error or "Worker could not validate this plugin source.",
+            )
+            return
+
+        try:
+            raw = source.read_bytes()
+            if len(raw) > MAX_PLUGIN_SOURCE_BYTES:
+                raise ValueError(
+                    f"Plugin source exceeds the {MAX_PLUGIN_SOURCE_BYTES // (1024 * 1024)} MiB inspection limit."
+                )
+            digest = hashlib.sha256(raw).hexdigest()
+            if digest != inspected.sha256:
+                raise ValueError("Source changed during inspection. Select and inspect the current revision again.")
+            encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
+            source_text = raw.decode(encoding)
+        except (OSError, UnicodeError, SyntaxError, LookupError, ValueError) as exc:
+            self._error(request_id, "PLUGIN_SOURCE_CHANGED", str(exc))
+            return
+
+        inspection_id = uuid.uuid4().hex
+        self._manager_inspections[inspection_id] = {
+            "source_path": str(source),
+            "sha256": digest,
+            "metadata": inspected.metadata,
+        }
+        while len(self._manager_inspections) > 8:
+            self._manager_inspections.pop(next(iter(self._manager_inspections)))
+        self.emit("plugin_source_inspected", request_id, {
+            "inspection_id": inspection_id,
+            "source_path": str(source)[:4096],
+            "sha256": digest,
+            "metadata": inspected.metadata,
+            "source_text": source_text,
+            "source_bytes": len(raw),
+        })
+
+    def _register_inspected_manager_plugin(self, request_id: str, payload: dict) -> None:
+        inspection_id = payload.get("inspection_id")
+        if not isinstance(inspection_id, str) or len(inspection_id) != 32:
+            self._error(request_id, "INVALID_INSPECTION", "A current successful Worker inspection is required.")
+            return
+        inspected = self._manager_inspections.get(inspection_id)
+        if not isinstance(inspected, dict):
+            self._error(request_id, "INSPECTION_EXPIRED", "The inspection is no longer available. Inspect the source again.")
+            return
+
+        from wds_optimizer.plugins import MAX_PLUGIN_SOURCE_BYTES
+        from wds_optimizer.plugin_manifest import register_plugin_source
+
+        source = Path(inspected["source_path"])
+        try:
+            if not source.is_file():
+                raise FileNotFoundError(source)
+            if source.stat().st_size > MAX_PLUGIN_SOURCE_BYTES:
+                raise ValueError("Plugin source exceeds the inspection size limit.")
+            raw = source.read_bytes()
+            if len(raw) > MAX_PLUGIN_SOURCE_BYTES:
+                raise ValueError("Plugin source exceeds the inspection size limit.")
+            digest = hashlib.sha256(raw).hexdigest()
+            if digest != inspected["sha256"]:
+                self._manager_inspections.pop(inspection_id, None)
+                raise ValueError("Source changed after inspection. Inspect the current revision before registering.")
+            entry = register_plugin_source(
+                source,
+                metadata=inspected["metadata"],
+                sha256=inspected["sha256"],
+            )
+        except Exception as exc:
+            self._error(request_id, "PLUGIN_REGISTRATION_FAILED", str(exc))
+            return
+
+        self._manager_inspections.pop(inspection_id, None)
+        self.emit("plugin_source_registered", request_id, {
+            "id": entry["short_id"],
+            "source_path": entry["source_path"],
+            "sha256": entry["sha256"],
+            "status": "pending_trust",
+            "message": "Source registered. Registration does not approve execution.",
         })
 
     def _algorithm_manager_catalog(self, request_id: str) -> None:
@@ -1450,6 +1569,17 @@ class Adapter:
             "export_report",
         }:
             self._dispatch_history(request_id, kind, payload)
+            return
+
+        if kind in {"inspect_plugin_source", "register_inspected_plugin"}:
+            with self._state_lock:
+                if self._active_request_id is not None:
+                    self._error(request_id, "BUSY", "Algorithm Manager source operations are unavailable while optimization is running.")
+                    return
+            if kind == "inspect_plugin_source":
+                self._inspect_manager_plugin_source(request_id, payload)
+            else:
+                self._register_inspected_manager_plugin(request_id, payload)
             return
 
         if kind == "list_algorithm_manager":

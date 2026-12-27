@@ -935,3 +935,150 @@ def test_algorithm_manager_catalog_is_rejected_while_optimization_is_active():
             "message": "Cannot refresh Algorithm Manager while optimization is running.",
         },
     )]
+
+
+
+def test_decode_accepts_algorithm_manager_source_requests():
+    for kind in ("inspect_plugin_source", "register_inspected_plugin"):
+        decoded = decode_frame(
+            encode_frame(envelope(type=kind, payload={})).rstrip(b"\\n")
+        )
+        assert decoded["type"] == kind
+
+
+def test_manager_inspection_runs_worker_and_returns_revision_pinned_source(
+        tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from wds_optimizer import plugins
+
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "user-data"))
+    source = tmp_path / "candidate.py"
+    source.write_text("# inspected source\\n", encoding="utf-8")
+    raw = source.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    metadata = {
+        "short_id": "CandidateAlgo",
+        "display_name": "Candidate Algorithm",
+        "description": "Inspection fixture.",
+        "api_version": 1,
+        "params": [],
+    }
+    calls = []
+    monkeypatch.setattr(
+        plugins, "inspect_plugin_file",
+        lambda path: calls.append(str(path)) or SimpleNamespace(
+            status="inspected", error="", sha256=digest, metadata=metadata,
+        ),
+    )
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._dispatch({
+        "request_id": "inspect-1", "type": "inspect_plugin_source",
+        "payload": {"path": str(source)},
+    })
+
+    assert len(calls) == 1
+    assert emitted[0][0:2] == ("plugin_source_inspected", "inspect-1")
+    payload = emitted[0][2]
+    assert payload["source_text"] == raw.decode("utf-8")
+    assert payload["sha256"] == digest
+    assert payload["metadata"] == metadata
+    assert payload["inspection_id"] in adapter._manager_inspections
+
+
+def test_manager_registration_requires_unchanged_inspected_revision(
+        tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from wds_optimizer import plugins
+    from wds_optimizer.plugin_manifest import list_registered_plugins
+
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "user-data"))
+    source = tmp_path / "candidate.py"
+    source.write_text("# inspected source\\n", encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    metadata = {
+        "short_id": "CandidateAlgo",
+        "display_name": "Candidate Algorithm",
+        "description": "Inspection fixture.",
+        "api_version": 1,
+        "params": [],
+    }
+    monkeypatch.setattr(
+        plugins, "inspect_plugin_file",
+        lambda path: SimpleNamespace(
+            status="inspected", error="", sha256=digest, metadata=metadata,
+        ),
+    )
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+    adapter._dispatch({
+        "request_id": "inspect-2", "type": "inspect_plugin_source",
+        "payload": {"path": str(source)},
+    })
+    inspection_id = emitted[-1][2]["inspection_id"]
+    source.write_text("# changed after inspection\\n", encoding="utf-8")
+
+    adapter._dispatch({
+        "request_id": "register-2", "type": "register_inspected_plugin",
+        "payload": {"inspection_id": inspection_id, "metadata": {"short_id": "Forged"}},
+    })
+
+    assert emitted[-1][0:2] == ("error", "register-2")
+    assert emitted[-1][2]["code"] == "PLUGIN_REGISTRATION_FAILED"
+    assert "changed after inspection" in emitted[-1][2]["message"]
+    assert list_registered_plugins() == []
+
+
+def test_manager_registration_uses_worker_metadata_without_reinspection(
+        tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from wds_optimizer import plugins
+    from wds_optimizer.plugin_manifest import list_registered_plugins
+
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "user-data"))
+    source = tmp_path / "candidate.py"
+    source.write_text("# inspected source\\n", encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    metadata = {
+        "short_id": "CandidateAlgo",
+        "display_name": "Candidate Algorithm",
+        "description": "Inspection fixture.",
+        "api_version": 1,
+        "params": [],
+    }
+    calls = []
+    monkeypatch.setattr(
+        plugins, "inspect_plugin_file",
+        lambda path: calls.append(str(path)) or SimpleNamespace(
+            status="inspected", error="", sha256=digest, metadata=metadata,
+        ),
+    )
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+    adapter._dispatch({
+        "request_id": "inspect-3", "type": "inspect_plugin_source",
+        "payload": {"path": str(source)},
+    })
+    inspection_id = emitted[-1][2]["inspection_id"]
+
+    adapter._dispatch({
+        "request_id": "register-3", "type": "register_inspected_plugin",
+        "payload": {"inspection_id": inspection_id, "metadata": {"short_id": "Forged"}},
+    })
+
+    assert len(calls) == 1
+    assert emitted[-1][0:2] == ("plugin_source_registered", "register-3")
+    entries = list_registered_plugins()
+    assert len(entries) == 1
+    assert entries[0]["short_id"] == "CandidateAlgo"
+    assert entries[0]["metadata_snapshot"] == metadata
+    assert entries[0]["sha256"] == digest
+    assert not plugins.is_plugin_trusted(source)
+    assert source.read_text(encoding="utf-8") == "# inspected source\\n"
