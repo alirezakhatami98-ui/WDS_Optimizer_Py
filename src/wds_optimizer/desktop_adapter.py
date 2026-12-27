@@ -864,6 +864,7 @@ class Adapter:
                           cancel_event: threading.Event) -> None:
         terminal_message: tuple[str, dict] | None = None
         request = None
+        request_validated = False
         result = None
         try:
             from wds_optimizer.api import OptimizationRequest, run_optimization, _validate_constraints
@@ -953,6 +954,11 @@ class Adapter:
                 constraint_policy=payload.get("constraint_policy", "deb_prefers"),
                 algorithm_params=payload.get("algorithm_params", {}),
             )
+            try:
+                request.validate()
+            except (TypeError, ValueError) as exc:
+                raise ProtocolError(str(exc)) from exc
+            request_validated = True
 
             def progress(info: dict) -> None:
                 if cancel_event.is_set():
@@ -1082,7 +1088,7 @@ class Adapter:
         except Exception as exc:
             code = "CANCELLED" if cancel_event.is_set() else "EXECUTION_FAILED"
             history_archive = {"status": "not_saved"}
-            if request is not None and result is None:
+            if request_validated and request is not None and result is None:
                 try:
                     from wds_optimizer.persistence.desktop_archive import (
                         build_failure_archive_from_request,
