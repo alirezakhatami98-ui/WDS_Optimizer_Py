@@ -582,6 +582,95 @@ def test_desktop_result_dto_rejects_misaligned_run_design():
         )
 
 
+
+
+@pytest.mark.parametrize(
+    ("cancelled", "expected_status", "expected_code"),
+    [
+        (False, "failed", "EXECUTION_FAILED"),
+        (True, "cancelled", "CANCELLED"),
+    ],
+)
+def test_execution_failure_after_request_creation_is_archived_without_snapshot(
+    tmp_path, monkeypatch, cancelled, expected_status, expected_code,
+):
+    from wds_optimizer import api
+    from wds_optimizer.app import inp_coordinates
+    from wds_optimizer.hydraulics import units
+
+    inp = tmp_path / "network.inp"
+    diameter = tmp_path / "D.txt"
+    cost = tmp_path / "Cost.txt"
+    inp.write_text("[TITLE]\\nNetwork\\n", encoding="utf-8")
+    diameter.write_text("diameters", encoding="utf-8")
+    cost.write_text("costs", encoding="utf-8")
+
+    class FakeNetwork:
+        pipe_name_list = ["P-1", "P-2"]
+
+    monkeypatch.setattr(api, "load_network_isolated", lambda _path: FakeNetwork())
+    monkeypatch.setattr(inp_coordinates, "read_inp_coordinate_names", lambda _path: [])
+    monkeypatch.setattr(units, "detect_network_units", lambda _wn: {"System": "LPS"})
+
+    cancel_event = threading.Event()
+
+    def fail_run(*_args, **_kwargs):
+        if cancelled:
+            cancel_event.set()
+        raise RuntimeError("simulated execution failure")
+
+    monkeypatch.setattr(api, "run_optimization", fail_run)
+
+    class Store:
+        archives = []
+
+        def insert_archive(self, archive):
+            self.archives.append(archive)
+
+    store = Store()
+    adapter = Adapter()
+    adapter._loaded_network_path = str(inp.resolve())
+    adapter._loaded_network_digest = adapter._file_digest(str(inp.resolve()))
+    adapter._archive_store = lambda: store
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._run_optimization(
+        "failure-run",
+        {
+            "inp_path": str(inp),
+            "d_path": str(diameter),
+            "cost_path": str(cost),
+            "algorithms": ["GA"],
+            "n_runs": 2,
+            "seed": 7,
+            "ns": 20,
+            "max_gen": 10,
+            "constraint_units": "si",
+            "constraints": {
+                "Pmin": {"enabled": True, "value": 30.0},
+                "Pmax": {"enabled": False, "value": 100.0},
+                "Vmin": {"enabled": False, "value": 0.0},
+                "Vmax": {"enabled": True, "value": 2.5},
+            },
+        },
+        cancel_event,
+    )
+
+    assert len(store.archives) == 1
+    archive = store.archives[0]
+    assert archive["status"] == expected_status
+    assert archive["snapshot"] is None
+    assert archive["requested_run_count"] == 2
+    assert archive["failure"]["diagnostic"] == "RuntimeError: simulated execution failure"
+    assert archive["failure"]["configuration"]["seed"] == 7
+    assert emitted[-1][0:2] == ("error", "failure-run")
+    assert emitted[-1][2]["code"] == expected_code
+    assert emitted[-1][2]["history_archive"]["status"] == "saved"
+
+
 def test_desktop_result_frame_size_is_rejected_without_truncation():
     from wds_optimizer.desktop_adapter import _validate_result_frame_size
 
