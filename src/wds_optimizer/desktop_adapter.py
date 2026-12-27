@@ -28,7 +28,9 @@ MAX_DESKTOP_RESULT_RUNS = 10000
 MAX_DESKTOP_RESULT_ELEMENTS = 100000
 SUPPORTED_REQUESTS = {
     "list_algorithms", "list_algorithm_manager", "inspect_plugin_source",
-    "register_inspected_plugin", "load_network", "unload_network", "run_optimization",
+    "register_inspected_plugin", "trust_registered_plugin",
+    "refresh_registered_plugin", "revoke_registered_plugin",
+    "remove_registered_plugin", "load_network", "unload_network", "run_optimization",
     "cancel", "shutdown", "list_history", "get_history_item",
     "rename_history_item", "delete_history_item", "open_history_result",
     "export_history_snapshot", "import_history_snapshot", "export_result",
@@ -959,6 +961,95 @@ class Adapter:
             "message": message,
         })
 
+    def _manager_plugin_action(
+        self, request_id: str, kind: str, payload: dict
+    ) -> None:
+        """Apply one lifecycle action to the exact manifest-backed revision."""
+        from wds_optimizer.plugin_manifest import list_registered_plugins
+        from wds_optimizer.plugins import (
+            approve_registered_plugin, refresh_registered_plugin,
+            remove_registered_plugin, revoke_registered_plugin,
+        )
+
+        short_id = payload.get("id")
+        expected_sha = payload.get("sha256")
+        if (
+            not isinstance(short_id, str) or not short_id or len(short_id) > 128
+            or not isinstance(expected_sha, str)
+            or len(expected_sha) != 64
+            or any(ch not in "0123456789abcdef" for ch in expected_sha)
+        ):
+            self._error(
+                request_id, "INVALID_PLUGIN_REVISION",
+                "A custom algorithm ID and its full registered SHA-256 are required.",
+            )
+            return
+
+        try:
+            entry = next(
+                (item for item in list_registered_plugins()
+                 if item["short_id"] == short_id),
+                None,
+            )
+            if entry is None or entry["sha256"] != expected_sha:
+                raise ValueError(
+                    "The registered plugin revision changed. Refresh the catalog and retry."
+                )
+            source = Path(entry["source_path"])
+            if kind == "trust_registered_plugin":
+                result = approve_registered_plugin(
+                    source, expected_sha256=expected_sha
+                )
+                status = result.status
+                message = (
+                    f"Trust approval recorded for SHA-256 {expected_sha}; "
+                    f"runtime status: {status}."
+                    if status == "loaded"
+                    else result.error or f"Approval did not produce a ready plugin ({status})."
+                )
+            elif kind == "refresh_registered_plugin":
+                result = refresh_registered_plugin(source)
+                status = result.status
+                message = result.error or (
+                    "Source is unchanged; the registered revision remains current."
+                    if status == "unchanged"
+                    else f"Source refresh completed: {status}."
+                )
+            elif kind == "revoke_registered_plugin":
+                if not revoke_registered_plugin(
+                    source, expected_sha256=expected_sha
+                ):
+                    raise ValueError("The registered plugin could not be revoked.")
+                status = "pending_trust"
+                message = (
+                    f"Trust revoked for registered SHA-256 {expected_sha}. "
+                    "The plugin was unloaded from the runtime."
+                )
+            elif kind == "remove_registered_plugin":
+                if not remove_registered_plugin(
+                    source, expected_sha256=expected_sha
+                ):
+                    raise ValueError("The registered plugin could not be removed.")
+                status = "removed"
+                message = (
+                    "Registration and its exact-digest trust approval were removed. "
+                    "The original source file was not changed or deleted."
+                )
+            else:
+                raise ValueError("Unsupported Algorithm Manager lifecycle action.")
+        except Exception as exc:
+            self._error(request_id, "PLUGIN_MANAGER_ACTION_FAILED", str(exc))
+            return
+
+        self.emit("plugin_source_registered", request_id, {
+            "id": short_id,
+            "source_path": str(source)[:4096],
+            "sha256": expected_sha,
+            "status": status,
+            "message": message[:MAX_ERROR_CHARS],
+            "action": kind,
+        })
+
     def _algorithm_manager_catalog(self, request_id: str) -> None:
         """Publish built-ins and manifest-backed plugin lifecycle state.
 
@@ -1602,6 +1693,18 @@ class Adapter:
             "export_report",
         }:
             self._dispatch_history(request_id, kind, payload)
+            return
+
+        manager_actions = {
+            "trust_registered_plugin", "refresh_registered_plugin",
+            "revoke_registered_plugin", "remove_registered_plugin",
+        }
+        if kind in manager_actions:
+            with self._state_lock:
+                if self._active_request_id is not None:
+                    self._error(request_id, "BUSY", "Algorithm Manager lifecycle actions are unavailable while optimization is running.")
+                    return
+            self._manager_plugin_action(request_id, kind, payload)
             return
 
         if kind in {"inspect_plugin_source", "register_inspected_plugin"}:

@@ -616,8 +616,10 @@ def refresh_registered_plugin(
     )
 
 
-def approve_registered_plugin(path: str | Path, *,
-                              verbose: bool = False) -> LoadResult:
+def approve_registered_plugin(
+    path: str | Path, *, verbose: bool = False,
+    expected_sha256: Optional[str] = None,
+) -> LoadResult:
     """Approve the current exact file hash and load the registered plugin."""
     source = Path(path).expanduser().resolve()
     try:
@@ -631,6 +633,12 @@ def approve_registered_plugin(path: str | Path, *,
     )
     if entry is None:
         return LoadResult("failed", error="Plugin source is not registered")
+    if expected_sha256 is not None and entry.get("sha256") != expected_sha256:
+        return LoadResult(
+            "pending", short_id=entry.get("short_id", ""),
+            error="The registered revision changed; refresh the catalog before approving it.",
+            sha256=entry.get("sha256", ""),
+        )
     try:
         current_sha = file_sha256(source)
     except OSError as exc:
@@ -694,7 +702,9 @@ def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
     return report
 
 
-def revoke_registered_plugin(path: str | Path) -> bool:
+def revoke_registered_plugin(
+    path: str | Path, *, expected_sha256: Optional[str] = None
+) -> bool:
     """Revoke consent for the registered digest and unload its runtime entry.
 
     The manifest digest is authoritative here. The source may have changed
@@ -705,12 +715,16 @@ def revoke_registered_plugin(path: str | Path) -> bool:
     entry = get_registered_plugin(source)
     if entry is None:
         return False
+    if expected_sha256 is not None and entry["sha256"] != expected_sha256:
+        raise ValueError("The registered plugin revision changed; reload before revoking.")
     ConsentStore(_state_dir()).revoke(entry["sha256"])
     _unload_registered_plugin(entry["short_id"])
     return True
 
 
-def remove_registered_plugin(path: str | Path) -> bool:
+def remove_registered_plugin(
+    path: str | Path, *, expected_sha256: Optional[str] = None
+) -> bool:
     """Revoke, unload, and unregister without deleting or changing the source.
 
     Consent is revoked for the exact digest stored in the manifest, not the
@@ -721,6 +735,8 @@ def remove_registered_plugin(path: str | Path) -> bool:
     entry = get_registered_plugin(source)
     if entry is None:
         return False
+    if expected_sha256 is not None and entry["sha256"] != expected_sha256:
+        raise ValueError("The registered plugin revision changed; reload before removing.")
     ConsentStore(_state_dir()).revoke(entry["sha256"])
     _unload_registered_plugin(entry["short_id"])
     return unregister_plugin_source(source)
