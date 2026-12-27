@@ -96,8 +96,8 @@ Acceptance: save → close app → open snapshot restores the same inspectable s
 
 - [x] Export all recorded runs to UTF-8-with-BOM CSV, including fixed headers for empty experiments and explicit missing/non-finite values.
 - [x] Export a Summary sheet and one safely named, collision-resistant worksheet per algorithm to XLSX.
-- [ ] Generate the existing ZIP report with figures and data when the reporting extra is installed.
-- [ ] Make report availability discoverable and provide a clear diagnostic when Matplotlib is unavailable.
+- [x] Generate the existing ZIP report with figures and data for live and historical experiments when the reporting extra is installed.
+- [x] Make report availability discoverable in Results Analysis and History; provide an actionable Matplotlib installation diagnostic when unavailable.
 - [x] Ensure CSV/XLSX exports can target either the current live result or a historical experiment restored from its Python snapshot.
 - [x] Use native save dialogs, safe filenames, temporary sibling files, and atomic no-overwrite creation.
 - [ ] Test exported files for expected sheets/columns, Unicode paths, and failure cleanup on Windows.
@@ -169,6 +169,15 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 - Export files are written through a temporary file in the selected destination folder. If the native save dialog returns a destination after its overwrite confirmation, Python atomically replaces the old file with os.replace; without explicit confirmation, existing files are preserved. This keeps the Windows prompt and backend behavior consistent.
 - ZIP report generation is deliberately deferred to M9.4.2. Historical ZIP reports require a separate input-provenance design because the existing report builder expects filesystem input paths and must not silently use stale absolute paths.
 
+
+### M9.4.2 — Reproducibility ZIP report implementation notes
+- Results Analysis exposes ZIP report export for the live experiment and the currently opened historical experiment. History details also exposes ZIP report export for any archived record with a scientific snapshot.
+- ZIP generation runs in Python and reuses the existing report builder: REPORT.md, README.txt, experiment.json, summary/run/statistics/engineering CSV files, and generated PNG figures. React never assembles report contents from display DTO fields.
+- The desktop adapter captures a live experiment through its authoritative Python snapshot or restores a validated historical snapshot. Historical report generation uses only the three embedded input contents in that snapshot, staged in a private temporary directory for the existing path-based report builder. It never follows old absolute input paths or substitutes files from the current workspace.
+- If embedded network, diameter, or cost input content is absent, ZIP generation fails with an explicit diagnostic rather than producing a misleading or incomplete reproducibility package. Missing hydraulic vectors remain unavailable (not zero); report tables label unavailable junction pressures explicitly.
+- The adapter reports whether Matplotlib is installed. When unavailable, ZIP export is disabled and the UI displays `pip install wds-optimizer[report]`; runtime import failures return the same actionable guidance.
+- ZIP files use the same native Save dialog overwrite confirmation and atomic sibling-temporary-file replacement as CSV/XLSX exports. Report-generation diagnostics are written to stderr, never to the JSONL IPC stdout stream. Snapshot and required-input packaging failures abort report generation instead of silently emitting an empty snapshot or omitting an input.
+- Focused tests cover embedded-input-only historical generation, missing-input rejection, ZIP overwrite safety, adapter export, and report dependency discovery. Windows local validation remains required.
 
 ### M9.4.1 follow-up — overwrite confirmation and network browsing
 - The native Save dialog's Windows Replace confirmation is now honored. A returned path is treated as explicit approval; Python writes to a sibling temporary file and uses atomic os.replace. A request without the explicit confirmation flag cannot overwrite an existing destination.
