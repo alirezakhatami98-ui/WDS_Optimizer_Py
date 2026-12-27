@@ -1,6 +1,6 @@
 # Desktop Algorithm Manager — M10
 
-**Status:** Architecture accepted; M10.1 implementation in progress.  
+**Status:** Architecture accepted; M10.1 complete; M10.2 ready to start.  
 **Base:** `feature/tauri-python-m9-persistence` plus the M9.5 documentation closeout.  
 **Implementation branch:** `feature/tauri-python-m10-algorithm-manager`
 
@@ -68,6 +68,10 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
   remain assigned to M10.2/M10.3 respectively. Removing a registration must
   also revoke the consent record for its registered digest; this is a required
   M10.3 invariant, not yet implemented.
+- M10.1 acceptance completed on 2026-12-27: manual desktop UI acceptance passed;
+  focused Python tests passed (76); frontend build passed; frontend results tests
+  passed (24); GitHub `lint` and `tests` workflows both completed successfully
+  for commit `d18e7e1a39b7d6027abea601269fc12bffd1a88d3`.
 
 ## Target user workflow
 
@@ -126,7 +130,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 
 ## Milestone sequence
 
-### M10.1 — Desktop contract and catalog foundation
+### M10.1 — Desktop contract and catalog foundation — COMPLETE
 
 - Audit the existing Tauri command, Python sidecar, adapter IPC, algorithm catalog, and plugin lifecycle APIs.
 - Define typed IPC contracts for catalog entries, source inspection, lifecycle states, bounded diagnostics, and SHA-256.
@@ -134,7 +138,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 - Add desktop tests proving that built-ins are immutable and unregistered/untrusted custom code is not selectable for execution.
 - Preserve current optimization behavior and API v1/v2 compatibility.
 
-**Acceptance:** the desktop can display an authoritative catalog and accurately distinguish built-in, registered, trusted, pending-trust, changed, missing, and invalid custom entries without executing a custom algorithm.
+**Acceptance:** PASSED. The desktop displays the authoritative catalog and distinguishes built-in, registered, trusted, pending-trust, changed, missing, unavailable, and invalid custom entries without executing custom source. Automated, frontend, CI, and manual desktop checks are complete.
 
 ### M10.2 — Source selection, Worker inspection, and registration
 
@@ -208,9 +212,9 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 
 ## Open engineering decisions
 
-These decisions must be resolved during M10.1 after inspecting the exact desktop IPC and catalog implementation; do not guess or add parallel abstractions:
+These decisions remain for the relevant later milestones; do not guess or add parallel abstractions:
 
-1. **Resolved:** catalog refresh uses the existing request/response IPC pattern; no pushed event or protocol-version bump is needed.
+1. **Resolved in M10.1:** catalog refresh uses the existing request/response IPC pattern; no pushed event or protocol-version bump is needed.
 2. The minimal source-text size limit for the read-only viewer and whether large source files need an explicit truncation state.
 3. Whether trust records are retained as inert hash entries after a registration is removed, or safely garbage-collected when no registration references the digest.
 4. Whether the current Worker audit-hook/file-access controls meet the intended product threat model. If stronger protection from malicious file reads is required, design a separate OS-enforced sandbox spike rather than describing Job Objects as filesystem isolation.
