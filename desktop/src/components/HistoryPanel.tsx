@@ -112,6 +112,8 @@ export default function HistoryPanel() {
       setOpeningResult(false);
       setSnapshotBusy(false);
       setExportBusy(false);
+      setReportAvailable(null);
+      reportCapabilityRequestRef.current = null;
       setError(null);
       setNotice(null);
       return;
@@ -222,6 +224,14 @@ export default function HistoryPanel() {
       if (active) {
         unlisten = stop;
         setSubscribed(true);
+        const capabilityRequestId = crypto.randomUUID();
+        reportCapabilityRequestRef.current = capabilityRequestId;
+        void sendAdapterMessage("get_report_capability", {}, capabilityRequestId).catch(() => {
+          if (reportCapabilityRequestRef.current === capabilityRequestId) {
+            reportCapabilityRequestRef.current = null;
+            setReportAvailable(false);
+          }
+        });
       } else stop();
     }).catch(reason => {
       if (active) setError(reason instanceof Error ? reason.message : "Could not subscribe to history events.");
@@ -230,25 +240,6 @@ export default function HistoryPanel() {
       active = false;
       setSubscribed(false);
       unlisten?.();
-    };
-  }, [connected]);
-
-  useEffect(() => {
-    if (!connected) {
-      setReportAvailable(null);
-      reportCapabilityRequestRef.current = null;
-      return;
-    }
-    const requestId = crypto.randomUUID();
-    reportCapabilityRequestRef.current = requestId;
-    void sendAdapterMessage("get_report_capability", {}, requestId).catch(() => {
-      if (reportCapabilityRequestRef.current === requestId) {
-        reportCapabilityRequestRef.current = null;
-        setReportAvailable(false);
-      }
-    });
-    return () => {
-      if (reportCapabilityRequestRef.current === requestId) reportCapabilityRequestRef.current = null;
     };
   }, [connected]);
 
