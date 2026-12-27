@@ -59,6 +59,7 @@ export default function HistoryPanel() {
   const [notice, setNotice] = useState<string | null>(null);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
+  const [reportAvailable, setReportAvailable] = useState<boolean | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [archive, setArchive] = useState<HistoryArchive | null>(null);
   const [renameId, setRenameId] = useState<string | null>(null);
@@ -72,6 +73,7 @@ export default function HistoryPanel() {
   const openResultRequestRef = useRef<string | null>(null);
   const snapshotRequestRef = useRef<string | null>(null);
   const exportRequestRef = useRef<string | null>(null);
+  const reportCapabilityRequestRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const connected = state.engine.status === "connected";
 
@@ -153,11 +155,16 @@ export default function HistoryPanel() {
         setSnapshotBusy(false);
         setError(null);
         setNotice(`Portable snapshot exported: ${String(message.payload.file_name ?? "file")}`);
-      } else if (message.type === "result_exported" && message.request_id === exportRequestRef.current) {
+      } else if (message.type === "report_capability" && message.request_id === reportCapabilityRequestRef.current) {
+        reportCapabilityRequestRef.current = null;
+        setReportAvailable(message.payload.available === true);
+      } else if ((message.type === "result_exported" || message.type === "report_exported") && message.request_id === exportRequestRef.current) {
         exportRequestRef.current = null;
         setExportBusy(false);
         setError(null);
-        setNotice(`${String(message.payload.format ?? "File").toUpperCase()} exported: ${String(message.payload.file_name ?? "file")}`);
+        setNotice(message.type === "report_exported"
+          ? `ZIP report exported: ${String(message.payload.file_name ?? "file")}`
+          : `${String(message.payload.format ?? "File").toUpperCase()} exported: ${String(message.payload.file_name ?? "file")}`);
       } else if (message.type === "history_snapshot_imported" && message.request_id === snapshotRequestRef.current) {
         snapshotRequestRef.current = null;
         setSnapshotBusy(false);
@@ -223,6 +230,25 @@ export default function HistoryPanel() {
       active = false;
       setSubscribed(false);
       unlisten?.();
+    };
+  }, [connected]);
+
+  useEffect(() => {
+    if (!connected) {
+      setReportAvailable(null);
+      reportCapabilityRequestRef.current = null;
+      return;
+    }
+    const requestId = crypto.randomUUID();
+    reportCapabilityRequestRef.current = requestId;
+    void sendAdapterMessage("get_report_capability", {}, requestId).catch(() => {
+      if (reportCapabilityRequestRef.current === requestId) {
+        reportCapabilityRequestRef.current = null;
+        setReportAvailable(false);
+      }
+    });
+    return () => {
+      if (reportCapabilityRequestRef.current === requestId) reportCapabilityRequestRef.current = null;
     };
   }, [connected]);
 
@@ -335,6 +361,33 @@ export default function HistoryPanel() {
       exportRequestRef.current = null;
       setExportBusy(false);
       setError(reason instanceof Error ? reason.message : `Could not export ${format.toUpperCase()}.`);
+    }
+  };
+
+  const exportReport = async (entry: HistoryArchive) => {
+    if (!connected || exportBusy || !entry.has_snapshot || reportAvailable !== true) return;
+    const safeName = entry.name.replace(/[<>:"\\/|?*]/g, "-").trim().slice(0, 100) || "experiment";
+    try {
+      const destination = await saveDialog({
+        title: "Export reproducibility ZIP report",
+        defaultPath: `${safeName}_report.zip`,
+        filters: [{ name: "ZIP report", extensions: ["zip"] }],
+      });
+      if (!destination) return;
+      const requestId = crypto.randomUUID();
+      exportRequestRef.current = requestId;
+      setExportBusy(true);
+      setError(null);
+      setNotice(null);
+      await sendAdapterMessage("export_report", {
+        archive_id: entry.id,
+        path: destination,
+        overwrite_confirmed: true,
+      }, requestId);
+    } catch (reason) {
+      exportRequestRef.current = null;
+      setExportBusy(false);
+      setError(reason instanceof Error ? reason.message : "Could not export ZIP report.");
     }
   };
 
@@ -467,6 +520,9 @@ export default function HistoryPanel() {
                       disabled={exportBusy || !connected}>{exportBusy ? "Exporting…" : "Export all runs · CSV"}</button>
                     <button type="button" onClick={() => void exportTabular(archive, "xlsx")}
                       disabled={exportBusy || !connected}>Export workbook · XLSX</button>
+                    <button type="button" onClick={() => void exportReport(archive)}
+                      disabled={exportBusy || !connected || reportAvailable !== true}>Export reproducibility report · ZIP</button>
+                    {reportAvailable === false && <p className="history-detail-note">ZIP reports require Matplotlib. Install with: pip install wds-optimizer[report].</p>}
                     <button type="button" className="history-export-snapshot" onClick={() => void exportPortableSnapshot(archive)}
                       disabled={snapshotBusy || !connected}>Export portable snapshot</button>
                   </div>
