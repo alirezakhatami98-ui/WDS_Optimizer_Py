@@ -191,7 +191,7 @@ export default function AlgorithmManagerPanel() {
     ].join("\n");
     const prompts = {
       trust_registered_plugin:
-        `Approve and execute this exact Python revision?\n\n${identity}\n\nThe code will run as your current Windows user inside the Worker. The Worker is defense in depth, not a hard OS security boundary.`,
+        `Approve this exact Python revision for future optimization runs?\n\n${identity}\n\nModule-level code may execute during Worker validation/loading. The algorithm run() entrypoint is not called until an optimization starts. Plugin code runs as your current Windows user; the Worker is defense in depth, not a hard OS security boundary.`,
       refresh_registered_plugin:
         `Re-check this registered source? If its bytes changed, the module will be imported in the restricted Worker for inspection.\n\n${identity}`,
       revoke_registered_plugin:
@@ -219,7 +219,7 @@ export default function AlgorithmManagerPanel() {
       <div>
         <div className="eyebrow">EXTENSIBILITY · M10.3</div>
         <h2>Algorithm Manager</h2>
-        <p>Inspect a selected Python source in the Worker, then register its original path.</p>
+        <p>Inspect and register custom sources, then manage approval and availability for each exact revision.</p>
       </div>
       <span className={"algorithm-manager-connection " + (connected ? "connected" : "")}>
         {connected ? "Engine connected" : "Engine disconnected"}
