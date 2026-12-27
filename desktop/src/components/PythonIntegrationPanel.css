@@ -19,3 +19,8 @@
 .engine-progress,.engine-result{display:flex;flex-direction:column;gap:5px;margin-top:12px;padding:10px;border-radius:5px;background:#0c1521;color:#9eafc3;line-height:1.5;overflow-wrap:anywhere}
 .engine-progress b,.engine-result b{color:#dbe7f4;font-size:11px}
 .engine-result strong{color:#eaf2fb;font-size:18px;font-variant-numeric:tabular-nums}
+
+.engine-file-input{display:flex;align-items:center;gap:7px;min-width:0}
+.engine-file-input input{flex:1;min-width:0}
+.engine-file-input button{flex:none;white-space:nowrap}
+.engine-file-error{display:block;margin-top:5px;color:#f09aa1;overflow-wrap:anywhere}
