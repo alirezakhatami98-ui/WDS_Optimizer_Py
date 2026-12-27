@@ -235,6 +235,8 @@ export default function ResultsAnalysisPanel() {
         ...(isHistorical ? { archive_id: state.historicalResult!.archive.id } : {}),
         format,
         path: destination,
+        // Tauri's native save dialog returns a path only after the user accepts replacement.
+        overwrite_confirmed: true,
       }, requestId);
     } catch (reason) {
       exportRequestRef.current = null;
