@@ -28,6 +28,7 @@ SUPPORTED_REQUESTS = {
     "cancel", "shutdown", "list_history", "get_history_item",
     "rename_history_item", "delete_history_item", "open_history_result",
     "export_history_snapshot", "import_history_snapshot", "export_result",
+    "export_report", "get_report_capability",
 }
 
 
@@ -483,6 +484,8 @@ def _atomic_save_export(
     if len(destination) > 4096:
         raise ProtocolError("The selected export path is too long.")
     path = Path(destination).expanduser().resolve()
+    if expected_suffix not in {".csv", ".xlsx", ".zip"}:
+        raise ProtocolError("Unsupported export file type.")
     if path.suffix.casefold() != expected_suffix:
         raise ProtocolError(f"Choose a destination ending in {expected_suffix}.")
     if not path.parent.is_dir():
@@ -519,6 +522,115 @@ def _atomic_save_export(
                 temporary.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def _build_reproducibility_report_zip(
+    snapshot: dict, *, reference_cost: float | None = None,
+    success_tol_pct: float = 1.0,
+) -> bytes:
+    """Build a ZIP report exclusively from the snapshot's embedded inputs."""
+    import numpy as np
+    from wds_optimizer.experiments.runner import ExperimentResult
+    from wds_optimizer.persistence.snapshot import restore_experiment
+    from wds_optimizer.reporting.report import build_report_zip
+
+    if not isinstance(snapshot, dict):
+        raise ProtocolError("The experiment snapshot is not a valid object.")
+    inputs = snapshot.get("inputs")
+    if not isinstance(inputs, dict):
+        raise ProtocolError(
+            "This experiment does not contain embedded input files. "
+            "A reproducibility ZIP cannot be generated without the original "
+            "network, diameter, and cost inputs."
+        )
+    input_values = {
+        "network.inp": inputs.get("inp"),
+        "D.txt": inputs.get("D_txt"),
+        "Cost.txt": inputs.get("cost_txt"),
+    }
+    missing = [name for name, value in input_values.items()
+               if not isinstance(value, str) or not value]
+    if missing:
+        raise ProtocolError(
+            "The snapshot is missing embedded input file(s): "
+            + ", ".join(missing)
+            + ". The application will not substitute files from old paths."
+        )
+
+    try:
+        problem = snapshot["problem"]
+        best = snapshot["best"]
+        hydraulics = snapshot["hydraulics"]
+        pipe_names = list(problem["pipe_names"])
+        junction_names = list(problem["junction_names"])
+        best_algorithm = best["algorithm"]
+        best_run_index = int(best["run_index"])
+        best_position = np.asarray(best["position"], dtype=float)
+        if best_position.ndim != 1 or len(best_position) != len(pipe_names):
+            raise ValueError("best design vector does not match the pipe inventory")
+        experiment = restore_experiment(snapshot)
+        timestamp = snapshot.get("timestamp")
+        if isinstance(timestamp, str) and timestamp:
+            experiment.timestamp = datetime.fromisoformat(timestamp)
+        node_pressures = hydraulics.get("node_pressures")
+        pipe_velocities = hydraulics.get("pipe_velocities")
+        node_pressures = (
+            np.full(len(junction_names), np.nan) if node_pressures is None
+            else np.asarray(node_pressures, dtype=float)
+        )
+        pipe_velocities = (
+            np.full(len(pipe_names), np.nan) if pipe_velocities is None
+            else np.asarray(pipe_velocities, dtype=float)
+        )
+        if node_pressures.ndim != 1 or len(node_pressures) != len(junction_names):
+            raise ValueError("junction pressure vector does not match the junction inventory")
+        if pipe_velocities.ndim != 1 or len(pipe_velocities) != len(pipe_names):
+            raise ValueError("pipe velocity vector does not match the pipe inventory")
+        if not isinstance(problem.get("Units"), dict):
+            raise ValueError("engineering unit metadata is missing")
+        config = snapshot.get("config", {})
+        if not isinstance(config, dict):
+            raise ValueError("experiment configuration is invalid")
+    except ProtocolError:
+        raise
+    except Exception as exc:
+        raise ProtocolError(f"Experiment snapshot cannot produce a ZIP report: {exc}") from exc
+
+    # Use private temporary files populated from the embedded snapshot. Never
+    # resolve or read the original absolute paths stored in the experiment.
+    with tempfile.TemporaryDirectory(prefix="wds-report-") as directory:
+        root = Path(directory)
+        paths = {}
+        for name, content in input_values.items():
+            path = root / name
+            with path.open("w", encoding="utf-8", newline="") as stream:
+                stream.write(content)
+            paths[name] = path
+        try:
+            return build_report_zip(
+                inp_path=paths["network.inp"],
+                d_path=paths["D.txt"],
+                cost_path=paths["Cost.txt"],
+                problem_snapshot=problem,
+                experiment=experiment,
+                best_algo=best_algorithm,
+                best_run_index=best_run_index,
+                best_position_m=best_position,
+                node_pressures=node_pressures,
+                pipe_velocities=pipe_velocities,
+                hydraulics_converged=bool(hydraulics.get("converged", False)),
+                config=config,
+                include_inputs=True,
+                reference_cost=reference_cost,
+                success_tol_pct=success_tol_pct,
+            )
+        except ImportError as exc:
+            raise ProtocolError(
+                "ZIP report generation requires Matplotlib. Install the optional "
+                "report dependency with: pip install wds-optimizer[report]."
+            ) from exc
+        except Exception as exc:
+            raise ProtocolError(f"Could not generate the reproducibility ZIP report: {exc}") from exc
 
 
 def _validate_result_frame_size(request_id: str, payload: dict) -> None:
@@ -1080,6 +1192,43 @@ class Adapter:
                     "format": export_format, "file_name": saved.name,
                     "archive_id": archive_id,
                 })
+            elif kind == "export_report":
+                archive_id = payload.get("archive_id")
+                if archive_id is not None:
+                    if not isinstance(archive_id, str) or not archive_id or len(archive_id) > 128:
+                        raise ProtocolError("archive_id must be a valid history identifier.")
+                    from wds_optimizer.persistence.desktop_archive import (
+                        decode_snapshot_nonfinite_floats, validate_archive,
+                    )
+                    archive = validate_archive(store.get_archive(archive_id))
+                    # Enforce the same strict historical restoration checks as Results Analysis.
+                    _build_desktop_result_dto_from_archive(archive)
+                    snapshot = decode_snapshot_nonfinite_floats(archive["snapshot"])
+                else:
+                    with self._state_lock:
+                        live_result = self._last_result
+                    if live_result is None:
+                        raise ProtocolError(
+                            "No current live experiment is available to export. Run an optimization first."
+                        )
+                    try:
+                        snapshot = json.loads(live_result.to_json(include_inputs=True).decode("utf-8"))
+                    except Exception as exc:
+                        raise ProtocolError(
+                            f"Could not capture the live experiment and its input files: {exc}"
+                        ) from exc
+                data = _build_reproducibility_report_zip(snapshot)
+                destination = payload.get("path")
+                overwrite_confirmed = payload.get("overwrite_confirmed")
+                if not isinstance(overwrite_confirmed, bool):
+                    raise ProtocolError("overwrite_confirmed must be a boolean from the native save dialog.")
+                saved = _atomic_save_export(
+                    data, destination, ".zip",
+                    overwrite_confirmed=overwrite_confirmed,
+                )
+                self.emit("report_exported", request_id, {
+                    "file_name": saved.name, "archive_id": archive_id,
+                })
             elif kind == "export_history_snapshot":
                 from wds_optimizer.persistence.desktop_archive import (
                     portable_snapshot_from_archive, save_portable_snapshot,
@@ -1135,10 +1284,23 @@ class Adapter:
         kind = message["type"]
         payload = message["payload"]
 
+        if kind == "get_report_capability":
+            try:
+                import importlib.util
+                available = importlib.util.find_spec("matplotlib") is not None
+            except (ImportError, ValueError):
+                available = False
+            self.emit("report_capability", request_id, {
+                "available": available,
+                "install_command": "pip install wds-optimizer[report]",
+            })
+            return
+
         if kind in {
             "list_history", "get_history_item",
             "rename_history_item", "delete_history_item", "open_history_result",
             "export_history_snapshot", "import_history_snapshot", "export_result",
+            "export_report",
         }:
             self._dispatch_history(request_id, kind, payload)
             return
