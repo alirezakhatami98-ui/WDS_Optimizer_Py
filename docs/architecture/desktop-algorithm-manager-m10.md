@@ -1,6 +1,6 @@
 # Desktop Algorithm Manager — M10
 
-**Status:** Architecture accepted; M10.1 and M10.2 complete; M10.3 next.  
+**Status:** Architecture accepted; M10.1–M10.3 complete; M10.4 in progress.  
 **Base:** `feature/tauri-python-m9-persistence` plus the M9.5 documentation closeout.  
 **Implementation branch:** `feature/tauri-python-m10-algorithm-manager`
 
@@ -157,7 +157,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 
 **Acceptance:** PASSED. The user completed source selection, Worker inspection, registration, changed-revision re-registration, application-restart restoration (`Trusted · ready`), and confirmed the custom algorithm appears in the Optimization Workspace algorithm list. Focused Python tests passed (82); frontend results tests passed (24); frontend build passed; GitHub `lint` and `tests` workflows both succeeded for commit `1faaf7c15b600dd6d8fc9dedfeead86cb0659779`.
 
-### M10.3 — Hash-bound trust, refresh, revoke, and removal
+### M10.3 — Hash-bound trust, refresh, revoke, and removal — COMPLETE
 
 - Add explicit trust confirmation for the exact inspected digest.
 - Add refresh with unchanged/changed/missing/unavailable/invalid states.
@@ -166,17 +166,18 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 - Add trust revocation and registration removal with confirmation.
 - Keep manifest, consent, and runtime registry states consistent under failures and application restart.
 
-**Acceptance:** no source executes unless its current bytes match both the registered digest and an explicitly trusted digest; revocation/removal takes effect immediately and never deletes the source file.
+**Acceptance:** PASSED. The user manually verified unchanged refresh, trust revocation and runtime unload, re-approval and restoration to `Trusted · ready`, and removal without deleting the original source. Focused Python tests passed (90); frontend tests passed (24); the frontend production build passed; GitHub `lint` and `tests` workflows both succeeded for commit `a9408b6078e3868d3596dfba8c6332e337aa95aa`.
 
-### M10.4 — Sandboxed execution and optimizer integration
+### M10.4 — Sandboxed execution and optimizer integration — IN PROGRESS
 
-- Connect Manager state to the Optimization Workspace algorithm selector.
-- Route API v1 and API v2 custom algorithms through the existing Worker execution adapters; no in-Host plugin import fallback.
+- Connect Manager state to the Optimization Workspace algorithm selector and require the Manager catalog to confirm every selected custom revision as trusted and current.
+- Route API v1 and API v2 custom algorithms through the existing Worker execution adapters; no in-Host plugin import fallback. The desktop adapter must refuse in-process plugin restoration or execution even if `WDS_PLUGIN_SANDBOX=0` is present.
+- Revalidate the manifest path, registered SHA-256, current file digest, exact-digest consent, and Worker-backed callable immediately before each desktop optimization run.
 - Preserve Host-owned evaluation, score/feasibility, NFE/simulation counters, constraint policy, progress, cancellation, timeout, and process-tree cleanup.
 - Surface plugin runtime errors as controlled run/history diagnostics.
 - Verify built-in algorithms remain unchanged and continue to run through their existing path.
 
-**Acceptance:** a trusted custom algorithm runs from the desktop through the sandbox; an untrusted, changed, invalid, or removed revision is rejected before execution; forged Worker scores/feasibility cannot affect the Host result.
+**Acceptance:** a trusted custom algorithm runs from the desktop through the sandbox; an untrusted, changed, invalid, or removed revision is rejected before execution; forged Worker scores/feasibility cannot affect the Host result. API v1 and API v2 must both be covered, and built-in algorithms must retain their existing execution path.
 
 ### M10.5 — Packaging, security regression, and Windows stabilization
 

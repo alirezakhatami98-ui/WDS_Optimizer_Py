@@ -13,6 +13,7 @@ export default function OptimizationWorkspacePanel() {
   const selectedAlgorithms = state.algorithmCatalog.filter(item => config.selectedAlgorithms.includes(item.id));
   const canRun = engine.status === "connected" && network.status === "loaded" &&
     Boolean(network.summary) && state.algorithmCatalogStatus === "ready" &&
+    state.algorithmManagerCatalogStatus === "ready" &&
     selectedAlgorithms.length > 0 && selectedAlgorithms.length === config.selectedAlgorithms.length &&
     Boolean(selectedAlgorithm) && config.selectedAlgorithms.includes(config.algorithm) && !busy &&
     config.fixedPipeIds.length < (network.summary?.pipeIds.length ?? 0);
@@ -115,17 +116,18 @@ export default function OptimizationWorkspacePanel() {
           <span>{config.selectedAlgorithms.length} selected</span>
         </div>
         <div className="optimization-algorithm-list">
-          {state.algorithmCatalog.map(algorithm =>
-            <label className="optimization-algorithm-option" key={algorithm.id}>
+          {state.algorithmCatalog.map(algorithm => {
+            const managerEntry = state.algorithmManagerCatalog.find(item => item.id === algorithm.id);
+            return <label className="optimization-algorithm-option" key={algorithm.id}>
               <input
                 type="checkbox"
                 checked={config.selectedAlgorithms.includes(algorithm.id)}
                 onChange={event => toggleAlgorithm(algorithm.id, event.target.checked)}
                 disabled={busy || state.algorithmCatalogStatus !== "ready"}
               />
-              <span><b>{algorithm.display_name}</b><small>{algorithm.id}</small></span>
-            </label>
-          )}
+              <span><b>{algorithm.display_name}</b><small>{algorithm.id} · {managerEntry?.kind === "custom" ? "Custom · API v" + algorithm.api_version + " · Trusted" : "Built-in"}</small></span>
+            </label>;
+          })}
           {state.algorithmCatalog.length === 0 && <small className="muted">No algorithms are available in the active Python registry.</small>}
         </div>
         <small className="optimization-help">

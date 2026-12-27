@@ -800,6 +800,7 @@ def test_decode_accepts_algorithm_manager_catalog_request():
 
 def test_algorithm_manager_catalog_reports_manifest_lifecycle_without_importing_plugins(
         tmp_path, monkeypatch):
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
     import hashlib
     from wds_optimizer import plugins
     from wds_optimizer.algorithms import registry
@@ -880,6 +881,7 @@ def test_algorithm_manager_catalog_reports_manifest_lifecycle_without_importing_
 
 def test_algorithm_manager_catalog_marks_trusted_but_unrestored_plugin_invalid(
         tmp_path, monkeypatch):
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
     import hashlib
     from wds_optimizer import plugins
     from wds_optimizer.algorithms import registry
@@ -1228,3 +1230,156 @@ def test_manager_lifecycle_rejects_stale_registered_digest(monkeypatch):
     assert emitted[0][0] == "error"
     assert emitted[0][1] == "stale-request"
     assert "revision changed" in emitted[0][2]["message"]
+
+
+
+def test_desktop_plugin_restore_skips_in_process_fallback_when_sandbox_is_disabled(
+        monkeypatch):
+    from wds_optimizer import plugins
+    from wds_optimizer.desktop_adapter import _restore_desktop_plugins
+
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "0")
+    monkeypatch.setattr(
+        plugins, "restore_registered_plugins",
+        lambda **_kwargs: pytest.fail("desktop must not restore plugins in-process"),
+    )
+
+    warnings = _restore_desktop_plugins()
+
+    assert len(warnings) == 1
+    assert "Worker sandbox" in warnings[0]
+    assert "WDS_PLUGIN_SANDBOX=0" in warnings[0]
+
+
+def test_desktop_custom_algorithm_selection_rejects_disabled_sandbox(monkeypatch):
+    from wds_optimizer.desktop_adapter import (
+        ProtocolError, _validate_desktop_plugin_selection,
+    )
+
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "0")
+    with pytest.raises(ProtocolError, match="Worker sandbox execution is disabled"):
+        _validate_desktop_plugin_selection(["CustomAlgo"])
+
+
+def test_desktop_custom_algorithm_selection_requires_registered_trusted_worker(
+        tmp_path, monkeypatch):
+    import hashlib
+    from wds_optimizer.algorithms import registry
+    from wds_optimizer.desktop_adapter import _validate_desktop_plugin_selection
+    from wds_optimizer.plugin_manifest import register_plugin_source
+    from wds_optimizer.plugin_sandbox.consent import ConsentStore
+
+    data_dir = tmp_path / "user-data"
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
+    monkeypatch.delenv("WDS_OPTIMIZER_DISABLE_PLUGINS", raising=False)
+
+    source = tmp_path / "custom.py"
+    source.write_text("# trusted custom algorithm\\n", encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    register_plugin_source(
+        source,
+        metadata={"short_id": "CustomAlgo", "api_version": 1},
+        sha256=digest,
+    )
+    ConsentStore(data_dir).trust(digest, source.name)
+
+    def worker_run(*_args, **_kwargs):
+        return None
+
+    worker_run._wds_sandboxed = True
+    worker_run._wds_plugin_path = str(source.resolve())
+    worker_run._wds_sha256 = digest
+    monkeypatch.setattr(
+        registry, "ALGORITHM_REGISTRY",
+        {"CustomAlgo": {
+            "run": worker_run,
+            "meta": {"short_id": "CustomAlgo", "api_version": 1},
+        }},
+    )
+
+    _validate_desktop_plugin_selection(["CustomAlgo"])
+
+
+def test_desktop_custom_algorithm_selection_rejects_changed_source(
+        tmp_path, monkeypatch):
+    import hashlib
+    from wds_optimizer.algorithms import registry
+    from wds_optimizer.desktop_adapter import (
+        ProtocolError, _validate_desktop_plugin_selection,
+    )
+    from wds_optimizer.plugin_manifest import register_plugin_source
+    from wds_optimizer.plugin_sandbox.consent import ConsentStore
+
+    data_dir = tmp_path / "user-data"
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
+    monkeypatch.delenv("WDS_OPTIMIZER_DISABLE_PLUGINS", raising=False)
+
+    source = tmp_path / "custom.py"
+    source.write_text("# approved revision\\n", encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    register_plugin_source(
+        source,
+        metadata={"short_id": "CustomAlgo", "api_version": 1},
+        sha256=digest,
+    )
+    ConsentStore(data_dir).trust(digest, source.name)
+    source.write_text("# changed after approval\\n", encoding="utf-8")
+
+    def worker_run(*_args, **_kwargs):
+        return None
+
+    worker_run._wds_sandboxed = True
+    worker_run._wds_plugin_path = str(source.resolve())
+    worker_run._wds_sha256 = digest
+    monkeypatch.setattr(
+        registry, "ALGORITHM_REGISTRY",
+        {"CustomAlgo": {
+            "run": worker_run,
+            "meta": {"short_id": "CustomAlgo", "api_version": 1},
+        }},
+    )
+
+    with pytest.raises(ProtocolError, match="source changed after trust approval"):
+        _validate_desktop_plugin_selection(["CustomAlgo"])
+
+
+def test_desktop_custom_algorithm_selection_rejects_in_process_callable(
+        tmp_path, monkeypatch):
+    import hashlib
+    from wds_optimizer.algorithms import registry
+    from wds_optimizer.desktop_adapter import (
+        ProtocolError, _validate_desktop_plugin_selection,
+    )
+    from wds_optimizer.plugin_manifest import register_plugin_source
+    from wds_optimizer.plugin_sandbox.consent import ConsentStore
+
+    data_dir = tmp_path / "user-data"
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
+    monkeypatch.delenv("WDS_OPTIMIZER_DISABLE_PLUGINS", raising=False)
+
+    source = tmp_path / "custom.py"
+    source.write_text("# trusted custom algorithm\\n", encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    register_plugin_source(
+        source,
+        metadata={"short_id": "CustomAlgo", "api_version": 1},
+        sha256=digest,
+    )
+    ConsentStore(data_dir).trust(digest, source.name)
+
+    def local_run(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(
+        registry, "ALGORITHM_REGISTRY",
+        {"CustomAlgo": {
+            "run": local_run,
+            "meta": {"short_id": "CustomAlgo", "api_version": 1},
+        }},
+    )
+
+    with pytest.raises(ProtocolError, match="not configured to run in the Worker"):
+        _validate_desktop_plugin_selection(["CustomAlgo"])
