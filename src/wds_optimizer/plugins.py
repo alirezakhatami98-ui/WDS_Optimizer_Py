@@ -694,24 +694,35 @@ def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
     return report
 
 
-def remove_registered_plugin(path: str | Path) -> bool:
-    """Unregister a custom plugin without deleting or changing its file."""
+def revoke_registered_plugin(path: str | Path) -> bool:
+    """Revoke consent for the registered digest and unload its runtime entry.
+
+    The manifest digest is authoritative here. The source may have changed
+    since registration, so revoking the current file hash would risk leaving
+    the approved registered revision trusted.
+    """
     source = Path(path).expanduser().resolve()
-    try:
-        entries = list_registered_plugins()
-    except PluginManifestError:
-        raise
-    entry = next(
-        (item for item in entries
-         if Path(item["source_path"]).resolve() == source),
-        None,
-    )
+    entry = get_registered_plugin(source)
     if entry is None:
         return False
-    sid = entry["short_id"]
-    if sid in _PLUGIN_SHORT_IDS:
-        ALGORITHM_REGISTRY.pop(sid, None)
-        _PLUGIN_SHORT_IDS.discard(sid)
+    ConsentStore(_state_dir()).revoke(entry["sha256"])
+    _unload_registered_plugin(entry["short_id"])
+    return True
+
+
+def remove_registered_plugin(path: str | Path) -> bool:
+    """Revoke, unload, and unregister without deleting or changing the source.
+
+    Consent is revoked for the exact digest stored in the manifest, not the
+    possibly changed bytes currently present at the original path. If the
+    manifest removal fails, the plugin remains safely untrusted and unloaded.
+    """
+    source = Path(path).expanduser().resolve()
+    entry = get_registered_plugin(source)
+    if entry is None:
+        return False
+    ConsentStore(_state_dir()).revoke(entry["sha256"])
+    _unload_registered_plugin(entry["short_id"])
     return unregister_plugin_source(source)
 
 

@@ -347,3 +347,67 @@ def test_changed_revision_requires_explicit_approval_after_refresh(
     assert approved.status == "loaded"
     assert plugins.is_plugin_trusted(source)
     assert "RegisteredAlgo" in ALGORITHM_REGISTRY
+
+
+
+def test_revoke_uses_registered_digest_when_source_has_changed(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "revoke-changed.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    registered = plugins.register_plugin(source)
+    assert registered.status == "pending"
+    assert plugins.approve_registered_plugin(source).status == "loaded"
+    registered_sha = plugins.list_registered_plugins()[0]["sha256"]
+
+    source.write_text(SOURCE + "\\n# changed after approval\\n", encoding="utf-8")
+    changed_sha = plugins.file_sha256(source)
+    assert changed_sha != registered_sha
+
+    assert plugins.revoke_registered_plugin(source) is True
+    from wds_optimizer.plugin_sandbox.consent import ConsentStore
+    store = ConsentStore(plugins._state_dir())
+    assert not store.is_trusted(registered_sha)
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+    assert plugins.list_registered_plugins()[0]["sha256"] == registered_sha
+
+
+def test_remove_revokes_registered_digest_and_unloads_without_touching_source(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "remove-approved.py"
+    original = SOURCE.encode("utf-8")
+    source.write_bytes(original)
+    registered = plugins.register_plugin(source)
+    assert registered.status == "pending"
+    assert plugins.approve_registered_plugin(source).status == "loaded"
+
+    assert plugins.remove_registered_plugin(source) is True
+
+    from wds_optimizer.plugin_sandbox.consent import ConsentStore
+    assert not ConsentStore(plugins._state_dir()).is_trusted(registered.sha256)
+    assert plugins.list_registered_plugins() == []
+    assert "RegisteredAlgo" not in ALGORITHM_REGISTRY
+    assert source.read_bytes() == original
+
+
+def test_remove_revokes_registered_digest_not_changed_file_digest(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "remove-changed.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    registered = plugins.register_plugin(source)
+    assert registered.status == "pending"
+    plugins.trust_plugin(source, expected_sha256=registered.sha256)
+
+    source.write_text(SOURCE + "\\n# changed bytes\\n", encoding="utf-8")
+    changed_sha = plugins.file_sha256(source)
+    assert plugins.is_plugin_trusted(source) is False
+
+    assert plugins.remove_registered_plugin(source) is True
+
+    from wds_optimizer.plugin_sandbox.consent import ConsentStore
+    store = ConsentStore(plugins._state_dir())
+    assert not store.is_trusted(registered.sha256)
+    assert not store.is_trusted(changed_sha)
+    assert source.read_text(encoding="utf-8") == SOURCE + "\\n# changed bytes\\n"
