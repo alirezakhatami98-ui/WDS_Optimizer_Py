@@ -142,3 +142,44 @@ def test_adapter_live_export_reports_missing_result_without_creating_file(tmp_pa
     assert not destination.exists()
     assert emitted[0][0] == "error"
     assert "No current live experiment" in emitted[0][2]["message"]
+
+
+def test_adapter_restores_historical_snapshot_before_export(tmp_path, monkeypatch):
+    from wds_optimizer import desktop_adapter
+    from wds_optimizer import persistence
+    from wds_optimizer.api import OptimizationResult
+    from wds_optimizer.persistence import desktop_archive, snapshot
+
+    archive = {"id": "history-1", "snapshot": {"version": "0.4.0"}}
+    class Store:
+        def get_archive(self, archive_id):
+            assert archive_id == "history-1"
+            return archive
+
+    adapter = Adapter()
+    adapter._archive_store = lambda: Store()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+    restored = SimpleNamespace(runs={"GA": []})
+    monkeypatch.setattr(desktop_archive, "validate_archive", lambda value: value)
+    monkeypatch.setattr(desktop_archive, "decode_snapshot_nonfinite_floats", lambda value: value)
+    monkeypatch.setattr(snapshot, "restore_experiment", lambda value: restored)
+    monkeypatch.setattr(desktop_adapter, "_build_desktop_result_dto_from_archive", lambda value: {})
+    monkeypatch.setattr(
+        OptimizationResult, "to_excel",
+        lambda exporter: b"restored:" + str(exporter.experiment is restored).encode("ascii"),
+    )
+
+    destination = tmp_path / "historical.xlsx"
+    adapter._dispatch_history(
+        "export-history-1", "export_result",
+        {"archive_id": "history-1", "format": "xlsx", "path": str(destination)},
+    )
+
+    assert destination.read_bytes() == b"restored:True"
+    assert emitted == [(
+        "result_exported", "export-history-1",
+        {"format": "xlsx", "file_name": "historical.xlsx", "archive_id": "history-1"},
+    )]
