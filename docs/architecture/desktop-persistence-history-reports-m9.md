@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** SQLite storage, automatic result-bearing experiment archiving, History panel management, isolated historical-result restoration, and native-dialog portable snapshot import/export are implemented. Portable files retain the versioned Python snapshot as their root document and carry archive provenance in a reserved desktop metadata extension. Import validates the snapshot through the authoritative Python restoration/DTO path before inserting it into local history. Local regression and Windows UI validation for portable snapshots are pending.
+**Status:** M9.1–M9.3 are implemented and locally validated. M9.4.1 CSV/XLSX export is implemented for live and historical experiments; focused regression and Windows UI validation are pending. ZIP reproducibility reports remain in M9.4.2.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -94,13 +94,13 @@ Acceptance: save → close app → open snapshot restores the same inspectable s
 
 **Goal:** Expose the existing Python export formats from the desktop.
 
-- [ ] Export all runs to CSV.
-- [ ] Export summary and per-algorithm sheets to XLSX.
+- [x] Export all recorded runs to UTF-8-with-BOM CSV, including fixed headers for empty experiments and explicit missing/non-finite values.
+- [x] Export a Summary sheet and one safely named, collision-resistant worksheet per algorithm to XLSX.
 - [ ] Generate the existing ZIP report with figures and data when the reporting extra is installed.
 - [ ] Make report availability discoverable and provide a clear diagnostic when Matplotlib is unavailable.
-- [ ] Ensure exports can target a historical experiment, not only the current live run.
-- [ ] Use native save dialogs, safe filenames, and atomic writes.
-- [ ] Test exported files for non-empty content, expected members/sheets/columns, Unicode paths, and failure cleanup.
+- [x] Ensure CSV/XLSX exports can target either the current live result or a historical experiment restored from its Python snapshot.
+- [x] Use native save dialogs, safe filenames, temporary sibling files, and atomic no-overwrite creation.
+- [ ] Test exported files for expected sheets/columns, Unicode paths, and failure cleanup on Windows.
 
 Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the full ZIP report for a selected historical or current experiment.
 
@@ -160,3 +160,11 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 - Import accepts supported Python snapshot versions 0.3.0 and 0.4.0. It validates metadata consistency and runs the same Python restoration/DTO validation used by History before committing the archive to SQLite. Duplicate experiment IDs are rejected; imports never overwrite an existing history entry.
 - Export uses an atomic no-overwrite write. If the chosen destination already exists, the operation fails without changing that file; choose a new filename to export.
 - When importing a legacy snapshot without the desktop provenance extension, archive metadata is derived from its Python experiment/result sections. Missing embedded inputs remain unavailable; the application does not search old absolute paths or substitute local files.
+
+### M9.4.1 — Tabular export implementation notes
+- Results Analysis exposes CSV and XLSX export for the live experiment and for the currently opened historical experiment. History details also exposes CSV/XLSX export for any archived snapshot.
+- The Python adapter remains the export boundary. Live exports use the in-memory authoritative `OptimizationResult`; historical exports validate and restore the versioned Python snapshot and pass its `ExperimentResult` to the existing Python exporters. The frontend DTO is never used to reconstruct tabular scientific data.
+- CSV includes every recorded run, a stable header even when there are no run records, UTF-8 with BOM for Excel Unicode compatibility, status, feasibility, cost, NFE, hydraulic simulation count, elapsed time, NFE-to-best, seed, and error text. Missing/non-finite cost and time values remain empty rather than becoming zero.
+- XLSX includes a Summary sheet plus a per-algorithm run sheet. Worksheet names are sanitized to Excel's character/length constraints and made unique after sanitization.
+- Export files are written through a temporary file in the selected destination folder and atomically linked into place. Existing destinations are never overwritten; the user must choose a new filename.
+- ZIP report generation is deliberately deferred to M9.4.2. Historical ZIP reports require a separate input-provenance design because the existing report builder expects filesystem input paths and must not silently use stale absolute paths.
