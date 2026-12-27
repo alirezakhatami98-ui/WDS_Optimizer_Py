@@ -196,6 +196,11 @@ export default function ResultsAnalysisPanel() {
   const selectedRun = runs.find(run => run.id === selectedResultRunId) ?? null;
 
   useEffect(() => {
+    if (!connected) {
+      setReportAvailable(null);
+      reportCapabilityRequestRef.current = null;
+      return;
+    }
     let active = true;
     let unlisten: (() => void) | null = null;
     void subscribeAdapter((message: AdapterMessage) => {
@@ -218,31 +223,21 @@ export default function ResultsAnalysisPanel() {
         setExportMessage(String(message.payload.message ?? "Export failed."));
       }
     }).then(stop => {
-      if (active) unlisten = stop;
-      else stop();
+      if (active) {
+        unlisten = stop;
+        const capabilityRequestId = crypto.randomUUID();
+        reportCapabilityRequestRef.current = capabilityRequestId;
+        void sendAdapterMessage("get_report_capability", {}, capabilityRequestId).catch(() => {
+          if (reportCapabilityRequestRef.current === capabilityRequestId) {
+            reportCapabilityRequestRef.current = null;
+            setReportAvailable(false);
+          }
+        });
+      } else stop();
     }).catch(reason => {
       if (active) setExportMessage(reason instanceof Error ? reason.message : "Could not subscribe to export events.");
     });
     return () => { active = false; unlisten?.(); };
-  }, []);
-
-  useEffect(() => {
-    if (!connected) {
-      setReportAvailable(null);
-      reportCapabilityRequestRef.current = null;
-      return;
-    }
-    const requestId = crypto.randomUUID();
-    reportCapabilityRequestRef.current = requestId;
-    void sendAdapterMessage("get_report_capability", {}, requestId).catch(() => {
-      if (reportCapabilityRequestRef.current === requestId) {
-        reportCapabilityRequestRef.current = null;
-        setReportAvailable(false);
-      }
-    });
-    return () => {
-      if (reportCapabilityRequestRef.current === requestId) reportCapabilityRequestRef.current = null;
-    };
   }, [connected]);
 
   const exportTabular = async (format: "csv" | "xlsx") => {
