@@ -434,3 +434,32 @@ def test_refresh_rejects_stale_registered_digest_without_inspecting(
     assert result.status == "failed"
     assert "registered revision changed" in result.error
     assert plugins.list_registered_plugins()[0]["sha256"] == registered_sha
+
+
+
+def test_approval_rejects_stale_manifest_digest_before_recording_consent(
+        plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "approve-stale.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+
+    result = plugins.approve_registered_plugin(
+        source, expected_sha256="0" * 64
+    )
+
+    assert result.status == "pending"
+    assert "registered revision changed" in result.error
+    assert not plugins.is_plugin_trusted(source)
+
+
+def test_revoke_rejects_stale_manifest_digest(plugin_env, monkeypatch):
+    _fake_inspection(monkeypatch)
+    source = plugin_env / "revoke-stale.py"
+    source.write_text(SOURCE, encoding="utf-8")
+    assert plugins.register_plugin(source).status == "pending"
+
+    with pytest.raises(ValueError, match="revision changed"):
+        plugins.revoke_registered_plugin(source, expected_sha256="0" * 64)
+
+    assert plugins.list_registered_plugins()[0]["sha256"] == plugins.file_sha256(source)

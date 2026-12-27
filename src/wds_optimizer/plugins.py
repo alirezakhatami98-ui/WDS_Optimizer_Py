@@ -724,8 +724,10 @@ def revoke_registered_plugin(
         return False
     if expected_sha256 is not None and entry["sha256"] != expected_sha256:
         raise ValueError("The registered plugin revision changed; reload before revoking.")
-    ConsentStore(_state_dir()).revoke(entry["sha256"])
+    # Unload first so a consent-store write failure cannot leave the
+    # already-running plugin callable active in this process.
     _unload_registered_plugin(entry["short_id"])
+    ConsentStore(_state_dir()).revoke(entry["sha256"])
     return True
 
 
@@ -744,8 +746,9 @@ def remove_registered_plugin(
         return False
     if expected_sha256 is not None and entry["sha256"] != expected_sha256:
         raise ValueError("The registered plugin revision changed; reload before removing.")
-    ConsentStore(_state_dir()).revoke(entry["sha256"])
+    # Runtime removal is immediate even if persistence subsequently fails.
     _unload_registered_plugin(entry["short_id"])
+    ConsentStore(_state_dir()).revoke(entry["sha256"])
     return unregister_plugin_source(source)
 
 
