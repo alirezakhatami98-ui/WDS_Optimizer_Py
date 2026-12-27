@@ -1279,7 +1279,13 @@ def test_desktop_custom_algorithm_selection_requires_registered_trusted_worker(
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     register_plugin_source(
         source,
-        metadata={"short_id": "CustomAlgo", "api_version": 1},
+        metadata={
+            "short_id": "CustomAlgo",
+            "display_name": "Custom algorithm",
+            "description": "Test plugin for desktop Worker validation.",
+            "api_version": 1,
+            "params": [],
+        },
         sha256=digest,
     )
     ConsentStore(data_dir).trust(digest, source.name)
@@ -1321,7 +1327,13 @@ def test_desktop_custom_algorithm_selection_rejects_changed_source(
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     register_plugin_source(
         source,
-        metadata={"short_id": "CustomAlgo", "api_version": 1},
+        metadata={
+            "short_id": "CustomAlgo",
+            "display_name": "Custom algorithm",
+            "description": "Test plugin for desktop Worker validation.",
+            "api_version": 1,
+            "params": [],
+        },
         sha256=digest,
     )
     ConsentStore(data_dir).trust(digest, source.name)
@@ -1365,7 +1377,13 @@ def test_desktop_custom_algorithm_selection_rejects_in_process_callable(
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     register_plugin_source(
         source,
-        metadata={"short_id": "CustomAlgo", "api_version": 1},
+        metadata={
+            "short_id": "CustomAlgo",
+            "display_name": "Custom algorithm",
+            "description": "Test plugin for desktop Worker validation.",
+            "api_version": 1,
+            "params": [],
+        },
         sha256=digest,
     )
     ConsentStore(data_dir).trust(digest, source.name)
@@ -1415,7 +1433,13 @@ def test_desktop_custom_algorithm_selection_rejects_revoked_consent(
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     register_plugin_source(
         source,
-        metadata={"short_id": "CustomAlgo", "api_version": 1},
+        metadata={
+            "short_id": "CustomAlgo",
+            "display_name": "Custom algorithm",
+            "description": "Test plugin for desktop Worker validation.",
+            "api_version": 1,
+            "params": [],
+        },
         sha256=digest,
     )
 
