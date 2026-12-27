@@ -530,9 +530,7 @@ def _build_reproducibility_report_zip(
 ) -> bytes:
     """Build a ZIP report exclusively from the snapshot's embedded inputs."""
     import numpy as np
-    from wds_optimizer.experiments.runner import ExperimentResult
     from wds_optimizer.persistence.snapshot import restore_experiment
-    from wds_optimizer.reporting.report import build_report_zip
 
     if not isinstance(snapshot, dict):
         raise ProtocolError("The experiment snapshot is not a valid object.")
@@ -595,6 +593,14 @@ def _build_reproducibility_report_zip(
         raise
     except Exception as exc:
         raise ProtocolError(f"Experiment snapshot cannot produce a ZIP report: {exc}") from exc
+
+    try:
+        from wds_optimizer.reporting.report import build_report_zip
+    except ImportError as exc:
+        raise ProtocolError(
+            "ZIP report generation requires Matplotlib. Install the optional "
+            "report dependency with: pip install wds-optimizer[report]."
+        ) from exc
 
     # Use private temporary files populated from the embedded snapshot. Never
     # resolve or read the original absolute paths stored in the experiment.
