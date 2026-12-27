@@ -1082,3 +1082,112 @@ def test_manager_registration_uses_worker_metadata_without_reinspection(
     assert entries[0]["sha256"] == digest
     assert not plugins.is_plugin_trusted(source)
     assert source.read_text(encoding="utf-8") == "# inspected source\\n"
+
+
+def test_manager_registration_updates_existing_path_to_new_revision(
+        tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from wds_optimizer import plugins
+    from wds_optimizer.plugin_manifest import (
+        list_registered_plugins, register_plugin_source,
+    )
+
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "user-data"))
+    source = tmp_path / "sample_plugin.py"
+    source.write_text("# original revision\\n", encoding="utf-8")
+    old_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    original_metadata = {
+        "short_id": "MyRandomSearch",
+        "display_name": "My Random Search",
+        "description": "Original description.",
+        "api_version": 1,
+        "params": [],
+    }
+    register_plugin_source(
+        source, metadata=original_metadata, sha256=old_digest,
+    )
+
+    source.write_text("# updated revision\\n", encoding="utf-8")
+    new_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    updated_metadata = {
+        **original_metadata,
+        "description": "Updated description.",
+    }
+    monkeypatch.setattr(
+        plugins, "inspect_plugin_file",
+        lambda path: SimpleNamespace(
+            status="inspected", error="", sha256=new_digest,
+            metadata=updated_metadata,
+        ),
+    )
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._dispatch({
+        "request_id": "inspect-existing", "type": "inspect_plugin_source",
+        "payload": {"path": str(source)},
+    })
+    inspection_id = emitted[-1][2]["inspection_id"]
+    adapter._dispatch({
+        "request_id": "refresh-existing", "type": "register_inspected_plugin",
+        "payload": {"inspection_id": inspection_id},
+    })
+
+    assert emitted[-1][0:2] == ("plugin_source_registered", "refresh-existing")
+    assert emitted[-1][2]["status"] == "pending_trust"
+    assert "separate trust approval" in emitted[-1][2]["message"]
+    entries = list_registered_plugins()
+    assert len(entries) == 1
+    assert entries[0]["source_path"] == str(source.resolve())
+    assert entries[0]["short_id"] == "MyRandomSearch"
+    assert entries[0]["sha256"] == new_digest
+    assert entries[0]["metadata_snapshot"] == updated_metadata
+    assert not plugins.is_plugin_trusted(source)
+    assert source.read_text(encoding="utf-8") == "# updated revision\\n"
+
+
+def test_manager_registration_same_revision_is_idempotent(
+        tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    from wds_optimizer import plugins
+    from wds_optimizer.plugin_manifest import (
+        list_registered_plugins, register_plugin_source,
+    )
+
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "user-data"))
+    source = tmp_path / "sample_plugin.py"
+    source.write_text("# same revision\\n", encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    metadata = {
+        "short_id": "MyRandomSearch",
+        "display_name": "My Random Search",
+        "description": "Same revision.",
+        "api_version": 1,
+        "params": [],
+    }
+    original = register_plugin_source(source, metadata=metadata, sha256=digest)
+    monkeypatch.setattr(
+        plugins, "inspect_plugin_file",
+        lambda path: SimpleNamespace(
+            status="inspected", error="", sha256=digest, metadata=metadata,
+        ),
+    )
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+    adapter._dispatch({
+        "request_id": "inspect-same", "type": "inspect_plugin_source",
+        "payload": {"path": str(source)},
+    })
+    inspection_id = emitted[-1][2]["inspection_id"]
+    adapter._dispatch({
+        "request_id": "register-same", "type": "register_inspected_plugin",
+        "payload": {"inspection_id": inspection_id},
+    })
+
+    assert emitted[-1][0:2] == ("plugin_source_registered", "register-same")
+    assert emitted[-1][2]["status"] == "unchanged"
+    assert list_registered_plugins() == [original]

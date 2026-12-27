@@ -35,6 +35,11 @@ export default function AlgorithmManagerPanel() {
   const { state } = useAppState();
   const entries = state.algorithmManagerCatalog;
   const connected = state.engine.status === "connected";
+  const normalizedSelectedPath = selectedPath.replace(/\\/g, "/").toLowerCase();
+  const selectedRegistration = entries.find(item =>
+    item.kind === "custom" &&
+    (item.source_path ?? "").replace(/\\/g, "/").toLowerCase() === normalizedSelectedPath
+  );
   const [selectedPath, setSelectedPath] = useState("");
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [sourceText, setSourceText] = useState("");
@@ -93,7 +98,11 @@ export default function AlgorithmManagerPanel() {
         setSourceText("");
         setSelectedPath("");
         setError(null);
-        setNotice("Source registered. Execution remains disabled until this exact revision is explicitly trusted.");
+        setNotice(
+          typeof message.payload.message === "string"
+            ? message.payload.message
+            : "Registration saved. Execution still requires explicit trust."
+        );
       } else if (message.type === "error") {
         requestRef.current = null;
         setBusy(null);
@@ -199,7 +208,11 @@ export default function AlgorithmManagerPanel() {
           {busy === "inspect" ? "Inspecting in Worker…" : "Inspect source"}
         </button>
         <button type="button" onClick={() => void registerSource()} disabled={!connected || !inspection || busy !== null}>
-          {busy === "register" ? "Registering…" : "Register inspected source"}
+          {busy === "register"
+            ? "Saving registration…"
+            : selectedRegistration
+              ? "Update existing registration"
+              : "Register inspected source"}
         </button>
       </div>
       {inspection && <div className="algorithm-manager-inspection-result">

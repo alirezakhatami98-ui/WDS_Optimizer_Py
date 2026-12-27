@@ -66,6 +66,9 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
   entries received over IPC before storing them.
 - M10.2 now adds native `.py` selection, Worker-backed inspection, a read-only
   source view, and registration through a process-local inspection capability.
+  Re-registering an existing path updates its SHA-256 and metadata with a
+  compare-and-swap check; changed revisions do not inherit old trust. Repeating
+  registration for identical bytes is an idempotent no-op preserving trust.
   The capability binds the original absolute path, validated metadata, and
   SHA-256; registration rechecks the exact bytes and does not re-import the
   module. Source files are limited to 2 MiB for inspection/viewing. Removing a registration must

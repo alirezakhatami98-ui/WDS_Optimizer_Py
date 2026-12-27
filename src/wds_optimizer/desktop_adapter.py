@@ -893,7 +893,10 @@ class Adapter:
             return
 
         from wds_optimizer.plugins import MAX_PLUGIN_SOURCE_BYTES
-        from wds_optimizer.plugin_manifest import register_plugin_source
+        from wds_optimizer.plugin_manifest import (
+            get_registered_plugin, register_plugin_source,
+            update_registered_plugin_source,
+        )
 
         source = Path(inspected["source_path"])
         try:
@@ -908,11 +911,41 @@ class Adapter:
             if digest != inspected["sha256"]:
                 self._manager_inspections.pop(inspection_id, None)
                 raise ValueError("Source changed after inspection. Inspect the current revision before registering.")
-            entry = register_plugin_source(
-                source,
-                metadata=inspected["metadata"],
-                sha256=inspected["sha256"],
-            )
+            existing = get_registered_plugin(source)
+            if existing is None:
+                entry = register_plugin_source(
+                    source,
+                    metadata=inspected["metadata"],
+                    sha256=inspected["sha256"],
+                )
+                registration_status = "pending_trust"
+                message = (
+                    "Source registered. Registration does not approve execution."
+                )
+            elif existing["sha256"] == inspected["sha256"]:
+                # Re-registering the exact same bytes is an idempotent no-op.
+                # In particular, do not erase or alter an existing trust decision.
+                entry = existing
+                registration_status = "unchanged"
+                message = (
+                    "This exact source revision is already registered. "
+                    "Its existing trust state was preserved."
+                )
+            else:
+                # Refresh the manifest revision with compare-and-swap semantics.
+                # The new digest has no inherited approval: consent remains bound
+                # to the old digest and the catalog will show Pending Trust.
+                entry = update_registered_plugin_source(
+                    source,
+                    metadata=inspected["metadata"],
+                    sha256=inspected["sha256"],
+                    expected_old_sha256=existing["sha256"],
+                )
+                registration_status = "pending_trust"
+                message = (
+                    "Registration updated to the inspected source revision. "
+                    "The new revision requires a separate trust approval."
+                )
         except Exception as exc:
             self._error(request_id, "PLUGIN_REGISTRATION_FAILED", str(exc))
             return
@@ -922,8 +955,8 @@ class Adapter:
             "id": entry["short_id"],
             "source_path": entry["source_path"],
             "sha256": entry["sha256"],
-            "status": "pending_trust",
-            "message": "Source registered. Registration does not approve execution.",
+            "status": registration_status,
+            "message": message,
         })
 
     def _algorithm_manager_catalog(self, request_id: str) -> None:
