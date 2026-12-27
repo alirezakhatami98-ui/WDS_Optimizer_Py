@@ -35,17 +35,17 @@ export default function AlgorithmManagerPanel() {
   const { state } = useAppState();
   const entries = state.algorithmManagerCatalog;
   const connected = state.engine.status === "connected";
-  const normalizedSelectedPath = selectedPath.replace(/\\/g, "/").toLowerCase();
-  const selectedRegistration = entries.find(item =>
-    item.kind === "custom" &&
-    (item.source_path ?? "").replace(/\\/g, "/").toLowerCase() === normalizedSelectedPath
-  );
   const [selectedPath, setSelectedPath] = useState("");
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [sourceText, setSourceText] = useState("");
   const [busy, setBusy] = useState<"inspect" | "register" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const normalizedSelectedPath = selectedPath.replace(/\\/g, "/").toLowerCase();
+  const selectedRegistration = entries.find(item =>
+    item.kind === "custom" &&
+    (item.source_path ?? "").replace(/\\/g, "/").toLowerCase() === normalizedSelectedPath
+  );
   const requestRef = useRef<string | null>(null);
 
   const counts = useMemo(() => ({
