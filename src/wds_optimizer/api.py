@@ -608,7 +608,7 @@ class OptimizationResult:
                     "Error": r.error_message,
                 } for r in runs]
                 # Excel limits sheet names to 31 chars and forbids []:*?/\\.
-base = re.sub(r"[\\[\\]:*?/\\\\]", "_", f"{algo}_runs").strip("'")[:31]
+                base = re.sub(r"[\[\]:*?/\\]", "_", f"{algo}_runs").strip("'")[:31]
                 base = base or "algorithm_runs"
                 sheet_name = base
                 suffix = 2
