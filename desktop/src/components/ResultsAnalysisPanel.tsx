@@ -1,4 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { sendAdapterMessage, subscribeAdapter, type AdapterMessage } from "../services/pythonBridge";
 import { matchesResultFilter, parseResultFilter, resultFilterSuggestions } from "./resultRunFilter";
 import { buildConvergencePath, finiteConvergenceValues, isolatedConvergenceSamples } from "./convergenceChart.mjs";
 import EngineeringResultsPanel from "./EngineeringResultsPanel";
@@ -184,8 +186,62 @@ export default function ResultsAnalysisPanel() {
   const filterInput = useRef<HTMLInputElement>(null);
   const [sortKey, setSortKey] = useState<SortKey>("run_index");
   const [sortAscending, setSortAscending] = useState(true);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const exportRequestRef = useRef<string | null>(null);
+  const connected = state.engine.status === "connected";
   const runs = result?.runs ?? [];
   const selectedRun = runs.find(run => run.id === selectedResultRunId) ?? null;
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void subscribeAdapter((message: AdapterMessage) => {
+      if (!active || message.request_id !== exportRequestRef.current) return;
+      if (message.type === "result_exported") {
+        exportRequestRef.current = null;
+        setExportBusy(false);
+        setExportMessage(`${String(message.payload.format ?? "File").toUpperCase()} exported: ${String(message.payload.file_name ?? "file")}`);
+      } else if (message.type === "error") {
+        exportRequestRef.current = null;
+        setExportBusy(false);
+        setExportMessage(String(message.payload.message ?? "Export failed."));
+      }
+    }).then(stop => {
+      if (active) unlisten = stop;
+      else stop();
+    }).catch(reason => {
+      if (active) setExportMessage(reason instanceof Error ? reason.message : "Could not subscribe to export events.");
+    });
+    return () => { active = false; unlisten?.(); };
+  }, []);
+
+  const exportTabular = async (format: "csv" | "xlsx") => {
+    if (!connected || exportBusy || !result) return;
+    const label = isHistorical ? state.historicalResult!.archive.name : result.experiment.algorithms.join("_") || "experiment";
+    const safeName = label.replace(/[<>:"\\/|?*]/g, "-").trim().slice(0, 100) || "experiment";
+    try {
+      const destination = await saveDialog({
+        title: `Export ${format.toUpperCase()}`,
+        defaultPath: `${safeName}.${format}`,
+        filters: [{ name: format.toUpperCase(), extensions: [format] }],
+      });
+      if (!destination) return;
+      const requestId = crypto.randomUUID();
+      exportRequestRef.current = requestId;
+      setExportBusy(true);
+      setExportMessage(null);
+      await sendAdapterMessage("export_result", {
+        ...(isHistorical ? { archive_id: state.historicalResult!.archive.id } : {}),
+        format,
+        path: destination,
+      }, requestId);
+    } catch (reason) {
+      exportRequestRef.current = null;
+      setExportBusy(false);
+      setExportMessage(reason instanceof Error ? reason.message : "Could not start export.");
+    }
+  };
 
   const counts = useMemo(() => {
     const initial: Record<StatusGroup, number> = {
@@ -259,8 +315,17 @@ export default function ResultsAnalysisPanel() {
       <div><div className="eyebrow">M8 · RESULTS</div><h2>Results &amp; Analysis</h2>
         <p title={result.experiment.id}>{result.experiment.algorithms.join(", ") || "Experiment"} · {new Date(result.experiment.timestamp).toLocaleString()}</p>
       </div>
-      <span className="results-state">{isHistorical ? "Historical · read-only" : state.optimization.status}</span>
+      <div className="results-header-actions">
+        <span className="results-state">{isHistorical ? "Historical · read-only" : state.optimization.status}</span>
+        <button type="button" onClick={() => void exportTabular("csv")} disabled={!connected || exportBusy}>
+          {exportBusy ? "Exporting…" : "Export CSV"}
+        </button>
+        <button type="button" onClick={() => void exportTabular("xlsx")} disabled={!connected || exportBusy}>
+          Export XLSX
+        </button>
+      </div>
     </header>
+    {exportMessage && <p className="results-export-message" role="status">{exportMessage}</p>}
 
     {isHistorical && <section className="results-history-banner">
       <div><strong>HISTORICAL EXPERIMENT · READ ONLY</strong>
