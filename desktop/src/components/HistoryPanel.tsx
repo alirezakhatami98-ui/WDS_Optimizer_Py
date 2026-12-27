@@ -328,6 +328,8 @@ export default function HistoryPanel() {
         archive_id: entry.id,
         format,
         path: destination,
+        // Tauri's native save dialog returns a path only after the user accepts replacement.
+        overwrite_confirmed: true,
       }, requestId);
     } catch (reason) {
       exportRequestRef.current = null;
