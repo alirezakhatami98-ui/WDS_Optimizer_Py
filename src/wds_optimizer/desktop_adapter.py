@@ -477,6 +477,8 @@ def _atomic_save_export(data: bytes, destination: str, expected_suffix: str) -> 
     """Atomically create an export without silently replacing an existing file."""
     if not isinstance(destination, str) or not destination.strip():
         raise ProtocolError("A native export destination is required.")
+    if len(destination) > 4096:
+        raise ProtocolError("The selected export path is too long.")
     path = Path(destination).expanduser().resolve()
     if path.suffix.casefold() != expected_suffix:
         raise ProtocolError(f"Choose a destination ending in {expected_suffix}.")
@@ -972,7 +974,11 @@ class Adapter:
     def _dispatch_history(self, request_id: str, kind: str, payload: dict) -> None:
         """Serve bounded local-history operations; scientific snapshots stay in Python."""
         try:
-            store = self._archive_store()
+            store = (
+                self._archive_store()
+                if kind != "export_result" or payload.get("archive_id") is not None
+                else None
+            )
             if kind == "list_history":
                 query = payload.get("query", "")
                 status = payload.get("status")
