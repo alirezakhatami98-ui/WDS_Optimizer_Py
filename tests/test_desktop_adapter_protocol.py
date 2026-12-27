@@ -51,7 +51,7 @@ def test_decode_rejects_unknown_request_type():
 
 
 def test_decode_accepts_portable_snapshot_requests():
-    for request_type in ("export_history_snapshot", "import_history_snapshot", "export_result"):
+    for request_type in ("export_history_snapshot", "import_history_snapshot", "export_result", "export_report", "get_report_capability"):
         decoded = decode_frame(json.dumps(envelope(type=request_type)).encode())
         assert decoded["type"] == request_type
 
