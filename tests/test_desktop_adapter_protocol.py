@@ -789,3 +789,125 @@ def test_decode_accepts_history_requests():
     ):
         decoded = decode_frame(encode_frame(envelope(type=kind, payload={})).rstrip(b"\\n"))
         assert decoded["type"] == kind
+
+
+def test_decode_accepts_algorithm_manager_catalog_request():
+    decoded = decode_frame(
+        encode_frame(envelope(type="list_algorithm_manager", payload={})).rstrip(b"\\n")
+    )
+    assert decoded["type"] == "list_algorithm_manager"
+
+
+def test_algorithm_manager_catalog_reports_manifest_lifecycle_without_importing_plugins(
+        tmp_path, monkeypatch):
+    import hashlib
+    from wds_optimizer import plugins
+    from wds_optimizer.algorithms import registry
+    from wds_optimizer.plugin_manifest import register_plugin_source
+    from wds_optimizer.plugin_sandbox.consent import ConsentStore
+
+    data_dir = tmp_path / "user-data"
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(data_dir))
+    monkeypatch.setattr(plugins, "_PLUGIN_SHORT_IDS", {"TrustedAlgo"})
+    monkeypatch.setattr(plugins, "plugins_enabled", lambda: True)
+
+    def metadata(short_id):
+        return {
+            "short_id": short_id,
+            "display_name": f"{short_id} Display",
+            "description": "Catalog test plugin.",
+            "api_version": 2,
+            "params": [],
+        }
+
+    pending = tmp_path / "pending.py"
+    changed = tmp_path / "changed.py"
+    missing = tmp_path / "missing.py"
+    trusted = tmp_path / "trusted.py"
+    for source in (pending, changed, missing, trusted):
+        source.write_text("# original revision\\n", encoding="utf-8")
+        register_plugin_source(
+            source,
+            metadata=metadata(source.stem.title().replace("_", "")),
+            sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        )
+
+    changed.write_text("# changed revision\\n", encoding="utf-8")
+    missing.unlink()
+    trusted_entry = next(
+        item for item in __import__(
+            "wds_optimizer.plugin_manifest", fromlist=["list_registered_plugins"]
+        ).list_registered_plugins()
+        if item["source_path"] == str(trusted.resolve())
+    )
+    ConsentStore(data_dir).trust(trusted_entry["sha256"], trusted.name)
+
+    class FakeRun:
+        pass
+
+    registry_entries = {
+        "GA": {"run": FakeRun(), "meta": {"short_id": "GA", "display_name": "Genetic Algorithm", "description": "Built in."}},
+        "TrustedAlgo": {"run": FakeRun(), "meta": metadata("TrustedAlgo")},
+    }
+    monkeypatch.setattr(registry, "ALGORITHM_REGISTRY", registry_entries)
+    monkeypatch.setattr(
+        plugins, "inspect_plugin_file",
+        lambda *_args, **_kwargs: pytest.fail("catalog must never inspect or import source"),
+    )
+
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+    adapter._algorithm_manager_catalog("manager-1")
+
+    assert emitted[0][0:2] == ("result", "manager-1")
+    payload = emitted[0][2]
+    assert payload["operation"] == "algorithm_manager_catalog"
+    by_id = {item["id"]: item for item in payload["algorithms"]}
+    assert by_id["GA"]["kind"] == "builtin"
+    assert by_id["GA"]["status"] == "builtin"
+    assert by_id["GA"]["selectable"] is True
+    assert by_id["Pending"]["status"] == "pending_trust"
+    assert by_id["Changed"]["status"] == "changed"
+    assert by_id["Missing"]["status"] == "missing"
+    assert by_id["Trusted"]["status"] == "trusted"
+    assert by_id["Trusted"]["selectable"] is True
+    assert by_id["Changed"]["selectable"] is False
+    assert by_id["Missing"]["selectable"] is False
+
+
+def test_algorithm_manager_catalog_marks_trusted_but_unrestored_plugin_invalid(
+        tmp_path, monkeypatch):
+    import hashlib
+    from wds_optimizer import plugins
+    from wds_optimizer.algorithms import registry
+    from wds_optimizer.plugin_manifest import register_plugin_source
+    from wds_optimizer.plugin_sandbox.consent import ConsentStore
+
+    data_dir = tmp_path / "user-data"
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(data_dir))
+    monkeypatch.setattr(plugins, "_PLUGIN_SHORT_IDS", set())
+    monkeypatch.setattr(plugins, "plugins_enabled", lambda: True)
+    source = tmp_path / "broken.py"
+    source.write_text("# trusted but failed to restore\\n", encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    register_plugin_source(
+        source,
+        metadata={
+            "short_id": "BrokenAlgo", "display_name": "Broken",
+            "description": "Broken restore test.", "api_version": 1, "params": [],
+        },
+        sha256=digest,
+    )
+    ConsentStore(data_dir).trust(digest, source.name)
+    monkeypatch.setattr(registry, "ALGORITHM_REGISTRY", {})
+
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(payload)
+    adapter._algorithm_manager_catalog("manager-2")
+
+    plugin = next(item for item in emitted[0]["algorithms"] if item["id"] == "BrokenAlgo")
+    assert plugin["status"] == "invalid"
+    assert plugin["selectable"] is False
+    assert "could not be restored" in plugin["error"]
