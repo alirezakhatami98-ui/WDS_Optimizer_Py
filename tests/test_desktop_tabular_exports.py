@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import csv
+import io
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from wds_optimizer.api import OptimizationResult
+from wds_optimizer.desktop_adapter import (
+    Adapter,
+    ProtocolError,
+    _atomic_save_export,
+)
+
+
+def _record(**overrides):
+    values = {
+        "run_index": 1,
+        "seed": 42,
+        "status": "Success",
+        "score": 123.5,
+        "feasible": True,
+        "execution_time": 1.23456,
+        "nfe": 120,
+        "n_sim": 80,
+        "nfe_to_best": 90,
+        "error_message": "",
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _exporter(runs):
+    return SimpleNamespace(experiment=SimpleNamespace(runs=runs))
+
+
+def test_csv_exports_all_runs_unicode_and_fixed_header_even_when_empty():
+    exporter = _exporter({
+        "الگوریتم-آ": [_record(), _record(run_index=2, status="Failed",
+                                            score=float("nan"), feasible=False,
+                                            execution_time=float("nan"),
+                                            error_message="خطای شبیه‌سازی")],
+        "GA": [],
+    })
+
+    raw = OptimizationResult.to_csv(exporter)
+    assert raw.startswith(b"\xef\xbb\xbf")
+    rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
+    assert len(rows) == 2
+    assert rows[0]["Algorithm"] == "الگوریتم-آ"
+    assert rows[1]["Status"] == "Failed"
+    assert rows[1]["Cost"] == ""
+    assert rows[1]["Time_s"] == ""
+    assert rows[1]["Error"] == "خطای شبیه‌سازی"
+
+    empty = OptimizationResult.to_csv(_exporter({}))
+    assert empty.decode("utf-8-sig").splitlines() == [
+        "Algorithm,Run,Seed,Status,Feasible,Cost,NFE,Simulations,NFE_to_best,Time_s,Error"
+    ]
+
+
+def test_xlsx_contains_summary_and_unique_safe_per_algorithm_sheets():
+    exporter = _exporter({
+        "Alpha/Beta": [_record()],
+        "Alpha?Beta": [_record(run_index=2, status="Partial", feasible=False)],
+        "算法": [_record(run_index=3)],
+    })
+    raw = OptimizationResult.to_excel(exporter)
+    workbook = pd.ExcelFile(io.BytesIO(raw), engine="openpyxl")
+    assert workbook.sheet_names[0] == "Summary"
+    assert len(workbook.sheet_names) == 4
+    assert len({name.casefold() for name in workbook.sheet_names}) == 4
+    assert all(len(name) <= 31 and not any(ch in name for ch in "[]:*?/\\")
+               for name in workbook.sheet_names)
+    for name in workbook.sheet_names[1:]:
+        frame = pd.read_excel(io.BytesIO(raw), sheet_name=name)
+        assert {"Run", "Seed", "Status", "Cost", "Feasible", "Time (s)",
+                "NFE", "Simulations", "NFE to best", "Error"}.issubset(frame.columns)
+
+
+def test_atomic_export_creates_file_and_never_overwrites(tmp_path):
+    destination = tmp_path / "résultats.csv"
+    saved = _atomic_save_export(b"first", str(destination), ".csv")
+    assert saved == destination.resolve()
+    assert destination.read_bytes() == b"first"
+
+    with pytest.raises(ProtocolError, match="already exists"):
+        _atomic_save_export(b"replacement", str(destination), ".csv")
+    assert destination.read_bytes() == b"first"
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_atomic_export_rejects_wrong_extension_and_missing_folder(tmp_path):
+    with pytest.raises(ProtocolError, match="ending in .xlsx"):
+        _atomic_save_export(b"data", str(tmp_path / "report.csv"), ".xlsx")
+    with pytest.raises(ProtocolError, match="folder does not exist"):
+        _atomic_save_export(b"data", str(tmp_path / "missing" / "report.csv"), ".csv")
+
+
+def test_adapter_exports_current_live_result_and_emits_completion(tmp_path, monkeypatch):
+    from wds_optimizer.api import OptimizationResult
+
+    adapter = Adapter()
+    adapter._last_result = object()
+    adapter._archive_store = lambda: object()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+    monkeypatch.setattr(OptimizationResult, "to_csv", lambda _self: b"Algorithm,Run\nGA,1\n")
+
+    destination = tmp_path / "live.csv"
+    adapter._dispatch_history(
+        "export-1", "export_result",
+        {"format": "csv", "path": str(destination)},
+    )
+
+    assert destination.read_bytes() == b"Algorithm,Run\nGA,1\n"
+    assert emitted == [(
+        "result_exported", "export-1",
+        {"format": "csv", "file_name": "live.csv", "archive_id": None},
+    )]
+
+
+def test_adapter_live_export_reports_missing_result_without_creating_file(tmp_path):
+    adapter = Adapter()
+    adapter._last_result = None
+    adapter._archive_store = lambda: object()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+    destination = tmp_path / "missing.csv"
+
+    adapter._dispatch_history(
+        "export-2", "export_result",
+        {"format": "csv", "path": str(destination)},
+    )
+
+    assert not destination.exists()
+    assert emitted[0][0] == "error"
+    assert "No current live experiment" in emitted[0][2]["message"]
