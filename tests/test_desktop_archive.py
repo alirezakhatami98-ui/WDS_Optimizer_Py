@@ -347,7 +347,8 @@ def test_schema_v1_migrates_to_v2_without_losing_existing_history(tmp_path):
     store = DesktopArchiveStore(path)
     restored = store.get_archive("legacy-v1")
     assert restored["snapshot"] == item["snapshot"]
-    assert restored["failure"] is None
+    # Legacy archives retain their original public dictionary shape.
+    assert "failure" not in restored
     with sqlite3.connect(path) as db:
         version = db.execute(
             "SELECT value FROM app_metadata WHERE key='schema_version'"
