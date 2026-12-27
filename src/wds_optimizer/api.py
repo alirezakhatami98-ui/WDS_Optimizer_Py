@@ -592,7 +592,11 @@ class OptimizationResult:
         with pd.ExcelWriter(buf, engine="openpyxl") as writer:
             summary = summarize_experiment(self.experiment)
             s_rows = [{"Algorithm": a, **s} for a, s in summary.items()]
-            pd.DataFrame(s_rows).to_excel(
+            summary_columns = [
+                "Algorithm", "n_success", "n_feasible", "mean", "std",
+                "best", "best_overall", "nfe_mean",
+            ]
+            pd.DataFrame(s_rows, columns=summary_columns).to_excel(
                 writer, sheet_name="Summary", index=False
             )
             used_names = {"summary"}
@@ -617,7 +621,11 @@ class OptimizationResult:
                     sheet_name = f"{base[:31 - len(tail)]}{tail}"
                     suffix += 1
                 used_names.add(sheet_name.casefold())
-                pd.DataFrame(rows).to_excel(
+                run_columns = [
+                    "Run", "Seed", "Status", "Cost", "Feasible", "Time (s)",
+                    "NFE", "Simulations", "NFE to best", "Error",
+                ]
+                pd.DataFrame(rows, columns=run_columns).to_excel(
                     writer, sheet_name=sheet_name, index=False
                 )
         return buf.getvalue()
