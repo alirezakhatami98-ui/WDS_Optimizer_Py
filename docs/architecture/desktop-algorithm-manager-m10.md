@@ -1,6 +1,6 @@
 # Desktop Algorithm Manager — M10
 
-**Status:** Architecture accepted; M10.1 complete; M10.2 ready to start.  
+**Status:** Architecture accepted; M10.1 complete; M10.2 implementation in progress.  
 **Base:** `feature/tauri-python-m9-persistence` plus the M9.5 documentation closeout.  
 **Implementation branch:** `feature/tauri-python-m10-algorithm-manager`
 
@@ -64,8 +64,11 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 - React maintains Manager catalog state independently from the optimizer's
   executable algorithm catalog. The desktop controller validates Manager
   entries received over IPC before storing them.
-- Source-viewer size limits, inspection requests, and trust-record cleanup
-  remain assigned to M10.2/M10.3 respectively. Removing a registration must
+- M10.2 now adds native `.py` selection, Worker-backed inspection, a read-only
+  source view, and registration through a process-local inspection capability.
+  The capability binds the original absolute path, validated metadata, and
+  SHA-256; registration rechecks the exact bytes and does not re-import the
+  module. Source files are limited to 2 MiB for inspection/viewing. Removing a registration must
   also revoke the consent record for its registered digest; this is a required
   M10.3 invariant, not yet implemented.
 - M10.1 acceptance completed on 2026-12-27: manual desktop UI acceptance passed;
@@ -215,6 +218,6 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 These decisions remain for the relevant later milestones; do not guess or add parallel abstractions:
 
 1. **Resolved in M10.1:** catalog refresh uses the existing request/response IPC pattern; no pushed event or protocol-version bump is needed.
-2. The minimal source-text size limit for the read-only viewer and whether large source files need an explicit truncation state.
+2. **Resolved in M10.2:** the selected source must be at most 2 MiB; larger files are rejected before Worker inspection rather than truncated.
 3. Whether trust records are retained as inert hash entries after a registration is removed, or safely garbage-collected when no registration references the digest.
 4. Whether the current Worker audit-hook/file-access controls meet the intended product threat model. If stronger protection from malicious file reads is required, design a separate OS-enforced sandbox spike rather than describing Job Objects as filesystem isolation.
