@@ -827,6 +827,7 @@ class Adapter:
         max_entries = 100
         items = []
         warnings = []
+        registered_entries = list_registered_plugins()
 
         for short_id in sorted(builtin_ids):
             entry = ALGORITHM_REGISTRY.get(short_id)
@@ -851,7 +852,7 @@ class Adapter:
         consent = ConsentStore(user_data_dir())
         active_plugin_ids = get_plugin_short_ids()
         enabled = plugins_enabled()
-        for registered in list_registered_plugins()[:max_entries]:
+        for registered in registered_entries[:max_entries]:
             short_id = registered["short_id"]
             source = Path(registered["source_path"])
             snapshot = registered.get("metadata_snapshot", {})
@@ -871,7 +872,7 @@ class Adapter:
                 if current_digest != digest:
                     status = "changed"
                     error = "Source content differs from the registered SHA-256. Refresh and inspect it."
-                elif snapshot.get("api_version", 1) not in (1, 2):
+                elif type(snapshot.get("api_version", 1)) is not int or snapshot.get("api_version", 1) not in (1, 2):
                     status = "invalid"
                     error = "Registered metadata declares an unsupported API version."
                 elif not consent.is_trusted(digest):
@@ -901,8 +902,7 @@ class Adapter:
                 "error": error[:MAX_ERROR_CHARS],
             })
 
-        entries = list_registered_plugins()
-        if len(entries) > max_entries:
+        if len(registered_entries) > max_entries:
             warnings.append(
                 f"Algorithm Manager catalog was truncated to {max_entries} registered plugins."
             )
