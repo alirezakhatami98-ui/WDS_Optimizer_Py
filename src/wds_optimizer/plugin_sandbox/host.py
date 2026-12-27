@@ -738,6 +738,5 @@ def make_sandboxed_run(
     if original_run is not None:
         functools.update_wrapper(run, original_run)  # keeps source viewer
     run._wds_sandboxed = True  # type: ignore[attr-defined]
-    run._wds_plugin_path = str(Path(plugin_path).resolve())  # type: ignore[attr-defined]
-    run._wds_sha256 = pinned_sha256  # type: ignore[attr-defined]
+    run._wds_plugin_path = str(plugin_path)  # type: ignore[attr-defined]
     return run

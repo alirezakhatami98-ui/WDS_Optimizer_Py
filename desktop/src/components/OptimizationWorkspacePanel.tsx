@@ -11,10 +11,19 @@ export default function OptimizationWorkspacePanel() {
   const busy = optimization.status === "accepted" || optimization.status === "running" || optimization.status === "cancelling";
   const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
   const selectedAlgorithms = state.algorithmCatalog.filter(item => config.selectedAlgorithms.includes(item.id));
+  const selectedAlgorithmsTrusted = selectedAlgorithms.length === config.selectedAlgorithms.length &&
+    selectedAlgorithms.every(algorithm => {
+      const entry = state.algorithmManagerCatalog.find(item => item.id === algorithm.id);
+      if (!entry || !entry.selectable) return false;
+      if (entry.kind === "builtin") return entry.status === "builtin";
+      return entry.status === "trusted" && entry.trusted &&
+        Boolean(entry.sha256) && entry.sha256 === entry.current_sha256 &&
+        entry.api_version === algorithm.api_version;
+    });
   const canRun = engine.status === "connected" && network.status === "loaded" &&
     Boolean(network.summary) && state.algorithmCatalogStatus === "ready" &&
-    state.algorithmManagerCatalogStatus === "ready" &&
-    selectedAlgorithms.length > 0 && selectedAlgorithms.length === config.selectedAlgorithms.length &&
+    state.algorithmManagerCatalogStatus === "ready" && selectedAlgorithmsTrusted &&
+    selectedAlgorithms.length > 0 &&
     Boolean(selectedAlgorithm) && config.selectedAlgorithms.includes(config.algorithm) && !busy &&
     config.fixedPipeIds.length < (network.summary?.pipeIds.length ?? 0);
   const update = <K extends keyof OptimizationConfig,>(field: K, value: OptimizationConfig[K]) => {
@@ -65,7 +74,11 @@ export default function OptimizationWorkspacePanel() {
     ? "Connect the Python Engine before starting an optimization."
     : network.status !== "loaded" || !network.summary
       ? "Load a network in Python Engine before starting an optimization."
-      : network.summary && network.summary.pipeIds.length > 0 &&
+      : state.algorithmManagerCatalogStatus !== "ready"
+        ? "Loading the trusted Algorithm Manager catalog…"
+        : !selectedAlgorithmsTrusted
+          ? "A selected algorithm is not confirmed as the current trusted revision. Review Algorithm Manager."
+          : network.summary && network.summary.pipeIds.length > 0 &&
       config.fixedPipeIds.length >= network.summary.pipeIds.length
         ? "At least one pipe must remain variable. Remove one or more fixed-pipe selections."
       : optimization.status === "cancelled"
@@ -118,6 +131,13 @@ export default function OptimizationWorkspacePanel() {
         <div className="optimization-algorithm-list">
           {state.algorithmCatalog.map(algorithm => {
             const managerEntry = state.algorithmManagerCatalog.find(item => item.id === algorithm.id);
+            const originLabel = !managerEntry
+              ? "Manager status unavailable"
+              : managerEntry.kind === "builtin"
+                ? "Built-in"
+                : managerEntry.status === "trusted"
+                  ? "Custom · API v" + algorithm.api_version + " · Trusted"
+                  : "Custom · " + managerEntry.status;
             return <label className="optimization-algorithm-option" key={algorithm.id}>
               <input
                 type="checkbox"
@@ -125,7 +145,7 @@ export default function OptimizationWorkspacePanel() {
                 onChange={event => toggleAlgorithm(algorithm.id, event.target.checked)}
                 disabled={busy || state.algorithmCatalogStatus !== "ready"}
               />
-              <span><b>{algorithm.display_name}</b><small>{algorithm.id} · {managerEntry?.kind === "custom" ? "Custom · API v" + algorithm.api_version + " · Trusted" : "Built-in"}</small></span>
+              <span><b>{algorithm.display_name}</b><small>{algorithm.id} · {originLabel}</small></span>
             </label>;
           })}
           {state.algorithmCatalog.length === 0 && <small className="muted">No algorithms are available in the active Python registry.</small>}

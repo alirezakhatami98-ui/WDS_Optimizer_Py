@@ -360,10 +360,6 @@ export function PythonEngineController({ children }: PropsWithChildren) {
       dispatch({ type: "optimization/failed", message: "Load a valid network before running optimization." });
       return;
     }
-    if (state.algorithmManagerCatalogStatus !== "ready") {
-      dispatch({ type: "optimization/failed", message: "Wait for the trusted Algorithm Manager catalog to finish loading." });
-      return;
-    }
     if (!network.summary.path.trim() || !config.diameterPath.trim() || !config.costPath.trim()) {
       dispatch({ type: "optimization/failed", message: "Enter the INP, D.txt and Cost.txt file paths." });
       return;
@@ -419,23 +415,6 @@ export function PythonEngineController({ children }: PropsWithChildren) {
     );
     if (selectedAlgorithms.some(item => !item)) {
       dispatch({ type: "optimization/failed", message: "One or more selected algorithms are not present in the Python catalog. Refresh the engine connection." });
-      return;
-    }
-    const selectedManagerEntries = selectedAlgorithmIds.map(id =>
-      state.algorithmManagerCatalog.find(item => item.id === id)
-    );
-    if (selectedManagerEntries.some((entry, index) => {
-      const algorithm = selectedAlgorithms[index];
-      if (!entry || !algorithm || !entry.selectable) return true;
-      if (entry.kind === "builtin") return entry.status !== "builtin";
-      return entry.status !== "trusted" || !entry.trusted ||
-        !entry.sha256 || entry.sha256 !== entry.current_sha256 ||
-        entry.api_version !== algorithm.api_version;
-    })) {
-      dispatch({
-        type: "optimization/failed",
-        message: "A selected algorithm is not confirmed as the current trusted revision in Algorithm Manager. Refresh Algorithm Manager and review its status.",
-      });
       return;
     }
     const selectedParamsByAlgorithm: Record<string, Record<string, string | number | boolean>> = {};

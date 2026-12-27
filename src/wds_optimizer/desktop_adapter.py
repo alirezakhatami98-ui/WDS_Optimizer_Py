@@ -42,109 +42,6 @@ class ProtocolError(ValueError):
     """Invalid or unsupported desktop IPC message."""
 
 
-def _restore_desktop_plugins() -> list[str]:
-    """Restore desktop plugins only when process isolation is enabled."""
-    from wds_optimizer.plugin_sandbox import sandbox_enabled
-
-    if not sandbox_enabled():
-        return [
-            "Custom plugins were not restored because desktop execution "
-            "requires the Worker sandbox. Remove WDS_PLUGIN_SANDBOX=0 "
-            "from the environment and restart the desktop app."
-        ]
-
-    from wds_optimizer.plugins import restore_registered_plugins
-
-    report = restore_registered_plugins(verbose=False)
-    return list(report.warnings)
-
-
-def registered_ids() -> set[str]:
-    """Return manifest-backed plugin IDs without importing source code."""
-    from wds_optimizer.plugin_manifest import list_registered_plugins
-
-    return {item["short_id"] for item in list_registered_plugins()}
-
-
-def _validate_desktop_plugin_selection(algorithms: list[str]) -> None:
-    """Fail closed unless each selected custom algorithm is trusted and Worker-backed."""
-    from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
-    from wds_optimizer.plugin_manifest import (
-        get_registered_plugin, user_data_dir,
-    )
-    from wds_optimizer.plugin_sandbox import sandbox_enabled
-    from wds_optimizer.plugin_sandbox.consent import ConsentStore, file_sha256
-    from wds_optimizer.plugins import plugins_enabled
-
-    builtin_ids = {"GA", "PSO", "DE", "SADE"}
-    custom_ids = [item for item in algorithms if item not in builtin_ids]
-    if not custom_ids:
-        return
-    if not sandbox_enabled():
-        raise ProtocolError(
-            "Custom algorithms cannot run in the desktop app because "
-            "Worker sandbox execution is disabled. Remove "
-            "WDS_PLUGIN_SANDBOX=0 and restart the app."
-        )
-    if not plugins_enabled():
-        raise ProtocolError(
-            "Custom plugin loading is disabled. Enable custom plugins "
-            "and reconnect the Python Engine."
-        )
-
-    consent = ConsentStore(user_data_dir())
-    registered = registered_ids()
-    for short_id in custom_ids:
-        entry = ALGORITHM_REGISTRY.get(short_id)
-        run_fn = entry.get("run") if isinstance(entry, dict) else None
-        if not callable(run_fn) or short_id not in registered:
-            raise ProtocolError(
-                f"Custom algorithm {short_id!r} is not an active registered plugin."
-            )
-        if not getattr(run_fn, "_wds_sandboxed", False):
-            raise ProtocolError(
-                f"Custom algorithm {short_id!r} is not configured to run in the Worker sandbox."
-            )
-
-        source_value = getattr(run_fn, "_wds_plugin_path", None)
-        if not isinstance(source_value, str) or not source_value:
-            raise ProtocolError(
-                f"Custom algorithm {short_id!r} has no registered source path."
-            )
-        source = Path(source_value).expanduser().resolve()
-        manifest_entry = get_registered_plugin(source)
-        if manifest_entry is None or manifest_entry.get("short_id") != short_id:
-            raise ProtocolError(
-                f"Custom algorithm {short_id!r} no longer matches its registration."
-            )
-
-        expected_sha = manifest_entry.get("sha256")
-        if (
-            not isinstance(expected_sha, str)
-            or len(expected_sha) != 64
-            or getattr(run_fn, "_wds_sha256", None) != expected_sha
-        ):
-            raise ProtocolError(
-                f"Custom algorithm {short_id!r} is not pinned to its registered SHA-256."
-            )
-        try:
-            current_sha = file_sha256(source)
-        except OSError as exc:
-            raise ProtocolError(
-                f"Custom algorithm {short_id!r} source is unavailable: {exc}"
-            ) from exc
-        if current_sha != expected_sha:
-            raise ProtocolError(
-                f"Custom algorithm {short_id!r} source changed after trust approval. "
-                "Refresh and approve the new revision before running."
-            )
-        if not consent.is_trusted(expected_sha):
-            raise ProtocolError(
-                f"Custom algorithm {short_id!r} no longer has trust approval "
-                "for its registered revision."
-            )
-
-
 def _resolve_fixed_pipe_ids(pipe_names: list[str], requested: object) -> list[int]:
     """Translate explicit pipe IDs from the desktop UI to API zero-based indices."""
     if requested is None:
@@ -1073,7 +970,6 @@ class Adapter:
             approve_registered_plugin, refresh_registered_plugin,
             remove_registered_plugin, revoke_registered_plugin,
         )
-        from wds_optimizer.plugin_sandbox import sandbox_enabled
 
         short_id = payload.get("id")
         expected_sha = payload.get("sha256")
@@ -1086,14 +982,6 @@ class Adapter:
             self._error(
                 request_id, "INVALID_PLUGIN_REVISION",
                 "A custom algorithm ID and its full registered SHA-256 are required.",
-            )
-            return
-
-        if kind == "trust_registered_plugin" and not sandbox_enabled():
-            self._error(
-                request_id, "PLUGIN_SANDBOX_REQUIRED",
-                "Desktop trust approval requires Worker sandbox execution. "
-                "Remove WDS_PLUGIN_SANDBOX=0 and restart the app.",
             )
             return
 
@@ -1175,7 +1063,6 @@ class Adapter:
         from wds_optimizer.plugins import (
             get_plugin_short_ids, plugins_enabled,
         )
-        from wds_optimizer.plugin_sandbox import sandbox_enabled
         from wds_optimizer.plugin_sandbox.consent import (
             ConsentStore, file_sha256,
         )
@@ -1210,7 +1097,6 @@ class Adapter:
         consent = ConsentStore(user_data_dir())
         active_plugin_ids = get_plugin_short_ids()
         enabled = plugins_enabled()
-        worker_enabled = sandbox_enabled()
         for registered in registered_entries[:max_entries]:
             short_id = registered["short_id"]
             source = Path(registered["source_path"])
@@ -1234,18 +1120,12 @@ class Adapter:
                 elif type(snapshot.get("api_version", 1)) is not int or snapshot.get("api_version", 1) not in (1, 2):
                     status = "invalid"
                     error = "Registered metadata declares an unsupported API version."
-                elif not worker_enabled:
-                    status = "unavailable"
-                    error = (
-                        "Desktop custom algorithms require Worker sandbox "
-                        "execution; WDS_PLUGIN_SANDBOX=0 is not supported."
-                    )
-                elif not enabled:
-                    status = "unavailable"
-                    error = "Custom plugin loading is disabled."
                 elif not consent.is_trusted(digest):
                     status = "pending_trust"
                     error = "This exact source revision has not been approved."
+                elif not enabled:
+                    status = "unavailable"
+                    error = "Custom plugin loading is disabled."
                 elif short_id in active_plugin_ids and short_id in ALGORITHM_REGISTRY:
                     status = "trusted"
                 else:
@@ -1429,7 +1309,6 @@ class Adapter:
             except (TypeError, ValueError) as exc:
                 raise ProtocolError(str(exc)) from exc
             request_validated = True
-            _validate_desktop_plugin_selection(algorithms)
 
             def progress(info: dict) -> None:
                 if cancel_event.is_set():
@@ -1933,7 +1812,9 @@ class Adapter:
     def run(self) -> int:
         plugin_warnings = []
         try:
-            plugin_warnings = _restore_desktop_plugins()
+            from wds_optimizer.plugins import restore_registered_plugins
+            report = restore_registered_plugins(verbose=False)
+            plugin_warnings = list(report.warnings)
             for warning in plugin_warnings:
                 print(f"[plugins] {warning}", file=sys.stderr, flush=True)
         except Exception as exc:

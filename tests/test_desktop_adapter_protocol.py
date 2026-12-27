@@ -1383,3 +1383,55 @@ def test_desktop_custom_algorithm_selection_rejects_in_process_callable(
 
     with pytest.raises(ProtocolError, match="not configured to run in the Worker"):
         _validate_desktop_plugin_selection(["CustomAlgo"])
+
+
+
+def test_desktop_builtin_algorithms_remain_available_without_plugin_sandbox(
+        monkeypatch):
+    from wds_optimizer.desktop_adapter import _validate_desktop_plugin_selection
+
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "0")
+
+    _validate_desktop_plugin_selection(["GA", "PSO"])
+
+
+def test_desktop_custom_algorithm_selection_rejects_revoked_consent(
+        tmp_path, monkeypatch):
+    import hashlib
+    from wds_optimizer.algorithms import registry
+    from wds_optimizer.desktop_adapter import (
+        ProtocolError, _validate_desktop_plugin_selection,
+    )
+    from wds_optimizer.plugin_manifest import register_plugin_source
+    from wds_optimizer.plugin_sandbox.consent import ConsentStore
+
+    data_dir = tmp_path / "user-data"
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
+    monkeypatch.delenv("WDS_OPTIMIZER_DISABLE_PLUGINS", raising=False)
+
+    source = tmp_path / "custom.py"
+    source.write_text("# revoked revision\\n", encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    register_plugin_source(
+        source,
+        metadata={"short_id": "CustomAlgo", "api_version": 1},
+        sha256=digest,
+    )
+
+    def worker_run(*_args, **_kwargs):
+        return None
+
+    worker_run._wds_sandboxed = True
+    worker_run._wds_plugin_path = str(source.resolve())
+    worker_run._wds_sha256 = digest
+    monkeypatch.setattr(
+        registry, "ALGORITHM_REGISTRY",
+        {"CustomAlgo": {
+            "run": worker_run,
+            "meta": {"short_id": "CustomAlgo", "api_version": 1},
+        }},
+    )
+
+    with pytest.raises(ProtocolError, match="no longer has trust approval"):
+        _validate_desktop_plugin_selection(["CustomAlgo"])

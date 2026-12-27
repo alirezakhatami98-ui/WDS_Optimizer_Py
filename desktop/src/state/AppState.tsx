@@ -79,7 +79,6 @@ export type AlgorithmManagerEntry = {
 
 export type AlgorithmMetadata = {
   id: string;
-  api_version: number;
   display_name: string;
   category: string;
   description: string;
