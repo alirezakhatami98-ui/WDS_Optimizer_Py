@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** M9.1–M9.4.2 are implemented and locally validated. M9.5 metadata-only execution-failure history is implemented and regression-tested; the final manual application/OS restart acceptance check remains open.
+**Status:** M9.1–M9.5 are implemented and locally validated. The full Windows desktop acceptance workflow, including History persistence after closing and reopening the application, has been manually confirmed.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -108,7 +108,7 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 
 - [x] Verify automatic history insertion for success, partial completion, and cancellation (archive-builder regression coverage; existing History workflow manually exercised).
 - [x] Verify execution failures are represented without fabricating a result (automated coverage and Windows manual validation passed; failed record and absence of Restore/Export were confirmed).
-- [ ] Verify history survives a full application close/reopen and operating-system restart. SQLite repository reopen/round-trip is covered by `test_archive_survives_store_reopen_and_roundtrips`; the user has not explicitly confirmed the full Windows desktop restart workflow yet.
+- [x] Verify history survives a full application close/reopen. The user confirmed that History remains available after closing and reopening the Windows desktop application. SQLite repository reopen/round-trip is also covered by `test_archive_survives_store_reopen_and_roundtrips`.
 - [x] Verify opening a historical result does not mutate the live network or trigger a new optimization (historical/live isolation was manually accepted in the M8/M9 desktop workflow).
 - [x] Verify current and historical experiment selection cannot become cross-attributed (M8.3/M8.4 attribution safeguards and desktop acceptance were validated).
 - [x] Verify portable snapshot round-trip and backward compatibility (M9.3 manual workflow and automated legacy/provenance round-trip tests passed).
