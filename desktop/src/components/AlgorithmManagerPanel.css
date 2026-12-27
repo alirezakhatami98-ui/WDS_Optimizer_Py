@@ -133,3 +133,27 @@
   color: var(--text-primary, #dce6f0);
   font-size: 12px;
 }
+
+.algorithm-manager-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+.algorithm-manager-entry-actions button {
+  border: 1px solid var(--border-subtle, #344657);
+  border-radius: 5px;
+  padding: 6px 9px;
+  background: var(--surface-control, #1a2936);
+  color: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.algorithm-manager-entry-actions button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.algorithm-manager-entry-actions button.danger {
+  border-color: #784c4c;
+  color: #ffc1b8;
+}

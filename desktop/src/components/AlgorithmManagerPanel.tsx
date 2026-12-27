@@ -38,7 +38,7 @@ export default function AlgorithmManagerPanel() {
   const [selectedPath, setSelectedPath] = useState("");
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [sourceText, setSourceText] = useState("");
-  const [busy, setBusy] = useState<"inspect" | "register" | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const normalizedSelectedPath = selectedPath.replace(/\\/g, "/").toLowerCase();
@@ -179,10 +179,45 @@ export default function AlgorithmManagerPanel() {
     }
   };
 
+  const runLifecycleAction = async (
+    item: (typeof entries)[number],
+    action: "trust_registered_plugin" | "refresh_registered_plugin" | "revoke_registered_plugin" | "remove_registered_plugin",
+  ) => {
+    if (!connected || busy || item.kind !== "custom" || !item.sha256 || !item.source_path) return;
+    const identity = [
+      `Algorithm: ${item.display_name} (${item.id})`,
+      `Original source: ${item.source_path}`,
+      `Registered SHA-256: ${item.sha256}`,
+    ].join("\\n");
+    const prompts = {
+      trust_registered_plugin:
+        `Approve and execute this exact Python revision?\\n\\n${identity}\\n\\nThe code will run as your current Windows user inside the Worker. The Worker is defense in depth, not a hard OS security boundary.`,
+      refresh_registered_plugin:
+        `Re-check this registered source? If its bytes changed, the module will be imported in the restricted Worker for inspection.\\n\\n${identity}`,
+      revoke_registered_plugin:
+        `Revoke trust for this exact registered revision and unload it immediately?\\n\\n${identity}`,
+      remove_registered_plugin:
+        `Remove this registration and revoke trust for its registered SHA-256? The original source file will NOT be deleted or modified.\\n\\n${identity}`,
+    };
+    if (!window.confirm(prompts[action])) return;
+    const requestId = crypto.randomUUID();
+    requestRef.current = requestId;
+    setBusy(action);
+    setError(null);
+    setNotice(null);
+    try {
+      await sendAdapterMessage(action, { id: item.id, sha256: item.sha256 }, requestId);
+    } catch (reason) {
+      requestRef.current = null;
+      setBusy(null);
+      setError(reason instanceof Error ? reason.message : "Algorithm Manager action failed.");
+    }
+  };
+
   return <section className="algorithm-manager-panel">
     <header className="algorithm-manager-header">
       <div>
-        <div className="eyebrow">EXTENSIBILITY · M10.2</div>
+        <div className="eyebrow">EXTENSIBILITY · M10.3</div>
         <h2>Algorithm Manager</h2>
         <p>Inspect a selected Python source in the Worker, then register its original path.</p>
       </div>
@@ -267,6 +302,24 @@ export default function AlgorithmManagerPanel() {
           <div className="algorithm-manager-execution">
             {item.selectable ? "Available to the optimizer" : "Not available for execution"}
           </div>
+          {item.kind === "custom" && item.sha256 && <div className="algorithm-manager-entry-actions">
+            {item.status === "pending_trust" && <button type="button" disabled={!connected || busy !== null}
+              onClick={() => void runLifecycleAction(item, "trust_registered_plugin")}>
+              {busy === "trust_registered_plugin" ? "Approving…" : "Trust this revision"}
+            </button>}
+            <button type="button" disabled={!connected || busy !== null}
+              onClick={() => void runLifecycleAction(item, "refresh_registered_plugin")}>
+              {busy === "refresh_registered_plugin" ? "Refreshing…" : "Refresh"}
+            </button>
+            <button type="button" disabled={!connected || busy !== null}
+              onClick={() => void runLifecycleAction(item, "revoke_registered_plugin")}>
+              {busy === "revoke_registered_plugin" ? "Revoking…" : "Revoke trust"}
+            </button>
+            <button type="button" className="danger" disabled={!connected || busy !== null}
+              onClick={() => void runLifecycleAction(item, "remove_registered_plugin")}>
+              {busy === "remove_registered_plugin" ? "Removing…" : "Remove"}
+            </button>
+          </div>}
         </article>)}
       </div>}
 

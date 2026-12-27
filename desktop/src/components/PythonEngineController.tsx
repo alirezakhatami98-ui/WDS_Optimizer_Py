@@ -79,6 +79,15 @@ export function PythonEngineController({ children }: PropsWithChildren) {
 
   const handleMessage = (message: AdapterMessage) => {
     if (message.type === "plugin_source_registered") {
+      dispatch({ type: "algorithm-catalog/loading" });
+      const executableCatalogRequestId = crypto.randomUUID();
+      pendingCatalogRequestRef.current = executableCatalogRequestId;
+      void sendAdapterMessage("list_algorithms", {}, executableCatalogRequestId).catch(error => {
+        if (pendingCatalogRequestRef.current === executableCatalogRequestId) {
+          pendingCatalogRequestRef.current = null;
+          dispatch({ type: "algorithm-catalog/failed", message: error instanceof Error ? error.message : "Could not refresh executable algorithms." });
+        }
+      });
       dispatch({ type: "algorithm-manager-catalog/loading" });
       const managerCatalogRequestId = crypto.randomUUID();
       pendingManagerCatalogRequestRef.current = managerCatalogRequestId;

@@ -1191,3 +1191,40 @@ def test_manager_registration_same_revision_is_idempotent(
     assert emitted[-1][0:2] == ("plugin_source_registered", "register-same")
     assert emitted[-1][2]["status"] == "unchanged"
     assert list_registered_plugins() == [original]
+
+
+
+@pytest.mark.parametrize("request_type", [
+    "trust_registered_plugin",
+    "refresh_registered_plugin",
+    "revoke_registered_plugin",
+    "remove_registered_plugin",
+])
+def test_decode_accepts_algorithm_manager_lifecycle_requests(request_type):
+    decoded = decode_frame(json.dumps(envelope(
+        type=request_type,
+        payload={"id": "CustomAlgo", "sha256": "a" * 64},
+    )).encode())
+    assert decoded["type"] == request_type
+
+
+def test_manager_lifecycle_rejects_stale_registered_digest(monkeypatch):
+    from wds_optimizer import plugin_manifest
+
+    monkeypatch.setattr(plugin_manifest, "list_registered_plugins", lambda: [{
+        "short_id": "CustomAlgo",
+        "source_path": "C:/plugins/custom.py",
+        "sha256": "b" * 64,
+    }])
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._manager_plugin_action(
+        "stale-request", "revoke_registered_plugin",
+        {"id": "CustomAlgo", "sha256": "a" * 64},
+    )
+
+    assert emitted[0][0] == "error"
+    assert emitted[0][1] == "stale-request"
+    assert "revision changed" in emitted[0][2]["message"]
