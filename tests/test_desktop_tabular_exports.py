@@ -191,3 +191,24 @@ def test_adapter_restores_historical_snapshot_before_export(tmp_path, monkeypatc
         "result_exported", "export-history-1",
         {"format": "xlsx", "file_name": "historical.xlsx", "archive_id": "history-1"},
     )]
+
+
+def test_adapter_requires_explicit_native_overwrite_decision(tmp_path, monkeypatch):
+    adapter = Adapter()
+    adapter._last_result = object()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+    monkeypatch.setattr(OptimizationResult, "to_csv", lambda _self: b"new-data")
+    destination = tmp_path / "existing.csv"
+    destination.write_bytes(b"old-data")
+
+    adapter._dispatch_history(
+        "export-no-confirmation", "export_result",
+        {"format": "csv", "path": str(destination)},
+    )
+
+    assert destination.read_bytes() == b"old-data"
+    assert emitted[0][0] == "error"
+    assert "overwrite_confirmed" in emitted[0][2]["message"]
