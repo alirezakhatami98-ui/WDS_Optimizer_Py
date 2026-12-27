@@ -10,6 +10,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 import threading
 import traceback
 from datetime import datetime
@@ -26,7 +27,7 @@ SUPPORTED_REQUESTS = {
     "list_algorithms", "load_network", "unload_network", "run_optimization",
     "cancel", "shutdown", "list_history", "get_history_item",
     "rename_history_item", "delete_history_item", "open_history_result",
-    "export_history_snapshot", "import_history_snapshot",
+    "export_history_snapshot", "import_history_snapshot", "export_result",
 }
 
 
@@ -472,6 +473,40 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
 
 
 
+def _atomic_save_export(data: bytes, destination: str, expected_suffix: str) -> Path:
+    """Atomically create an export without silently replacing an existing file."""
+    if not isinstance(destination, str) or not destination.strip():
+        raise ProtocolError("A native export destination is required.")
+    path = Path(destination).expanduser().resolve()
+    if path.suffix.casefold() != expected_suffix:
+        raise ProtocolError(f"Choose a destination ending in {expected_suffix}.")
+    if not path.parent.is_dir():
+        raise ProtocolError("The selected export folder does not exist.")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", prefix=f".{path.name}.", suffix=".tmp",
+            dir=path.parent, delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Hard-link creation is atomic and fails if the destination already exists.
+        os.link(temporary, path)
+        return path
+    except FileExistsError as exc:
+        raise ProtocolError(
+            "The selected file already exists. Choose a new filename; existing files are never overwritten."
+        ) from exc
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def _validate_result_frame_size(request_id: str, payload: dict) -> None:
     """Fail explicitly rather than silently truncating scientific result data."""
     try:
@@ -497,6 +532,7 @@ class Adapter:
         self._stopping = False
         self._loaded_network_path: str | None = None
         self._loaded_network_digest: str | None = None
+        self._last_result = None
 
     def emit(self, message_type: str, request_id: str | None, payload: dict) -> None:
         envelope = {
@@ -794,6 +830,8 @@ class Adapter:
                 progress_callback=progress,
                 cancel_callback=cancel_event.is_set,
             )
+            with self._state_lock:
+                self._last_result = result
 
             if self._file_digest(inp_path) != loaded_digest:
                 raise ProtocolError(
@@ -981,6 +1019,45 @@ class Adapter:
                     "result": result,
                     "network_matches": network_matches,
                 })
+            elif kind == "export_result":
+                from wds_optimizer.api import OptimizationResult
+                export_format = payload.get("format")
+                if export_format not in {"csv", "xlsx"}:
+                    raise ProtocolError("Export format must be 'csv' or 'xlsx'.")
+                archive_id = payload.get("archive_id")
+                if archive_id is not None:
+                    if not isinstance(archive_id, str) or not archive_id or len(archive_id) > 128:
+                        raise ProtocolError("archive_id must be a valid history identifier.")
+                    from wds_optimizer.persistence.desktop_archive import (
+                        decode_snapshot_nonfinite_floats, validate_archive,
+                    )
+                    from wds_optimizer.persistence.snapshot import restore_experiment
+                    archive = validate_archive(store.get_archive(archive_id))
+                    # Reuse the same strict DTO restoration/validation used by history opening.
+                    _build_desktop_result_dto_from_archive(archive)
+                    snapshot = decode_snapshot_nonfinite_floats(archive["snapshot"])
+                    exporter = SimpleNamespace(experiment=restore_experiment(snapshot))
+                else:
+                    with self._state_lock:
+                        live_result = self._last_result
+                    if live_result is None:
+                        raise ProtocolError(
+                            "No current live experiment is available to export. Run an optimization first."
+                        )
+                    exporter = live_result
+                data = (
+                    OptimizationResult.to_csv(exporter)
+                    if export_format == "csv"
+                    else OptimizationResult.to_excel(exporter)
+                )
+                destination = payload.get("path")
+                saved = _atomic_save_export(
+                    data, destination, ".csv" if export_format == "csv" else ".xlsx",
+                )
+                self.emit("result_exported", request_id, {
+                    "format": export_format, "file_name": saved.name,
+                    "archive_id": archive_id,
+                })
             elif kind == "export_history_snapshot":
                 from wds_optimizer.persistence.desktop_archive import (
                     portable_snapshot_from_archive, save_portable_snapshot,
@@ -1039,7 +1116,7 @@ class Adapter:
         if kind in {
             "list_history", "get_history_item",
             "rename_history_item", "delete_history_item", "open_history_result",
-            "export_history_snapshot", "import_history_snapshot",
+            "export_history_snapshot", "import_history_snapshot", "export_result",
         }:
             self._dispatch_history(request_id, kind, payload)
             return
@@ -1100,6 +1177,7 @@ class Adapter:
             if self._active_request_id is not None:
                 self._error(request_id, "BUSY", "Another optimization request is active.")
                 return
+            self._last_result = None
             cancel_event = threading.Event()
             self._active_request_id = request_id
             self._cancel_event = cancel_event
