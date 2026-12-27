@@ -78,6 +78,18 @@ export function PythonEngineController({ children }: PropsWithChildren) {
   };
 
   const handleMessage = (message: AdapterMessage) => {
+    if (message.type === "plugin_source_registered") {
+      dispatch({ type: "algorithm-manager-catalog/loading" });
+      const managerCatalogRequestId = crypto.randomUUID();
+      pendingManagerCatalogRequestRef.current = managerCatalogRequestId;
+      void sendAdapterMessage("list_algorithm_manager", {}, managerCatalogRequestId).catch(error => {
+        if (pendingManagerCatalogRequestRef.current === managerCatalogRequestId) {
+          pendingManagerCatalogRequestRef.current = null;
+          dispatch({ type: "algorithm-manager-catalog/failed", message: error instanceof Error ? error.message : "Could not refresh Algorithm Manager catalog." });
+        }
+      });
+      return;
+    }
     if (message.type === "ready") {
       const warnings = message.payload.plugin_warnings;
       dispatch({ type: "algorithm-catalog/loading" });

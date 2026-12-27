@@ -1,14 +1,16 @@
 import { useEffect, useRef } from "react";
 import { basicSetup } from "codemirror";
 import { python } from "@codemirror/lang-python";
+import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
 type CodeEditorProps = {
   value: string;
   onChange: (value: string) => void;
+  readOnly?: boolean;
 };
 
-export default function CodeEditor({ value, onChange }: CodeEditorProps) {
+export default function CodeEditor({ value, onChange, readOnly = false }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -26,6 +28,8 @@ export default function CodeEditor({ value, onChange }: CodeEditorProps) {
       extensions: [
         basicSetup,
         python(),
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onChangeRef.current(update.state.doc.toString());
         }),
@@ -52,7 +56,7 @@ export default function CodeEditor({ value, onChange }: CodeEditorProps) {
     // The editor instance is created once per mounted panel. External value
     // changes are synchronized by the separate effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [readOnly]);
 
   useEffect(() => {
     const view = viewRef.current;
