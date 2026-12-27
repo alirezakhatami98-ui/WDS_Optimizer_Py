@@ -12,6 +12,7 @@ const PythonIntegrationPanel = lazy(() => import("./components/PythonIntegration
 const OptimizationWorkspacePanel = lazy(() => import("./components/OptimizationWorkspacePanel"));
 const ResultsAnalysisPanel = lazy(() => import("./components/ResultsAnalysisPanel"));
 const HistoryPanel = lazy(() => import("./components/HistoryPanel"));
+const AlgorithmManagerPanel = lazy(() => import("./components/AlgorithmManagerPanel"));
 const STORAGE_KEY = "wds.desktop.workspace.v1";
 const VERSION = 3;
 
@@ -35,6 +36,9 @@ function ResultsPanel(_props: IDockviewPanelProps) {
 function History(_props: IDockviewPanelProps) {
   return <Suspense fallback={<div className="panel-loading">Loading experiment history…</div>}><HistoryPanel/></Suspense>;
 }
+function AlgorithmManager(_props: IDockviewPanelProps) {
+  return <Suspense fallback={<div className="panel-loading">Loading Algorithm Manager…</div>}><AlgorithmManagerPanel/></Suspense>;
+}
 function EditorPanel(_props: IDockviewPanelProps) {
   const [code, setCode] = useState(SAMPLE_PYTHON);
   return <section className="editor-panel">
@@ -52,7 +56,7 @@ function NetworkExplorer(_props: IDockviewPanelProps) {
 function InspectorPanel(_props: IDockviewPanelProps) {
   return <Suspense fallback={<div className="panel-loading">Loading inspector…</div>}><NetworkInspectorPanel/></Suspense>;
 }
-const components = { project: ProjectPanel, editor: EditorPanel, map: MapPanel, inspector: InspectorPanel, networkExplorer: NetworkExplorer, optimization: OptimizationPanel, results: ResultsPanel, history: History };
+const components = { project: ProjectPanel, editor: EditorPanel, map: MapPanel, inspector: InspectorPanel, networkExplorer: NetworkExplorer, optimization: OptimizationPanel, results: ResultsPanel, history: History, algorithmManager: AlgorithmManager };
 function addDefaultPanels(api: DockviewApi) {
   api.addPanel({ id:"project-explorer", component:"project", title:"Python Engine", minimumWidth:270, initialWidth:330 });
   api.addPanel({ id:"network-explorer", component:"networkExplorer", title:"Network Explorer", position:{ referencePanel:"project-explorer", direction:"below" }, minimumWidth:230, minimumHeight:180 });
@@ -62,6 +66,7 @@ function addDefaultPanels(api: DockviewApi) {
   api.addPanel({ id:"optimization-workspace", component:"optimization", title:"Optimization Workspace", position:{ referencePanel:"network-map", direction:"below" }, minimumWidth:420, minimumHeight:240 });
   api.addPanel({ id:"results-analysis", component:"results", title:"Results & Analysis", position:{ referencePanel:"optimization-workspace", direction:"right" }, minimumWidth:460, minimumHeight:260 });
   api.addPanel({ id:"experiment-history", component:"history", title:"Experiment History", position:{ referencePanel:"project-explorer", direction:"right" }, minimumWidth:330, minimumHeight:240 });
+  api.addPanel({ id:"algorithm-manager", component:"algorithmManager", title:"Algorithm Manager", position:{ referencePanel:"experiment-history", direction:"below" }, minimumWidth:330, minimumHeight:240 });
 }
 function loadLayout(): {version:number; layout: ReturnType<DockviewApi["toJSON"]>} | null {
   try {
@@ -93,6 +98,9 @@ function AppWorkspace() {
     }
     if (!api.panels.some(panel => panel.id === "experiment-history")) {
       api.addPanel({ id:"experiment-history", component:"history", title:"Experiment History", position:{ referencePanel:"project-explorer", direction:"right" }, minimumWidth:330, minimumHeight:240 });
+    }
+    if (!api.panels.some(panel => panel.id === "algorithm-manager")) {
+      api.addPanel({ id:"algorithm-manager", component:"algorithmManager", title:"Algorithm Manager", position:{ referencePanel:"experiment-history", direction:"below" }, minimumWidth:330, minimumHeight:240 });
     }
     api.onDidLayoutChange(() => save(api)); save(api);
   }, [save]);
