@@ -48,3 +48,8 @@
 .history-export-snapshot{width:100%;margin-top:7px;border-color:#58758b;background:#253746;color:#c9deed}
 .history-header-actions button:disabled,.history-export-snapshot:disabled{opacity:.5;cursor:default}
 @media(max-width:850px){.history-header{flex-wrap:wrap}.history-header-actions{width:100%;justify-content:flex-start}}
+
+.history-export-actions{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.history-export-actions button{width:100%;padding:7px 9px;border:1px solid #3a526a;border-radius:5px;background:#202d3b;color:#dce7f1;font-size:10px;cursor:pointer}
+.history-export-actions button:disabled{opacity:.5;cursor:default}
+.history-export-actions .history-export-snapshot{margin-top:0}
