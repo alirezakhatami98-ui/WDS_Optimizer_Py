@@ -28,6 +28,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isAlgorithmManagerEntry(value: unknown): value is AlgorithmManagerEntry {
+  if (!isRecord(value)) return false;
+  const statuses = ["builtin", "trusted", "pending_trust", "changed", "missing", "unavailable", "invalid"];
+  const sha = (item: unknown) => item === null ||
+    (typeof item === "string" && /^[0-9a-f]{64}$/i.test(item));
+  return typeof value.id === "string" && value.id.length > 0 &&
+    (value.kind === "builtin" || value.kind === "custom") &&
+    typeof value.display_name === "string" &&
+    typeof value.description === "string" &&
+    Number.isInteger(value.api_version) &&
+    statuses.includes(String(value.status)) &&
+    (value.source_path === null || typeof value.source_path === "string") &&
+    sha(value.sha256) && sha(value.current_sha256 ?? null) &&
+    typeof value.trusted === "boolean" &&
+    typeof value.selectable === "boolean" &&
+    typeof value.error === "string";
+}
+
 export function PythonEngineController({ children }: PropsWithChildren) {
 
   const { state, dispatch } = useAppState();
@@ -144,7 +162,7 @@ export function PythonEngineController({ children }: PropsWithChildren) {
       if (message.payload.operation === "algorithm_manager_catalog") {
         if (message.request_id !== pendingManagerCatalogRequestRef.current) return;
         pendingManagerCatalogRequestRef.current = null;
-        if (!Array.isArray(message.payload.algorithms)) {
+        if (!Array.isArray(message.payload.algorithms) || !message.payload.algorithms.every(isAlgorithmManagerEntry)) {
           dispatch({ type: "algorithm-manager-catalog/failed", message: "Python returned an invalid Algorithm Manager catalog." });
           return;
         }
