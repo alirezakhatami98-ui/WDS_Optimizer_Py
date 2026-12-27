@@ -16,6 +16,7 @@ const ADAPTER_EVENT_TYPES = new Set([
   "history_result",
   "history_snapshot_exported",
   "history_snapshot_imported",
+  "result_exported",
 ]);
 
 export type AdapterMessage = {
@@ -25,7 +26,7 @@ export type AdapterMessage = {
   payload: Record<string, unknown>;
 };
 
-export type AdapterRequestType = "list_algorithms" | "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown" | "list_history" | "get_history_item" | "rename_history_item" | "delete_history_item" | "open_history_result" | "export_history_snapshot" | "import_history_snapshot";
+export type AdapterRequestType = "list_algorithms" | "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown" | "list_history" | "get_history_item" | "rename_history_item" | "delete_history_item" | "open_history_result" | "export_history_snapshot" | "import_history_snapshot" | "export_result";
 
 function protocolError(message: string): AdapterMessage {
   return {
