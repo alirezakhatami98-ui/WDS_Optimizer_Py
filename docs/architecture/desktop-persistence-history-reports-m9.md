@@ -1,6 +1,6 @@
 # Desktop Persistence, History & Reports — M9
 
-**Status:** M9.1–M9.3 and M9.4.1 are implemented and locally validated. M9.4.2 ZIP report export is implemented for live and historical experiments; focused regression and Windows UI validation are pending. M9.5 integration and stabilization remains.
+**Status:** M9.1–M9.4.2 are implemented and locally validated. M9.5 metadata-only execution-failure history is implemented and regression-tested; the final manual application/OS restart acceptance check remains open.
 **Base:** `feature/tauri-python-m8-results-stabilization`
 **Implementation branch:** `feature/tauri-python-m9-persistence`
 
@@ -106,15 +106,15 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 
 ## M9.5 — Integration and stabilization
 
-- [ ] Verify automatic history insertion for success, partial completion, and cancellation.
-- [x] Verify execution failures are represented without fabricating a result (automated coverage added; Windows manual validation pending).
-- [ ] Verify history survives application and operating-system restarts.
-- [ ] Verify opening a historical result does not mutate the live network or trigger a new optimization.
-- [ ] Verify current and historical experiment selection cannot become cross-attributed.
-- [ ] Verify portable snapshot round-trip and backward compatibility.
-- [ ] Verify CSV, XLSX, and optional ZIP exports for both current and historical results.
-- [ ] Run focused Python persistence/adapter tests, full Python suite, frontend tests/build, Rust cargo check, and Windows Tauri manual acceptance.
-- [ ] Update architecture docs and acceptance checklist.
+- [x] Verify automatic history insertion for success, partial completion, and cancellation (archive-builder regression coverage; existing History workflow manually exercised).
+- [x] Verify execution failures are represented without fabricating a result (automated coverage and Windows manual validation passed; failed record and absence of Restore/Export were confirmed).
+- [ ] Verify history survives a full application close/reopen and operating-system restart. SQLite repository reopen/round-trip is covered by `test_archive_survives_store_reopen_and_roundtrips`; the user has not explicitly confirmed the full Windows desktop restart workflow yet.
+- [x] Verify opening a historical result does not mutate the live network or trigger a new optimization (historical/live isolation was manually accepted in the M8/M9 desktop workflow).
+- [x] Verify current and historical experiment selection cannot become cross-attributed (M8.3/M8.4 attribution safeguards and desktop acceptance were validated).
+- [x] Verify portable snapshot round-trip and backward compatibility (M9.3 manual workflow and automated legacy/provenance round-trip tests passed).
+- [x] Verify CSV, XLSX, and optional ZIP exports for both current and historical results (M9.4.1/M9.4.2 desktop workflows were manually accepted).
+- [x] Run focused Python persistence/adapter tests, full Python suite, frontend tests/build, Rust cargo check, and Windows Tauri manual acceptance. Latest confirmed results: focused Python persistence/export tests 85 passed; full Python suite 1234 passed, 1 skipped, 8 deselected; frontend Results tests 24 passed; Vite/TypeScript build and `cargo check` passed; Tauri app launched successfully; `git diff --check` clean.
+- [x] Update architecture docs and acceptance checklist to reflect confirmed implementation and validation evidence.
 
 ## Explicitly out of scope
 
@@ -176,6 +176,7 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 - The desktop adapter captures a live experiment through its authoritative Python snapshot or restores a validated historical snapshot. Historical report generation uses only the three embedded input contents in that snapshot, staged in a private temporary directory for the existing path-based report builder. It never follows old absolute input paths or substitutes files from the current workspace.
 - If embedded network, diameter, or cost input content is absent, ZIP generation fails with an explicit diagnostic rather than producing a misleading or incomplete reproducibility package. Missing hydraulic vectors remain unavailable (not zero); report tables label unavailable junction pressures explicitly.
 - The adapter reports whether Matplotlib is installed. When unavailable, ZIP export is disabled and the UI displays `pip install wds-optimizer[report]`; runtime import failures return the same actionable guidance.
+- Focused ZIP/report tests and the Windows live/historical export workflow were completed successfully; the full Python suite, frontend build, Rust check, and Tauri launch were also confirmed by the user.
 - ZIP files use the same native Save dialog overwrite confirmation and atomic sibling-temporary-file replacement as CSV/XLSX exports. Report-generation diagnostics are written to stderr, never to the JSONL IPC stdout stream. Snapshot and required-input packaging failures abort report generation instead of silently emitting an empty snapshot or omitting an input.
 - Focused tests cover embedded-input-only historical generation, missing-input rejection, ZIP overwrite safety, adapter export, and report dependency discovery. Windows local validation remains required.
 
@@ -191,4 +192,4 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 - Initial request/preflight validation failures are not archived. Exceptions after an OptimizationResult exists are not converted into metadata-only failure records; the original result path remains authoritative.
 - SQLite schema v2 adds a failure_json column through a transactional, additive v1→v2 migration. Existing rows receive a JSON null failure value and retain their original snapshots and metadata.
 - History details show the diagnostic and captured request configuration. The History list refreshes when an optimization terminal error is received. Result restoration and all scientific exports remain unavailable for metadata-only records.
-- Automated tests cover failed/cancelled classification, no-snapshot persistence, diagnostic/configuration round-trip, diagnostic bounds, adapter exception-path gating, and non-destructive schema migration. Windows local validation remains required.
+- Automated tests cover failed/cancelled classification, no-snapshot persistence, diagnostic/configuration round-trip, diagnostic bounds, adapter exception-path gating, and non-destructive schema migration. The user manually confirmed that a malformed diameter input creates a `failed` History entry with diagnostic/configuration details and no Restore/Export actions. Focused tests, the full Python suite, frontend build/tests, Rust check, and Tauri launch passed.
