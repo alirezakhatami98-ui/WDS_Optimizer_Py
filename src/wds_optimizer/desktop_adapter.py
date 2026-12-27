@@ -473,8 +473,11 @@ def _build_desktop_result_dto_from_archive(archive: dict) -> dict:
 
 
 
-def _atomic_save_export(data: bytes, destination: str, expected_suffix: str) -> Path:
-    """Atomically create an export without silently replacing an existing file."""
+def _atomic_save_export(
+    data: bytes, destination: str, expected_suffix: str,
+    *, overwrite_confirmed: bool = False,
+) -> Path:
+    """Atomically save an export, replacing an existing file only after UI confirmation."""
     if not isinstance(destination, str) or not destination.strip():
         raise ProtocolError("A native export destination is required.")
     if len(destination) > 4096:
@@ -494,12 +497,21 @@ def _atomic_save_export(data: bytes, destination: str, expected_suffix: str) -> 
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        # Hard-link creation is atomic and fails if the destination already exists.
-        os.link(temporary, path)
+        if path.exists() and not overwrite_confirmed:
+            raise ProtocolError(
+                "The destination already exists. Confirm replacement in the native save dialog and try again."
+            )
+        if overwrite_confirmed:
+            # The native save dialog returns a path only after the user confirms
+            # its platform-specific overwrite prompt. os.replace is atomic.
+            os.replace(temporary, path)
+        else:
+            # Atomic no-overwrite path for callers without explicit confirmation.
+            os.link(temporary, path)
         return path
     except FileExistsError as exc:
         raise ProtocolError(
-            "The selected file already exists. Choose a new filename; existing files are never overwritten."
+            "The selected file already exists. Confirm replacement in the save dialog."
         ) from exc
     finally:
         if temporary is not None:
@@ -1057,8 +1069,12 @@ class Adapter:
                     else OptimizationResult.to_excel(exporter)
                 )
                 destination = payload.get("path")
+                overwrite_confirmed = payload.get("overwrite_confirmed")
+                if not isinstance(overwrite_confirmed, bool):
+                    raise ProtocolError("overwrite_confirmed must be a boolean from the native save dialog.")
                 saved = _atomic_save_export(
                     data, destination, ".csv" if export_format == "csv" else ".xlsx",
+                    overwrite_confirmed=overwrite_confirmed,
                 )
                 self.emit("result_exported", request_id, {
                     "format": export_format, "file_name": saved.name,
