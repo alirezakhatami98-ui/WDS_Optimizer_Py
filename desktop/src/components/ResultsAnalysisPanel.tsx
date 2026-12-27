@@ -188,7 +188,9 @@ export default function ResultsAnalysisPanel() {
   const [sortAscending, setSortAscending] = useState(true);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [reportAvailable, setReportAvailable] = useState<boolean | null>(null);
   const exportRequestRef = useRef<string | null>(null);
+  const reportCapabilityRequestRef = useRef<string | null>(null);
   const connected = state.engine.status === "connected";
   const runs = result?.runs ?? [];
   const selectedRun = runs.find(run => run.id === selectedResultRunId) ?? null;
@@ -197,11 +199,19 @@ export default function ResultsAnalysisPanel() {
     let active = true;
     let unlisten: (() => void) | null = null;
     void subscribeAdapter((message: AdapterMessage) => {
-      if (!active || message.request_id !== exportRequestRef.current) return;
-      if (message.type === "result_exported") {
+      if (!active) return;
+      if (message.type === "report_capability" && message.request_id === reportCapabilityRequestRef.current) {
+        reportCapabilityRequestRef.current = null;
+        setReportAvailable(message.payload.available === true);
+        return;
+      }
+      if (message.request_id !== exportRequestRef.current) return;
+      if (message.type === "result_exported" || message.type === "report_exported") {
         exportRequestRef.current = null;
         setExportBusy(false);
-        setExportMessage(`${String(message.payload.format ?? "File").toUpperCase()} exported: ${String(message.payload.file_name ?? "file")}`);
+        setExportMessage(message.type === "report_exported"
+          ? `ZIP report exported: ${String(message.payload.file_name ?? "file")}`
+          : `${String(message.payload.format ?? "File").toUpperCase()} exported: ${String(message.payload.file_name ?? "file")}`);
       } else if (message.type === "error") {
         exportRequestRef.current = null;
         setExportBusy(false);
@@ -215,6 +225,25 @@ export default function ResultsAnalysisPanel() {
     });
     return () => { active = false; unlisten?.(); };
   }, []);
+
+  useEffect(() => {
+    if (!connected) {
+      setReportAvailable(null);
+      reportCapabilityRequestRef.current = null;
+      return;
+    }
+    const requestId = crypto.randomUUID();
+    reportCapabilityRequestRef.current = requestId;
+    void sendAdapterMessage("get_report_capability", {}, requestId).catch(() => {
+      if (reportCapabilityRequestRef.current === requestId) {
+        reportCapabilityRequestRef.current = null;
+        setReportAvailable(false);
+      }
+    });
+    return () => {
+      if (reportCapabilityRequestRef.current === requestId) reportCapabilityRequestRef.current = null;
+    };
+  }, [connected]);
 
   const exportTabular = async (format: "csv" | "xlsx") => {
     if (!connected || exportBusy || !result) return;
@@ -242,6 +271,33 @@ export default function ResultsAnalysisPanel() {
       exportRequestRef.current = null;
       setExportBusy(false);
       setExportMessage(reason instanceof Error ? reason.message : "Could not start export.");
+    }
+  };
+
+  const exportReport = async () => {
+    if (!connected || exportBusy || !result || reportAvailable !== true) return;
+    const label = isHistorical ? state.historicalResult!.archive.name : result.experiment.algorithms.join("_") || "experiment";
+    const safeName = label.replace(/[<>:"\\/|?*]/g, "-").trim().slice(0, 100) || "experiment";
+    try {
+      const destination = await saveDialog({
+        title: "Export reproducibility ZIP report",
+        defaultPath: `${safeName}_report.zip`,
+        filters: [{ name: "ZIP report", extensions: ["zip"] }],
+      });
+      if (!destination) return;
+      const requestId = crypto.randomUUID();
+      exportRequestRef.current = requestId;
+      setExportBusy(true);
+      setExportMessage(null);
+      await sendAdapterMessage("export_report", {
+        ...(isHistorical ? { archive_id: state.historicalResult!.archive.id } : {}),
+        path: destination,
+        overwrite_confirmed: true,
+      }, requestId);
+    } catch (reason) {
+      exportRequestRef.current = null;
+      setExportBusy(false);
+      setExportMessage(reason instanceof Error ? reason.message : "Could not start ZIP report export.");
     }
   };
 
@@ -325,8 +381,12 @@ export default function ResultsAnalysisPanel() {
         <button type="button" onClick={() => void exportTabular("xlsx")} disabled={!connected || exportBusy}>
           Export XLSX
         </button>
+        <button type="button" onClick={() => void exportReport()} disabled={!connected || exportBusy || reportAvailable !== true}>
+          {exportBusy ? "Exporting…" : "Export ZIP report"}
+        </button>
       </div>
     </header>
+    {reportAvailable === false && <p className="results-export-message" role="status">ZIP reports require the optional Matplotlib dependency. Install with: <code>pip install wds-optimizer[report]</code>.</p>}
     {exportMessage && <p className="results-export-message" role="status">{exportMessage}</p>}
 
     {isHistorical && <section className="results-history-banner">
