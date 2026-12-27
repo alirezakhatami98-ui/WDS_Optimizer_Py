@@ -24,7 +24,7 @@ MAX_ERROR_CHARS = 4000
 MAX_DESKTOP_RESULT_RUNS = 10000
 MAX_DESKTOP_RESULT_ELEMENTS = 100000
 SUPPORTED_REQUESTS = {
-    "list_algorithms", "load_network", "unload_network", "run_optimization",
+    "list_algorithms", "list_algorithm_manager", "load_network", "unload_network", "run_optimization",
     "cancel", "shutdown", "list_history", "get_history_item",
     "rename_history_item", "delete_history_item", "open_history_result",
     "export_history_snapshot", "import_history_snapshot", "export_result",
@@ -807,6 +807,111 @@ class Adapter:
             "warnings": warnings[:100],
         })
 
+    def _algorithm_manager_catalog(self, request_id: str) -> None:
+        """Publish built-ins and manifest-backed plugin lifecycle state.
+
+        This path reads only the registry, manifest, file digests and consent
+        records. It never imports or inspects custom plugin source.
+        """
+        from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
+        from wds_optimizer.plugin_manifest import list_registered_plugins
+        from wds_optimizer.plugins import (
+            get_plugin_short_ids, plugins_enabled,
+        )
+        from wds_optimizer.plugin_sandbox.consent import (
+            ConsentStore, file_sha256,
+        )
+        from wds_optimizer.plugin_manifest import user_data_dir
+
+        builtin_ids = {"GA", "PSO", "DE", "SADE"}
+        max_entries = 100
+        items = []
+        warnings = []
+
+        for short_id in sorted(builtin_ids):
+            entry = ALGORITHM_REGISTRY.get(short_id)
+            if not isinstance(entry, dict) or not isinstance(entry.get("meta"), dict):
+                warnings.append(f"Built-in algorithm {short_id} is unavailable.")
+                continue
+            meta = entry["meta"]
+            items.append({
+                "id": short_id,
+                "kind": "builtin",
+                "display_name": str(meta.get("display_name", short_id))[:160],
+                "description": str(meta.get("description", ""))[:1024],
+                "api_version": meta.get("api_version", 1),
+                "status": "builtin",
+                "source_path": None,
+                "sha256": None,
+                "trusted": True,
+                "selectable": short_id in ALGORITHM_REGISTRY,
+                "error": "",
+            })
+
+        consent = ConsentStore(user_data_dir())
+        active_plugin_ids = get_plugin_short_ids()
+        enabled = plugins_enabled()
+        for registered in list_registered_plugins()[:max_entries]:
+            short_id = registered["short_id"]
+            source = Path(registered["source_path"])
+            snapshot = registered.get("metadata_snapshot", {})
+            digest = registered["sha256"]
+            status = "pending_trust"
+            error = ""
+            current_digest = None
+            try:
+                current_digest = file_sha256(source)
+            except FileNotFoundError:
+                status = "missing"
+                error = "Registered source file is missing."
+            except OSError as exc:
+                status = "unavailable"
+                error = f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
+            else:
+                if current_digest != digest:
+                    status = "changed"
+                    error = "Source content differs from the registered SHA-256. Refresh and inspect it."
+                elif snapshot.get("api_version", 1) not in (1, 2):
+                    status = "invalid"
+                    error = "Registered metadata declares an unsupported API version."
+                elif not consent.is_trusted(digest):
+                    status = "pending_trust"
+                    error = "This exact source revision has not been approved."
+                elif not enabled:
+                    status = "unavailable"
+                    error = "Custom plugin loading is disabled."
+                elif short_id in active_plugin_ids and short_id in ALGORITHM_REGISTRY:
+                    status = "trusted"
+                else:
+                    status = "invalid"
+                    error = "The trusted plugin revision could not be restored into the runtime."
+
+            items.append({
+                "id": short_id,
+                "kind": "custom",
+                "display_name": str(snapshot.get("display_name", short_id))[:160],
+                "description": str(snapshot.get("description", ""))[:1024],
+                "api_version": snapshot.get("api_version", 1),
+                "status": status,
+                "source_path": str(source)[:4096],
+                "sha256": digest,
+                "current_sha256": current_digest,
+                "trusted": status == "trusted",
+                "selectable": status == "trusted",
+                "error": error[:MAX_ERROR_CHARS],
+            })
+
+        entries = list_registered_plugins()
+        if len(entries) > max_entries:
+            warnings.append(
+                f"Algorithm Manager catalog was truncated to {max_entries} registered plugins."
+            )
+        self.emit("result", request_id, {
+            "operation": "algorithm_manager_catalog",
+            "algorithms": items,
+            "warnings": warnings[:100],
+        })
+
     def _load_network(self, request_id: str, payload: dict) -> None:
         from wds_optimizer.api import load_network_isolated
         from wds_optimizer.app.inp_coordinates import read_inp_coordinate_names
@@ -1345,6 +1450,17 @@ class Adapter:
             "export_report",
         }:
             self._dispatch_history(request_id, kind, payload)
+            return
+
+        if kind == "list_algorithm_manager":
+            with self._state_lock:
+                if self._active_request_id is not None:
+                    self._error(request_id, "BUSY", "Cannot refresh Algorithm Manager while optimization is running.")
+                    return
+            try:
+                self._algorithm_manager_catalog(request_id)
+            except Exception as exc:
+                self._error(request_id, "MANAGER_CATALOG_FAILED", str(exc))
             return
 
         if kind == "list_algorithms":
