@@ -863,6 +863,8 @@ class Adapter:
     def _run_optimization(self, request_id: str, payload: dict,
                           cancel_event: threading.Event) -> None:
         terminal_message: tuple[str, dict] | None = None
+        request = None
+        result = None
         try:
             from wds_optimizer.api import OptimizationRequest, run_optimization, _validate_constraints
             from wds_optimizer.app.inp_coordinates import read_inp_coordinate_names
@@ -1079,9 +1081,37 @@ class Adapter:
             })
         except Exception as exc:
             code = "CANCELLED" if cancel_event.is_set() else "EXECUTION_FAILED"
+            history_archive = {"status": "not_saved"}
+            if request is not None and result is None:
+                try:
+                    from wds_optimizer.persistence.desktop_archive import (
+                        build_failure_archive_from_request,
+                    )
+                    failure_archive = build_failure_archive_from_request(
+                        request,
+                        diagnostic=f"{type(exc).__name__}: {exc}",
+                        status="cancelled" if cancel_event.is_set() else "failed",
+                    )
+                    self._archive_store().insert_archive(failure_archive)
+                    history_archive = {
+                        "status": "saved",
+                        "id": failure_archive["id"],
+                        "name": failure_archive["name"],
+                    }
+                except Exception as archive_error:
+                    history_archive = {
+                        "status": "failed",
+                        "message": str(archive_error)[:MAX_ERROR_CHARS],
+                    }
+                    print(
+                        f"[history] Could not archive failed experiment {request_id}: {archive_error}",
+                        file=sys.stderr, flush=True,
+                    )
             terminal_message = ("error", {
+                "operation": "run_optimization",
                 "code": code,
                 "message": str(exc)[:MAX_ERROR_CHARS],
+                "history_archive": history_archive,
             })
         finally:
             # Release the adapter slot before publishing the terminal event.
