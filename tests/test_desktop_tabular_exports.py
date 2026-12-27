@@ -109,7 +109,6 @@ def test_atomic_export_rejects_wrong_extension_and_missing_folder(tmp_path):
 def test_adapter_exports_current_live_result_and_emits_completion(tmp_path, monkeypatch):
     adapter = Adapter()
     adapter._last_result = object()
-    adapter._archive_store = lambda: object()
     emitted = []
     adapter.emit = lambda kind, request_id, payload: emitted.append(
         (kind, request_id, payload)
@@ -132,7 +131,6 @@ def test_adapter_exports_current_live_result_and_emits_completion(tmp_path, monk
 def test_adapter_live_export_reports_missing_result_without_creating_file(tmp_path):
     adapter = Adapter()
     adapter._last_result = None
-    adapter._archive_store = lambda: object()
     emitted = []
     adapter.emit = lambda kind, request_id, payload: emitted.append(
         (kind, request_id, payload)
