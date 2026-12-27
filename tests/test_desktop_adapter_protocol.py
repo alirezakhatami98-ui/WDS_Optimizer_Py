@@ -848,6 +848,7 @@ def test_algorithm_manager_catalog_reports_manifest_lifecycle_without_importing_
     registry_entries = {
         "GA": {"run": FakeRun(), "meta": {"short_id": "GA", "display_name": "Genetic Algorithm", "description": "Built in."}},
         "Trusted": {"run": FakeRun(), "meta": metadata("Trusted")},
+        "UnregisteredRuntimeOnly": {"run": FakeRun(), "meta": metadata("UnregisteredRuntimeOnly")},
     }
     monkeypatch.setattr(registry, "ALGORITHM_REGISTRY", registry_entries)
     monkeypatch.setattr(
@@ -872,6 +873,7 @@ def test_algorithm_manager_catalog_reports_manifest_lifecycle_without_importing_
     assert by_id["Missing"]["status"] == "missing"
     assert by_id["Trusted"]["status"] == "trusted"
     assert by_id["Trusted"]["selectable"] is True
+    assert "UnregisteredRuntimeOnly" not in by_id
     assert by_id["Changed"]["selectable"] is False
     assert by_id["Missing"]["selectable"] is False
 
@@ -911,3 +913,25 @@ def test_algorithm_manager_catalog_marks_trusted_but_unrestored_plugin_invalid(
     assert plugin["status"] == "invalid"
     assert plugin["selectable"] is False
     assert "could not be restored" in plugin["error"]
+
+
+def test_algorithm_manager_catalog_is_rejected_while_optimization_is_active():
+    adapter = Adapter()
+    adapter._active_request_id = "active-run"
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._dispatch({
+        "request_id": "manager-refresh",
+        "type": "list_algorithm_manager",
+        "payload": {},
+    })
+
+    assert emitted == [(
+        "error",
+        "manager-refresh",
+        {
+            "code": "BUSY",
+            "message": "Cannot refresh Algorithm Manager while optimization is running.",
+        },
+    )]
