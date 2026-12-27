@@ -66,7 +66,7 @@ Acceptance: storage can create, close, reopen, query, and validate experiment ar
 **Goal:** Preserve each terminal experiment and make prior results inspectable.
 
 - [x] Archive completed and user-cancelled experiments automatically after the terminal result has passed DTO validation.
-- [ ] Record execution failures with request/config metadata and diagnostics even when no usable result snapshot exists; distinguish these from result-bearing experiments.
+- [x] Record execution failures with request/config metadata and bounded diagnostics even when no usable result snapshot exists; distinguish these from result-bearing experiments.
 - [x] Add an initial History panel with text search, status filter, metadata details, and pagination. Sorting and dedicated date/algorithm/network filters remain pending.
 - [x] Support rename and explicit delete with confirmation.
 - [x] Open a historical experiment into Results Analysis without rerunning optimization through Python snapshot restoration and the existing versioned desktop DTO builder.
@@ -107,7 +107,7 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 ## M9.5 — Integration and stabilization
 
 - [ ] Verify automatic history insertion for success, partial completion, and cancellation.
-- [ ] Verify execution failures are represented without fabricating a result.
+- [x] Verify execution failures are represented without fabricating a result (automated coverage added; Windows manual validation pending).
 - [ ] Verify history survives application and operating-system restarts.
 - [ ] Verify opening a historical result does not mutate the live network or trigger a new optimization.
 - [ ] Verify current and historical experiment selection cannot become cross-attributed.
@@ -182,3 +182,13 @@ Acceptance: users can export CSV, XLSX, portable JSON, and (when enabled) the fu
 ### M9.4.1 follow-up — overwrite confirmation and network browsing
 - The native Save dialog's Windows Replace confirmation is now honored. A returned path is treated as explicit approval; Python writes to a sibling temporary file and uses atomic os.replace. A request without the explicit confirmation flag cannot overwrite an existing destination.
 - The Python Engine panel now provides a native Browse button for .inp network files, using the same Tauri file-dialog plugin as the diameter and cost file pickers. The selected path updates the existing inpPath configuration field; loading remains an explicit separate action.
+
+
+### M9.5 — Metadata-only execution failure records
+- A valid optimization request that reaches OptimizationRequest construction and then raises before returning an OptimizationResult is inserted into local history as failed, or cancelled when the cancellation signal is set.
+- These records have snapshot = null; they do not contain a fabricated Python experiment, run record, cost, feasibility value, or scientific result.
+- The archive retains the bounded diagnostic, input paths and SHA-256 fingerprints, algorithms, runs per algorithm, requested run count, seed, population size, maximum generations, diameter unit, constraints, fixed-pipe indices, constraint policy, and algorithm-specific parameters.
+- Initial request/preflight validation failures are not archived. Exceptions after an OptimizationResult exists are not converted into metadata-only failure records; the original result path remains authoritative.
+- SQLite schema v2 adds a failure_json column through a transactional, additive v1→v2 migration. Existing rows receive a JSON null failure value and retain their original snapshots and metadata.
+- History details show the diagnostic and captured request configuration. The History list refreshes when an optimization terminal error is received. Result restoration and all scientific exports remain unavailable for metadata-only records.
+- Automated tests cover failed/cancelled classification, no-snapshot persistence, diagnostic/configuration round-trip, diagnostic bounds, adapter exception-path gating, and non-destructive schema migration. Windows local validation remains required.
