@@ -188,16 +188,16 @@ export default function AlgorithmManagerPanel() {
       `Algorithm: ${item.display_name} (${item.id})`,
       `Original source: ${item.source_path}`,
       `Registered SHA-256: ${item.sha256}`,
-    ].join("\\n");
+    ].join("\n");
     const prompts = {
       trust_registered_plugin:
-        `Approve and execute this exact Python revision?\\n\\n${identity}\\n\\nThe code will run as your current Windows user inside the Worker. The Worker is defense in depth, not a hard OS security boundary.`,
+        `Approve and execute this exact Python revision?\n\n${identity}\n\nThe code will run as your current Windows user inside the Worker. The Worker is defense in depth, not a hard OS security boundary.`,
       refresh_registered_plugin:
-        `Re-check this registered source? If its bytes changed, the module will be imported in the restricted Worker for inspection.\\n\\n${identity}`,
+        `Re-check this registered source? If its bytes changed, the module will be imported in the restricted Worker for inspection.\n\n${identity}`,
       revoke_registered_plugin:
-        `Revoke trust for this exact registered revision and unload it immediately?\\n\\n${identity}`,
+        `Revoke trust for this exact registered revision and unload it immediately?\n\n${identity}`,
       remove_registered_plugin:
-        `Remove this registration and revoke trust for its registered SHA-256? The original source file will NOT be deleted or modified.\\n\\n${identity}`,
+        `Remove this registration and revoke trust for its registered SHA-256? The original source file will NOT be deleted or modified.\n\n${identity}`,
     };
     if (!window.confirm(prompts[action])) return;
     const requestId = crypto.randomUUID();
