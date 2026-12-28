@@ -1,7 +1,5 @@
 """Regression tests for Host-authoritative sandbox progress and cost history."""
 
-from types import SimpleNamespace
-
 import numpy as np
 
 from wds_optimizer.plugin_sandbox.host import _Tracker, _progress_snapshot
