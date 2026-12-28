@@ -133,7 +133,7 @@ def run(problem, config, *, progress_callback=None,
     best_sol = None
     best_feasible = False
     conv = np.zeros(MaxGen)
-    progress_interval = max(1, MaxGen // 100)
+    progress_interval = max(1, (MaxGen + 99) // 100)
 
     for G in range(MaxGen):
         if cancel_callback is not None and cancel_callback():

@@ -1,10 +1,15 @@
 """Tests for the bundled sample plugin's live progress cadence."""
 
+import importlib.util
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 
-from plugins import sample_plugin
+_SAMPLE_PATH = Path(__file__).resolve().parents[1] / "plugins" / "sample_plugin.py"
+_SPEC = importlib.util.spec_from_file_location("wds_test_sample_plugin", _SAMPLE_PATH)
+sample_plugin = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(sample_plugin)
 
 
 def test_random_search_reports_periodic_finite_infeasible_progress(monkeypatch):
