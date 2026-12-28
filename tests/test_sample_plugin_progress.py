@@ -53,7 +53,11 @@ def test_random_search_reports_periodic_finite_infeasible_progress(monkeypatch):
 
     sample_plugin.run(problem, config, progress_callback=progress.append)
 
+    generations = [item["Generation"] for item in progress]
     assert len(progress) == 100
-    assert [item["Generation"] for item in progress] == list(range(1, 501, 5))
+    assert generations[0] == 1
+    assert generations[-1] == 500
+    assert all(a < b for a, b in zip(generations, generations[1:]))
+    assert max(b - a for a, b in zip(generations, generations[1:])) <= 6
     assert all(np.isfinite(item["BestCost"]) for item in progress)
     assert all(item["Feasible"] is False for item in progress)

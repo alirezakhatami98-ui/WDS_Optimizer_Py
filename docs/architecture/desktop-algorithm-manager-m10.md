@@ -175,7 +175,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 - Revalidate the manifest path, registered SHA-256, current file digest, exact-digest consent, and Worker-backed callable immediately before each desktop optimization run.
 - Preserve Host-owned evaluation, score/feasibility, NFE/simulation counters, constraint policy, progress, cancellation, timeout, and process-tree cleanup.
 - Emit bounded periodic progress updates (at most about 100 per run for the sample plugin); overwrite plugin-reported cost/feasibility/evaluation counters with Host-tracked values.
-- Record Host-tracked best-candidate cost at every evaluation batch even when infeasible. Keep feasibility separate and label the Results chart so an infeasible candidate is never presented as a feasible solution.
+- Record the Host-tracked minimum objective cost at every evaluation batch, independently of constraint ranking. Preserve policy-ranked candidate selection for the final result; report feasibility for the minimum-objective candidate in live progress and final feasibility separately. Label the Results chart to make this distinction explicit.
 - Surface plugin runtime errors as controlled run/history diagnostics.
 - Verify built-in algorithms remain unchanged and continue to run through their existing path.
 

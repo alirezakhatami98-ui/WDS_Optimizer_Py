@@ -140,6 +140,9 @@ class _Tracker:
         self.best_cost = math.inf
         self.best_viol = math.inf
         self.best_col: Optional[np.ndarray] = None
+        self.best_objective_cost = math.inf
+        self.best_objective_viol = math.inf
+        self.best_objective_col: Optional[np.ndarray] = None
         self.nfe = 0
         self.nfe_to_best = 0
         self.history: list[float] = []
@@ -147,15 +150,19 @@ class _Tracker:
     def update(self, pop, cost, viol):
         for i in range(pop.shape[1]):
             c, v = float(cost[i]), float(viol[i])
+            if c < self.best_objective_cost:
+                self.best_objective_cost = c
+                self.best_objective_viol = v
+                self.best_objective_col = pop[:, i].copy()
             if self.best_col is None or self.policy(
                     c, v, self.best_cost, self.best_viol):
                 self.best_cost, self.best_viol = c, v
                 self.best_col = pop[:, i].copy()
                 self.nfe_to_best = self.nfe + i + 1
         self.nfe += pop.shape[1]
-        # Keep the Host-tracked best candidate cost even while infeasible.
-        # Feasibility remains a separate, authoritative result field.
-        self.history.append(self.best_cost)
+        # Objective history is the minimum evaluated cost, independent of
+        # constraint ranking. Final candidate selection remains policy-based.
+        self.history.append(self.best_objective_cost)
 
     def convergence(self, max_gen: int) -> np.ndarray:
         h = self.history[-max_gen:] if max_gen > 0 else []
@@ -168,10 +175,12 @@ def _progress_snapshot(info: dict, tracker: _Tracker) -> dict:
     """Overlay plugin progress with authoritative Host evaluation state."""
     snapshot = dict(info)
     snapshot["BestCost"] = (
-        float(tracker.best_cost) if tracker.best_col is not None else None
+        float(tracker.best_objective_cost)
+        if tracker.best_objective_col is not None else None
     )
     snapshot["Feasible"] = bool(
-        tracker.best_col is not None and tracker.best_viol == 0.0
+        tracker.best_objective_col is not None
+        and tracker.best_objective_viol == 0.0
     )
     snapshot["Evaluations"] = int(tracker.nfe)
     return snapshot

@@ -26,10 +26,13 @@ def test_tracker_records_best_candidate_cost_while_infeasible():
         np.array([3.0]),
     )
 
+    # Policy-ranked final candidate minimizes violation, even at higher cost.
     assert tracker.best_cost == 120.0
     assert tracker.best_viol == 3.0
-    assert tracker.history == [90.0, 120.0]
-    assert np.array_equal(tracker.convergence(4)[:2], [90.0, 120.0])
+    # Objective history independently tracks the minimum evaluated cost.
+    assert tracker.best_objective_cost == 90.0
+    assert tracker.history == [90.0, 90.0]
+    assert np.array_equal(tracker.convergence(4)[:2], [90.0, 90.0])
 
 
 def test_progress_snapshot_replaces_plugin_claims_with_host_state():

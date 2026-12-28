@@ -133,7 +133,10 @@ def run(problem, config, *, progress_callback=None,
     best_sol = None
     best_feasible = False
     conv = np.zeros(MaxGen)
-    progress_interval = max(1, (MaxGen + 99) // 100)
+    progress_generations = (
+        set(np.linspace(0, MaxGen - 1, num=min(100, MaxGen), dtype=int))
+        if MaxGen > 0 else set()
+    )
 
     for G in range(MaxGen):
         if cancel_callback is not None and cancel_callback():
@@ -153,8 +156,7 @@ def run(problem, config, *, progress_callback=None,
 
         conv[G] = best_score if best_feasible else float("inf")
 
-        if progress_callback is not None and (
-                G % progress_interval == 0 or G == MaxGen - 1):
+        if progress_callback is not None and G in progress_generations:
             try:
                 progress_callback({
                     "Algorithm": "MyRandomSearch",
