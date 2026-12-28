@@ -174,6 +174,8 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 - Route API v1 and API v2 custom algorithms through the existing Worker execution adapters; no in-Host plugin import fallback. The desktop adapter must refuse in-process plugin restoration or execution even if `WDS_PLUGIN_SANDBOX=0` is present.
 - Revalidate the manifest path, registered SHA-256, current file digest, exact-digest consent, and Worker-backed callable immediately before each desktop optimization run.
 - Preserve Host-owned evaluation, score/feasibility, NFE/simulation counters, constraint policy, progress, cancellation, timeout, and process-tree cleanup.
+- Emit bounded periodic progress updates (at most about 100 per run for the sample plugin); overwrite plugin-reported cost/feasibility/evaluation counters with Host-tracked values.
+- Record Host-tracked best-candidate cost at every evaluation batch even when infeasible. Keep feasibility separate and label the Results chart so an infeasible candidate is never presented as a feasible solution.
 - Surface plugin runtime errors as controlled run/history diagnostics.
 - Verify built-in algorithms remain unchanged and continue to run through their existing path.
 

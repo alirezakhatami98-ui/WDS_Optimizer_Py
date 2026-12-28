@@ -133,6 +133,7 @@ def run(problem, config, *, progress_callback=None,
     best_sol = None
     best_feasible = False
     conv = np.zeros(MaxGen)
+    progress_interval = max(1, MaxGen // 100)
 
     for G in range(MaxGen):
         if cancel_callback is not None and cancel_callback():
@@ -152,13 +153,16 @@ def run(problem, config, *, progress_callback=None,
 
         conv[G] = best_score if best_feasible else float("inf")
 
-        if progress_callback is not None and (G == 0 or G == MaxGen - 1):
+        if progress_callback is not None and (
+                G % progress_interval == 0 or G == MaxGen - 1):
             try:
                 progress_callback({
                     "Algorithm": "MyRandomSearch",
                     "Generation": G + 1,
                     "MaxGenerations": MaxGen,
-                    "BestCost": float(conv[G]),
+                    # Report the best candidate cost even before feasibility.
+                    # The Host independently replaces this with its own tracker.
+                    "BestCost": float(best_score),
                     "Feasible": best_feasible,
                     "Convergence": conv[:G + 1].copy(),
                     "NFE": n_evals,

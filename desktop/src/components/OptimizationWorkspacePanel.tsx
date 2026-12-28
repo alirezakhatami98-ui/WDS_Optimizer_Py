@@ -303,7 +303,7 @@ export default function OptimizationWorkspacePanel() {
     <div className="optimization-progress">
       <div><b>Execution progress</b><span>{progressText}</span></div>
       {optimization.progress && <div className="optimization-progress-details">
-        {optimization.progress.BestCost !== undefined && <span>Best cost: {String(optimization.progress.BestCost)}</span>}
+        {optimization.progress.BestCost !== undefined && <span>Best candidate cost: {String(optimization.progress.BestCost)}</span>}
         {optimization.progress.Feasible !== undefined && <span>Feasibility: {String(optimization.progress.Feasible)}</span>}
         {optimization.progress.Evaluations !== undefined && <span>Evaluations: {String(optimization.progress.Evaluations)}</span>}
       </div>}

@@ -1,0 +1,54 @@
+"""Tests for the bundled sample plugin's live progress cadence."""
+
+from types import SimpleNamespace
+
+import numpy as np
+
+from plugins import sample_plugin
+
+
+def test_random_search_reports_periodic_finite_infeasible_progress(monkeypatch):
+    calls = 0
+
+    def evaluate_population(pop, problem, cache):
+        nonlocal calls
+        calls += 1
+        return (
+            np.array([1000.0 - calls]),
+            np.array([1.0]),
+            np.array([False]),
+        )
+
+    monkeypatch.setattr(
+        "wds_optimizer.optimization.evaluate.evaluate_population",
+        evaluate_population,
+    )
+    monkeypatch.setattr(
+        "wds_optimizer.optimization.policies.get_policy",
+        lambda _name: lambda cost, violation, best_cost, best_violation: (
+            violation < best_violation
+            or (violation == best_violation and cost < best_cost)
+        ),
+    )
+
+    config = SimpleNamespace(
+        Seed=7,
+        NS=1,
+        MaxGen=500,
+        constraint_policy="deb_prefers",
+        extra={},
+        Cache={},
+    )
+    problem = {
+        "VariablePipes": np.array([0]),
+        "D": np.array([100.0, 200.0]),
+        "InitialD": np.array([100.0]),
+    }
+    progress = []
+
+    sample_plugin.run(problem, config, progress_callback=progress.append)
+
+    assert len(progress) == 100
+    assert [item["Generation"] for item in progress] == list(range(1, 501, 5))
+    assert all(np.isfinite(item["BestCost"]) for item in progress)
+    assert all(item["Feasible"] is False for item in progress)

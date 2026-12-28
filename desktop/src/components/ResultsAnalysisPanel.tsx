@@ -152,7 +152,7 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
               </g>;
             })}
             <text x={(left+width-right)/2} y={height-10} textAnchor="middle" className="chart-axis-title">Recorded sample number (1-based display)</text>
-            <text transform={`translate(18 ${top+plotHeight/2}) rotate(-90)`} textAnchor="middle" className="chart-axis-title">Best recorded cost</text>
+            <text transform={`translate(18 ${top+plotHeight/2}) rotate(-90)`} textAnchor="middle" className="chart-axis-title">Best candidate cost</text>
           </svg>
         </div>
         <div className="results-chart-legend">
@@ -160,7 +160,7 @@ function ConvergenceAnalysis({ selectedRun, runs }: {
             <i/> {item.run.algorithm} · Run {item.run.run_index} ({item.values.length} finite samples)
           </span>)}
         </div>
-        <p className="results-chart-footnote">Each point is an actual value from the Python run record. Null/non-finite samples create gaps; unequal history lengths are not padded with estimated values. The horizontal axis is the recorded sample order, not an assumed evaluation count.</p>
+        <p className="results-chart-footnote">Each point is an actual value from the Python run record. For sandboxed custom algorithms, it is the Host-tracked best candidate under the configured constraint policy and may be infeasible; feasibility is reported separately for the final run. Null/non-finite samples create gaps; unequal history lengths are not padded with estimated values. The horizontal axis is the recorded sample order, not an assumed evaluation count.</p>
       </>}
     {selectedRun && <div className="results-performance-grid">
       <div><span>Best cost</span><strong>{displayNumber(selectedRun.cost)}</strong></div>

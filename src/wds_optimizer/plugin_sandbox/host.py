@@ -153,14 +153,28 @@ class _Tracker:
                 self.best_col = pop[:, i].copy()
                 self.nfe_to_best = self.nfe + i + 1
         self.nfe += pop.shape[1]
-        self.history.append(
-            self.best_cost if self.best_viol == 0.0 else math.inf)
+        # Keep the Host-tracked best candidate cost even while infeasible.
+        # Feasibility remains a separate, authoritative result field.
+        self.history.append(self.best_cost)
 
     def convergence(self, max_gen: int) -> np.ndarray:
         h = self.history[-max_gen:] if max_gen > 0 else []
         conv = np.full(max(0, int(max_gen)), np.nan)
         conv[:len(h)] = h
         return conv
+
+
+def _progress_snapshot(info: dict, tracker: _Tracker) -> dict:
+    """Overlay plugin progress with authoritative Host evaluation state."""
+    snapshot = dict(info)
+    snapshot["BestCost"] = (
+        float(tracker.best_cost) if tracker.best_col is not None else None
+    )
+    snapshot["Feasible"] = bool(
+        tracker.best_col is not None and tracker.best_viol == 0.0
+    )
+    snapshot["Evaluations"] = int(tracker.nfe)
+    return snapshot
 
 
 def _stdout_reader(stream, out_q, stop, max_bytes):
@@ -618,7 +632,7 @@ def run_plugin_sandboxed(
                 if isinstance(info, dict) and progress_callback is not None:
                     if len(protocol.dumps_header(info)) \
                             <= limits.max_progress_bytes:
-                        progress_callback(info)
+                        progress_callback(_progress_snapshot(info, tracker))
 
             elif msg == "done":
                 plugin_meta = header.get("meta") or {}
