@@ -1,6 +1,6 @@
 # M11 — Sensitivity & Advanced Analysis (Desktop)
 
-**Status:** M11.1 and M11.2 complete; M11.3 Sensitivity Plan UI implementation in progress  
+**Status:** M11.1, M11.2, and M11.3 complete; M11.4 not started  
 **Branch:** `feature/tauri-python-m11-sensitivity-analysis`  
 **Baseline:** `298d72f7388208eaa792ebcc45eee7266ff36b81`  
 **Scope:** Desktop migration of the existing algorithm-parameter sensitivity workflow. This is an engineering milestone, not a release milestone.
@@ -240,7 +240,7 @@ No cloud service, telemetry, automatic package installation, or network dependen
 **M11.2 contract details:** request types are `list_sensitivity_parameters` and `validate_sensitivity_plan`. Both use the existing IPC envelope protocol v1; the sensitivity payload itself carries `contract_version: 1`. Catalogue responses include a SHA-256 `catalogue_revision`, canonical parameter keys, type/bounds/choices/defaults, active algorithm IDs, and explicit input limits. Validation requests must echo the catalogue revision, so a registry change between catalogue retrieval and preflight fails closed. The preflight response includes enabled row count, total point count, and estimated optimizer-run count. It does not launch a batch or mutate the active optimization configuration.
 
 ### M11.3 — Sensitivity Plan UI
-**Status: Initial implementation committed; local Windows validation pending.**
+**Status: Complete — automated tests, production build, and manual Windows Tauri acceptance passed.**
 
 - [x] Add a dedicated Sensitivity Plan Dockview panel and include it in default and restored workspaces.
 - [x] Retrieve the live parameter catalogue through `list_sensitivity_parameters`.
@@ -252,11 +252,14 @@ No cloud service, telemetry, automatic package installation, or network dependen
 - [x] Submit preflight through `validate_sensitivity_plan` and display Python's authoritative enabled-row, point, and optimizer-run counts.
 - [x] Keep the panel preflight-only: no batch execution or optimization starts in M11.3.
 - [x] Add Node tests for typed parsing and validation-payload construction.
-- [ ] Run frontend tests/build and manual Windows UI acceptance.
+- [x] Run `npm run test:sensitivity` (4 passed) and `npm run test:results` (24 passed).
+- [x] Run `npm run build` (`tsc -b` and Vite production build succeeded; Vite reported only the existing large-chunk advisory).
+- [x] Complete manual Windows acceptance in `npm run tauri dev`; user confirmed the panel workflow passed.
 
 **M11.3 implementation notes:** the panel uses the existing IPC envelope protocol and `result`/`error` events; no new event type is required. The catalogue request is sent only after the adapter event subscription is established. Global parameters have an explicit per-row algorithm selector because the existing `PlanRow` model always identifies one algorithm, even when the parameter itself is global. Algorithm-specific parameters bind to their catalogue owner. The UI prevents deselecting an algorithm while a plan row still references it. Candidate values are comma-separated in the editor and converted to exact JSON types before Python preflight. Python remains authoritative for duplicate detection, parameter ownership, bounds, choices, and stale catalogue revision checks.
 
 ### M11.4 — Batch Execution & Progress
+**Status: Not started.**
 - Start/cancel lifecycle.
 - Point-level and algorithm-run progress.
 - Live completed-point table and clear statuses.
