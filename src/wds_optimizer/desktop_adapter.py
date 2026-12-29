@@ -2104,6 +2104,21 @@ class Adapter:
                 }
                 metadata["has_snapshot"] = archive.get("snapshot") is not None
                 self.emit("history_item", request_id, {"archive": metadata})
+            elif kind == "list_sensitivity_batch_points":
+                from wds_optimizer.persistence.desktop_sensitivity_archive import (
+                    SensitivityBatchArchiveStore,
+                )
+                batch_id = payload.get("id")
+                limit = payload.get("limit", 100)
+                offset = payload.get("offset", 0)
+                sensitivity_store = SensitivityBatchArchiveStore(store.database_path)
+                points = sensitivity_store.list_points(
+                    batch_id, limit=limit, offset=offset,
+                )
+                self.emit("history_batch_points", request_id, {
+                    "batch_id": batch_id, "points": points,
+                    "limit": limit, "offset": offset,
+                })
             elif kind == "open_history_result":
                 archive = store.get_archive(payload.get("id"))
                 result = _build_desktop_result_dto_from_archive(archive)
