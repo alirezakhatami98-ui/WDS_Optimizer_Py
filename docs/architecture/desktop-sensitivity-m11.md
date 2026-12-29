@@ -1,6 +1,6 @@
 # M11 — Sensitivity & Advanced Analysis (Desktop)
 
-**Status:** M11.1–M11.4 complete; M11.5 in progress  
+**Status:** M11.1–M11.4 complete; M11.5 in progress (archive storage connected to batch execution; History integration pending)  
 **Branch:** `feature/tauri-python-m11-sensitivity-analysis`  
 **Baseline:** `298d72f7388208eaa792ebcc45eee7266ff36b81`  
 **Scope:** Desktop migration of the existing algorithm-parameter sensitivity workflow. This is an engineering milestone, not a release milestone.
@@ -272,13 +272,37 @@ No cloud service, telemetry, automatic package installation, or network dependen
 - [x] Complete manual Windows Tauri acceptance; user confirmed all manual tests passed.
 
 ### M11.5 — Results, History & Persistence
-**Status: In progress — M11.5.1 persistence contract defined.**
+**Status: In progress — M11.5.1 archive store implemented; M11.5.2 terminal batch persistence implemented, local validation pending.**
 
 - [ ] Define a versioned, JSON-safe durable batch record and stable batch ID.
 - [ ] Integrate per-point records with History and stable batch grouping.
 - [ ] Restore batch records and point associations after app restart.
 - [ ] Reopen a batch and inspect all point results.
 - [ ] Preserve failed, infeasible, cancelled, and not-started statuses.
+
+
+### M11.5.2 — Terminal batch persistence
+
+The adapter now connects the batch worker to
+`SensitivityBatchArchiveStore`. Each terminal outcome receives an opaque
+UUID batch ID and opaque UUID point IDs. The batch manifest records the
+validated catalogue revision, selected algorithms, typed plan rows, run count,
+seed, and non-path optimization settings. Input provenance is captured as
+SHA-256 fingerprints for the INP, diameter, and cost files; only the network
+basename is retained as display metadata.
+
+The adapter materializes one point row for every submitted plan value. Points
+without a completed runner summary remain `NotStarted`; partial/cancelled
+runs preserve summaries observed before cancellation or failure. Batch header
+and all points are committed in one SQLite transaction before the terminal
+`sensitivity_completed` event is emitted. A persistence failure is reported
+separately in `history_archive` and does not rewrite a successful scientific
+execution outcome as an optimizer failure.
+
+The implementation is covered by
+`tests/test_desktop_sensitivity_persistence.py`. Local regression and
+Windows packaged-app verification are pending. History list/open/rename/delete
+operations and the batch detail view remain the next M11.5 slice.
 
 ### M11.6 — Reports & Export
 - Reuse Python Markdown and CSV report generators.
