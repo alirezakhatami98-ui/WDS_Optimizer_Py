@@ -94,13 +94,22 @@ def test_history_item_and_points_are_retrievable_with_bounded_pages(tmp_path, mo
         "Success", "NotStarted",
     ]
 
-    adapter._dispatch_history("points-1", "list_sensitivity_batch_points", {
+    adapter._dispatch_history("points-first", "list_sensitivity_batch_points", {
+        "id": "batch-001", "limit": 1, "offset": 0,
+    })
+    kind, request_id, payload = events[-1]
+    assert (kind, request_id) == ("history_batch_points", "points-first")
+    assert payload["points"][0]["value"] == 0.7
+    assert payload["has_more_points"] is True
+
+    adapter._dispatch_history("points-second", "list_sensitivity_batch_points", {
         "id": "batch-001", "limit": 1, "offset": 1,
     })
     kind, request_id, payload = events[-1]
-    assert (kind, request_id) == ("history_batch_points", "points-1")
+    assert (kind, request_id) == ("history_batch_points", "points-second")
     assert payload["points"][0]["value"] == 0.8
     assert payload["offset"] == 1
+    assert payload["has_more_points"] is False
 
 
 def test_history_rename_and_delete_dispatch_by_batch_kind(tmp_path, monkeypatch):
