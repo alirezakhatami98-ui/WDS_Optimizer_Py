@@ -5,7 +5,7 @@ import { buildSensitivityValidationPayload, formatSensitivityValues } from "./se
 import "./SensitivityPlanPanel.css";
 type Parameter = { key:string; label:string; kind:"int"|"float"|"bool"|"choice"|"str"; algorithm:string|null; default_values:Array<string|number|boolean>; min?:number; max?:number; step?:number; unit?:string; choices?:Array<string|number|boolean> };
 type Catalogue = { contract_version:number; catalogue_revision:string; algorithms:Array<{id:string;display_name:string;api_version:number}>; parameters:Parameter[]; limits:{max_plan_rows:number;max_values_per_row:number;runs_per_point:{min:number;max:number};experiment_seed:{min:number;max:number}} };
-type PlanRow = {row_id:string;parameter:string;enabled:boolean;valuesText:string};
+type PlanRow = {row_id:string;parameter:string;algorithm:string;enabled:boolean;valuesText:string};
 type Pending = {id:string;operation:"sensitivity_catalogue"|"sensitivity_plan_validation"};
 type Validation = {enabled_row_count:number;total_points:number;estimated_optimizer_runs:number};
 const isRecord=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
