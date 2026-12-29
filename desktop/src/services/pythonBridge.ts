@@ -14,6 +14,7 @@ const ADAPTER_EVENT_TYPES = new Set([
   "history_list",
   "history_item",
   "history_result",
+  "history_batch_points",
   "history_snapshot_exported",
   "history_snapshot_imported",
   "result_exported",
