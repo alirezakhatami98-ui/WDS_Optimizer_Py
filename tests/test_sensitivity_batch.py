@@ -650,3 +650,60 @@ def test_cancel_arriving_after_the_last_completed_point_does_not_cancel_batch(mo
     assert result.points_done == 1
     assert result.cancelled is False
     assert result.params[0].points[0].status == "Success"
+
+
+def test_batch_ga_sweeps_reach_real_api_v2_execution():
+    """Verify batch values survive the real experiment/API-v2/GA path.
+
+    Earlier tests mocked run_experiment and therefore proved only that the
+    batch passed an overridden legacy config to its immediate dependency.
+    This test exercises run_batch_sweep -> run_experiment -> API v2 dispatch
+    -> the real GA implementation and inspects diagnostics emitted by GA.
+    """
+    problem = _problem()
+    base_config = _cfg()
+    base_pc = base_config.GA.Pc
+    base_pm = base_config.GA.Pm
+
+    result = run_batch_sweep(
+        problem,
+        base_config,
+        rows=[
+            PlanRow("GA.ga_pc", "GA", [0.0, 1.0]),
+            PlanRow("GA.ga_pm", "GA", [0.0, 1.0]),
+        ],
+        n_runs=1,
+        experiment_seed=42,
+    )
+
+    pc_points = result.params[0].points
+    pm_points = result.params[1].points
+    assert [point.status for point in pc_points + pm_points] == [
+        "Success", "Success", "Success", "Success",
+    ]
+
+    pc_zero, pc_one = [point.diagnostics for point in pc_points]
+    assert pc_zero["effective_parameters"]["ga_pc"] == 0.0
+    assert pc_zero["effective_parameters"]["ga_pm"] == base_pm
+    assert pc_zero["crossover"]["pair_opportunities"] == 50
+    assert pc_zero["crossover"]["events"] == 0
+
+    assert pc_one["effective_parameters"]["ga_pc"] == 1.0
+    assert pc_one["effective_parameters"]["ga_pm"] == base_pm
+    assert pc_one["crossover"]["pair_opportunities"] == 50
+    assert pc_one["crossover"]["events"] == 50
+
+    pm_zero, pm_one = [point.diagnostics for point in pm_points]
+    assert pm_zero["effective_parameters"]["ga_pc"] == base_pc
+    assert pm_zero["effective_parameters"]["ga_pm"] == 0.0
+    assert pm_zero["mutation"]["gene_trials"] == 100
+    assert pm_zero["mutation"]["genes_selected"] == 0
+
+    assert pm_one["effective_parameters"]["ga_pc"] == base_pc
+    assert pm_one["effective_parameters"]["ga_pm"] == 1.0
+    assert pm_one["mutation"]["gene_trials"] == 100
+    assert pm_one["mutation"]["genes_selected"] == 100
+
+    # A sensitivity point must not mutate the caller's base configuration.
+    assert base_config.GA.Pc == base_pc
+    assert base_config.GA.Pm == base_pm
