@@ -39,7 +39,7 @@ export function buildSensitivityValidationPayload(args) {
     rows: args.rows.map(row => {
       const parameter = parameters.get(row.parameter);
       if (!parameter) throw new Error("Unknown parameter: " + row.parameter);
-      return { row_id: row.row_id, parameter: row.parameter, algorithm: parameter.algorithm ?? args.selectedAlgorithms[0] ?? "",
+      return { row_id: row.row_id, parameter: row.parameter, algorithm: parameter.algorithm ?? row.algorithm ?? args.selectedAlgorithms[0] ?? "",
         enabled: row.enabled, values: row.enabled ? parseSensitivityValues(parameter.kind, row.valuesText, parameter.choices ?? []) : [] };
     }),
     n_runs: parsedRuns, experiment_seed: parsedSeed,
