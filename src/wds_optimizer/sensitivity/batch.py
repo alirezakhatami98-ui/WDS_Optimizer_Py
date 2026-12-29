@@ -485,8 +485,11 @@ def run_batch_sweep(
                 except Exception:
                     pass
 
-            # run_experiment may return a cancelled partial result. Do not
-            # start another point after that safe cancellation boundary.
+            # run_experiment can report cancellation independently of the
+            # batch-level callback (for example, when one run is interrupted).
+            # Never start another point after that boundary.
+            if result.cancelled:
+                break
             if (
                 cancel_callback is not None
                 and point_index < total_points
