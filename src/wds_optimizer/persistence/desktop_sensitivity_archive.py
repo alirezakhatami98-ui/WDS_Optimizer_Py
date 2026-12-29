@@ -96,9 +96,13 @@ def _finite_number(value: Any, label: str, *, optional: bool = True) -> float | 
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise DesktopArchiveError(f"{label} must be a finite number or null.")
-    if not math.isfinite(float(value)):
+    try:
+        normalized = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise DesktopArchiveError(f"{label} must be finite.") from exc
+    if not math.isfinite(normalized):
         raise DesktopArchiveError(f"{label} must be finite.")
-    return float(value)
+    return normalized
 
 
 def validate_sensitivity_batch(batch: Any) -> dict:
@@ -118,7 +122,7 @@ def validate_sensitivity_batch(batch: Any) -> dict:
     network_name = _required_text(batch.get("network_name"), "Sensitivity network name", 512)
     total = _integer(batch.get("total_points"), "Total points", 1, MAX_SENSITIVITY_POINTS)
     done = _integer(batch.get("points_done"), "Completed points", 0, total)
-    n_runs = _integer(batch.get("n_runs"), "Runs per point", 1, 1000)
+    n_runs = _integer(batch.get("n_runs"), "Runs per point", 1, 50)
     elapsed = _finite_number(batch.get("elapsed_seconds"), "Batch elapsed time", optional=False)
     if elapsed < 0:
         raise DesktopArchiveError("Batch elapsed time cannot be negative.")
@@ -139,6 +143,9 @@ def validate_sensitivity_batch(batch: Any) -> dict:
     manifest = batch.get("manifest")
     if not isinstance(manifest, dict):
         raise DesktopArchiveError("Sensitivity batch manifest must be an object.")
+    manifest_version = manifest.get("manifest_schema_version")
+    if type(manifest_version) is not int or manifest_version != 1:
+        raise DesktopArchiveError("Unsupported sensitivity manifest schema version.")
     _json_text(manifest, "Sensitivity batch manifest", limit=MAX_MANIFEST_JSON_BYTES)
 
     points = batch.get("points")
@@ -176,6 +183,11 @@ def validate_sensitivity_batch(batch: Any) -> dict:
             ):
                 raise DesktopArchiveError(f"Sensitivity point {key} must be numeric or null.")
             metrics[key] = metric
+        feasibility = metrics["feasible_pct"]
+        if feasibility is not None and (
+            not math.isfinite(float(feasibility)) or not 0 <= feasibility <= 100
+        ):
+            raise DesktopArchiveError("Sensitivity point feasibility percentage must be from 0 to 100.")
         point_elapsed = _finite_number(raw.get("elapsed_seconds"), "Point elapsed time")
         if point_elapsed is not None and point_elapsed < 0:
             raise DesktopArchiveError("Point elapsed time cannot be negative.")
@@ -195,6 +207,8 @@ def validate_sensitivity_batch(batch: Any) -> dict:
         })
     if seen_indices != set(range(total)):
         raise DesktopArchiveError("Sensitivity point indices must cover the complete range from zero.")
+    if status == "completed" and any(point["status"] == "NotStarted" for point in normalized_points):
+        raise DesktopArchiveError("A completed sensitivity batch cannot contain NotStarted points.")
 
     normalized = {
         "batch_schema_version": version, "id": batch_id, "name": name,
