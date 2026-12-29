@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-import uuid
 from typing import Any
 
 from .desktop_archive import (
@@ -140,7 +139,7 @@ def validate_sensitivity_batch(batch: Any) -> dict:
     manifest = batch.get("manifest")
     if not isinstance(manifest, dict):
         raise DesktopArchiveError("Sensitivity batch manifest must be an object.")
-    manifest_json = _json_text(manifest, "Sensitivity batch manifest", limit=MAX_MANIFEST_JSON_BYTES)
+    _json_text(manifest, "Sensitivity batch manifest", limit=MAX_MANIFEST_JSON_BYTES)
 
     points = batch.get("points")
     if not isinstance(points, list) or len(points) != total:
