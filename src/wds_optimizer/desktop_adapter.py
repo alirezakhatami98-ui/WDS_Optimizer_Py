@@ -1333,6 +1333,104 @@ class Adapter:
             raise ProtocolError(f"Input file does not exist: {path}")
         return str(path)
 
+    def _persist_sensitivity_batch(
+        self, validated: dict, optimization: dict, points: list[dict],
+        *, status: str, points_done: int, elapsed_seconds: float,
+        input_fingerprints: dict[str, str | None], network_name: str,
+    ) -> dict:
+        """Atomically archive every planned sensitivity point and its outcome."""
+        from wds_optimizer.persistence.desktop_sensitivity_archive import (
+            SensitivityBatchArchiveStore,
+        )
+        from wds_optimizer.persistence.desktop_archive import default_archive_database_path
+
+        plan_rows = validated["plan_rows"]
+        points_by_row: dict[str, list[dict]] = {}
+        for point in points:
+            row_id = point.get("row_id")
+            if isinstance(row_id, str):
+                points_by_row.setdefault(row_id, []).append(point)
+
+        archived_points = []
+        point_index = 0
+        for row in plan_rows:
+            completed_for_row = points_by_row.get(row["row_id"], [])
+            cursor = 0
+            for value in row["values"]:
+                summary = completed_for_row[cursor] if cursor < len(completed_for_row) else {}
+                cursor += 1
+                archived_points.append({
+                    "id": uuid.uuid4().hex,
+                    "point_index": point_index,
+                    "row_id": row["row_id"],
+                    "parameter": row["parameter"],
+                    "algorithm": row["algorithm"],
+                    "value": value,
+                    "status": summary.get("status", "NotStarted"),
+                    "best_score": summary.get("best_score"),
+                    "mean_score": summary.get("mean_score"),
+                    "std_score": summary.get("std_score"),
+                    "feasible_pct": summary.get("feasible_pct"),
+                    "elapsed_seconds": summary.get("elapsed_seconds"),
+                    "error": str(summary.get("error", ""))[:4000],
+                    "optimization_archive_id": None,
+                })
+                point_index += 1
+
+        safe_optimization = {
+            key: _json_safe(optimization.get(key))
+            for key in (
+                "ns", "max_gen", "diam_unit", "constraints",
+                "fixed_pipe_ids", "constraint_policy", "algorithm_params",
+            )
+            if key in optimization
+        }
+        manifest = {
+            "manifest_schema_version": 1,
+            "contract_version": validated["contract_version"],
+            "catalogue_revision": validated["catalogue_revision"],
+            "selected_algorithms": list(validated["selected_algorithms"]),
+            "plan_rows": [
+                {
+                    "row_id": row["row_id"],
+                    "parameter": row["parameter"],
+                    "algorithm": row["algorithm"],
+                    "values": list(row["values"]),
+                }
+                for row in plan_rows
+            ],
+            "n_runs": validated["n_runs"],
+            "experiment_seed": validated["experiment_seed"],
+            "base_optimization": safe_optimization,
+        }
+        batch_id = uuid.uuid4().hex
+        created_at = datetime.now().astimezone().isoformat()
+        display_name = f"Sensitivity - {network_name} - {created_at[:19].replace('T', ' ')}"
+        record = {
+            "batch_schema_version": 1,
+            "id": batch_id,
+            "name": display_name[:256],
+            "created_at": created_at,
+            "status": status,
+            "network_name": network_name[:512] or "Unknown network",
+            "points_done": points_done,
+            "total_points": validated["total_points"],
+            "n_runs": validated["n_runs"],
+            "elapsed_seconds": max(0.0, float(elapsed_seconds)),
+            "input_fingerprints": input_fingerprints,
+            "manifest": manifest,
+            "points": archived_points,
+        }
+        saved = SensitivityBatchArchiveStore(
+            default_archive_database_path()
+        ).insert_batch(record)
+        return {
+            "status": "saved",
+            "id": saved["id"],
+            "name": saved["name"],
+            "kind": "sensitivity_batch",
+        }
+
     def _sensitivity_result_payload(self, job_id: str, batch, row_ids: dict[str, str]) -> dict:
         """Build a bounded JSON-safe summary without nested ExperimentResult objects."""
         points = []
@@ -1380,15 +1478,25 @@ class Adapter:
         self, request_id: str, payload: dict, validated: dict,
         cancel_event: threading.Event, lifecycle,
     ) -> None:
-        """Execute one validated sensitivity plan in the shared compute slot."""
+        """Execute, atomically archive, then publish one sensitivity batch."""
         batch = None
+        archive_attempted = False
+        started_at = __import__("time").monotonic()
+        input_fingerprints: dict[str, str | None] = {
+            "inp": None, "diameter": None, "cost": None,
+        }
+        network_name = "Unknown network"
+        optimization = payload.get("optimization")
+        if not isinstance(optimization, dict):
+            optimization = {}
+
         try:
             with self._state_lock:
                 cancelled_before_start = lifecycle.status == "cancelled"
                 if not cancelled_before_start:
                     lifecycle.mark_running()
             if cancelled_before_start:
-                self.emit("sensitivity_completed", request_id, {
+                response = {
                     "operation": "sensitivity_completed",
                     "job_id": request_id,
                     "status": "cancelled",
@@ -1407,7 +1515,16 @@ class Adapter:
                         for row in validated["plan_rows"]
                         for value in row["values"]
                     ],
-                })
+                }
+                archive_attempted = True
+                response["history_archive"] = self._persist_sensitivity_batch(
+                    validated, optimization, response["points"],
+                    status="cancelled", points_done=0, elapsed_seconds=0.0,
+                    input_fingerprints=input_fingerprints,
+                    network_name=network_name,
+                )
+                response["job"] = lifecycle.snapshot()
+                self.emit("sensitivity_completed", request_id, response)
                 return
 
             from wds_optimizer.api import (
@@ -1418,10 +1535,6 @@ class Adapter:
                 detect_network_units, pressure_to_si, velocity_to_si,
             )
             from wds_optimizer.sensitivity.batch import PlanRow, run_batch_sweep
-
-            optimization = payload.get("optimization")
-            if not isinstance(optimization, dict):
-                raise ProtocolError("optimization must be an object containing the active desktop inputs.")
 
             inp_path = self._required_path(optimization, "inp_path")
             with self._state_lock:
@@ -1436,6 +1549,12 @@ class Adapter:
 
             d_path = self._required_path(optimization, "d_path")
             cost_path = self._required_path(optimization, "cost_path")
+            network_name = Path(inp_path).name
+            input_fingerprints = {
+                "inp": loaded_digest,
+                "diameter": self._file_digest(d_path),
+                "cost": self._file_digest(cost_path),
+            }
             diameter_unit = optimization.get("diam_unit", "mm")
             selected_algorithms = validated["selected_algorithms"]
             constraints = optimization.get("constraints")
@@ -1458,9 +1577,7 @@ class Adapter:
             if len(fixed_indices) >= len(pipe_names):
                 raise ProtocolError("At least one pipe must remain variable.")
             units = detect_network_units(network)
-            constraints = {
-                key: dict(value) for key, value in constraints.items()
-            }
+            constraints = {key: dict(value) for key, value in constraints.items()}
             for key in ("Pmin", "Pmax"):
                 if constraints[key]["enabled"]:
                     constraints[key]["value"] = pressure_to_si(constraints[key]["value"], units)
@@ -1502,10 +1619,8 @@ class Adapter:
             base_config = _build_algorithm_config(request)
             rows = [
                 PlanRow(
-                    param=row["parameter"],
-                    algorithm=row["algorithm"],
-                    values=list(row["values"]),
-                    enabled=True,
+                    param=row["parameter"], algorithm=row["algorithm"],
+                    values=list(row["values"]), enabled=True,
                 )
                 for row in validated["plan_rows"]
             ]
@@ -1534,34 +1649,49 @@ class Adapter:
                     })
                 else:
                     self.emit("sensitivity_progress", request_id, {
-                        "job_id": request_id,
-                        "progress": info,
+                        "job_id": request_id, "progress": info,
                         "points_done": lifecycle.snapshot()["points_done"],
                         "total_points": validated["total_points"],
                         "cancel_requested": cancel_event.is_set(),
                     })
 
             batch = run_batch_sweep(
-                problem,
-                base_config,
-                rows=rows,
+                problem, base_config, rows=rows,
                 n_runs=validated["n_runs"],
                 experiment_seed=validated["experiment_seed"],
                 progress_callback=progress,
                 cancel_callback=cancel_event.is_set,
             )
-            if self._file_digest(inp_path) != loaded_digest:
-                raise ProtocolError("The INP file changed during sensitivity analysis; reload the network.")
+            for key, path in (("inp", inp_path), ("diameter", d_path), ("cost", cost_path)):
+                if self._file_digest(path) != input_fingerprints[key]:
+                    raise ProtocolError(
+                        f"The {key} input file changed during sensitivity analysis; reload inputs and retry."
+                    )
             final_status = lifecycle.finish(batch.points_done, cancelled=batch.cancelled)
             response = self._sensitivity_result_payload(request_id, batch, row_ids)
             response["status"] = final_status
+            archive_attempted = True
+            response["history_archive"] = self._persist_sensitivity_batch(
+                validated, optimization, response["points"],
+                status=final_status, points_done=batch.points_done,
+                elapsed_seconds=batch.total_time_seconds,
+                input_fingerprints=input_fingerprints,
+                network_name=network_name,
+            )
             response["job"] = lifecycle.snapshot()
             self.emit("sensitivity_completed", request_id, response)
         except Exception as exc:
             snapshot = lifecycle.snapshot()
             if snapshot["status"] not in {"completed", "cancelled", "failed"}:
                 lifecycle.fail(str(exc), snapshot["points_done"])
-            self.emit("sensitivity_completed", request_id, {
+            point_summaries = (
+                self._sensitivity_result_payload(
+                    request_id, batch,
+                    {row["parameter"]: row["row_id"] for row in validated["plan_rows"]},
+                )["points"]
+                if batch is not None else []
+            )
+            response = {
                 "operation": "sensitivity_completed",
                 "job_id": request_id,
                 "status": "failed",
@@ -1570,13 +1700,27 @@ class Adapter:
                 "total_points": validated["total_points"],
                 "error": str(exc)[:MAX_ERROR_CHARS],
                 "job": lifecycle.snapshot(),
-                "points": self._sensitivity_result_payload(
-                    request_id, batch, {
-                        row["parameter"]: row["row_id"]
-                        for row in validated["plan_rows"]
+                "points": point_summaries,
+            }
+            if not archive_attempted:
+                archive_attempted = True
+                try:
+                    response["history_archive"] = self._persist_sensitivity_batch(
+                        validated, optimization, point_summaries,
+                        status="failed", points_done=lifecycle.snapshot()["points_done"],
+                        elapsed_seconds=max(0.0, __import__("time").monotonic() - started_at),
+                        input_fingerprints=input_fingerprints,
+                        network_name=network_name,
+                    )
+                except Exception as archive_error:
+                    response["history_archive"] = {
+                        "status": "failed",
+                        "message": str(archive_error)[:MAX_ERROR_CHARS],
                     }
-                )["points"] if batch is not None else [],
-            })
+                    response["error"] += (
+                        f" Archive persistence failed: {str(archive_error)[:1000]}"
+                    )
+            self.emit("sensitivity_completed", request_id, response)
         finally:
             with self._state_lock:
                 if self._active_request_id == request_id:
