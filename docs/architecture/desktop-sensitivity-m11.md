@@ -1,6 +1,6 @@
 # M11 — Sensitivity & Advanced Analysis (Desktop)
 
-**Status:** M11.1 complete; M11.2 plan/IPC contract implementation in progress  
+**Status:** M11.1 and M11.2 complete; M11.3 Sensitivity Plan UI implementation in progress  
 **Branch:** `feature/tauri-python-m11-sensitivity-analysis`  
 **Baseline:** `298d72f7388208eaa792ebcc45eee7266ff36b81`  
 **Scope:** Desktop migration of the existing algorithm-parameter sensitivity workflow. This is an engineering milestone, not a release milestone.
@@ -235,18 +235,26 @@ No cloud service, telemetry, automatic package installation, or network dependen
 - [x] Return point count and estimated optimizer-run count without starting scientific work.
 - [ ] Add the dedicated sensitivity execution/cancellation job state with M11.4; no batch execution is exposed by M11.2.
 - [x] Add protocol decoder, adapter dispatch, stale-catalogue, malformed-plan, and busy-state tests.
-- No full batch UI yet.
+- No batch execution or cancellation is exposed by M11.2.
 
 **M11.2 contract details:** request types are `list_sensitivity_parameters` and `validate_sensitivity_plan`. Both use the existing IPC envelope protocol v1; the sensitivity payload itself carries `contract_version: 1`. Catalogue responses include a SHA-256 `catalogue_revision`, canonical parameter keys, type/bounds/choices/defaults, active algorithm IDs, and explicit input limits. Validation requests must echo the catalogue revision, so a registry change between catalogue retrieval and preflight fails closed. The preflight response includes enabled row count, total point count, and estimated optimizer-run count. It does not launch a batch or mutate the active optimization configuration.
 
 ### M11.3 — Sensitivity Plan UI
-- Add a dedicated Sensitivity Analysis Dockview panel.
-- Algorithm selection and dynamic parameter catalogue.
-- Editable plan rows with enable, add, delete, reset, and value editing.
-- Type-aware controls and validation feedback.
-- Runs-per-point and seed settings.
-- Accurate point/run estimate and preflight warnings.
-- No execution until the user explicitly starts the batch.
+**Status: Initial implementation committed; local Windows validation pending.**
+
+- [x] Add a dedicated Sensitivity Plan Dockview panel and include it in default and restored workspaces.
+- [x] Retrieve the live parameter catalogue through `list_sensitivity_parameters`.
+- [x] Select algorithms from the Python registry catalogue; custom algorithms are selectable only when Algorithm Manager confirms the current trusted SHA-256 revision.
+- [x] Add, enable/disable, edit, and remove stable-ID plan rows.
+- [x] Parse integer, float, Boolean, and declared-choice values into typed JSON values.
+- [x] Assign an algorithm to each row. Algorithm-owned parameters bind to their owner; global parameters expose an explicit selected-algorithm control.
+- [x] Configure runs per point and experiment seed.
+- [x] Submit preflight through `validate_sensitivity_plan` and display Python's authoritative enabled-row, point, and optimizer-run counts.
+- [x] Keep the panel preflight-only: no batch execution or optimization starts in M11.3.
+- [x] Add Node tests for typed parsing and validation-payload construction.
+- [ ] Run frontend tests/build and manual Windows UI acceptance.
+
+**M11.3 implementation notes:** the panel uses the existing IPC envelope protocol and `result`/`error` events; no new event type is required. The catalogue request is sent only after the adapter event subscription is established. Global parameters have an explicit per-row algorithm selector because the existing `PlanRow` model always identifies one algorithm, even when the parameter itself is global. Algorithm-specific parameters bind to their catalogue owner. The UI prevents deselecting an algorithm while a plan row still references it. Candidate values are comma-separated in the editor and converted to exact JSON types before Python preflight. Python remains authoritative for duplicate detection, parameter ownership, bounds, choices, and stale catalogue revision checks.
 
 ### M11.4 — Batch Execution & Progress
 - Start/cancel lifecycle.
@@ -336,3 +344,8 @@ transitioned again. Point counts are validated against the declared total,
 and a cancelled/failed batch can retain the number of completed points. The cancellation flag records that a request was made and remains true in the terminal snapshot.
 M11.4 will connect this state machine to the actual batch worker and IPC
 events; it must not create a second independent cancellation mechanism.
+
+
+### M11.3 frontend test command
+
+Run `npm run test:sensitivity` from the `desktop` directory to exercise typed value parsing and versioned preflight payload construction.
