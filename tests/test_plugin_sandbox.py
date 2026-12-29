@@ -24,6 +24,7 @@ from wds_optimizer.plugin_sandbox import (
     make_sandboxed_run, run_plugin_sandboxed,
 )
 from wds_optimizer.plugin_sandbox import host as host_mod
+from wds_optimizer.optimization.policies import get_policy
 from wds_optimizer.plugin_sandbox import jobobject, protocol
 
 REPO = Path(__file__).resolve().parents[1]
@@ -128,7 +129,21 @@ def test_honest_plugin_result_is_computed_by_host(tmp_path, problem, config):
     assert pos[NVAR] == pytest.approx(0.2)           # fixed pipe untouched
     assert conv.shape == (config.MaxGen,)
     finite = conv[np.isfinite(conv)]
-    assert np.all(np.diff(finite) <= 1e-12)          # best-so-far only
+    # Reconstruct the expected best-so-far history with the configured
+    # constraint policy. A lower-violation candidate may have higher cost.
+    rng = np.random.default_rng(config.Seed)
+    policy = get_policy(config.constraint_policy)
+    best_cost = best_viol = float("inf")
+    expected = []
+    for _ in range(config.MaxGen):
+        pop = rng.integers(0, len(problem["D"]), size=(NVAR, config.NS))
+        costs, violations, _ = fake_evaluate(pop, problem, {})
+        for i in range(config.NS):
+            if policy(float(costs[i]), float(violations[i]),
+                      best_cost, best_viol):
+                best_cost, best_viol = float(costs[i]), float(violations[i])
+        expected.append(best_cost)
+    assert np.allclose(finite, expected)
     assert meta["nfe"] == config.NS * config.MaxGen
     assert meta["extra"]["note"] == "hello"
     assert meta["extra"]["sandbox"]["warnings"] == []
