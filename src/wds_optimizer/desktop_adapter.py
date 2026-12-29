@@ -1383,7 +1383,11 @@ class Adapter:
         """Execute one validated sensitivity plan in the shared compute slot."""
         batch = None
         try:
-            if lifecycle.status == "cancelled":
+            with self._state_lock:
+                cancelled_before_start = lifecycle.status == "cancelled"
+                if not cancelled_before_start:
+                    lifecycle.mark_running()
+            if cancelled_before_start:
                 self.emit("sensitivity_completed", request_id, {
                     "operation": "sensitivity_completed",
                     "job_id": request_id,
@@ -1406,7 +1410,6 @@ class Adapter:
                 })
                 return
 
-            lifecycle.mark_running()
             from wds_optimizer.api import (
                 OptimizationRequest, _build_algorithm_config, build_problem,
                 _validate_constraints, load_network_isolated,
