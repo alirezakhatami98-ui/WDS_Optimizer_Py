@@ -664,6 +664,10 @@ def test_batch_ga_sweeps_reach_real_api_v2_execution():
     base_config = _cfg()
     base_pc = base_config.GA.Pc
     base_pm = base_config.GA.Pm
+    # Desktop supplies these explicit API-v2 values from Algorithm Manager.
+    # They must not mask a per-point sensitivity override of maps_to fields.
+    base_config.extra = {"GA": {"ga_pc": base_pc, "ga_pm": base_pm}}
+    base_extra = {"GA": {"ga_pc": base_pc, "ga_pm": base_pm}}
 
     result = run_batch_sweep(
         problem,
@@ -707,3 +711,4 @@ def test_batch_ga_sweeps_reach_real_api_v2_execution():
     # A sensitivity point must not mutate the caller's base configuration.
     assert base_config.GA.Pc == base_pc
     assert base_config.GA.Pm == base_pm
+    assert base_config.extra == base_extra
