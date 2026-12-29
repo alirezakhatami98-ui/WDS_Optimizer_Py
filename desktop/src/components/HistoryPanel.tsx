@@ -165,7 +165,8 @@ export default function HistoryPanel() {
         setBatchPointsLoading(false);
         const rows = Array.isArray(message.payload.points) ? message.payload.points.filter(isRecord) as unknown as SensitivityHistoryPoint[] : [];
         const requestedOffset = Number(message.payload.offset ?? 0);
-        setArchive(current => current?.kind === "sensitivity_batch"
+        setArchive(current => current?.kind === "sensitivity_batch" &&
+          current.id === message.payload.batch_id
           ? { ...current, points: requestedOffset > 0 ? [...current.points, ...rows] : rows,
               has_more_points: message.payload.has_more_points === true }
           : current);
@@ -287,6 +288,8 @@ export default function HistoryPanel() {
     selectedIdRef.current = id;
     setSelectedId(id);
     setArchive(null);
+    batchPointsRequestRef.current = null;
+    setBatchPointsLoading(false);
     setBatchPointsOffset(0);
     setError(null);
     const requestId = crypto.randomUUID();
