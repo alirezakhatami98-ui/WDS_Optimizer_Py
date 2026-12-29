@@ -1387,6 +1387,7 @@ class Adapter:
                     "feasible_pct": summary.get("feasible_pct"),
                     "elapsed_seconds": summary.get("elapsed_seconds"),
                     "error": str(summary.get("error", ""))[:4000],
+                    "diagnostics": summary.get("diagnostics", {}),
                     "optimization_archive_id": None,
                 })
                 point_index += 1
@@ -1463,6 +1464,7 @@ class Adapter:
                     "feasible_pct": point.feasible_pct,
                     "elapsed_seconds": point.mean_time,
                     "error": point.error[:1000],
+                    "diagnostics": point.diagnostics,
                 })
         return {
             "operation": "sensitivity_completed",
@@ -1661,6 +1663,7 @@ class Adapter:
                         "feasible_pct": info.get("FeasiblePct"),
                         "elapsed_seconds": info.get("ElapsedSeconds"),
                         "error": str(info.get("Error", ""))[:1000],
+                        "diagnostics": info.get("Diagnostics", {}),
                     }
                     observed_points.append(point_summary)
                     self.emit("sensitivity_point", request_id, point_summary)

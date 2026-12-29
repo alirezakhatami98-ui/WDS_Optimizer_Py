@@ -63,6 +63,7 @@ class BatchPoint:
     feasible_pct: float = 0.0
     mean_time: float = 0.0
     error: str = ""
+    diagnostics: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -319,6 +320,49 @@ def _annotations_for_param(
 
     return notes, is_flat
 
+def _aggregate_execution_diagnostics(runs, algorithm: str) -> dict:
+    """Aggregate bounded, algorithm-reported execution diagnostics for one point."""
+    if algorithm != "GA":
+        return {}
+    records = [
+        run.extra for run in runs
+        if isinstance(getattr(run, "extra", None), dict)
+        and isinstance(run.extra.get("effective_parameters"), dict)
+    ]
+    if not records:
+        return {}
+    effective = records[0]["effective_parameters"]
+    consistent = all(r.get("effective_parameters") == effective for r in records)
+    crossover_opportunities = sum(int(r.get("crossover_pair_opportunities", 0)) for r in records)
+    crossover_events = sum(int(r.get("crossover_events", 0)) for r in records)
+    mutation_trials = sum(int(r.get("mutation_gene_trials", 0)) for r in records)
+    mutation_selected = sum(int(r.get("mutation_gene_selected", 0)) for r in records)
+    mutation_applied = sum(int(r.get("mutation_gene_applied", 0)) for r in records)
+    mutation_changed = sum(int(r.get("mutation_gene_changed", 0)) for r in records)
+    return {
+        "schema_version": 1, "algorithm": "GA", "runs_observed": len(records),
+        "effective_parameters": effective,
+        "effective_parameters_consistent": consistent,
+        "run_seeds": [
+            int(r["effective_parameters"]["seed"])
+            for r in records
+            if type(r.get("effective_parameters", {}).get("seed")) is int
+        ],
+        "generations_completed": sum(int(r.get("generations_completed", 0)) for r in records),
+        "crossover": {
+            "pair_opportunities": crossover_opportunities,
+            "events": crossover_events,
+            "observed_rate": crossover_events / crossover_opportunities if crossover_opportunities else None,
+        },
+        "mutation": {
+            "gene_trials": mutation_trials, "genes_selected": mutation_selected,
+            "genes_applied": mutation_applied, "genes_changed": mutation_changed,
+            "selected_rate": mutation_selected / mutation_trials if mutation_trials else None,
+            "applied_rate": mutation_applied / mutation_trials if mutation_trials else None,
+        },
+    }
+
+
 # ---------------------------------------------------------------------
 #  Runner
 # ---------------------------------------------------------------------
@@ -414,6 +458,7 @@ def run_batch_sweep(
                     for algorithm_runs in experiment.runs.values()
                     for run in algorithm_runs
                 ]
+                point.diagnostics = _aggregate_execution_diagnostics(runs, row.algorithm)
                 feasible_runs = [
                     run for run in runs
                     if run.status in ("Success", "Partial") and run.feasible
@@ -481,6 +526,7 @@ def run_batch_sweep(
                         "StdScore": point.std_score,
                         "FeasiblePct": point.feasible_pct,
                         "ElapsedSeconds": point.mean_time,
+                        "Diagnostics": point.diagnostics,
                     })
                 except Exception:
                     pass

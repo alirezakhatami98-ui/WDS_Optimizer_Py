@@ -112,6 +112,39 @@ def run_ga(
     selection = params["ga_sel"]
     tournament_size = int(params["ga_tournament_size"])
 
+    crossover_pair_opportunities = 0
+    crossover_events = 0
+    mutation_gene_trials = 0
+    mutation_gene_selected = 0
+    mutation_gene_applied = 0
+    mutation_gene_changed = 0
+    generations_completed = 0
+
+    def diagnostics_snapshot():
+        return {
+            "algorithm_specific": {
+                "nfe_to_best": int(nfe_to_best),
+                "effective_parameters": {
+                    "ga_pc": crossover_probability,
+                    "ga_pm": mutation_probability,
+                    "ga_sel": selection,
+                    "ga_tournament_size": tournament_size,
+                    "population_size": int(population_size),
+                    "max_generations": int(max_generations),
+                    "n_variables": int(n_variables),
+                    "n_diameters": int(n_diameters),
+                    "seed": int(config.seed),
+                },
+                "generations_completed": int(generations_completed),
+                "crossover_pair_opportunities": int(crossover_pair_opportunities),
+                "crossover_events": int(crossover_events),
+                "mutation_gene_trials": int(mutation_gene_trials),
+                "mutation_gene_selected": int(mutation_gene_selected),
+                "mutation_gene_applied": int(mutation_gene_applied),
+                "mutation_gene_changed": int(mutation_gene_changed),
+            }
+        }
+
     if selection not in ("tournament", "roulette"):
         raise ValueError("ga_sel must be 'tournament' or 'roulette'.")
     if tournament_size < 2:
@@ -148,11 +181,7 @@ def run_ga(
                         best_violation=best_violation[:completed],
                         best_feasible=best_feasible[:completed],
                     ),
-                    diagnostics={
-                        "algorithm_specific": {
-                            "nfe_to_best": int(nfe_to_best),
-                        }
-                    },
+                    diagnostics=diagnostics_snapshot(),
                 )
             raise
 
@@ -175,11 +204,14 @@ def run_ga(
         offspring = mating_pool.copy()
 
         # Single-point crossover on pairs.
+        if n_variables > 1:
+            crossover_pair_opportunities += population_size // 2
         for index in range(0, population_size - 1, 2):
             if (
                 n_variables > 1
                 and rng.random() < crossover_probability
             ):
+                crossover_events += 1
                 crossover_point = int(rng.integers(1, n_variables))
                 left = mating_pool[:, index].copy()
                 right = mating_pool[:, index + 1].copy()
@@ -188,13 +220,26 @@ def run_ga(
                 offspring[:crossover_point, index + 1] = right[:crossover_point]
                 offspring[crossover_point:, index + 1] = left[crossover_point:]
 
-        # Uniform-reset mutation.
+        # Uniform-reset mutation. Counters reuse the random draws already
+        # required by the algorithm and do not alter its random sequence.
         mutation_mask = rng.random(offspring.shape) < mutation_probability
         mutation_count = int(np.count_nonzero(mutation_mask))
+        mutation_gene_trials += int(offspring.size)
+        mutation_gene_selected += mutation_count
         if mutation_count:
-            offspring[mutation_mask] = rng.integers(
-                0, n_diameters, size=mutation_count,
+            mutation_positions = np.argwhere(mutation_mask)
+            mutation_values = rng.integers(0, n_diameters, size=mutation_count)
+            previous_values = offspring[mutation_mask].copy()
+            offspring[mutation_mask] = mutation_values
+            effective_mutations = (
+                mutation_positions[:, 1] != 0
+                if best_candidate is not None
+                else np.ones(mutation_count, dtype=bool)
             )
+            mutation_gene_applied += int(np.count_nonzero(effective_mutations))
+            mutation_gene_changed += int(np.count_nonzero(
+                (mutation_values != previous_values) & effective_mutations
+            ))
 
         # Preserve the global incumbent after the first completed generation.
         if best_candidate is not None:
@@ -218,6 +263,7 @@ def run_ga(
         best_cost[generation_index] = float(best_evaluation.cost)
         best_violation[generation_index] = float(best_evaluation.violation)
         best_feasible[generation_index] = bool(best_evaluation.feasible)
+        generations_completed += 1
 
         generation = generation_index + 1
         if (
@@ -250,11 +296,7 @@ def run_ga(
             best_violation=best_violation,
             best_feasible=best_feasible,
         ),
-        diagnostics={
-            "algorithm_specific": {
-                "nfe_to_best": int(nfe_to_best),
-            }
-        },
+        diagnostics=diagnostics_snapshot(),
     )
 
 

@@ -194,6 +194,13 @@ def validate_sensitivity_batch(batch: Any) -> dict:
         error = raw.get("error", "")
         if not isinstance(error, str) or len(error) > 4000:
             raise DesktopArchiveError("Sensitivity point error must be a string of at most 4000 characters.")
+        diagnostics = raw.get("diagnostics", {})
+        if not isinstance(diagnostics, dict):
+            raise DesktopArchiveError("Sensitivity point diagnostics must be an object.")
+        diagnostics_json = _json_text(
+            diagnostics, "Sensitivity point diagnostics", limit=64 * 1024,
+        )
+        diagnostics = _load_json(diagnostics_json, "sensitivity point diagnostics")
         optimization_archive_id = raw.get("optimization_archive_id")
         if optimization_archive_id is not None:
             optimization_archive_id = _required_text(
@@ -203,7 +210,8 @@ def validate_sensitivity_batch(batch: Any) -> dict:
             "id": point_id, "point_index": index, "row_id": row_id,
             "parameter": parameter, "algorithm": algorithm, "value": value,
             "status": point_status, **metrics, "elapsed_seconds": point_elapsed,
-            "error": error, "optimization_archive_id": optimization_archive_id,
+            "error": error, "diagnostics": diagnostics,
+            "optimization_archive_id": optimization_archive_id,
         })
     if seen_indices != set(range(total)):
         raise DesktopArchiveError("Sensitivity point indices must cover the complete range from zero.")
@@ -264,8 +272,8 @@ class SensitivityBatchArchiveStore:
                             id, batch_id, point_index, row_id, parameter, algorithm,
                             value_json, status, best_score_json, mean_score_json,
                             std_score_json, feasible_pct_json, elapsed_seconds, error,
-                            optimization_archive_id
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            optimization_archive_id, diagnostics_json
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (
                             point["id"], item["id"], point["point_index"], point["row_id"],
                             point["parameter"], point["algorithm"],
@@ -277,6 +285,10 @@ class SensitivityBatchArchiveStore:
                             _json_text(point["feasible_pct"], "Feasibility percentage"),
                             point["elapsed_seconds"], point["error"],
                             point["optimization_archive_id"],
+                            _json_text(
+                                point["diagnostics"], "Sensitivity point diagnostics",
+                                limit=64 * 1024,
+                            ),
                         ),
                     )
                 connection.execute("COMMIT")
@@ -382,6 +394,9 @@ class SensitivityBatchArchiveStore:
             "std_score": _load_json(row["std_score_json"], "sensitivity standard deviation"),
             "feasible_pct": _load_json(row["feasible_pct_json"], "sensitivity feasibility"),
             "elapsed_seconds": row["elapsed_seconds"], "error": row["error"],
+            "diagnostics": _load_json(
+                row["diagnostics_json"], "sensitivity point diagnostics",
+            ),
             "optimization_archive_id": row["optimization_archive_id"],
         } for row in rows]
 

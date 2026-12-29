@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 ARCHIVE_SCHEMA_VERSION = 1
-DATABASE_SCHEMA_VERSION = 3
+DATABASE_SCHEMA_VERSION = 4
 MAX_ARCHIVE_JSON_BYTES = 64 * 1024 * 1024
 MAX_NAME_CHARS = 256
 MAX_QUERY_CHARS = 256
@@ -763,6 +763,15 @@ class DesktopArchiveStore:
                     )
                     connection.execute(
                         "INSERT INTO app_metadata(key, value) VALUES('schema_version', '3') "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                    )
+                if current < 4:
+                    connection.execute(
+                        "ALTER TABLE sensitivity_batch_points "
+                        "ADD COLUMN diagnostics_json TEXT NOT NULL DEFAULT '{}'"
+                    )
+                    connection.execute(
+                        "INSERT INTO app_metadata(key, value) VALUES('schema_version', '4') "
                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
                     )
                 connection.execute("COMMIT")
