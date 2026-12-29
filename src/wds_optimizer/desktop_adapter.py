@@ -45,6 +45,19 @@ class ProtocolError(ValueError):
     """Invalid or unsupported desktop IPC message."""
 
 
+def _sensitivity_batch_failed(batch, point_summaries: list[dict]) -> bool:
+    """Return whether every planned point failed during execution.
+
+    BatchSweepResult exposes cancellation and point summaries, but has no
+    aggregate status field. Infeasibility and partial completion are not
+    execution-wide failures.
+    """
+    if batch.cancelled:
+        return False
+    statuses = [point.get("status") for point in point_summaries]
+    return bool(statuses) and all(status == "Failed" for status in statuses)
+
+
 def _restore_desktop_plugins() -> list[str]:
     """Restore desktop plugins only when process isolation is enabled."""
     from wds_optimizer.plugin_sandbox import sandbox_enabled
@@ -1672,7 +1685,7 @@ class Adapter:
                         f"The {key} input file changed during sensitivity analysis; reload inputs and retry."
                     )
             response = self._sensitivity_result_payload(request_id, batch, row_ids)
-            if batch.status == "Failed" and not batch.cancelled:
+            if _sensitivity_batch_failed(batch, response["points"]):
                 point_errors = [
                     str(point.get("error", "")).strip()
                     for point in response["points"]
