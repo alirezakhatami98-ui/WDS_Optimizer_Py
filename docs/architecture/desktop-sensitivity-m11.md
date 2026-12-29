@@ -1,6 +1,6 @@
 # M11 — Sensitivity & Advanced Analysis (Desktop)
 
-**Status:** M11.1, M11.2, and M11.3 complete; M11.4 not started  
+**Status:** M11.1–M11.4 complete; M11.5 in progress  
 **Branch:** `feature/tauri-python-m11-sensitivity-analysis`  
 **Baseline:** `298d72f7388208eaa792ebcc45eee7266ff36b81`  
 **Scope:** Desktop migration of the existing algorithm-parameter sensitivity workflow. This is an engineering milestone, not a release milestone.
@@ -259,7 +259,7 @@ No cloud service, telemetry, automatic package installation, or network dependen
 **M11.3 implementation notes:** the panel uses the existing IPC envelope protocol and `result`/`error` events; no new event type is required. The catalogue request is sent only after the adapter event subscription is established. Global parameters have an explicit per-row algorithm selector because the existing `PlanRow` model always identifies one algorithm, even when the parameter itself is global. Algorithm-specific parameters bind to their catalogue owner. The UI prevents deselecting an algorithm while a plan row still references it. Candidate values are comma-separated in the editor and converted to exact JSON types before Python preflight. Python remains authoritative for duplicate detection, parameter ownership, bounds, choices, and stale catalogue revision checks.
 
 ### M11.4 — Batch Execution & Progress
-**Status: Implementation complete; automated CI and local Windows acceptance remain to be verified.**
+**Status: Complete — Python regression tests, frontend tests/build, GitHub CI, and manual Windows Tauri acceptance passed.**
 - [x] Correct batch status classification so execution failures/cancellation are not mislabeled as all-infeasible.
 - [x] Preserve every planned point, including explicit NotStarted values after cancellation.
 - [x] Add dedicated `start_sensitivity_batch` and `cancel_sensitivity_batch` requests using the shared computational-job lock.
@@ -268,15 +268,17 @@ No cloud service, telemetry, automatic package installation, or network dependen
 - [x] Recheck the loaded network digest before and after the batch; build a fresh isolated problem and base config for the batch.
 - [x] Add React start/cancel controls, a live point-results table, and shared busy-state locking with Optimization Workspace.
 - [x] Add tests for status classification, cancellation retention, adapter busy/cancel behavior, flat result payloads, and config/problem isolation.
-- [ ] Verify Python regression tests and desktop production build on the developer workstation.
-- [ ] Complete manual Windows Tauri acceptance, including cancellation during a point and between points.
+- [x] Verify Python regression tests and desktop production build on the developer workstation.
+- [x] Complete manual Windows Tauri acceptance; user confirmed all manual tests passed.
 
 ### M11.5 — Results, History & Persistence
-- Durable batch record and stable batch ID.
-- Per-point History integration and grouping.
-- Restore after app restart.
-- Reopen a batch and inspect all point results.
-- Preserve failed, infeasible, cancelled, and not-started statuses.
+**Status: In progress — persistence and History integration audit started.**
+
+- [ ] Define a versioned, JSON-safe durable batch record and stable batch ID.
+- [ ] Integrate per-point records with History and stable batch grouping.
+- [ ] Restore batch records and point associations after app restart.
+- [ ] Reopen a batch and inspect all point results.
+- [ ] Preserve failed, infeasible, cancelled, and not-started statuses.
 
 ### M11.6 — Reports & Export
 - Reuse Python Markdown and CSV report generators.
@@ -374,3 +376,54 @@ cancellation state. Point events carry scalar summaries only. The terminal
 event contains a flat list of point summaries, including NotStarted entries;
 nested ExperimentResult objects are never serialized through IPC. The
 frontend shares the active-compute lock state with Optimization Workspace.
+
+
+### M11.4 acceptance record
+
+M11.4 was verified on the developer workstation after commit
+`5dd59b51dae5d95b0618b4266370871ce39d0445`:
+
+- Python tests: 136 passed across batch, job lifecycle, sensitivity protocol,
+  and adapter protocol suites.
+- Frontend sensitivity tests: 4 passed.
+- Frontend results regression tests: 24 passed.
+- TypeScript project build and Vite production build succeeded. Vite emitted
+  only the existing advisory about the large CodeEditor and main application
+  chunks; there were no build errors.
+- Manual Windows Tauri acceptance: user confirmed all tests passed.
+- GitHub Actions for the commit: lint and tests workflows both completed with
+  success.
+
+### M11.5 persistence and History audit
+
+The existing desktop archive is an optimization-specific persistence model:
+
+- SQLite stores immutable optimization snapshots in the `experiments` table,
+  with indexed metadata for bounded History listing.
+- Archive envelope schema version 1 and database schema version 2 validate
+  optimization fields such as algorithms, requested/completed run counts,
+  best run, feasibility, input fingerprints, and the Python experiment
+  snapshot.
+- History listing returns metadata only; a selected archive snapshot is read
+  separately. Rename/delete operations are archive-ID based.
+- The History UI and `HistoricalResultView` currently model an optimization
+  result and its selected run. They are not yet a batch-sensitivity result
+  model.
+- M11.4 sensitivity state is currently live application state; it is not yet a
+  durable batch artifact and does not survive process restart.
+
+**Architecture constraint for M11.5:** do not force a sensitivity batch into
+the existing optimization snapshot shape. A batch has a different identity
+and lifecycle: plan/catalogue revision, multiple parameter-value points,
+point statuses (including NotStarted), aggregate summaries, and references
+from points to their originating optimization experiments where available.
+The implementation must define a separate versioned sensitivity-batch record
+and stable point identities, while keeping the existing optimization archive
+schema and restoration behavior backward-compatible. History should expose a
+clear batch-to-point relationship without duplicating full nested
+ExperimentResult snapshots in every point record.
+
+M11.5 must settle whether batch manifests and point summaries are stored in
+dedicated SQLite tables or as a versioned JSON document with indexed metadata.
+Whichever representation is selected, writes must be transactional, IDs
+stable, reads bounded, and malformed/unsupported records must fail closed.
