@@ -2070,30 +2070,14 @@ class Adapter:
                     from wds_optimizer.persistence.desktop_sensitivity_archive import (
                         SensitivityBatchArchiveStore,
                     )
-                    archive = SensitivityBatchArchiveStore(
-                        store.database_path
-                    ).get_batch(archive_id)
-                    points = SensitivityBatchArchiveStore(
-                        store.database_path
-                    ).list_points(archive_id, limit=100)
+                    sensitivity_store = SensitivityBatchArchiveStore(store.database_path)
+                    archive = sensitivity_store.get_batch(archive_id)
+                    points = sensitivity_store.list_points(archive_id, limit=100)
                     archive["kind"] = "sensitivity_batch"
                     archive["points"] = points
                     archive["has_more_points"] = archive["total_points"] > len(points)
                     self.emit("history_item", request_id, {"archive": archive})
                     return
-                archive = store.get_archive(archive_id)
-                query = payload.get("query", "")
-                status = payload.get("status")
-                limit = payload.get("limit", 100)
-                offset = payload.get("offset", 0)
-                entries = store.list_archives(
-                    query=query, status=status, limit=limit, offset=offset,
-                )
-                self.emit("history_list", request_id, {
-                    "entries": entries, "limit": limit, "offset": offset,
-                })
-            elif kind == "get_history_item":
-                archive_id = payload.get("id")
                 archive = store.get_archive(archive_id)
                 metadata = {
                     key: archive.get(key) for key in (
@@ -2103,6 +2087,7 @@ class Adapter:
                         "input_fingerprints", "failure",
                     )
                 }
+                metadata["kind"] = "optimization"
                 metadata["has_snapshot"] = archive.get("snapshot") is not None
                 self.emit("history_item", request_id, {"archive": metadata})
             elif kind == "list_sensitivity_batch_points":
