@@ -272,7 +272,7 @@ No cloud service, telemetry, automatic package installation, or network dependen
 - [x] Complete manual Windows Tauri acceptance; user confirmed all manual tests passed.
 
 ### M11.5 — Results, History & Persistence
-**Status: In progress — persistence and History integration audit started.**
+**Status: In progress — M11.5.1 persistence contract defined.**
 
 - [ ] Define a versioned, JSON-safe durable batch record and stable batch ID.
 - [ ] Integrate per-point records with History and stable batch grouping.
@@ -427,3 +427,68 @@ M11.5 must settle whether batch manifests and point summaries are stored in
 dedicated SQLite tables or as a versioned JSON document with indexed metadata.
 Whichever representation is selected, writes must be transactional, IDs
 stable, reads bounded, and malformed/unsupported records must fail closed.
+
+
+### M11.5.1 — Durable batch archive contract
+
+The first M11.5 implementation slice establishes the persistence model before
+History UI integration.
+
+#### Record model
+
+Use dedicated SQLite tables; do not extend the optimization-specific
+`experiments` row shape or store a sensitivity batch as a fake optimization
+snapshot:
+
+- `sensitivity_batches`: one immutable batch header per completed/terminal
+  batch. Stores stable batch ID, display name, creation timestamp, terminal
+  status, network name, point counts, run count, elapsed time, input
+  fingerprints, and a versioned JSON manifest.
+- `sensitivity_batch_points`: one row per planned point, keyed by stable
+  point ID and unique (batch ID, point index). Stores row ID, canonical
+  parameter, algorithm, typed value JSON, point status, score/feasibility
+  summaries, elapsed time, error text, and optional optimization archive ID.
+  The optional archive reference is null unless a real optimization archive
+  exists; M11.5 must not fabricate one.
+
+The manifest captures the authoritative submitted plan and execution context:
+selected algorithms, catalogue revision, plan rows and typed values, run
+count, seed, base optimization settings, network path/name metadata, and
+input SHA-256 fingerprints. Secrets and arbitrary Python objects are excluded.
+The manifest and every point payload must be strict bounded JSON; non-finite
+numbers use the existing tagged numeric encoding rather than non-standard JSON.
+
+#### Lifecycle and statuses
+
+Persist the final terminal record atomically after the batch execution reaches
+a terminal state. A crash before the transaction commits leaves no misleading
+completed record. The final batch status is `completed`, `cancelled`, or
+`failed`; each point preserves the runner's exact status:
+`Success`, `Partial`, `AllInfeasible`, `Failed`, `Cancelled`, or
+`NotStarted`. A failed batch may still contain completed point results.
+Infeasibility is a scientific outcome, not a persistence or execution error.
+
+#### Compatibility and query behavior
+
+- Increment the archive database schema from 2 to 3 using a transactional,
+  additive migration. Existing `experiments` rows and schema-v1 optimization
+  archive envelopes remain unchanged.
+- Batch envelope schema starts at version 1 and is independently validated.
+- Batch insertion of header and all planned points is one SQLite transaction;
+  duplicate IDs, duplicate point indices, malformed references, unsupported
+  versions, oversized JSON, and invalid numeric values fail closed.
+- History queries remain bounded and return metadata only. Opening a batch
+  fetches its manifest and paginated point summaries separately.
+- Renaming/deleting a batch must operate on its batch ID. Deleting a batch
+  does not delete any referenced optimization archive.
+- Batch and point IDs are opaque stable identifiers; never derive them from
+  parameter names or values.
+
+#### Explicit non-goals
+
+M11.5 does not persist full per-point `ExperimentResult` snapshots because
+the current batch runner exposes summaries, not independent durable
+optimization snapshots. It does not duplicate optimization snapshots,
+change the optimizer runner, or add cross-record cascade deletion. A future
+requirement for reopening full hydraulic run details must add an explicit
+per-point snapshot contract and size budget.
