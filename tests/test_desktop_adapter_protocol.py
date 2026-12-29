@@ -719,7 +719,7 @@ def test_history_list_request_returns_bounded_metadata(monkeypatch):
 
         def list_archives(self, **kwargs):
             assert kwargs == {"query": "Hanoi", "status": None, "limit": 25, "offset": 0}
-            return [{"id": "exp-1", "name": "Hanoi"}]
+            return [{"id": "exp-1", "name": "Hanoi", "created_at": "2026-12-29T10:00:00+00:00"}]
 
     class SensitivityStore:
         def __init__(self, database_path):
