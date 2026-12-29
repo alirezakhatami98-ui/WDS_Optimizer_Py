@@ -525,3 +525,37 @@ def test_batch_mixed_failed_and_cancelled_runs_remain_failed(monkeypatch):
         n_runs=2, experiment_seed=42,
     )
     assert result.params[0].points[0].status == "Failed"
+
+
+def test_batch_points_receive_isolated_config_and_problem_copies(monkeypatch):
+    from types import SimpleNamespace
+    import wds_optimizer.sensitivity.batch as batch_module
+
+    observed = []
+
+    def fake_run_experiment(problem, config, **kwargs):
+        observed.append((config.GA.Pc, problem["Constraints"]["Pmin"]["value"]))
+        config.GA.Pc = 999.0
+        problem["Constraints"]["Pmin"]["value"] = 999.0
+        return SimpleNamespace(
+            runs={"GA": [
+                SimpleNamespace(status="Success", feasible=True, score=100.0, error_message=""),
+            ]},
+            cancelled=False,
+        )
+
+    monkeypatch.setattr(batch_module, "run_experiment", fake_run_experiment)
+    problem = _problem()
+    base_config = _cfg()
+    original_constraint = problem["Constraints"]["Pmin"]["value"]
+    original_pc = base_config.GA.Pc
+
+    run_batch_sweep(
+        problem, base_config,
+        rows=[PlanRow("GA.ga_pc", "GA", [0.4, 0.8])],
+        n_runs=1, experiment_seed=42,
+    )
+
+    assert observed == [(0.4, original_constraint), (0.8, original_constraint)]
+    assert problem["Constraints"]["Pmin"]["value"] == original_constraint
+    assert base_config.GA.Pc == original_pc

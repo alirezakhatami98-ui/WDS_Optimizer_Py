@@ -164,7 +164,7 @@ def test_n_runs_parameter_is_accounted_for_in_run_estimate():
 
 
 def test_protocol_decoder_accepts_sensitivity_contract_requests():
-    for request_type in ("list_sensitivity_parameters", "validate_sensitivity_plan"):
+    for request_type in ("list_sensitivity_parameters", "validate_sensitivity_plan", "start_sensitivity_batch", "cancel_sensitivity_batch"):
         decoded = decode_frame(encode_frame({
             "protocol_version": PROTOCOL_VERSION,
             "request_id": "sensitivity-request",
