@@ -8,29 +8,37 @@ import {
 } from "../state/AppState";
 import "./HistoryPanel.css";
 
-type HistoryEntry = {
-  id: string;
-  name: string;
-  created_at: string;
-  status: "completed" | "partial" | "cancelled" | "failed";
-  network_name: string;
-  algorithms: string[];
-  requested_run_count: number;
-  completed_run_count: number;
-  best_algorithm: string | null;
-  best_run_index: number | null;
-  best_cost: number | null;
-  feasible: boolean | null;
-  input_fingerprints: Record<string, string | null>;
+type OptimizationHistoryEntry = {
+  kind?: "optimization"; id: string; name: string; created_at: string;
+  status: "completed" | "partial" | "cancelled" | "failed"; network_name: string;
+  algorithms: string[]; requested_run_count: number; completed_run_count: number;
+  best_algorithm: string | null; best_run_index: number | null; best_cost: number | null;
+  feasible: boolean | null; input_fingerprints: Record<string, string | null>;
 };
-
-type HistoryArchive = HistoryEntry & {
+type SensitivityHistoryEntry = {
+  kind: "sensitivity_batch"; id: string; name: string; created_at: string;
+  status: "completed" | "cancelled" | "failed"; network_name: string;
+  points_done: number; total_points: number; n_runs: number; elapsed_seconds: number;
+  input_fingerprints: Record<string, string | null>; batch_schema_version: number;
+};
+type HistoryEntry = OptimizationHistoryEntry | SensitivityHistoryEntry;
+type OptimizationHistoryArchive = OptimizationHistoryEntry & {
   has_snapshot: boolean;
-  failure?: {
-    diagnostic: string;
-    configuration: Record<string, unknown>;
-  } | null;
+  failure?: { diagnostic: string; configuration: Record<string, unknown> } | null;
 };
+type SensitivityHistoryPoint = {
+  id: string; point_index: number; row_id: string; parameter: string; algorithm: string;
+  value: string | number | boolean | null; status: string; best_score: number | null;
+  mean_score: number | null; std_score: number | null; feasible_pct: number | null;
+  elapsed_seconds: number | null; error: string;
+};
+type SensitivityHistoryArchive = SensitivityHistoryEntry & {
+  manifest: { catalogue_revision: string; selected_algorithms: string[];
+    plan_rows: Array<{row_id:string;parameter:string;algorithm:string;values:unknown[]}>;
+    n_runs: number; experiment_seed: number; base_optimization: Record<string, unknown> };
+  points: SensitivityHistoryPoint[]; has_more_points: boolean;
+};
+type HistoryArchive = OptimizationHistoryArchive | SensitivityHistoryArchive;
 
 const PAGE_SIZE = 50;
 
@@ -66,6 +74,8 @@ export default function HistoryPanel() {
   const [reportAvailable, setReportAvailable] = useState<boolean | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [archive, setArchive] = useState<HistoryArchive | null>(null);
+  const [batchPointsOffset, setBatchPointsOffset] = useState(0);
+  const [batchPointsLoading, setBatchPointsLoading] = useState(false);
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -78,6 +88,7 @@ export default function HistoryPanel() {
   const snapshotRequestRef = useRef<string | null>(null);
   const exportRequestRef = useRef<string | null>(null);
   const reportCapabilityRequestRef = useRef<string | null>(null);
+  const batchPointsRequestRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const connected = state.engine.status === "connected";
 
@@ -118,6 +129,9 @@ export default function HistoryPanel() {
       setExportBusy(false);
       setReportAvailable(null);
       reportCapabilityRequestRef.current = null;
+      batchPointsRequestRef.current = null;
+      setBatchPointsLoading(false);
+      setBatchPointsOffset(0);
       setError(null);
       setNotice(null);
       return;
@@ -143,6 +157,16 @@ export default function HistoryPanel() {
         const value = message.payload.archive;
         if (isRecord(value)) setArchive(value as unknown as HistoryArchive);
         else setError("Python returned an invalid history archive.");
+      } else if (message.type === "history_batch_points" && message.request_id === batchPointsRequestRef.current) {
+        batchPointsRequestRef.current = null;
+        setBatchPointsLoading(false);
+        const rows = Array.isArray(message.payload.points) ? message.payload.points.filter(isRecord) as unknown as SensitivityHistoryPoint[] : [];
+        const requestedOffset = Number(message.payload.offset ?? 0);
+        setArchive(current => current?.kind === "sensitivity_batch"
+          ? { ...current, points: requestedOffset > 0 ? [...current.points, ...rows] : rows,
+              has_more_points: rows.length === PAGE_SIZE }
+          : current);
+        setBatchPointsOffset(requestedOffset + rows.length);
       } else if (message.type === "history_result" && message.request_id === openResultRequestRef.current) {
         openResultRequestRef.current = null;
         setOpeningResult(false);
@@ -201,7 +225,7 @@ export default function HistoryPanel() {
           setArchive(null);
         }
       } else if (message.type === "error" &&
-          [listRequestRef.current, itemRequestRef.current, mutationRequestRef.current, openResultRequestRef.current, snapshotRequestRef.current, exportRequestRef.current].includes(message.request_id)) {
+          [listRequestRef.current, itemRequestRef.current, mutationRequestRef.current, openResultRequestRef.current, snapshotRequestRef.current, exportRequestRef.current, batchPointsRequestRef.current].includes(message.request_id)) {
         const failedId = message.request_id;
         if (failedId === listRequestRef.current) {
           listRequestRef.current = null;
@@ -220,6 +244,7 @@ export default function HistoryPanel() {
           snapshotRequestRef.current = null;
           setSnapshotBusy(false);
         }
+        if (failedId === batchPointsRequestRef.current) { batchPointsRequestRef.current = null; setBatchPointsLoading(false); }
         if (failedId === exportRequestRef.current) {
           exportRequestRef.current = null;
           setExportBusy(false);
@@ -254,7 +279,8 @@ export default function HistoryPanel() {
     if (connected && subscribed) void requestList(0, false);
   }, [connected, subscribed, requestList, refreshVersion]);
 
-  const openItem = async (id: string) => {
+  const openItem = async (entry: HistoryEntry) => {
+    const id = entry.id;
     selectedIdRef.current = id;
     setSelectedId(id);
     setArchive(null);
@@ -262,7 +288,7 @@ export default function HistoryPanel() {
     const requestId = crypto.randomUUID();
     itemRequestRef.current = requestId;
     try {
-      await sendAdapterMessage("get_history_item", { id }, requestId);
+      await sendAdapterMessage("get_history_item", { id, kind: entry.kind ?? "optimization" }, requestId);
     } catch (reason) {
       itemRequestRef.current = null;
       setError(reason instanceof Error ? reason.message : "Could not open history item.");
@@ -281,6 +307,22 @@ export default function HistoryPanel() {
       openResultRequestRef.current = null;
       setOpeningResult(false);
       setError(reason instanceof Error ? reason.message : "Could not restore historical experiment.");
+    }
+  };
+
+  const loadMoreBatchPoints = async (batch: SensitivityHistoryArchive) => {
+    if (!connected || batchPointsLoading || !batch.has_more_points) return;
+    const requestId = crypto.randomUUID();
+    batchPointsRequestRef.current = requestId;
+    setBatchPointsLoading(true);
+    try {
+      await sendAdapterMessage("list_sensitivity_batch_points", {
+        id: batch.id, limit: PAGE_SIZE, offset: batchPointsOffset,
+      }, requestId);
+    } catch (reason) {
+      batchPointsRequestRef.current = null;
+      setBatchPointsLoading(false);
+      setError(reason instanceof Error ? reason.message : "Could not load more sensitivity points.");
     }
   };
 
@@ -307,7 +349,7 @@ export default function HistoryPanel() {
     }
   };
 
-  const exportPortableSnapshot = async (entry: HistoryArchive) => {
+  const exportPortableSnapshot = async (entry: OptimizationHistoryArchive) => {
     if (!connected || snapshotBusy || !entry.has_snapshot) return;
     const safeName = entry.name.replace(/[<>:"\\/\\\\|?*]/g, "-").trim().slice(0, 120) || "experiment";
     try {
@@ -333,7 +375,7 @@ export default function HistoryPanel() {
     }
   };
 
-  const exportTabular = async (entry: HistoryArchive, format: "csv" | "xlsx") => {
+  const exportTabular = async (entry: OptimizationHistoryArchive, format: "csv" | "xlsx") => {
     if (!connected || exportBusy || !entry.has_snapshot) return;
     const safeName = entry.name.replace(/[<>:"\\/|?*]/g, "-").trim().slice(0, 100) || "experiment";
     try {
@@ -362,7 +404,7 @@ export default function HistoryPanel() {
     }
   };
 
-  const exportReport = async (entry: HistoryArchive) => {
+  const exportReport = async (entry: OptimizationHistoryArchive) => {
     if (!connected || exportBusy || !entry.has_snapshot || reportAvailable !== true) return;
     const safeName = entry.name.replace(/[<>:"\\/|?*]/g, "-").trim().slice(0, 100) || "experiment";
     try {
@@ -389,7 +431,8 @@ export default function HistoryPanel() {
     }
   };
 
-  const renameItem = async (id: string) => {
+  const renameItem = async (entry: HistoryEntry) => {
+    const id = entry.id;
     const name = renameValue.trim();
     if (!name || name.length > 256) {
       setError("Name must contain 1–256 characters.");
@@ -399,7 +442,7 @@ export default function HistoryPanel() {
     mutationRequestRef.current = requestId;
     setPendingId(id);
     try {
-      await sendAdapterMessage("rename_history_item", { id, name }, requestId);
+      await sendAdapterMessage("rename_history_item", { id, name, kind: entry.kind ?? "optimization" }, requestId);
     } catch (reason) {
       mutationRequestRef.current = null;
       setPendingId(null);
@@ -415,7 +458,7 @@ export default function HistoryPanel() {
     setPendingId(entry.id);
     setError(null);
     try {
-      await sendAdapterMessage("delete_history_item", { id: entry.id }, requestId);
+      await sendAdapterMessage("delete_history_item", { id: entry.id, kind: entry.kind ?? "optimization" }, requestId);
     } catch (reason) {
       mutationRequestRef.current = null;
       setPendingId(null);
@@ -454,13 +497,16 @@ export default function HistoryPanel() {
       {notice && <p className="history-notice" role="status">{notice}</p>}
       <div className="history-layout">
         <div className="history-list" aria-busy={loading}>
-          {entries.map(entry => <article key={entry.id} className={"history-entry" + (selectedId === entry.id ? " selected" : "")}>
-            <button type="button" className="history-entry-main" onClick={() => void openItem(entry.id)}>
+          {entries.map(entry => <article key={(entry.kind === "sensitivity_batch" ? "batch-" : "optimization-") + entry.id} className={"history-entry" + (selectedId === entry.id ? " selected" : "")}>
+            <button type="button" className="history-entry-main" onClick={() => void openItem(entry)}>
+              <span className="history-kind">{entry.kind === "sensitivity_batch" ? "Sensitivity Batch" : "Optimization"}</span>
               <span className={"history-status status-" + entry.status}>{entry.status}</span>
               <strong>{entry.name}</strong>
-              <span>{entry.network_name} · {entry.algorithms.join(", ")}</span>
-              <small>{formatDate(entry.created_at)} · {entry.completed_run_count}/{entry.requested_run_count} runs</small>
-              <small>Best: {entry.best_algorithm ?? "—"} · {formatCost(entry.best_cost)}</small>
+              <span>{entry.network_name}</span>
+              {entry.kind === "sensitivity_batch"
+                ? <small>{entry.points_done}/{entry.total_points} points · {entry.n_runs} runs per point</small>
+                : <><small>{entry.completed_run_count}/{entry.requested_run_count} runs</small><small>Best: {entry.best_algorithm ?? "—"} · {formatCost(entry.best_cost)}</small></>}
+              <small>{formatDate(entry.created_at)}</small>
             </button>
             <div className="history-entry-actions">
               <button type="button" onClick={() => { setRenameId(entry.id); setRenameValue(entry.name); }} disabled={pendingId !== null}>Rename</button>
@@ -476,7 +522,7 @@ export default function HistoryPanel() {
                 <button type="button" onClick={() => setDeleteCandidate(null)} disabled={pendingId !== null}>Cancel</button>
               </div>
             </div>}
-            {renameId === entry.id && <form className="history-rename" onSubmit={event => { event.preventDefault(); void renameItem(entry.id); }}>
+            {renameId === entry.id && <form className="history-rename" onSubmit={event => { event.preventDefault(); void renameItem(entry); }}>
               <input aria-label="New experiment name" autoFocus maxLength={256} value={renameValue} onChange={event => setRenameValue(event.target.value)}/>
               <button type="submit" disabled={pendingId !== null}>Save</button>
               <button type="button" onClick={() => setRenameId(null)}>Cancel</button>
@@ -489,7 +535,41 @@ export default function HistoryPanel() {
         </div>
 
         <aside className="history-detail">
-          {!archive ? <div className="history-detail-empty">Select an experiment to inspect its archived metadata and input provenance.</div> : <>
+          {!archive ? <div className="history-detail-empty">Select an experiment or sensitivity batch to inspect its archived metadata and point results.</div> : archive.kind === "sensitivity_batch" ? <>
+            <div className="eyebrow">SENSITIVITY BATCH · ARCHIVE DETAILS</div>
+            <h3>{archive.name}</h3>
+            <dl>
+              <dt>Status</dt><dd>{archive.status}</dd><dt>Created</dt><dd>{formatDate(archive.created_at)}</dd>
+              <dt>Network</dt><dd>{archive.network_name}</dd><dt>Algorithms</dt><dd>{archive.manifest.selected_algorithms.join(", ")}</dd>
+              <dt>Points</dt><dd>{archive.points_done} / {archive.total_points}</dd><dt>Runs per point</dt><dd>{archive.n_runs}</dd>
+              <dt>Seed</dt><dd>{archive.manifest.experiment_seed}</dd><dt>Elapsed</dt><dd>{archive.elapsed_seconds.toFixed(2)} s</dd>
+            </dl>
+            <h4>Plan</h4>
+            {archive.manifest.plan_rows.map(row => <div className="history-batch-plan" key={row.row_id}>
+              <strong>{row.parameter}</strong><span>{row.algorithm}</span>
+              <small>{row.values.map(value => String(value)).join(", ")}</small>
+            </div>)}
+            <h4>Point results</h4>
+            <div className="history-batch-points"><table>
+              <thead><tr><th>#</th><th>Parameter</th><th>Value</th><th>Status</th><th>Best</th><th>Feasible</th></tr></thead>
+              <tbody>{archive.points.map(point => <tr key={point.id}>
+                <td>{point.point_index + 1}</td><td>{point.parameter}</td><td>{String(point.value)}</td>
+                <td><span className={"history-status status-" + point.status.toLowerCase()}>{point.status}</span></td>
+                <td>{formatCost(point.best_score)}</td><td>{point.feasible_pct === null ? "—" : point.feasible_pct.toFixed(1) + "%"}</td>
+              </tr>)}</tbody>
+            </table>
+            {archive.points.some(point => point.error) && <details><summary>Point diagnostics</summary>
+              {archive.points.filter(point => point.error).map(point => <p key={point.id}>#{point.point_index + 1}: {point.error}</p>)}
+            </details>}</div>
+            {archive.has_more_points && <button type="button" className="history-load-more" disabled={batchPointsLoading}
+              onClick={() => void loadMoreBatchPoints(archive)}>{batchPointsLoading ? "Loading points…" : "Load more points"}</button>}
+            <h4>Source input fingerprints</h4>
+            {(["inp", "diameter", "cost"] as const).map(key => <div className="history-fingerprint" key={key}>
+              <span>{key === "inp" ? "INP" : key === "diameter" ? "Diameter" : "Cost"}</span>
+              <code>{archive.input_fingerprints?.[key] ?? "Unavailable"}</code>
+            </div>)}
+            <p className="history-detail-note">This archive stores point summaries, not full hydraulic experiment snapshots. Opening it does not rerun optimization or modify the loaded network.</p>
+          </> : <>
             <div className="eyebrow">ARCHIVE DETAILS</div>
             <h3>{archive.name}</h3>
             <dl>
