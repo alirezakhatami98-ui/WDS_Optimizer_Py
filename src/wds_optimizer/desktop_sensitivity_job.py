@@ -43,6 +43,7 @@ class SensitivityJobLifecycle:
         self.total_points = total_points
         self._status = "accepted"
         self._points_done = 0
+        self._cancel_requested = False
         self._error = ""
         self._lock = threading.Lock()
 
@@ -63,9 +64,11 @@ class SensitivityJobLifecycle:
         with self._lock:
             if self._status == "accepted":
                 # A job not yet started can be cancelled without a worker.
+                self._cancel_requested = True
                 self._status = "cancelled"
                 return True
             if self._status == "running":
+                self._cancel_requested = True
                 self._status = "cancelling"
                 return True
             return False
@@ -101,7 +104,7 @@ class SensitivityJobLifecycle:
                 "status": self._status,
                 "points_done": self._points_done,
                 "total_points": self.total_points,
-                "cancel_requested": self._status == "cancelling",
+                "cancel_requested": self._cancel_requested,
                 "error": self._error,
             }
 
