@@ -1,8 +1,8 @@
 # Desktop Algorithm Manager — M10
 
-**Status:** Architecture accepted; M10.1–M10.3 complete; M10.4 in progress.  
+**Status:** Architecture accepted; M10.1–M10.4 complete; M10.5 in progress (local engineering validation; not a release milestone).  
 **Base:** `feature/tauri-python-m9-persistence` plus the M9.5 documentation closeout.  
-**Implementation branch:** `feature/tauri-python-m10-algorithm-manager`
+**Implementation branch:** `feature/tauri-python-m10.5-stabilization`
 
 ## Objective
 
@@ -71,9 +71,9 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
   registration for identical bytes is an idempotent no-op preserving trust.
   The capability binds the original absolute path, validated metadata, and
   SHA-256; registration rechecks the exact bytes and does not re-import the
-  module. Source files are limited to 2 MiB for inspection/viewing. Removing a registration must
-  also revoke the consent record for its registered digest; this is a required
-  M10.3 invariant, not yet implemented.
+  module. Source files are limited to 2 MiB for inspection/viewing. Removing a registration
+  revokes consent for its registered digest, unloads the runtime entry, and leaves
+  the original source file untouched.
 - M10.1 acceptance completed on 2026-12-27: manual desktop UI acceptance passed;
   focused Python tests passed (76); frontend build passed; frontend results tests
   passed (24); GitHub `lint` and `tests` workflows both completed successfully
@@ -168,7 +168,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 
 **Acceptance:** PASSED. The user manually verified unchanged refresh, trust revocation and runtime unload, re-approval and restoration to `Trusted · ready`, and removal without deleting the original source. Focused Python tests passed (90); frontend tests passed (24); the frontend production build passed; GitHub `lint` and `tests` workflows both succeeded for commit `a9408b6078e3868d3596dfba8c6332e337aa95aa`.
 
-### M10.4 — Sandboxed execution and optimizer integration — IN PROGRESS
+### M10.4 — Sandboxed execution and optimizer integration — COMPLETE
 
 - Connect Manager state to the Optimization Workspace algorithm selector and require the Manager catalog to confirm every selected custom revision as trusted and current.
 - Route API v1 and API v2 custom algorithms through the existing Worker execution adapters; no in-Host plugin import fallback. The desktop adapter must refuse in-process plugin restoration or execution even if `WDS_PLUGIN_SANDBOX=0` is present.
@@ -179,15 +179,18 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 - Surface plugin runtime errors as controlled run/history diagnostics.
 - Verify built-in algorithms remain unchanged and continue to run through their existing path.
 
-**Acceptance:** a trusted custom algorithm runs from the desktop through the sandbox; an untrusted, changed, invalid, or removed revision is rejected before execution; forged Worker scores/feasibility cannot affect the Host result. API v1 and API v2 must both be covered, and built-in algorithms must retain their existing execution path.
+**Acceptance:** PASSED. The user manually verified a trusted API v1 custom algorithm in the Optimization Workspace, a successful Hanoi optimization through the Worker, History persistence after restart, and an unchanged built-in GA run. Focused Python tests passed (150 passed, 1 skipped); frontend tests passed (24); frontend production build passed. Policy-ranked convergence was corrected and explicitly tested: the Host tracks the best candidate under the configured constraint policy, so the displayed cost may rise when constraint violation improves. GitHub `lint` and cross-platform `tests` workflows both succeeded for commit `b81b18e4e66a412c78bfd6ea7cb2aa087dbc3f4e`.
 
-### M10.5 — Packaging, security regression, and Windows stabilization
+### M10.5 — Local packaging, security regression, and Windows stabilization — IN PROGRESS
 
+M10.5 is an engineering-validation milestone only. It does not prepare or authorize a public release. Installer signing, release publishing, distribution channels, release notes, and deployment automation are explicitly deferred.
+
+- Validate the existing local PyInstaller sidecar and Tauri development/packaged launch paths; no public installer or release artifact is required.
 - Verify development and packaged path resolution for the manifest, consent store, source viewer, and Worker.
 - Verify no plugin auto-discovery, no silent copying, no dependency installation, and no source execution in the Host.
 - Test source pinning/TOCTOU, malformed metadata, import-time exceptions, missing entrypoint, unsupported API version, duplicate IDs/paths, trust revocation, source changes, Worker timeout/crash/cancellation, oversized IPC, and process-tree cleanup.
-- Run focused Python plugin/manifest/sandbox/adapter tests, the full Python suite, frontend tests/build, Rust checks, and Windows Tauri manual acceptance.
-- Update the security documentation and user-facing trust warning based on the actual OS isolation guarantees.
+- Run focused Python plugin/manifest/sandbox/adapter tests, the full Python suite, frontend tests/build, Rust checks, and local Windows Tauri acceptance.
+- Update the security documentation and user-facing trust warning based on the actual OS isolation guarantees; record any release-only checks as deferred.
 
 **Acceptance:** the complete desktop lifecycle is reliable across application restarts, failures are contained, existing algorithms/regressions pass, and security claims accurately describe the implemented controls.
 
@@ -206,7 +209,8 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 | Lifecycle | progress, cancel, timeout, crash, protocol fault, process-tree termination, no orphan Worker |
 | Security | no Host-side custom import; no WNTR/solver/private Host objects exposed; no silent path substitution |
 | Compatibility | built-in algorithms, existing API v1 plugins, API v2 plugins, M9 history/results/export unaffected |
-| Delivery | focused/full tests, frontend build, Rust checks, Windows Tauri manual acceptance, clean diff |
+| Local engineering validation | focused/full tests, frontend build, Rust checks, local Windows Tauri acceptance, clean diff |
+| Release engineering | explicitly deferred: signing, public installer publication, release notes, distribution and deployment automation |
 
 ## Explicitly out of scope
 
@@ -225,5 +229,5 @@ These decisions remain for the relevant later milestones; do not guess or add pa
 
 1. **Resolved in M10.1:** catalog refresh uses the existing request/response IPC pattern; no pushed event or protocol-version bump is needed.
 2. **Resolved in M10.2:** the selected source must be at most 2 MiB; larger files are rejected before Worker inspection rather than truncated.
-3. Whether trust records are retained as inert hash entries after a registration is removed, or safely garbage-collected when no registration references the digest.
+3. **Resolved in M10.3:** removal revokes consent for the registered digest; no stale approval remains usable for a later registration.
 4. Whether the current Worker audit-hook/file-access controls meet the intended product threat model. If stronger protection from malicious file reads is required, design a separate OS-enforced sandbox spike rather than describing Job Objects as filesystem isolation.
