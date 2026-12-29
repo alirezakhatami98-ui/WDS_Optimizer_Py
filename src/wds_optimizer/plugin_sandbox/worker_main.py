@@ -308,6 +308,12 @@ def _install_guard(init: dict) -> None:
                 read_roots.append(Path(entry))
             except (TypeError, ValueError):
                 pass
+    # In a frozen PyInstaller worker, the executable itself lives beside
+    # the bundled runtime directory and is not necessarily on sys.path.
+    # Allow reads from that installation root while PKG_ROOT remains
+    # explicitly denied below.
+    if getattr(sys, "frozen", False) and sys.executable:
+        read_roots.append(Path(sys.executable).resolve().parent)
     guard.install(
         os.getcwd(),
         read_roots=read_roots,
