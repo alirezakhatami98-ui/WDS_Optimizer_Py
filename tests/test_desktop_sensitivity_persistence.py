@@ -83,6 +83,14 @@ def test_adapter_archives_all_planned_points_and_keeps_unstarted_values(
             "feasible_pct": 100.0,
             "elapsed_seconds": 2.5,
             "error": "",
+            "diagnostics": {
+                "schema_version": 1, "algorithm": "GA",
+                "effective_parameters": {"ga_pc": 0.6, "ga_pm": 0.03},
+                "crossover": {"pair_opportunities": 10, "events": 6, "observed_rate": 0.6},
+                "mutation": {"gene_trials": 100, "genes_selected": 3,
+                    "genes_applied": 2, "genes_changed": 2,
+                    "selected_rate": 0.03, "applied_rate": 0.02},
+            },
         },
         {
             "row_id": "row-global",
@@ -127,7 +135,11 @@ def test_adapter_archives_all_planned_points_and_keeps_unstarted_values(
     ]
     assert [point["value"] for point in points] == [10, 20, 0.1]
     assert points[0]["best_score"] == 123.0
+    assert points[0]["diagnostics"]["effective_parameters"] == {
+        "ga_pc": 0.6, "ga_pm": 0.03,
+    }
     assert points[1]["error"] == "Cancellation requested"
+    assert points[1]["diagnostics"] == {}
 
 
 def test_adapter_archives_failed_batch_with_all_remaining_points(

@@ -54,6 +54,7 @@ def _batch(batch_id="sweep-001"):
                 "status": "Success", "best_score": 100.0, "mean_score": 110.0,
                 "std_score": 5.0, "feasible_pct": 100.0,
                 "elapsed_seconds": 6.0, "error": "",
+                "diagnostics": {"algorithm": "GA", "effective_parameters": {"ga_pc": 0.7}},
                 "optimization_archive_id": None,
             },
             {
@@ -88,7 +89,7 @@ def _optimization_archive(archive_id="exp-001"):
     }
 
 
-def test_database_schema_three_migration_preserves_existing_optimization(tmp_path):
+def test_database_schema_four_migration_preserves_existing_optimization(tmp_path):
     path = tmp_path / "history.sqlite3"
     base = DesktopArchiveStore(path)
     base.insert_archive(_optimization_archive())
@@ -103,18 +104,34 @@ def test_database_schema_three_migration_preserves_existing_optimization(tmp_pat
         )
 
     migrated = DesktopArchiveStore(path)
-    assert DATABASE_SCHEMA_VERSION == 3
+    assert DATABASE_SCHEMA_VERSION == 4
     assert migrated.get_archive("exp-001")["best_cost"] == 100.0
     with sqlite3.connect(path) as db:
         assert db.execute(
             "SELECT value FROM app_metadata WHERE key='schema_version'"
-        ).fetchone()[0] == "3"
+        ).fetchone()[0] == "4"
         tables = {
             row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )
         }
     assert {"experiments", "sensitivity_batches", "sensitivity_batch_points"} <= tables
+
+
+def test_schema_v3_database_migrates_point_diagnostics_column(tmp_path):
+    path = tmp_path / "history.sqlite3"
+    store = SensitivityBatchArchiveStore(str(path))
+    store.insert_batch(_batch())
+    with sqlite3.connect(path) as db:
+        db.execute("ALTER TABLE sensitivity_batch_points DROP COLUMN diagnostics_json")
+        db.execute("UPDATE app_metadata SET value='3' WHERE key='schema_version'")
+    DesktopArchiveStore(path)
+    points = SensitivityBatchArchiveStore(str(path)).list_points("sweep-001", limit=10)
+    assert points[0]["diagnostics"] == {}
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT value FROM app_metadata WHERE key='schema_version'"
+        ).fetchone()[0] == "4"
 
 
 def test_batch_and_points_roundtrip_with_bounded_metadata_listing(tmp_path):
@@ -134,6 +151,9 @@ def test_batch_and_points_roundtrip_with_bounded_metadata_listing(tmp_path):
     points = reopened.list_points("sweep-001", limit=1)
     assert len(points) == 1
     assert points[0]["id"] == "sweep-001-point-001"
+    assert points[0]["diagnostics"] == {
+        "algorithm": "GA", "effective_parameters": {"ga_pc": 0.7},
+    }
     remaining = reopened.list_points("sweep-001", limit=10, offset=1)
     assert remaining[0]["status"] == "NotStarted"
     assert math.isinf(remaining[0]["best_score"])
@@ -191,6 +211,11 @@ def test_oversized_manifest_and_nonfinite_plan_value_are_rejected():
     invalid = _batch()
     invalid["points"][0]["value"] = float("nan")
     with pytest.raises(DesktopArchiveError, match="value must be finite"):
+        validate_sensitivity_batch(invalid)
+
+    invalid = _batch()
+    invalid["points"][0]["diagnostics"] = []
+    with pytest.raises(DesktopArchiveError, match="diagnostics must be an object"):
         validate_sensitivity_batch(invalid)
 
 

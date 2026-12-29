@@ -38,6 +38,14 @@ def _record(batch_id: str = "batch-001") -> dict:
                 "status": "Success", "best_score": 10.0, "mean_score": 11.0,
                 "std_score": 1.0, "feasible_pct": 100.0,
                 "elapsed_seconds": 2.0, "error": "",
+                "diagnostics": {
+                    "schema_version": 1, "algorithm": "GA",
+                    "effective_parameters": {"ga_pc": 0.7, "ga_pm": 0.03},
+                    "crossover": {"pair_opportunities": 20, "events": 14, "observed_rate": 0.7},
+                    "mutation": {"gene_trials": 200, "genes_selected": 6,
+                        "genes_applied": 5, "genes_changed": 5,
+                        "selected_rate": 0.03, "applied_rate": 0.025},
+                },
                 "optimization_archive_id": None,
             },
             {
@@ -105,6 +113,9 @@ def test_history_item_and_points_are_retrievable_with_bounded_pages(tmp_path, mo
     assert [point["status"] for point in payload["archive"]["points"]] == [
         "Success", "NotStarted",
     ]
+    assert payload["archive"]["points"][0]["diagnostics"]["effective_parameters"] == {
+        "ga_pc": 0.7, "ga_pm": 0.03,
+    }
 
     adapter._dispatch_history("points-first", "list_sensitivity_batch_points", {
         "id": "batch-001", "limit": 1, "offset": 0,
@@ -112,6 +123,7 @@ def test_history_item_and_points_are_retrievable_with_bounded_pages(tmp_path, mo
     kind, request_id, payload = events[-1]
     assert (kind, request_id) == ("history_batch_points", "points-first")
     assert payload["points"][0]["value"] == 0.7
+    assert payload["points"][0]["diagnostics"]["crossover"]["events"] == 14
     assert payload["has_more_points"] is True
 
     adapter._dispatch_history("points-second", "list_sensitivity_batch_points", {

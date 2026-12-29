@@ -575,6 +575,53 @@ def test_batch_points_receive_isolated_config_and_problem_copies(monkeypatch):
     assert base_config.GA.Pm == original_pm
 
 
+def test_batch_point_aggregates_ga_effective_parameters_and_operator_counts(monkeypatch):
+    from types import SimpleNamespace
+    import wds_optimizer.sensitivity.batch as batch_module
+
+    def fake_run_experiment(problem, config, **kwargs):
+        def run(seed, events, selected, applied, changed):
+            return SimpleNamespace(
+                status="Success", feasible=True, score=100.0,
+                error_message="", extra={
+                    "effective_parameters": {
+                        "ga_pc": config.GA.Pc, "ga_pm": config.GA.Pm,
+                        "population_size": config.NS, "max_generations": config.MaxGen,
+                        "seed": seed,
+                    },
+                    "generations_completed": 5,
+                    "crossover_pair_opportunities": 25,
+                    "crossover_events": events,
+                    "mutation_gene_trials": 500,
+                    "mutation_gene_selected": selected,
+                    "mutation_gene_applied": applied,
+                    "mutation_gene_changed": changed,
+                },
+            )
+        return SimpleNamespace(
+            runs={"GA": [run(101,20,50,45,40), run(202,10,100,90,80)]},
+            cancelled=False,
+        )
+
+    monkeypatch.setattr(batch_module, "run_experiment", fake_run_experiment)
+    result = run_batch_sweep(
+        _problem(), _cfg(),
+        rows=[PlanRow("GA.ga_pc", "GA", [0.65])],
+        n_runs=2, experiment_seed=42,
+    )
+    diagnostics = result.params[0].points[0].diagnostics
+    assert diagnostics["effective_parameters_consistent"] is False
+    assert diagnostics["effective_parameters"]["ga_pc"] == 0.65
+    assert diagnostics["run_seeds"] == [101, 202]
+    assert diagnostics["crossover"] == {
+        "pair_opportunities": 50, "events": 30, "observed_rate": 0.6,
+    }
+    assert diagnostics["mutation"] == {
+        "gene_trials": 1000, "genes_selected": 150, "genes_applied": 135,
+        "genes_changed": 120, "selected_rate": 0.15, "applied_rate": 0.135,
+    }
+
+
 def test_cancel_arriving_after_the_last_completed_point_does_not_cancel_batch(monkeypatch):
     from types import SimpleNamespace
     import wds_optimizer.sensitivity.batch as batch_module
