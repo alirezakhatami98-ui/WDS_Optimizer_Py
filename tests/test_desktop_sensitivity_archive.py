@@ -233,7 +233,9 @@ def test_optional_optimization_reference_must_exist_and_is_not_cascaded(tmp_path
 def test_rename_delete_and_pagination_are_scoped_to_batch_id(tmp_path):
     store = SensitivityBatchArchiveStore(str(tmp_path / "history.sqlite3"))
     store.insert_batch(_batch("one"))
-    store.insert_batch(_batch("two"))
+    newer_batch = _batch("two")
+    newer_batch["created_at"] = "2026-12-29T11:00:00+00:00"
+    store.insert_batch(newer_batch)
     store.rename_batch("one", "Reviewed batch")
     assert store.get_batch("one")["name"] == "Reviewed batch"
     assert [item["id"] for item in store.list_batches(limit=1)] == ["two"]
