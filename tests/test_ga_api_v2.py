@@ -149,8 +149,8 @@ def test_ga_reports_effective_parameters_and_operator_execution_counts(problem):
         "ga_pc": 1.0, "ga_pm": 1.0, "ga_sel": "tournament",
         "ga_tournament_size": 3, "population_size": 12,
         "max_generations": 8, "n_variables": 3, "n_diameters": 4,
-        "seed": 1234,
     }
+    assert diagnostics["run_seed"] == 1234
     assert diagnostics["generations_completed"] == 8
     assert diagnostics["crossover_pair_opportunities"] == 8 * 6
     assert diagnostics["crossover_events"] == 8 * 6
@@ -179,6 +179,7 @@ def test_ga_partial_cancellation_preserves_execution_diagnostics(problem):
     assert diagnostics["generations_completed"] == 1
     assert diagnostics["effective_parameters"]["ga_pc"] == 0.4
     assert diagnostics["effective_parameters"]["ga_pm"] == 0.2
+    assert diagnostics["run_seed"] == 1234
 
 
 def test_ga_uses_context_cancellation(problem):

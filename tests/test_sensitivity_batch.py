@@ -587,8 +587,8 @@ def test_batch_point_aggregates_ga_effective_parameters_and_operator_counts(monk
                     "effective_parameters": {
                         "ga_pc": config.GA.Pc, "ga_pm": config.GA.Pm,
                         "population_size": config.NS, "max_generations": config.MaxGen,
-                        "seed": seed,
                     },
+                    "run_seed": seed,
                     "generations_completed": 5,
                     "crossover_pair_opportunities": 25,
                     "crossover_events": events,
@@ -610,7 +610,7 @@ def test_batch_point_aggregates_ga_effective_parameters_and_operator_counts(monk
         n_runs=2, experiment_seed=42,
     )
     diagnostics = result.params[0].points[0].diagnostics
-    assert diagnostics["effective_parameters_consistent"] is False
+    assert diagnostics["effective_parameters_consistent"] is True
     assert diagnostics["effective_parameters"]["ga_pc"] == 0.65
     assert diagnostics["run_seeds"] == [101, 202]
     assert diagnostics["crossover"] == {

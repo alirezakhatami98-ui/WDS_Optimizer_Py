@@ -344,9 +344,9 @@ def _aggregate_execution_diagnostics(runs, algorithm: str) -> dict:
         "effective_parameters": effective,
         "effective_parameters_consistent": consistent,
         "run_seeds": [
-            int(r["effective_parameters"]["seed"])
+            int(r["run_seed"])
             for r in records
-            if type(r.get("effective_parameters", {}).get("seed")) is int
+            if type(r.get("run_seed")) is int
         ],
         "generations_completed": sum(int(r.get("generations_completed", 0)) for r in records),
         "crossover": {

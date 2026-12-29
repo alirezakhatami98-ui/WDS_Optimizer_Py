@@ -331,8 +331,8 @@ Local Python tests, frontend tests/build, and manual restart acceptance are pend
 
 The GA API v2 result now reports the effective parameter values received by
 the algorithm (ga_pc, ga_pm, selection, tournament size, population,
-generation count, variable/diameter counts, and run seed). It also reports
-operator activity without changing random draws or optimization decisions:
+generation count, and variable/diameter counts). The run seed is recorded
+separately for every run. It also reports operator activity without changing random draws or optimization decisions:
 
 - crossover pair opportunities and executed crossover events;
 - mutation gene trials, selected loci, effective mutations after elite
