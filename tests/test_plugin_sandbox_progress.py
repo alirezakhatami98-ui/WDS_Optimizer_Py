@@ -12,7 +12,7 @@ def _deb_like_policy(cost, violation, best_cost, best_violation):
     )
 
 
-def test_tracker_records_best_candidate_cost_while_infeasible():
+def test_tracker_history_and_progress_follow_constraint_policy():
     tracker = _Tracker(_deb_like_policy)
 
     tracker.update(
@@ -29,10 +29,18 @@ def test_tracker_records_best_candidate_cost_while_infeasible():
     # Policy-ranked final candidate minimizes violation, even at higher cost.
     assert tracker.best_cost == 120.0
     assert tracker.best_viol == 3.0
-    # Objective history independently tracks the minimum evaluated cost.
-    assert tracker.best_objective_cost == 90.0
-    assert tracker.history == [90.0, 90.0]
-    assert np.array_equal(tracker.convergence(4)[:2], [90.0, 90.0])
+    # Convergence follows the same policy: lower violation outranks
+    # a cheaper candidate, so the recorded cost can legitimately increase.
+    assert tracker.history == [90.0, 120.0]
+    assert np.array_equal(tracker.convergence(4)[:2], [90.0, 120.0])
+
+    snapshot = _progress_snapshot(
+        {"BestCost": 90.0, "Feasible": True, "Evaluations": -1},
+        tracker,
+    )
+    assert snapshot["BestCost"] == 120.0
+    assert snapshot["Feasible"] is False
+    assert snapshot["Evaluations"] == 3
 
 
 def test_progress_snapshot_replaces_plugin_claims_with_host_state():
