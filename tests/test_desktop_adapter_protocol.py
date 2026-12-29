@@ -1459,3 +1459,23 @@ def test_desktop_custom_algorithm_selection_rejects_revoked_consent(
 
     with pytest.raises(ProtocolError, match="no longer has trust approval"):
         _validate_desktop_plugin_selection(["CustomAlgo"])
+
+
+def test_desktop_startup_does_not_restore_custom_plugins_without_worker(
+        monkeypatch):
+    from wds_optimizer import plugins
+    from wds_optimizer.desktop_adapter import _restore_desktop_plugins
+
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "0")
+    monkeypatch.setattr(
+        plugins,
+        "restore_registered_plugins",
+        lambda **_kwargs: pytest.fail(
+            "desktop startup must not restore custom plugins in the Host"
+        ),
+    )
+
+    warnings = _restore_desktop_plugins()
+
+    assert len(warnings) == 1
+    assert "requires the Worker sandbox" in warnings[0]
