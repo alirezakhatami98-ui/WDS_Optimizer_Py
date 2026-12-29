@@ -162,6 +162,16 @@ def test_invalid_point_and_duplicate_indices_fail_before_insert(tmp_path):
     with pytest.raises(DesktopArchiveError, match="Unsupported sensitivity point status"):
         validate_sensitivity_batch(invalid)
 
+    invalid = _batch()
+    invalid["status"] = {"unexpected": "object"}
+    with pytest.raises(DesktopArchiveError, match="Unsupported sensitivity batch status"):
+        validate_sensitivity_batch(invalid)
+
+    invalid = _batch()
+    invalid["points"][1]["status"] = ["unexpected"]
+    with pytest.raises(DesktopArchiveError, match="Unsupported sensitivity point status"):
+        validate_sensitivity_batch(invalid)
+
 
 def test_oversized_manifest_and_nonfinite_plan_value_are_rejected():
     invalid = _batch()
