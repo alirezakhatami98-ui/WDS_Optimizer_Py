@@ -17,6 +17,7 @@ export default function SensitivityPlanPanel(){
  const[busy,setBusy]=useState<"catalogue"|"validate"|null>(null),[validation,setValidation]=useState<{enabled_row_count:number;total_points:number;estimated_optimizer_runs:number}|null>(null);
  const[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),pending=useRef<Pending|null>(null);
  const trusted=useMemo(()=>new Set(state.algorithmManagerCatalog.filter(item=>item.kind==="builtin"?item.status==="builtin"&&item.selectable:item.status==="trusted"&&item.trusted&&item.selectable&&!!item.sha256&&item.sha256===item.current_sha256).map(item=>item.id)),[state.algorithmManagerCatalog]);
+ const trustedRef=useRef(trusted),selectedRef=useRef(state.config.selectedAlgorithms);trustedRef.current=trusted;selectedRef.current=state.config.selectedAlgorithms;
  useEffect(()=>{
   if(!connected){pending.current=null;setBusy(null);setCatalogue(null);setRows([]);setSelectedAlgorithms([]);setCatalogueStatus("idle");setValidation(null);return;}
   let active=true,stop:(()=>void)|null=null;
@@ -28,8 +29,8 @@ export default function SensitivityPlanPanel(){
     if(operation==="sensitivity_catalogue"){
      const next=parseCatalogue(message.payload);if(!next){setCatalogueStatus("error");setError("Python returned an invalid sensitivity catalogue.");return;}
      setCatalogue(next);setCatalogueStatus("ready");const ids=next.algorithms.map(x=>x.id);
-     const initial=state.config.selectedAlgorithms.filter(id=>ids.includes(id)&&trusted.has(id));
-     setSelectedAlgorithms(initial.length?initial:ids.filter(id=>trusted.has(id)).slice(0,1));setRows([]);setNotice("Authoritative parameter catalogue loaded from Python.");
+     const initial=selectedRef.current.filter(id=>ids.includes(id)&&trustedRef.current.has(id));
+     setSelectedAlgorithms(initial.length?initial:ids.filter(id=>trustedRef.current.has(id)).slice(0,1));setRows([]);setNotice("Authoritative parameter catalogue loaded from Python.");
     }else{
      const p=message.payload;if(p.validated!==true||typeof p.total_points!=="number"||typeof p.estimated_optimizer_runs!=="number"||typeof p.enabled_row_count!=="number"){setError("Python returned an invalid plan-validation response.");return;}
      setValidation({enabled_row_count:p.enabled_row_count,total_points:p.total_points,estimated_optimizer_runs:p.estimated_optimizer_runs});setNotice("Plan validated by Python. No optimization runs were started.");
@@ -37,12 +38,34 @@ export default function SensitivityPlanPanel(){
    }else if(message.type==="error"){pending.current=null;setBusy(null);if(operation==="sensitivity_catalogue")setCatalogueStatus("error");setValidation(null);setError(String(message.payload.message??"Sensitivity request failed."));setNotice(null);}
   }).then(fn=>{if(active)stop=fn;else fn();}).catch(reason=>{if(active)setError(reason instanceof Error?reason.message:"Could not subscribe to sensitivity events.");});
   return()=>{active=false;stop?.();};
- },[connected,state.config.selectedAlgorithms,trusted]);
+ },[connected,reloadToken]);
  useEffect(()=>{
-  if(!connected||catalogueStatus!=="idle"||pending.current)return;
-  const id=crypto.randomUUID();pending.current={id,operation:"sensitivity_catalogue"};setBusy("catalogue");setCatalogueStatus("loading");setError(null);
-  void sendAdapterMessage("list_sensitivity_parameters",{},id).catch(reason=>{if(pending.current?.id!==id)return;pending.current=null;setBusy(null);setCatalogueStatus("error");setError(reason instanceof Error?reason.message:"Could not request the sensitivity catalogue.");});
- },[connected,catalogueStatus]);
+  if(!connected)return;
+  let active=true,stop:(()=>void)|null=null;
+  void subscribeAdapter(message=>{
+   if(!active||!pending.current||message.request_id!==pending.current.id)return;
+   const operation=pending.current.operation;
+   if(message.type==="result"&&message.payload.operation===operation){
+    pending.current=null;setBusy(null);setError(null);
+    if(operation==="sensitivity_catalogue"){
+     const next=parseCatalogue(message.payload);if(!next){setCatalogueStatus("error");setError("Python returned an invalid sensitivity catalogue.");return;}
+     setCatalogue(next);setCatalogueStatus("ready");const ids=next.algorithms.map(x=>x.id);
+     const initial=selectedRef.current.filter(id=>ids.includes(id)&&trustedRef.current.has(id));
+     setSelectedAlgorithms(initial.length?initial:ids.filter(id=>trustedRef.current.has(id)).slice(0,1));setRows([]);setNotice("Authoritative parameter catalogue loaded from Python.");
+    }else{
+     const p=message.payload;if(p.validated!==true||typeof p.total_points!=="number"||typeof p.estimated_optimizer_runs!=="number"||typeof p.enabled_row_count!=="number"){setError("Python returned an invalid plan-validation response.");return;}
+     setValidation({enabled_row_count:p.enabled_row_count,total_points:p.total_points,estimated_optimizer_runs:p.estimated_optimizer_runs});setNotice("Plan validated by Python. No optimization runs were started.");
+    }
+   }else if(message.type==="error"){pending.current=null;setBusy(null);if(operation==="sensitivity_catalogue")setCatalogueStatus("error");setValidation(null);setError(String(message.payload.message??"Sensitivity request failed."));setNotice(null);}
+  }).then(fn=>{
+    if(!active){fn();return;}stop=fn;
+    if(!pending.current){
+      const id=crypto.randomUUID();pending.current={id,operation:"sensitivity_catalogue"};setBusy("catalogue");setCatalogueStatus("loading");setError(null);
+      void sendAdapterMessage("list_sensitivity_parameters",{},id).catch(reason=>{if(pending.current?.id!==id)return;pending.current=null;setBusy(null);setCatalogueStatus("error");setError(reason instanceof Error?reason.message:"Could not request the sensitivity catalogue.");});
+    }
+  }).catch(reason=>{if(active)setError(reason instanceof Error?reason.message:"Could not subscribe to sensitivity events.");});
+  return()=>{active=false;stop?.();};
+ },[connected,reloadToken]);
  const parameters=catalogue?.parameters??[],visible=parameters.filter(p=>p.algorithm===null||selectedAlgorithms.includes(p.algorithm)),blocked=busy!==null||optimizationBusy||!connected;
  const invalidate=()=>{setValidation(null);setError(null);setNotice(null);};
  const addRow=()=>{const used=new Set(rows.map(r=>r.parameter)),p=visible.find(x=>!used.has(x.key));if(!p||rows.length>=(catalogue?.limits.max_plan_rows??100))return;setRows(old=>[...old,makeRow(p)]);invalidate();};
@@ -52,7 +75,7 @@ export default function SensitivityPlanPanel(){
   <header className="sensitivity-plan-header"><div><div className="eyebrow">M11.3 · SENSITIVITY ANALYSIS</div><h2>Sensitivity Plan</h2><p>Configure an algorithm-parameter sweep. Python owns the authoritative catalogue and validation.</p></div><span className={"sensitivity-engine-state "+(connected?"connected":"")}>{connected?"Engine connected":"Engine disconnected"}</span></header>
   {!connected&&<div className="sensitivity-empty">Connect the Python Engine to load sensitivity parameters.</div>}
   {connected&&catalogueStatus==="loading"&&<div className="sensitivity-empty">Loading the dynamic parameter catalogue from Python…</div>}
-  {connected&&catalogueStatus==="error"&&<div className="sensitivity-error" role="alert">{error??"The sensitivity catalogue could not be loaded."}<button type="button" onClick={()=>{pending.current=null;setCatalogueStatus("idle");setError(null);}}>Retry</button></div>}
+  {connected&&catalogueStatus==="error"&&<div className="sensitivity-error" role="alert">{error??"The sensitivity catalogue could not be loaded."}<button type="button" onClick={()=>{pending.current=null;setCatalogueStatus("idle");setError(null);setReloadToken(value=>value+1);}}>Retry</button></div>}
   {catalogue&&catalogueStatus==="ready"&&<>
    <section className="sensitivity-section"><div className="sensitivity-section-title"><div><h3>Algorithms</h3><p>Select the algorithms to include in the sweep.</p></div><span>{selectedAlgorithms.length} selected</span></div>
     <div className="sensitivity-algorithm-grid">{catalogue.algorithms.map(item=>{const ok=trusted.has(item.id);return <label className={"sensitivity-algorithm "+(!ok?"unavailable":"")} key={item.id}><input type="checkbox" checked={selectedAlgorithms.includes(item.id)} disabled={!ok||blocked} onChange={e=>{setSelectedAlgorithms(old=>e.target.checked?[...old,item.id]:old.filter(id=>id!==item.id));invalidate();}}/><span><b>{item.display_name}</b><small>{item.id} · API v{item.api_version}{ok?"":" · Not trusted/available"}</small></span></label>;})}</div>
