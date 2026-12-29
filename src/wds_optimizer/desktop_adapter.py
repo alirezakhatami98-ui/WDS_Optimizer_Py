@@ -1671,8 +1671,22 @@ class Adapter:
                     raise ProtocolError(
                         f"The {key} input file changed during sensitivity analysis; reload inputs and retry."
                     )
-            final_status = lifecycle.finish(batch.points_done, cancelled=batch.cancelled)
             response = self._sensitivity_result_payload(request_id, batch, row_ids)
+            if batch.status == "Failed" and not batch.cancelled:
+                point_errors = [
+                    str(point.get("error", "")).strip()
+                    for point in response["points"]
+                    if str(point.get("error", "")).strip()
+                ]
+                diagnostic = point_errors[0] if point_errors else (
+                    "Every sensitivity point failed during execution."
+                )
+                lifecycle.fail(diagnostic, batch.points_done)
+                final_status = "failed"
+            else:
+                final_status = lifecycle.finish(
+                    batch.points_done, cancelled=batch.cancelled,
+                )
             response["status"] = final_status
             archive_attempted = True
             try:
