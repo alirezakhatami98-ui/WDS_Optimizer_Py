@@ -534,8 +534,12 @@ def test_batch_points_receive_isolated_config_and_problem_copies(monkeypatch):
     observed = []
 
     def fake_run_experiment(problem, config, **kwargs):
-        observed.append((config.GA.Pc, problem["Constraints"]["Pmin"]["value"]))
+        observed.append((
+            config.GA.Pc, config.GA.Pm,
+            problem["Constraints"]["Pmin"]["value"],
+        ))
         config.GA.Pc = 999.0
+        config.GA.Pm = 999.0
         problem["Constraints"]["Pmin"]["value"] = 999.0
         return SimpleNamespace(
             runs={"GA": [
@@ -549,16 +553,26 @@ def test_batch_points_receive_isolated_config_and_problem_copies(monkeypatch):
     base_config = _cfg()
     original_constraint = problem["Constraints"]["Pmin"]["value"]
     original_pc = base_config.GA.Pc
+    original_pm = base_config.GA.Pm
 
     run_batch_sweep(
         problem, base_config,
-        rows=[PlanRow("GA.ga_pc", "GA", [0.4, 0.8])],
+        rows=[
+            PlanRow("GA.ga_pc", "GA", [0.4, 0.8]),
+            PlanRow("GA.ga_pm", "GA", [0.01, 0.05]),
+        ],
         n_runs=1, experiment_seed=42,
     )
 
-    assert observed == [(0.4, original_constraint), (0.8, original_constraint)]
+    assert observed == [
+        (0.4, original_pm, original_constraint),
+        (0.8, original_pm, original_constraint),
+        (original_pc, 0.01, original_constraint),
+        (original_pc, 0.05, original_constraint),
+    ]
     assert problem["Constraints"]["Pmin"]["value"] == original_constraint
     assert base_config.GA.Pc == original_pc
+    assert base_config.GA.Pm == original_pm
 
 
 def test_cancel_arriving_after_the_last_completed_point_does_not_cancel_batch(monkeypatch):
