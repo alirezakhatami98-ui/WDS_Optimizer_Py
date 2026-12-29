@@ -434,6 +434,26 @@ stable, reads bounded, and malformed/unsupported records must fail closed.
 The first M11.5 implementation slice establishes the persistence model before
 History UI integration.
 
+#### M11.5.1 implementation status
+
+The first persistence slice is implemented in
+`persistence/desktop_sensitivity_archive.py`:
+
+- database schema migration 2 → 3 creates dedicated batch and point tables;
+- version-1 batch envelopes and point summaries are validated before writes;
+- manifest and aggregate payload sizes are bounded, JSON is strict, and
+  non-finite summary values use the existing tagged-number convention;
+- batch header and all point rows are inserted in one SQLite transaction;
+- metadata listing and point retrieval are paginated; rename/delete are scoped
+  to the batch ID;
+- optional optimization archive references are accepted only when the target
+  archive exists, and deleting a batch does not delete that archive.
+
+Automated tests have been added for migration compatibility, round-tripping,
+tagged non-finite metrics, duplicate IDs/indices, malformed values, bounded
+queries, atomic rollback, and deletion isolation. Local execution of these
+tests and the existing archive regression suite remains pending.
+
 #### Record model
 
 Use dedicated SQLite tables; do not extend the optimization-specific
