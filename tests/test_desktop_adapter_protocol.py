@@ -51,7 +51,7 @@ def test_decode_rejects_unknown_request_type():
 
 
 def test_decode_accepts_portable_snapshot_requests():
-    for request_type in ("export_history_snapshot", "import_history_snapshot", "export_result", "export_report", "get_report_capability"):
+    for request_type in ("export_history_snapshot", "import_history_snapshot", "export_result", "export_report", "get_report_capability", "start_sensitivity_batch", "cancel_sensitivity_batch"):
         decoded = decode_frame(json.dumps(envelope(type=request_type)).encode())
         assert decoded["type"] == request_type
 
@@ -1479,3 +1479,102 @@ def test_desktop_startup_does_not_restore_custom_plugins_without_worker(
 
     assert len(warnings) == 1
     assert "requires the Worker sandbox" in warnings[0]
+
+
+def test_sensitivity_start_is_rejected_when_compute_slot_is_busy(monkeypatch):
+    from wds_optimizer import desktop_sensitivity
+
+    monkeypatch.setattr(
+        desktop_sensitivity,
+        "validate_sensitivity_plan_payload",
+        lambda _payload: {
+            "total_points": 1,
+            "selected_algorithms": ["GA"],
+            "plan_rows": [{"row_id": "row-1", "parameter": "NS", "algorithm": "GA", "values": [20]}],
+            "n_runs": 1,
+            "experiment_seed": 1,
+        },
+    )
+    adapter = Adapter()
+    adapter._active_request_id = "ordinary-optimization"
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._dispatch({
+        "request_id": "sensitivity-1",
+        "type": "start_sensitivity_batch",
+        "payload": {},
+    })
+
+    assert emitted[-1][0:2] == ("error", "sensitivity-1")
+    assert emitted[-1][2]["code"] == "BUSY"
+    assert adapter._sensitivity_job is None
+
+
+def test_sensitivity_cancel_signals_only_the_matching_job():
+    from wds_optimizer.desktop_sensitivity_job import SensitivityJobLifecycle
+
+    adapter = Adapter()
+    lifecycle = SensitivityJobLifecycle("sensitivity-2", 3)
+    lifecycle.mark_running()
+    cancel_event = threading.Event()
+    adapter._active_request_id = "sensitivity-2"
+    adapter._cancel_event = cancel_event
+    adapter._sensitivity_job = lifecycle
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
+
+    adapter._dispatch({
+        "request_id": "cancel-wrong",
+        "type": "cancel_sensitivity_batch",
+        "payload": {"target_job_id": "stale-job"},
+    })
+    assert not cancel_event.is_set()
+    assert emitted[-1][2]["code"] == "NOT_RUNNING"
+
+    adapter._dispatch({
+        "request_id": "cancel-right",
+        "type": "cancel_sensitivity_batch",
+        "payload": {"target_job_id": "sensitivity-2"},
+    })
+    assert cancel_event.is_set()
+    assert lifecycle.status == "cancelling"
+    assert emitted[-1] == (
+        "ack", "cancel-right",
+        {"operation": "cancel_sensitivity_batch", "job_id": "sensitivity-2", "cancel_requested": True},
+    )
+
+
+def test_sensitivity_result_payload_is_flat_and_keeps_not_started_points():
+    from types import SimpleNamespace
+
+    adapter = Adapter()
+    points = [
+        SimpleNamespace(
+            param="NS", algorithm="GA", value=20, status="Success",
+            best_score=100.0, mean_score=110.0, std_score=2.0,
+            feasible_pct=100.0, mean_time=1.5, error="", experiment=object(),
+        ),
+        SimpleNamespace(
+            param="NS", algorithm="GA", value=40, status="NotStarted",
+            best_score=float("inf"), mean_score=float("nan"), std_score=float("nan"),
+            feasible_pct=0.0, mean_time=0.0, error="", experiment=None,
+        ),
+    ]
+    batch = SimpleNamespace(
+        params=[SimpleNamespace(
+            param="NS", algorithm="GA", values=[20, 40],
+            points=points, recommended_value=20, recommended_mean=110.0,
+            reason="lowest_mean",
+        )],
+        cancelled=True, points_done=1, total_points=2, total_time_seconds=1.5,
+        n_runs=1, experiment_seed=42,
+    )
+
+    payload = adapter._sensitivity_result_payload("batch-1", batch, {"NS": "row-1"})
+
+    assert payload["status"] == "cancelled"
+    assert payload["points"][0]["row_id"] == "row-1"
+    assert payload["points"][0]["status"] == "Success"
+    assert payload["points"][1]["status"] == "NotStarted"
+    assert "experiment" not in payload["points"][0]
