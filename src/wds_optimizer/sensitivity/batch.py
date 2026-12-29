@@ -406,6 +406,8 @@ def run_batch_sweep(
                 )
                 point.mean_time = time.perf_counter() - t0
                 point.experiment = experiment
+                if experiment.cancelled:
+                    result.cancelled = True
 
                 runs = [
                     run
