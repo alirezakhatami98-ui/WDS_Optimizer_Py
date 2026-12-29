@@ -354,7 +354,7 @@ def test_schema_v1_migrates_to_v2_without_losing_existing_history(tmp_path):
             "SELECT value FROM app_metadata WHERE key='schema_version'"
         ).fetchone()[0]
         columns = {row[1] for row in db.execute("PRAGMA table_info(experiments)")}
-    assert version == "2"
+    assert version == "3"
     assert "failure_json" in columns
     assert len(store.list_archives()) == 1
 
