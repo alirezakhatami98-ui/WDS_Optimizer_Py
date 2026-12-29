@@ -32,6 +32,29 @@ def _validated_plan() -> dict:
     }
 
 
+def test_sensitivity_batch_failure_status_uses_point_summaries():
+    from types import SimpleNamespace
+
+    from wds_optimizer.desktop_adapter import _sensitivity_batch_failed
+
+    assert _sensitivity_batch_failed(
+        SimpleNamespace(cancelled=False),
+        [{"status": "Failed"}, {"status": "Failed"}],
+    )
+    assert not _sensitivity_batch_failed(
+        SimpleNamespace(cancelled=False),
+        [{"status": "Failed"}, {"status": "Success"}],
+    )
+    assert not _sensitivity_batch_failed(
+        SimpleNamespace(cancelled=False),
+        [{"status": "AllInfeasible"}, {"status": "AllInfeasible"}],
+    )
+    assert not _sensitivity_batch_failed(
+        SimpleNamespace(cancelled=True),
+        [{"status": "Failed"}, {"status": "Failed"}],
+    )
+
+
 def test_adapter_archives_all_planned_points_and_keeps_unstarted_values(
     tmp_path, monkeypatch,
 ):
