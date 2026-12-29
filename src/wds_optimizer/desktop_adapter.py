@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import tokenize
 import traceback
 import uuid
@@ -1481,10 +1482,11 @@ class Adapter:
         """Execute, atomically archive, then publish one sensitivity batch."""
         batch = None
         archive_attempted = False
-        started_at = __import__("time").monotonic()
+        started_at = time.monotonic()
         input_fingerprints: dict[str, str | None] = {
             "inp": None, "diameter": None, "cost": None,
         }
+        observed_points: list[dict] = []
         network_name = "Unknown network"
         optimization = payload.get("optimization")
         if not isinstance(optimization, dict):
@@ -1631,7 +1633,7 @@ class Adapter:
                     return
                 if info.get("Phase") == "PointDone":
                     lifecycle.record_point_completed(int(info["PointIndex"]))
-                    self.emit("sensitivity_point", request_id, {
+                    point_summary = {
                         "job_id": request_id,
                         "row_id": row_ids.get(info.get("ParameterName"), ""),
                         "point_index": info.get("PointIndex"),
@@ -1646,7 +1648,9 @@ class Adapter:
                         "feasible_pct": info.get("FeasiblePct"),
                         "elapsed_seconds": info.get("ElapsedSeconds"),
                         "error": str(info.get("Error", ""))[:1000],
-                    })
+                    }
+                    observed_points.append(point_summary)
+                    self.emit("sensitivity_point", request_id, point_summary)
                 else:
                     self.emit("sensitivity_progress", request_id, {
                         "job_id": request_id, "progress": info,
@@ -1671,13 +1675,20 @@ class Adapter:
             response = self._sensitivity_result_payload(request_id, batch, row_ids)
             response["status"] = final_status
             archive_attempted = True
-            response["history_archive"] = self._persist_sensitivity_batch(
-                validated, optimization, response["points"],
-                status=final_status, points_done=batch.points_done,
-                elapsed_seconds=batch.total_time_seconds,
-                input_fingerprints=input_fingerprints,
-                network_name=network_name,
-            )
+            try:
+                response["history_archive"] = self._persist_sensitivity_batch(
+                    validated, optimization, response["points"],
+                    status=final_status, points_done=batch.points_done,
+                    elapsed_seconds=batch.total_time_seconds,
+                    input_fingerprints=input_fingerprints,
+                    network_name=network_name,
+                )
+            except Exception as archive_error:
+                response["history_archive"] = {
+                    "status": "failed",
+                    "message": str(archive_error)[:MAX_ERROR_CHARS],
+                }
+                response["archive_error"] = str(archive_error)[:MAX_ERROR_CHARS]
             response["job"] = lifecycle.snapshot()
             self.emit("sensitivity_completed", request_id, response)
         except Exception as exc:
@@ -1689,7 +1700,7 @@ class Adapter:
                     request_id, batch,
                     {row["parameter"]: row["row_id"] for row in validated["plan_rows"]},
                 )["points"]
-                if batch is not None else []
+                if batch is not None else observed_points
             )
             response = {
                 "operation": "sensitivity_completed",
@@ -1708,7 +1719,7 @@ class Adapter:
                     response["history_archive"] = self._persist_sensitivity_batch(
                         validated, optimization, point_summaries,
                         status="failed", points_done=lifecycle.snapshot()["points_done"],
-                        elapsed_seconds=max(0.0, __import__("time").monotonic() - started_at),
+                        elapsed_seconds=max(0.0, time.monotonic() - started_at),
                         input_fingerprints=input_fingerprints,
                         network_name=network_name,
                     )
