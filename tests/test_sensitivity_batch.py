@@ -696,12 +696,12 @@ def test_batch_ga_sweeps_reach_real_api_v2_execution():
     pm_zero, pm_one = [point.diagnostics for point in pm_points]
     assert pm_zero["effective_parameters"]["ga_pc"] == base_pc
     assert pm_zero["effective_parameters"]["ga_pm"] == 0.0
-    assert pm_zero["mutation"]["gene_trials"] == 100
+    assert pm_zero["mutation"]["gene_trials"] == 300
     assert pm_zero["mutation"]["genes_selected"] == 0
 
     assert pm_one["effective_parameters"]["ga_pc"] == base_pc
     assert pm_one["effective_parameters"]["ga_pm"] == 1.0
-    assert pm_one["mutation"]["gene_trials"] == 100
+    assert pm_one["mutation"]["gene_trials"] == 300
     assert pm_one["mutation"]["genes_selected"] == 100
 
     # A sensitivity point must not mutate the caller's base configuration.
