@@ -999,9 +999,9 @@ def test_loaded_sandboxed_plugin_runs(sandboxed, problem, config):
 #  M3: frozen build / launcher dispatch
 # ---------------------------------------------------------------------
 
-def test_launcher_runs_the_worker(tmp_path, problem, config):
+def test_desktop_launcher_runs_the_worker(tmp_path, problem, config):
     path = write_plugin(tmp_path, HONEST)
-    cmd = [sys.executable, str(REPO / "launcher.py"), "--plugin-worker",
+    cmd = [sys.executable, str(REPO / "desktop_launcher.py"), "--plugin-worker",
            str(SANDBOX_SRC / "worker_main.py")]
     score, *_ = run_plugin_sandboxed(path, problem, config,
                                      _worker_command=cmd)
