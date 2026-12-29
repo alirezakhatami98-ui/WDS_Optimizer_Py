@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from wds_optimizer.desktop_adapter import Adapter
-from wds_optimizer.persistence.desktop_archive import DesktopArchiveStore, default_archive_database_path
+from wds_optimizer.persistence.desktop_archive import ARCHIVE_SCHEMA_VERSION, DesktopArchiveStore, default_archive_database_path
 from wds_optimizer.persistence.desktop_sensitivity_archive import SensitivityBatchArchiveStore
 
 
@@ -63,18 +63,30 @@ def _adapter_with_events(monkeypatch, tmp_path):
 def test_history_list_includes_sensitivity_batches_and_kind(tmp_path, monkeypatch):
     adapter, events = _adapter_with_events(monkeypatch, tmp_path)
     archive_path = default_archive_database_path()
-    DesktopArchiveStore(archive_path)
+    optimization_store = DesktopArchiveStore(archive_path)
+    optimization_store.insert_archive({
+        "archive_schema_version": ARCHIVE_SCHEMA_VERSION,
+        "id": "optimization-001", "name": "Optimization / Hanoi",
+        "created_at": "2026-12-29T09:00:00+00:00", "status": "completed",
+        "network_name": "Hanoi", "algorithms": ["GA"],
+        "requested_run_count": 1, "completed_run_count": 1,
+        "best_algorithm": "GA", "best_run_index": 0, "best_cost": 10.0,
+        "feasible": True,
+        "input_fingerprints": {"inp": "a" * 64, "diameter": None, "cost": None},
+        "snapshot": {"version": "0.4.0", "experiment": {"runs": {}}},
+    })
     SensitivityBatchArchiveStore(archive_path).insert_batch(_record())
 
     adapter._dispatch_history("list-1", "list_history", {"limit": 50, "offset": 0})
 
     assert events[0][0:2] == ("history_list", "list-1")
     rows = events[0][2]["entries"]
-    assert len(rows) == 1
+    assert len(rows) == 2
+    assert [row["kind"] for row in rows] == ["sensitivity_batch", "optimization"]
     assert rows[0]["id"] == "batch-001"
-    assert rows[0]["kind"] == "sensitivity_batch"
     assert rows[0]["points_done"] == 1
     assert rows[0]["total_points"] == 2
+    assert rows[1]["id"] == "optimization-001"
 
 
 def test_history_item_and_points_are_retrievable_with_bounded_pages(tmp_path, monkeypatch):
