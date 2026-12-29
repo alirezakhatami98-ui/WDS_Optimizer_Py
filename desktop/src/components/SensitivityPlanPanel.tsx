@@ -41,7 +41,7 @@ export default function SensitivityPlanPanel(){
     if(message.type==="sensitivity_progress"){
      const progress=isRecord(message.payload.progress)?message.payload.progress:{};
      setBatchProgress(progress);
-     dispatch({type:"sensitivity/progress",jobId,pointsDone:Number(message.payload.points_done??0),totalPoints:Number(message.payload.total_points??validation?.total_points??0),progress});return;
+     dispatch({type:"sensitivity/progress",jobId,pointsDone:Number(message.payload.points_done??0),totalPoints:Number(message.payload.total_points??0),progress});return;
     }
     if(message.type==="sensitivity_point"){
      const point=message.payload as unknown as PointResult;
@@ -58,7 +58,7 @@ export default function SensitivityPlanPanel(){
     }
     if(message.type==="error"){
      activeJobId.current=null;setBusy(null);const messageText=String(message.payload.message??"Sensitivity batch request failed.");
-     setError(messageText);dispatch({type:"sensitivity/completed",jobId,status:"failed",pointsDone:0,totalPoints:validation?.total_points??0,error:messageText});return;
+     setError(messageText);dispatch({type:"sensitivity/completed",jobId,status:"failed",pointsDone:0,totalPoints:0,error:messageText});return;
     }
    }
    if(!pending.current||message.request_id!==pending.current.id)return;
