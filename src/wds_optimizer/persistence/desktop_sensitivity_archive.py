@@ -56,7 +56,8 @@ def _decode_nonfinite(value: Any) -> Any:
     }
     if isinstance(value, dict):
         if _NONFINITE_KEY in value:
-            if set(value) != {_NONFINITE_KEY} or value[_NONFINITE_KEY] not in tokens:
+            token = value[_NONFINITE_KEY]
+            if set(value) != {_NONFINITE_KEY} or not isinstance(token, str) or token not in tokens:
                 raise DesktopArchiveError("Stored sensitivity numeric tag is malformed.")
             return tokens[value[_NONFINITE_KEY]]
         return {key: _decode_nonfinite(item) for key, item in value.items()}
@@ -113,7 +114,7 @@ def validate_sensitivity_batch(batch: Any) -> dict:
     name = _required_text(batch.get("name"), "Sensitivity batch name", MAX_NAME_CHARS)
     created_at = _required_text(batch.get("created_at"), "Sensitivity batch timestamp", 64)
     status = batch.get("status")
-    if status not in _BATCH_STATUSES:
+    if not isinstance(status, str) or status not in _BATCH_STATUSES:
         raise DesktopArchiveError(f"Unsupported sensitivity batch status: {status!r}.")
     network_name = _required_text(batch.get("network_name"), "Sensitivity network name", 512)
     total = _integer(batch.get("total_points"), "Total points", 1, MAX_SENSITIVITY_POINTS)
@@ -166,7 +167,7 @@ def validate_sensitivity_batch(batch: Any) -> dict:
         if isinstance(value, float) and not math.isfinite(value):
             raise DesktopArchiveError("Sensitivity point value must be finite.")
         point_status = raw.get("status")
-        if point_status not in _POINT_STATUSES:
+        if not isinstance(point_status, str) or point_status not in _POINT_STATUSES:
             raise DesktopArchiveError(f"Unsupported sensitivity point status: {point_status!r}.")
         metrics = {}
         for key in ("best_score", "mean_score", "std_score", "feasible_pct"):
@@ -282,7 +283,9 @@ class SensitivityBatchArchiveStore:
     ) -> list[dict]:
         if not isinstance(query, str) or len(query) > 256:
             raise DesktopArchiveError("Sensitivity history search text is too long.")
-        if status is not None and status not in _BATCH_STATUSES:
+        if status is not None and (
+            not isinstance(status, str) or status not in _BATCH_STATUSES
+        ):
             raise DesktopArchiveError(f"Unsupported sensitivity batch status: {status!r}.")
         if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
             raise DesktopArchiveError(f"History page size must be between 1 and {MAX_PAGE_SIZE}.")
