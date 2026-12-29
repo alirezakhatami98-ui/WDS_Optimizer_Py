@@ -39,7 +39,7 @@ def test_running_job_cancel_is_cooperative_and_terminal_after_finish():
     snapshot = job.snapshot()
     assert snapshot["points_done"] == 2
     assert snapshot["status"] == "cancelled"
-    assert snapshot["cancel_requested"] is False
+    assert snapshot["cancel_requested"] is True
 
 
 def test_accepted_job_can_be_cancelled_before_worker_starts():
@@ -48,6 +48,7 @@ def test_accepted_job_can_be_cancelled_before_worker_starts():
     assert job.request_cancel() is True
     assert job.status == "cancelled"
     assert job.snapshot()["points_done"] == 0
+    assert job.snapshot()["cancel_requested"] is True
     with pytest.raises(ValueError, match="Cannot start"):
         job.mark_running()
 
