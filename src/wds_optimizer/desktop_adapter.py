@@ -2027,6 +2027,60 @@ class Adapter:
                 else None
             )
             if kind == "list_history":
+                from datetime import datetime
+                from wds_optimizer.persistence.desktop_sensitivity_archive import (
+                    SensitivityBatchArchiveStore,
+                )
+                query = payload.get("query", "")
+                status = payload.get("status")
+                limit = payload.get("limit", 100)
+                offset = payload.get("offset", 0)
+                # Pull enough rows from each independent archive table to make
+                # a correct merged page without loading the complete history.
+                scan_limit = min(500, limit + offset)
+                optimization_entries = store.list_archives(
+                    query=query, status=status, limit=scan_limit, offset=0,
+                )
+                sensitivity_entries = SensitivityBatchArchiveStore(
+                    store.database_path
+                ).list_batches(
+                    query=query, status=status, limit=scan_limit, offset=0,
+                )
+                merged = []
+                for item in optimization_entries:
+                    merged.append({**item, "kind": "optimization"})
+                for item in sensitivity_entries:
+                    merged.append(item)
+                def history_sort_key(item):
+                    try:
+                        created = datetime.fromisoformat(item["created_at"])
+                        return (created.timestamp(), item["id"])
+                    except (TypeError, ValueError, OverflowError):
+                        return (float("-inf"), item["id"])
+                merged.sort(key=history_sort_key, reverse=True)
+                entries = merged[offset:offset + limit]
+                self.emit("history_list", request_id, {
+                    "entries": entries, "limit": limit, "offset": offset,
+                })
+            elif kind == "get_history_item":
+                archive_id = payload.get("id")
+                item_kind = payload.get("kind", "optimization")
+                if item_kind == "sensitivity_batch":
+                    from wds_optimizer.persistence.desktop_sensitivity_archive import (
+                        SensitivityBatchArchiveStore,
+                    )
+                    archive = SensitivityBatchArchiveStore(
+                        store.database_path
+                    ).get_batch(archive_id)
+                    points = SensitivityBatchArchiveStore(
+                        store.database_path
+                    ).list_points(archive_id, limit=100)
+                    archive["kind"] = "sensitivity_batch"
+                    archive["points"] = points
+                    archive["has_more_points"] = archive["total_points"] > len(points)
+                    self.emit("history_item", request_id, {"archive": archive})
+                    return
+                archive = store.get_archive(archive_id)
                 query = payload.get("query", "")
                 status = payload.get("status")
                 limit = payload.get("limit", 100)
@@ -2191,10 +2245,26 @@ class Adapter:
                     "archive": metadata, "file_name": Path(source).name,
                 })
             elif kind == "rename_history_item":
-                store.rename_archive(payload.get("id"), payload.get("name"))
+                if payload.get("kind") == "sensitivity_batch":
+                    from wds_optimizer.persistence.desktop_sensitivity_archive import (
+                        SensitivityBatchArchiveStore,
+                    )
+                    SensitivityBatchArchiveStore(store.database_path).rename_batch(
+                        payload.get("id"), payload.get("name")
+                    )
+                else:
+                    store.rename_archive(payload.get("id"), payload.get("name"))
                 self.emit("ack", request_id, {"history_item_renamed": True})
             elif kind == "delete_history_item":
-                store.delete_archive(payload.get("id"))
+                if payload.get("kind") == "sensitivity_batch":
+                    from wds_optimizer.persistence.desktop_sensitivity_archive import (
+                        SensitivityBatchArchiveStore,
+                    )
+                    SensitivityBatchArchiveStore(store.database_path).delete_batch(
+                        payload.get("id")
+                    )
+                else:
+                    store.delete_archive(payload.get("id"))
                 self.emit("ack", request_id, {"history_item_deleted": True})
         except Exception as exc:
             self._error(request_id, "HISTORY_FAILED", str(exc))
