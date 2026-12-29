@@ -2041,10 +2041,11 @@ class Adapter:
                 optimization_entries = store.list_archives(
                     query=query, status=status, limit=scan_limit, offset=0,
                 )
-                sensitivity_entries = SensitivityBatchArchiveStore(
-                    store.database_path
-                ).list_batches(
-                    query=query, status=status, limit=scan_limit, offset=0,
+                sensitivity_entries = (
+                    SensitivityBatchArchiveStore(store.database_path).list_batches(
+                        query=query, status=status, limit=scan_limit, offset=0,
+                    )
+                    if status != "partial" else []
                 )
                 merged = []
                 for item in optimization_entries:
@@ -2115,9 +2116,11 @@ class Adapter:
                 points = sensitivity_store.list_points(
                     batch_id, limit=limit, offset=offset,
                 )
+                batch = sensitivity_store.get_batch(batch_id)
                 self.emit("history_batch_points", request_id, {
                     "batch_id": batch_id, "points": points,
                     "limit": limit, "offset": offset,
+                    "has_more_points": offset + len(points) < batch["total_points"],
                 })
             elif kind == "open_history_result":
                 archive = store.get_archive(payload.get("id"))
