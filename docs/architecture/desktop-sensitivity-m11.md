@@ -333,6 +333,6 @@ Allowed transitions are:
 
 Terminal states (`completed`, `cancelled`, `failed`) cannot be reopened or
 transitioned again. Point counts are validated against the declared total,
-and a cancelled/failed batch can retain the number of completed points.
+and a cancelled/failed batch can retain the number of completed points. The cancellation flag records that a request was made and remains true in the terminal snapshot.
 M11.4 will connect this state machine to the actual batch worker and IPC
 events; it must not create a second independent cancellation mechanism.
