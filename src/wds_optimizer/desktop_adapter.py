@@ -2049,9 +2049,15 @@ class Adapter:
                 status = payload.get("status")
                 limit = payload.get("limit", 100)
                 offset = payload.get("offset", 0)
-                # Pull enough rows from each independent archive table to make
-                # a correct merged page without loading the complete history.
-                scan_limit = min(500, limit + offset)
+                if type(limit) is not int or not 1 <= limit <= 500:
+                    raise ProtocolError("History page size must be an integer between 1 and 500.")
+                if type(offset) is not int or offset < 0:
+                    raise ProtocolError("History offset must be a non-negative integer.")
+                # Each archive table enforces a 500-row read bound. Over-fetch
+                # both sources before sorting so the merged page is chronological.
+                if offset + limit > 500:
+                    raise ProtocolError("Merged History currently supports the first 500 entries.")
+                scan_limit = limit + offset
                 optimization_entries = store.list_archives(
                     query=query, status=status, limit=scan_limit, offset=0,
                 )
