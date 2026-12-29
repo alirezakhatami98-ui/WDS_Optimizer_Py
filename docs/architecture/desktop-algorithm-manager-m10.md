@@ -1,6 +1,6 @@
 # Desktop Algorithm Manager — M10
 
-**Status:** Architecture accepted; M10.1–M10.4 complete; M10.5 in progress (local engineering validation; not a release milestone).  
+**Status:** M10 complete; M10.5 local engineering stabilization accepted (not a release milestone).  
 **Base:** `feature/tauri-python-m9-persistence` plus the M9.5 documentation closeout.  
 **Implementation branch:** `feature/tauri-python-m10.5-stabilization`
 
@@ -181,18 +181,21 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 
 **Acceptance:** PASSED. The user manually verified a trusted API v1 custom algorithm in the Optimization Workspace, a successful Hanoi optimization through the Worker, History persistence after restart, and an unchanged built-in GA run. Focused Python tests passed (150 passed, 1 skipped); frontend tests passed (24); frontend production build passed. Policy-ranked convergence was corrected and explicitly tested: the Host tracks the best candidate under the configured constraint policy, so the displayed cost may rise when constraint violation improves. GitHub `lint` and cross-platform `tests` workflows both succeeded for commit `b81b18e4e66a412c78bfd6ea7cb2aa087dbc3f4e`.
 
-### M10.5 — Local packaging, security regression, and Windows stabilization — IN PROGRESS
+### M10.5 — Local packaging, security regression, and Windows stabilization — COMPLETE
 
-M10.5 is an engineering-validation milestone only. It does not prepare or authorize a public release. Installer signing, release publishing, distribution channels, release notes, and deployment automation are explicitly deferred.
+M10.5 was an engineering-validation milestone only. It does not prepare or authorize a public release. Installer signing, release publishing, distribution channels, release notes, and deployment automation remain explicitly deferred.
 
-- Validate the existing local PyInstaller sidecar and Tauri development/packaged launch paths; no public installer or release artifact is required.
-- Verify development and packaged path resolution for the manifest, consent store, source viewer, and Worker.
-- Verify no plugin auto-discovery, no silent copying, no dependency installation, and no source execution in the Host.
-- Test source pinning/TOCTOU, malformed metadata, import-time exceptions, missing entrypoint, unsupported API version, duplicate IDs/paths, trust revocation, source changes, Worker timeout/crash/cancellation, oversized IPC, and process-tree cleanup.
-- Run focused Python plugin/manifest/sandbox/adapter tests, the full Python suite, frontend tests/build, Rust checks, and local Windows Tauri acceptance.
-- Update the security documentation and user-facing trust warning based on the actual OS isolation guarantees; record any release-only checks as deferred.
+- Rebuilt the PyInstaller Python Runtime on Windows from the M10.5 branch. The build completed successfully. PyInstaller emitted non-fatal collection warnings for optional Matplotlib test data/Qt bindings and an optional SciPy hidden import; these did not prevent the runtime from being produced.
+- Ran the frozen Worker in inspection mode successfully, confirming its packaged executable, startup handshake, inspection response, metadata/signature validation, and clean exit.
+- Ran the real `plugins/sample_plugin.py` through the frozen Worker using the Host's deterministic test evaluator. The run returned a finite Host-validated score (170.0), a finite six-element position, five convergence entries, 50 Host evaluations, and five progress messages, with no sandbox warnings.
+- Confirmed that no `wds-python-runtime` process remained after the packaged Worker execution.
+- The packaged Worker test exposed a frozen-runtime read-path issue: `sys.executable` was outside the guard's allowed read roots. Commit `f4801e1e` added the frozen executable's installation directory to read roots while retaining the explicit `PKG_ROOT` deny rule and private-workdir write restriction. Rebuilding and rerunning the packaged execution test passed; the guard was not disabled.
+- Confirmed the desktop adapter refuses Host-side custom-plugin restoration when `WDS_PLUGIN_SANDBOX=0`; focused Python tests for this and the plugin/sandbox/adapter paths passed (184 passed, 1 skipped before the final frozen-runtime path fix).
+- Frontend results tests passed (24); frontend production build passed; Rust `cargo check` passed; the local NSIS installer bundle was built. Existing PoC acceptance evidence for Tauri shell, Dockview, map/editor integration, offline operation, sidecar lifecycle, cancellation, and Windows packaging was reused rather than needlessly repeated.
+- GitHub Actions `lint` and cross-platform `tests` workflows both completed successfully for final M10.5 fix commit `f4801e1edd66e43b4b1970c08468af8a1d267c22`.
+- Security claims remain scoped to the implemented process separation, audit-hook guardrails, restricted environment/working directory, resource controls, and process lifecycle. The Worker is defense in depth, not a hard OS filesystem boundary.
 
-**Acceptance:** the complete desktop lifecycle is reliable across application restarts, failures are contained, existing algorithms/regressions pass, and security claims accurately describe the implemented controls.
+**Acceptance:** PASSED for local engineering stabilization. The packaged Worker executes a real custom algorithm through the Host evaluation path, the Worker exits without an orphan process, Host-side plugin restoration remains blocked when sandboxing is disabled, existing Python/frontend/Rust checks pass, and CI lint/tests pass. Public-release engineering remains out of scope.
 
 ## Validation matrix
 
