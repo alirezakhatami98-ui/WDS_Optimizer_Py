@@ -168,7 +168,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 
 **Acceptance:** PASSED. The user manually verified unchanged refresh, trust revocation and runtime unload, re-approval and restoration to `Trusted · ready`, and removal without deleting the original source. Focused Python tests passed (90); frontend tests passed (24); the frontend production build passed; GitHub `lint` and `tests` workflows both succeeded for commit `a9408b6078e3868d3596dfba8c6332e337aa95aa`.
 
-### M10.4 — Sandboxed execution and optimizer integration — IN PROGRESS
+### M10.4 — Sandboxed execution and optimizer integration — COMPLETE
 
 - Connect Manager state to the Optimization Workspace algorithm selector and require the Manager catalog to confirm every selected custom revision as trusted and current.
 - Route API v1 and API v2 custom algorithms through the existing Worker execution adapters; no in-Host plugin import fallback. The desktop adapter must refuse in-process plugin restoration or execution even if `WDS_PLUGIN_SANDBOX=0` is present.
@@ -179,7 +179,7 @@ The previous Algorithm Manager UI documented in the Streamlit G1–G3 work is no
 - Surface plugin runtime errors as controlled run/history diagnostics.
 - Verify built-in algorithms remain unchanged and continue to run through their existing path.
 
-**Acceptance:** a trusted custom algorithm runs from the desktop through the sandbox; an untrusted, changed, invalid, or removed revision is rejected before execution; forged Worker scores/feasibility cannot affect the Host result. API v1 and API v2 must both be covered, and built-in algorithms must retain their existing execution path.
+**Acceptance:** PASSED. The user manually verified a trusted API v1 custom algorithm in the Optimization Workspace, a successful Hanoi optimization through the Worker, History persistence after restart, and an unchanged built-in GA run. The user also verified the custom algorithm is displayed as `Custom · API v1 · Trusted`. Focused Python tests passed (150 passed, 1 skipped); frontend tests passed (24); frontend production build passed. Policy-ranked convergence was corrected and explicitly tested: the Host tracks the best candidate under the configured constraint policy, so the displayed cost may rise when constraint violation improves. GitHub `lint` and cross-platform `tests` workflows both succeeded for commit `b81b18e4e66a412c78bfd6ea7cb2aa087dbc3f4e`.
 
 ### M10.5 — Packaging, security regression, and Windows stabilization
 
