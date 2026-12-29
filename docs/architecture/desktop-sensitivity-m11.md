@@ -310,3 +310,29 @@ M11 does not:
 The repository already has a usable Python algorithm-parameter sensitivity engine and a functioning Streamlit workflow. The principal M11 work is therefore desktop orchestration and product integration: a dedicated IPC lifecycle, plan editor, progress/cancellation, durable batch results, History grouping, and report export.
 
 The strongest implementation path is to preserve the existing Python catalogue, validation, batch runner, and report generators, while adding a desktop-specific adapter boundary and React presentation. This minimizes scientific regression risk and avoids duplicating the sensitivity logic across languages.
+
+### M11.2 backend job-state contract
+
+The backend now also defines a thread-safe, execution-independent lifecycle
+state machine in `desktop_sensitivity_job.py`. It is a contract foundation,
+not an active job manager: it does not create threads, call
+`run_batch_sweep`, or expose start/cancel IPC requests.
+
+The versioned state snapshot contains:
+- `state_version`, `job_id`, and `status`;
+- `points_done` and `total_points`;
+- `cancel_requested`;
+- a bounded error string for failed jobs.
+
+Allowed transitions are:
+- `accepted → running`;
+- `accepted → cancelled` when cancellation arrives before worker start;
+- `running → cancelling → cancelled` for cooperative cancellation;
+- `running → completed`;
+- any non-terminal state may transition to `failed`.
+
+Terminal states (`completed`, `cancelled`, `failed`) cannot be reopened or
+transitioned again. Point counts are validated against the declared total,
+and a cancelled/failed batch can retain the number of completed points.
+M11.4 will connect this state machine to the actual batch worker and IPC
+events; it must not create a second independent cancellation mechanism.
