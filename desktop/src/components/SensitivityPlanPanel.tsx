@@ -44,8 +44,10 @@ export default function SensitivityPlanPanel(){
      dispatch({type:"sensitivity/progress",jobId,pointsDone:Number(message.payload.points_done??0),totalPoints:Number(message.payload.total_points??0),progress});return;
     }
     if(message.type==="sensitivity_point"){
-     const point=message.payload as unknown as PointResult;
-     setPoints(old=>[...old.filter(item=>item.point_index!==point.point_index),point].sort((a,b)=>(a.point_index??0)-(b.point_index??0)));return;
+     const point=message.payload as unknown as PointResult & {total_points?:number};
+     setPoints(old=>[...old.filter(item=>item.point_index!==point.point_index),point].sort((a,b)=>(a.point_index??0)-(b.point_index??0)));
+     dispatch({type:"sensitivity/progress",jobId,pointsDone:Number(point.point_index??0),totalPoints:Number(point.total_points??0),progress:batchProgress??{}});
+     return;
     }
     if(message.type==="sensitivity_completed"){
      const p=message.payload,status=p.status==="completed"||p.status==="cancelled"||p.status==="failed"?p.status:"failed";
