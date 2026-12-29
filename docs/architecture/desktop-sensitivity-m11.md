@@ -1,6 +1,6 @@
 # M11 — Sensitivity & Advanced Analysis (Desktop)
 
-**Status:** M11.1–M11.4 complete; M11.5 in progress (archive storage connected to batch execution; History integration pending)  
+**Status:** M11.1–M11.4 complete; M11.5 in progress (archive storage and History integration implemented; local validation pending)  
 **Branch:** `feature/tauri-python-m11-sensitivity-analysis`  
 **Baseline:** `298d72f7388208eaa792ebcc45eee7266ff36b81`  
 **Scope:** Desktop migration of the existing algorithm-parameter sensitivity workflow. This is an engineering milestone, not a release milestone.
@@ -272,7 +272,7 @@ No cloud service, telemetry, automatic package installation, or network dependen
 - [x] Complete manual Windows Tauri acceptance; user confirmed all manual tests passed.
 
 ### M11.5 — Results, History & Persistence
-**Status: In progress — M11.5.1 archive store implemented; M11.5.2 terminal batch persistence implemented, local validation pending.**
+**Status: In progress — M11.5.1 archive store and M11.5.2 terminal persistence implemented; M11.5.3 History integration implemented, local validation pending.**
 
 - [ ] Define a versioned, JSON-safe durable batch record and stable batch ID.
 - [ ] Integrate per-point records with History and stable batch grouping.
@@ -303,6 +303,26 @@ The implementation is covered by
 `tests/test_desktop_sensitivity_persistence.py`. Local regression and
 Windows packaged-app verification are pending. History list/open/rename/delete
 operations and the batch detail view remain the next M11.5 slice.
+
+
+### M11.5.3 — History integration
+
+History now merges optimization archives and sensitivity batches into one
+chronologically ordered metadata list while retaining an explicit item
+`kind`. Batch detail retrieval returns a bounded first page of point summaries;
+a separate `list_sensitivity_batch_points` request retrieves subsequent pages.
+The UI renders batch plan rows and point-level status/score/feasibility
+summaries without presenting them as full optimization snapshots.
+
+Rename and delete dispatch by item kind. Deleting a sensitivity batch removes
+only its batch and point rows; it does not cascade into any referenced
+optimization archive. The existing optimization History detail, Results
+Analysis restoration, tabular export, portable snapshot, and reproducibility
+report paths remain optimization-only.
+
+The adapter IPC tests cover merged batch listing, batch detail retrieval,
+point pagination, and batch-scoped rename/delete. Local Python tests, frontend
+tests/build, and manual restart acceptance are pending.
 
 ### M11.6 — Reports & Export
 - Reuse Python Markdown and CSV report generators.
