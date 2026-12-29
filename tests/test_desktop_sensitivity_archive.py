@@ -35,6 +35,7 @@ def _batch(batch_id="sweep-001"):
             "inp": "a" * 64, "diameter": "b" * 64, "cost": "c" * 64,
         },
         "manifest": {
+            "manifest_schema_version": 1,
             "contract_version": 1,
             "catalogue_revision": "d" * 64,
             "selected_algorithms": ["GA"],
@@ -177,6 +178,11 @@ def test_oversized_manifest_and_nonfinite_plan_value_are_rejected():
     invalid = _batch()
     invalid["manifest"] = {"payload": "x" * (4 * 1024 * 1024 + 1)}
     with pytest.raises(DesktopArchiveError, match="manifest exceeds"):
+        validate_sensitivity_batch(invalid)
+
+    invalid = _batch()
+    invalid["manifest"]["manifest_schema_version"] = 99
+    with pytest.raises(DesktopArchiveError, match="Unsupported sensitivity manifest schema"):
         validate_sensitivity_batch(invalid)
 
     invalid = _batch()
