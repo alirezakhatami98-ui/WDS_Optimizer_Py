@@ -30,7 +30,7 @@ type SensitivityHistoryPoint = {
   id: string; point_index: number; row_id: string; parameter: string; algorithm: string;
   value: string | number | boolean | null; status: string; best_score: number | null;
   mean_score: number | null; std_score: number | null; feasible_pct: number | null;
-  elapsed_seconds: number | null; error: string;
+  elapsed_seconds: number | null; error: string; diagnostics: Record<string, unknown>;
 };
 type SensitivityHistoryArchive = SensitivityHistoryEntry & {
   manifest: { catalogue_revision: string; selected_algorithms: string[];
@@ -558,14 +558,19 @@ export default function HistoryPanel() {
             </div>)}
             <h4>Point results</h4>
             <div className="history-batch-points"><table>
-              <thead><tr><th>#</th><th>Parameter</th><th>Value</th><th>Status</th><th>Best</th><th>Feasible</th></tr></thead>
+              <thead><tr><th>#</th><th>Parameter</th><th>Algorithm</th><th>Value</th><th>Status</th><th>Best</th><th>Mean</th><th>Std</th><th>Feasible</th><th>Time</th><th>Execution diagnostics</th></tr></thead>
               <tbody>{archive.points.map(point => <tr key={point.id}>
-                <td>{point.point_index + 1}</td><td>{point.parameter}</td><td>{String(point.value)}</td>
+                <td>{point.point_index + 1}</td><td>{point.parameter}</td><td>{point.algorithm}</td><td>{String(point.value)}</td>
                 <td><span className={"history-status status-" + point.status.toLowerCase()}>{point.status}</span></td>
-                <td>{formatCost(point.best_score)}</td><td>{point.feasible_pct === null ? "—" : point.feasible_pct.toFixed(1) + "%"}</td>
+                <td>{formatCost(point.best_score)}</td><td>{formatCost(point.mean_score)}</td><td>{formatCost(point.std_score)}</td>
+                <td>{point.feasible_pct === null ? "—" : point.feasible_pct.toFixed(1) + "%"}</td>
+                <td>{point.elapsed_seconds === null ? "—" : point.elapsed_seconds.toFixed(1) + " s"}</td>
+                <td>{Object.keys(point.diagnostics ?? {}).length > 0
+                  ? <details className="history-execution-diagnostics"><summary>Inspect</summary><pre>{JSON.stringify(point.diagnostics, null, 2)}</pre></details>
+                  : "—"}</td>
               </tr>)}</tbody>
             </table>
-            {archive.points.some(point => point.error) && <details><summary>Point diagnostics</summary>
+            {archive.points.some(point => point.error) && <details><summary>Point errors</summary>
               {archive.points.filter(point => point.error).map(point => <p key={point.id}>#{point.point_index + 1}: {point.error}</p>)}
             </details>}</div>
             {archive.has_more_points && <button type="button" className="history-load-more" disabled={batchPointsLoading}

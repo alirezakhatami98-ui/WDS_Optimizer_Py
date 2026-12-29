@@ -21,3 +21,6 @@
 .sensitivity-point-status{font-weight:650}.sensitivity-point-status.status-success{color:#9bd7b5}
 .sensitivity-point-status.status-allinfeasible{color:#e6c27f}.sensitivity-point-status.status-failed,.sensitivity-point-status.status-cancelled{color:#e8a4a4}
 .sensitivity-point-status.status-notstarted{color:#91a2b8}.sensitivity-point-status.status-partial{color:#e4c28a}
+
+.sensitivity-execution-diagnostics summary{color:#9fc6e5;cursor:pointer;font-size:10px}
+.sensitivity-execution-diagnostics pre{max-width:440px;max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:#c5d5e5;font:9px/1.45 Consolas,monospace}

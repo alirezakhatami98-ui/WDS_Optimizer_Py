@@ -1,6 +1,6 @@
 # M11 — Sensitivity & Advanced Analysis (Desktop)
 
-**Status:** M11.1–M11.4 complete; M11.5 in progress (archive storage and History integration implemented; local validation pending)  
+**Status:** M11.1–M11.4 complete; M11.5 in progress (M11.5.4 execution diagnostics implemented; local validation pending)  
 **Branch:** `feature/tauri-python-m11-sensitivity-analysis`  
 **Baseline:** `298d72f7388208eaa792ebcc45eee7266ff36b81`  
 **Scope:** Desktop migration of the existing algorithm-parameter sensitivity workflow. This is an engineering milestone, not a release milestone.
@@ -326,6 +326,37 @@ point pagination, and batch-scoped rename/delete. A failed runner batch remains
 visible at point level. Merged History reads are bounded to the first 500
 combined entries per query; search/status filters can narrow larger histories.
 Local Python tests, frontend tests/build, and manual restart acceptance are pending.
+
+### M11.5.4 — GA execution diagnostics
+
+The GA API v2 result now reports the effective parameter values received by
+the algorithm (ga_pc, ga_pm, selection, tournament size, population,
+generation count, variable/diameter counts, and run seed). It also reports
+operator activity without changing random draws or optimization decisions:
+
+- crossover pair opportunities and executed crossover events;
+- mutation gene trials, selected loci, effective mutations after elite
+  preservation, and selected loci whose allele actually changed;
+- completed generations.
+
+The batch runner aggregates these counters across the runs in each point.
+The live Point results table and persistent History detail expose the
+effective parameters and observed rates. Point diagnostics are stored as
+bounded JSON in the sensitivity point archive. Database schema 3 → 4 adds
+the diagnostics column with an empty-object default, preserving existing
+History records.
+
+The crossover observed rate is events divided by eligible pair opportunities.
+Mutation selected rate is selected loci divided by all Bernoulli trials;
+applied rate excludes mutations subsequently overwritten by elite
+preservation. These are execution counters, not statistical sensitivity
+indices. For a one-variable network, crossover opportunities are zero by
+algorithm design. Non-GA algorithms currently return no operator-specific
+diagnostics.
+
+The Parameter and Algorithm columns are now separate in both live results
+and History, avoiding ambiguous concatenated labels. Local regression,
+frontend build, and Windows Tauri acceptance remain pending.
 
 ### M11.6 — Reports & Export
 - Reuse Python Markdown and CSV report generators.
