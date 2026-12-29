@@ -145,6 +145,10 @@ def _apply_sensitivity_param(
                     f"sensitivity {key}: config field missing"
                 )
             setattr(fam_cfg, field_name, value)
+            # API v2 resolves explicit values from cfg.extra before maps_to.
+            # Keep both representations synchronized so a sweep overrides
+            # any previously supplied desktop/UI parameter value.
+            cfg.extra.setdefault(family, {})[param_key] = value
         else:
             cfg.extra.setdefault(family, {})[param_key] = value
         return
