@@ -321,8 +321,11 @@ Analysis restoration, tabular export, portable snapshot, and reproducibility
 report paths remain optimization-only.
 
 The adapter IPC tests cover merged batch listing, batch detail retrieval,
-point pagination, and batch-scoped rename/delete. Local Python tests, frontend
-tests/build, and manual restart acceptance are pending.
+point pagination, and batch-scoped rename/delete. A failed runner batch remains
+`failed` in the job lifecycle and durable archive; partial point failures remain
+visible at point level. Merged History reads are bounded to the first 500
+combined entries per query; search/status filters can narrow larger histories.
+Local Python tests, frontend tests/build, and manual restart acceptance are pending.
 
 ### M11.6 — Reports & Export
 - Reuse Python Markdown and CSV report generators.
