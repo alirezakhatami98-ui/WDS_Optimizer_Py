@@ -49,7 +49,7 @@ def _batch(batch_id="sweep-001"):
         },
         "points": [
             {
-                "id": "point-001", "point_index": 0, "row_id": "row-1",
+                "id": f"{batch_id}-point-001", "point_index": 0, "row_id": "row-1",
                 "parameter": "GA.pc", "algorithm": "GA", "value": 0.7,
                 "status": "Success", "best_score": 100.0, "mean_score": 110.0,
                 "std_score": 5.0, "feasible_pct": 100.0,
@@ -57,7 +57,7 @@ def _batch(batch_id="sweep-001"):
                 "optimization_archive_id": None,
             },
             {
-                "id": "point-002", "point_index": 1, "row_id": "row-1",
+                "id": f"{batch_id}-point-002", "point_index": 1, "row_id": "row-1",
                 "parameter": "GA.pc", "algorithm": "GA", "value": 0.8,
                 "status": "NotStarted", "best_score": float("inf"),
                 "mean_score": float("nan"), "std_score": float("nan"),
@@ -133,7 +133,7 @@ def test_batch_and_points_roundtrip_with_bounded_metadata_listing(tmp_path):
 
     points = reopened.list_points("sweep-001", limit=1)
     assert len(points) == 1
-    assert points[0]["id"] == "point-001"
+    assert points[0]["id"] == "sweep-001-point-001"
     remaining = reopened.list_points("sweep-001", limit=10, offset=1)
     assert remaining[0]["status"] == "NotStarted"
     assert math.isinf(remaining[0]["best_score"])
@@ -176,7 +176,10 @@ def test_invalid_point_and_duplicate_indices_fail_before_insert(tmp_path):
 
 def test_oversized_manifest_and_nonfinite_plan_value_are_rejected():
     invalid = _batch()
-    invalid["manifest"] = {"payload": "x" * (4 * 1024 * 1024 + 1)}
+    invalid["manifest"] = {
+        "manifest_schema_version": 1,
+        "payload": "x" * (4 * 1024 * 1024 + 1),
+    }
     with pytest.raises(DesktopArchiveError, match="manifest exceeds"):
         validate_sensitivity_batch(invalid)
 
