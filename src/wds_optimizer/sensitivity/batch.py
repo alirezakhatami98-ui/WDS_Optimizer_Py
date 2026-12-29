@@ -333,13 +333,12 @@ def run_batch_sweep(
     progress_callback: Optional[Callable] = None,
     cancel_callback: Optional[Callable] = None,
 ) -> BatchSweepResult:
-    """Execute all enabled rows, one experiment per (row, value).
+    """Execute enabled plan points sequentially and retain every planned point.
 
-    Progress payloads sent to ``progress_callback``:
-      {"Phase": "PointDone", "PointIndex", "TotalPoints",
-       "ParameterName", "Algorithm", "ParameterValue"}
-      {"Phase": "ParamDone", "ParamIndex", "ParamTotal",
-       "ParameterName", "Algorithm"}
+    A point is AllInfeasible only when all requested runs finished with a
+    usable optimizer status and none produced a feasible result. Execution
+    failures and cancellation are never reported as hydraulic infeasibility.
+    Values skipped after cancellation remain explicit NotStarted points.
     """
     validate_plan(rows)
     enabled = [r for r in rows if r.enabled]
@@ -351,112 +350,145 @@ def run_batch_sweep(
         total_points=total_points,
         points_done=0,
     )
-
-    t_start = time.perf_counter()
-    pidx = 0
-
-    for row in enabled:
-        pr = BatchParamResult(
+    # Materialize the complete plan before execution so cancellation cannot
+    # silently remove values or rows that were never started.
+    result.params = [
+        BatchParamResult(
             param=row.param,
             algorithm=row.algorithm,
             values=list(row.values),
+            points=[
+                BatchPoint(param=row.param, algorithm=row.algorithm, value=value)
+                for value in row.values
+            ],
+            benchmark_name=str(problem.get("_benchmark_name", "")),
         )
-        # If the caller passed a benchmark name on `problem`, keep it.
-        pr.benchmark_name = str(problem.get("_benchmark_name", ""))
+        for row in enabled
+    ]
 
-        for value in row.values:
+    t_start = time.perf_counter()
+    point_index = 0
+
+    for param_index, (row, param_result) in enumerate(zip(enabled, result.params), start=1):
+        for value_index, value in enumerate(row.values):
             if cancel_callback is not None and cancel_callback():
                 result.cancelled = True
                 break
 
-            point = BatchPoint(
-                param=row.param,
-                algorithm=row.algorithm,
-                value=value,
-            )
+            point = param_result.points[value_index]
             try:
                 cfg = _clone_config(base_config)
                 problem_iter = dict(problem)
                 problem_iter["Constraints"] = copy.deepcopy(
                     problem.get("Constraints", {})
                 )
-                _apply_sensitivity_param(
-                    cfg, problem_iter, row.param, value,
-                )
+                _apply_sensitivity_param(cfg, problem_iter, row.param, value)
 
-                eff_n_runs = n_runs
-                eff_seed = experiment_seed
-                nk = normalize_param_name(row.param)
-                if nk == "n_runs":
-                    eff_n_runs = int(value)
-                elif nk == "seed":
-                    eff_seed = int(value)
+                effective_runs = n_runs
+                effective_seed = experiment_seed
+                normalized = normalize_param_name(row.param)
+                if normalized == "n_runs":
+                    effective_runs = int(value)
+                elif normalized == "seed":
+                    effective_seed = int(value)
 
                 t0 = time.perf_counter()
-                exp = run_experiment(
-                    problem_iter, cfg,
-                    number_of_runs=eff_n_runs,
+                experiment = run_experiment(
+                    problem_iter,
+                    cfg,
+                    number_of_runs=effective_runs,
                     algorithms=[row.algorithm],
-                    experiment_seed=eff_seed,
+                    experiment_seed=effective_seed,
                     progress_callback=_wrap_progress(
-                        progress_callback, pidx, total_points, value,
+                        progress_callback, point_index, total_points, value,
                     ),
                     cancel_callback=cancel_callback,
                 )
-                dt = time.perf_counter() - t0
+                point.mean_time = time.perf_counter() - t0
+                point.experiment = experiment
 
-                point.experiment = exp
-                point.mean_time = dt
-
-                runs = [r for runs in exp.runs.values() for r in runs]
-                feasible_runs = [
-                    r for r in runs
-                    if r.status in ("Success", "Partial") and r.feasible
+                runs = [
+                    run
+                    for algorithm_runs in experiment.runs.values()
+                    for run in algorithm_runs
                 ]
+                feasible_runs = [
+                    run for run in runs
+                    if run.status in ("Success", "Partial") and run.feasible
+                ]
+                completed_run_statuses = {"Success", "Partial"}
+                has_incomplete_runs = (
+                    len(runs) < effective_runs
+                    or any(run.status not in completed_run_statuses for run in runs)
+                )
+
                 if feasible_runs:
-                    costs = np.array([r.score for r in feasible_runs])
+                    costs = np.asarray([run.score for run in feasible_runs], dtype=float)
                     point.best_score = float(costs.min())
                     point.mean_score = float(costs.mean())
                     point.std_score = (
                         float(costs.std(ddof=1)) if len(costs) > 1 else 0.0
                     )
-                    point.feasible_pct = (
-                        100.0 * len(feasible_runs) / max(1, len(runs))
+                    point.feasible_pct = 100.0 * len(feasible_runs) / max(1, len(runs))
+                    point.status = (
+                        "Partial"
+                        if experiment.cancelled or has_incomplete_runs
+                        else "Success"
                     )
-                    point.status = "Success"
-                elif runs:
+                elif experiment.cancelled or any(
+                    run.status in {"Cancelled", "NotStarted"} for run in runs
+                ):
+                    point.status = "Cancelled"
+                elif runs and len(runs) >= effective_runs and all(
+                    run.status in completed_run_statuses for run in runs
+                ):
                     point.status = "AllInfeasible"
                 else:
                     point.status = "Failed"
-            except Exception as e:
-                point.status = "Failed"
-                point.error = f"{type(e).__name__}: {e}"
 
-            pr.points.append(point)
-            pidx += 1
-            result.points_done = pidx
+                if point.status in {"Failed", "Cancelled", "Partial"}:
+                    errors = [
+                        str(run.error_message).strip()
+                        for run in runs
+                        if getattr(run, "error_message", "").strip()
+                    ]
+                    if errors:
+                        point.error = "; ".join(errors)[:4000]
+            except Exception as exc:
+                point.status = "Failed"
+                point.error = f"{type(exc).__name__}: {exc}"[:4000]
+
+            point_index += 1
+            result.points_done = point_index
 
             if progress_callback is not None:
                 try:
                     progress_callback({
                         "Phase": "PointDone",
-                        "PointIndex": pidx,
+                        "PointIndex": point_index,
                         "TotalPoints": total_points,
                         "ParameterName": row.param,
                         "Algorithm": row.algorithm,
                         "ParameterValue": value,
+                        "Status": point.status,
+                        "Error": point.error,
                     })
                 except Exception:
                     pass
 
-        _compute_recommendation(pr)
-        result.params.append(pr)
+            # run_experiment may return a cancelled partial result. Do not
+            # start another point after that safe cancellation boundary.
+            if cancel_callback is not None and cancel_callback():
+                result.cancelled = True
+                break
 
-        if progress_callback is not None:
+        if progress_callback is not None and all(
+            point.status != "NotStarted" for point in param_result.points
+        ):
             try:
                 progress_callback({
                     "Phase": "ParamDone",
-                    "ParamIndex": len(result.params),
+                    "ParamIndex": param_index,
                     "ParamTotal": len(enabled),
                     "ParameterName": row.param,
                     "Algorithm": row.algorithm,
@@ -466,6 +498,9 @@ def run_batch_sweep(
 
         if result.cancelled:
             break
+
+    for param_result in result.params:
+        _compute_recommendation(param_result)
 
     result.total_time_seconds = time.perf_counter() - t_start
     return result

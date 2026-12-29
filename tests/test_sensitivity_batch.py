@@ -408,3 +408,97 @@ def test_load_batch_from_jsons_old_format(tmp_path):
     # Recommendation recomputed from points
     assert pr.recommended_value == 0.9
     assert pr.reason == "lowest_mean"
+
+# ---------------------------------------------------------------------
+#  Execution status classification and cancellation retention
+# ---------------------------------------------------------------------
+
+def test_batch_marks_completed_infeasible_runs_as_all_infeasible(monkeypatch):
+    from types import SimpleNamespace
+    import wds_optimizer.sensitivity.batch as batch_module
+
+    monkeypatch.setattr(
+        batch_module,
+        "run_experiment",
+        lambda *args, **kwargs: SimpleNamespace(
+            runs={"GA": [
+                SimpleNamespace(status="Success", feasible=False, score=10.0, error_message=""),
+            ]},
+            cancelled=False,
+        ),
+    )
+    result = run_batch_sweep(
+        _problem(), _cfg(),
+        rows=[PlanRow("GA.ga_pc", "GA", [0.6])],
+        n_runs=1, experiment_seed=42,
+    )
+    assert result.params[0].points[0].status == "AllInfeasible"
+    assert result.params[0].points[0].error == ""
+
+
+@pytest.mark.parametrize(
+    "run_status,cancelled,expected",
+    [
+        ("Failed", False, "Failed"),
+        ("Cancelled", True, "Cancelled"),
+        ("NotStarted", True, "Cancelled"),
+    ],
+)
+def test_batch_does_not_misclassify_execution_outcomes_as_infeasible(
+    monkeypatch, run_status, cancelled, expected,
+):
+    from types import SimpleNamespace
+    import wds_optimizer.sensitivity.batch as batch_module
+
+    monkeypatch.setattr(
+        batch_module,
+        "run_experiment",
+        lambda *args, **kwargs: SimpleNamespace(
+            runs={"GA": [
+                SimpleNamespace(
+                    status=run_status, feasible=False, score=float("nan"),
+                    error_message="synthetic execution outcome",
+                ),
+            ]},
+            cancelled=cancelled,
+        ),
+    )
+    result = run_batch_sweep(
+        _problem(), _cfg(),
+        rows=[PlanRow("GA.ga_pc", "GA", [0.6])],
+        n_runs=1, experiment_seed=42,
+    )
+    point = result.params[0].points[0]
+    assert point.status == expected
+    assert point.status != "AllInfeasible"
+
+
+def test_batch_retains_all_unstarted_values_and_rows_after_cancellation(monkeypatch):
+    from types import SimpleNamespace
+    import wds_optimizer.sensitivity.batch as batch_module
+
+    monkeypatch.setattr(
+        batch_module,
+        "run_experiment",
+        lambda *args, **kwargs: SimpleNamespace(
+            runs={"GA": [
+                SimpleNamespace(status="Success", feasible=True, score=12.0, error_message=""),
+            ]},
+            cancelled=True,
+        ),
+    )
+    result = run_batch_sweep(
+        _problem(), _cfg(),
+        rows=[
+            PlanRow("GA.ga_pc", "GA", [0.6, 0.9]),
+            PlanRow("GA.ga_pm", "GA", [0.03]),
+        ],
+        n_runs=1, experiment_seed=42,
+        cancel_callback=lambda: False,
+    )
+    # The experiment reports cancellation; the next planned values are not run.
+    assert result.cancelled
+    assert result.total_points == 3
+    assert result.points_done == 1
+    assert [p.status for p in result.params[0].points] == ["Partial", "NotStarted"]
+    assert [p.status for p in result.params[1].points] == ["NotStarted"]
