@@ -739,7 +739,7 @@ def test_history_list_request_returns_bounded_metadata(monkeypatch):
     })
     assert emitted == [(
         "history_list", "history-list-1",
-        {"entries": [{"id": "exp-1", "name": "Hanoi", "created_at": "2026-12-29T10:00:00+00:00"}], "limit": 25, "offset": 0},
+        {"entries": [{"id": "exp-1", "name": "Hanoi", "created_at": "2026-12-29T10:00:00+00:00", "kind": "optimization"}], "limit": 25, "offset": 0},
     )]
 
 
