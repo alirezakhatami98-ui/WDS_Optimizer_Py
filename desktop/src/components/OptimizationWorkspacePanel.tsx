@@ -8,7 +8,7 @@ export default function OptimizationWorkspacePanel() {
   const [pipeFilter, setPipeFilter] = useState("");
   const [filePickerError, setFilePickerError] = useState<string | null>(null);
   const { config, engine, network, optimization } = state;
-  const busy = optimization.status === "accepted" || optimization.status === "running" || optimization.status === "cancelling";
+  const busy = optimization.status === "accepted" || optimization.status === "running" || optimization.status === "cancelling" || ["accepted", "running", "cancelling"].includes(state.sensitivity.status);
   const selectedAlgorithm = state.algorithmCatalog.find(item => item.id === config.algorithm);
   const selectedAlgorithms = state.algorithmCatalog.filter(item => config.selectedAlgorithms.includes(item.id));
   const selectedAlgorithmsTrusted = selectedAlgorithms.length === config.selectedAlgorithms.length &&
@@ -81,6 +81,8 @@ export default function OptimizationWorkspacePanel() {
           : network.summary && network.summary.pipeIds.length > 0 &&
       config.fixedPipeIds.length >= network.summary.pipeIds.length
         ? "At least one pipe must remain variable. Remove one or more fixed-pipe selections."
+      : ["accepted", "running", "cancelling"].includes(state.sensitivity.status)
+        ? "Sensitivity batch is active. Optimization controls are locked until it finishes."
       : optimization.status === "cancelled"
         ? "Optimization cancelled."
         : optimization.error ?? "Ready to configure an optimization.";

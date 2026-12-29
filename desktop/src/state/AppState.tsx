@@ -187,6 +187,8 @@ export type NetworkSummary = {
   pipeIds: string[];
 };
 
+export type SensitivityJobStatus = "idle" | "accepted" | "running" | "cancelling" | "completed" | "cancelled" | "failed";
+
 export type AppState = {
   engine: {
     status: EngineStatus;
@@ -209,6 +211,7 @@ export type AppState = {
     error: string | null;
     command: { id: string; action: "run" | "cancel" } | null;
   };
+  sensitivity: { status: SensitivityJobStatus; activeJobId: string | null; pointsDone: number; totalPoints: number; progress: Record<string, unknown> | null; error: string | null };
   config: OptimizationConfig;
   algorithmCatalog: AlgorithmMetadata[];
   algorithmManagerCatalog: AlgorithmManagerEntry[];
@@ -265,12 +268,17 @@ export type AppAction =
   | { type: "optimization/completed"; requestId: string; summary: OptimizationSummary; result: DesktopOptimizationResult | null }
   | { type: "optimization/cancelled"; requestId: string }
   | { type: "optimization/failed"; requestId?: string; message: string }
-  | { type: "optimization/clear" };
+  | { type: "optimization/clear" }
+  | { type: "sensitivity/accepted"; jobId: string; totalPoints: number }
+  | { type: "sensitivity/progress"; jobId: string; pointsDone: number; totalPoints: number; progress: Record<string, unknown> }
+  | { type: "sensitivity/cancelling"; jobId: string }
+  | { type: "sensitivity/completed"; jobId: string; status: "completed" | "cancelled" | "failed"; pointsDone: number; totalPoints: number; error?: string };
 
 export const initialAppState: AppState = {
   historicalResult: null,
   engine: { status: "disconnected", message: "Python adapter is not connected." },
   network: { status: "empty", summary: null, selection: null, error: null },
+  sensitivity: { status: "idle", activeJobId: null, pointsDone: 0, totalPoints: 0, progress: null, error: null },
   optimization: {
     status: "idle",
     activeRequestId: null,
@@ -394,6 +402,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         engine: { status: "disconnected", message: action.message },
         network: { status: "empty", summary: null, selection: null, error: null },
+        sensitivity: state.sensitivity.activeJobId ? { ...state.sensitivity, status: "failed", activeJobId: null, error: "Python adapter disconnected during sensitivity analysis." } : state.sensitivity,
         optimization: state.optimization.status === "accepted" || state.optimization.status === "running" || state.optimization.status === "cancelling"
           ? { status: "error", activeRequestId: null, progress: null, summary: null, result: null, selectedResultRunId: null, error: "Python adapter disconnected during optimization.", command: null }
           : clearOptimizationResult(state.optimization),
@@ -405,6 +414,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         engine: { status: "error", message: action.message },
         network: { status: "empty", summary: null, selection: null, error: null },
+        sensitivity: state.sensitivity.activeJobId ? { ...state.sensitivity, status: "failed", activeJobId: null, error: action.message } : state.sensitivity,
         optimization:
           state.optimization.status === "accepted" || state.optimization.status === "running" || state.optimization.status === "cancelling"
             ? {
@@ -493,6 +503,17 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         : action.runId === null && state.historicalResult
           ? { ...state, historicalResult: { ...state.historicalResult, selectedRunId: null } }
           : state;
+    case "sensitivity/accepted":
+      return { ...state, sensitivity: { status: "accepted", activeJobId: action.jobId, pointsDone: 0, totalPoints: action.totalPoints, progress: null, error: null } };
+    case "sensitivity/progress":
+      if (state.sensitivity.activeJobId !== action.jobId) return state;
+      return { ...state, sensitivity: { ...state.sensitivity, status: state.sensitivity.status === "cancelling" ? "cancelling" : "running", pointsDone: action.pointsDone, totalPoints: action.totalPoints, progress: action.progress } };
+    case "sensitivity/cancelling":
+      if (state.sensitivity.activeJobId !== action.jobId) return state;
+      return { ...state, sensitivity: { ...state.sensitivity, status: "cancelling" } };
+    case "sensitivity/completed":
+      if (state.sensitivity.activeJobId !== action.jobId) return state;
+      return { ...state, sensitivity: { ...state.sensitivity, status: action.status, activeJobId: null, pointsDone: action.pointsDone, totalPoints: action.totalPoints, error: action.error ?? null } };
     case "optimization/result-run-selected":
       return state.optimization.result?.runs.some(run => run.id === action.runId)
         ? { ...state, optimization: { ...state.optimization, selectedResultRunId: action.runId } }
