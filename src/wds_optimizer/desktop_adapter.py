@@ -2218,6 +2218,8 @@ class Adapter:
 
         if kind == "shutdown":
             with self._state_lock:
+                if self._sensitivity_job is not None:
+                    self._sensitivity_job.request_cancel()
                 if self._cancel_event:
                     self._cancel_event.set()
                 self._stopping = True
@@ -2270,6 +2272,8 @@ class Adapter:
         """Report a framing/decoding fault and stop accepting further IPC."""
         self.emit("protocol_error", None, {"message": str(message)[:MAX_ERROR_CHARS]})
         with self._state_lock:
+            if self._sensitivity_job is not None:
+                self._sensitivity_job.request_cancel()
             if self._cancel_event is not None:
                 self._cancel_event.set()
             self._stopping = True

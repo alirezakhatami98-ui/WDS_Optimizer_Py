@@ -259,13 +259,15 @@ No cloud service, telemetry, automatic package installation, or network dependen
 **M11.3 implementation notes:** the panel uses the existing IPC envelope protocol and `result`/`error` events; no new event type is required. The catalogue request is sent only after the adapter event subscription is established. Global parameters have an explicit per-row algorithm selector because the existing `PlanRow` model always identifies one algorithm, even when the parameter itself is global. Algorithm-specific parameters bind to their catalogue owner. The UI prevents deselecting an algorithm while a plan row still references it. Candidate values are comma-separated in the editor and converted to exact JSON types before Python preflight. Python remains authoritative for duplicate detection, parameter ownership, bounds, choices, and stale catalogue revision checks.
 
 ### M11.4 — Batch Execution & Progress
-**Status: Not started.**
-- Start/cancel lifecycle.
-- Point-level and algorithm-run progress.
-- Live completed-point table and clear statuses.
-- Safe cancellation with partial results.
-- Busy-state integration with Optimization Workspace and other computational jobs.
-- Test that no shared configuration/network state leaks across points.
+**Status: Backend execution contract implemented; frontend execution controls and manual acceptance remain in progress.**
+- [x] Correct batch status classification so execution failures/cancellation are not mislabeled as all-infeasible.
+- [x] Preserve every planned point, including explicit NotStarted values after cancellation.
+- [x] Add dedicated start/cancel IPC requests using the shared computational-job lock.
+- [x] Connect the lifecycle state machine to the real Python batch runner.
+- [x] Stream generation progress and point-completion summaries without serializing nested ExperimentResult objects.
+- [x] Recheck the loaded network digest before and after the batch; build a fresh isolated problem and base config for the batch.
+- [ ] Connect React start/cancel controls, live point table, and shared busy state.
+- [ ] Add adapter integration tests and complete manual Windows acceptance.
 
 ### M11.5 — Results, History & Persistence
 - Durable batch record and stable batch ID.
