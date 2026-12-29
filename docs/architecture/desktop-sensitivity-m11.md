@@ -259,15 +259,17 @@ No cloud service, telemetry, automatic package installation, or network dependen
 **M11.3 implementation notes:** the panel uses the existing IPC envelope protocol and `result`/`error` events; no new event type is required. The catalogue request is sent only after the adapter event subscription is established. Global parameters have an explicit per-row algorithm selector because the existing `PlanRow` model always identifies one algorithm, even when the parameter itself is global. Algorithm-specific parameters bind to their catalogue owner. The UI prevents deselecting an algorithm while a plan row still references it. Candidate values are comma-separated in the editor and converted to exact JSON types before Python preflight. Python remains authoritative for duplicate detection, parameter ownership, bounds, choices, and stale catalogue revision checks.
 
 ### M11.4 — Batch Execution & Progress
-**Status: Backend execution contract implemented; frontend execution controls and manual acceptance remain in progress.**
+**Status: Implementation complete; automated CI and local Windows acceptance remain to be verified.**
 - [x] Correct batch status classification so execution failures/cancellation are not mislabeled as all-infeasible.
 - [x] Preserve every planned point, including explicit NotStarted values after cancellation.
-- [x] Add dedicated start/cancel IPC requests using the shared computational-job lock.
-- [x] Connect the lifecycle state machine to the real Python batch runner.
+- [x] Add dedicated `start_sensitivity_batch` and `cancel_sensitivity_batch` requests using the shared computational-job lock.
+- [x] Connect the lifecycle state machine to the real Python batch runner, including monotonic point progress.
 - [x] Stream generation progress and point-completion summaries without serializing nested ExperimentResult objects.
 - [x] Recheck the loaded network digest before and after the batch; build a fresh isolated problem and base config for the batch.
-- [ ] Connect React start/cancel controls, live point table, and shared busy state.
-- [ ] Add adapter integration tests and complete manual Windows acceptance.
+- [x] Add React start/cancel controls, a live point-results table, and shared busy-state locking with Optimization Workspace.
+- [x] Add tests for status classification, cancellation retention, adapter busy/cancel behavior, flat result payloads, and config/problem isolation.
+- [ ] Verify Python regression tests and desktop production build on the developer workstation.
+- [ ] Complete manual Windows Tauri acceptance, including cancellation during a point and between points.
 
 ### M11.5 — Results, History & Persistence
 - Durable batch record and stable batch ID.
@@ -354,3 +356,21 @@ events; it must not create a second independent cancellation mechanism.
 ### M11.3 frontend test command
 
 Run `npm run test:sensitivity` from the `desktop` directory to exercise typed value parsing and versioned preflight payload construction.
+
+
+### M11.4 execution IPC details
+
+The execution request reuses the version-1 sensitivity plan contract and adds a
+separate `optimization` input snapshot (input paths, display-unit constraints,
+population/generation settings, fixed pipe IDs, constraint policy, and
+selected algorithm parameter values). Python revalidates the plan before
+accepting the job. The loaded INP path and SHA-256 digest must still match the
+active network; the batch builds an isolated problem and a fresh base
+AlgorithmConfig rather than mutating the Optimization Workspace state.
+
+The request ID is also the sensitivity job ID. Dedicated cancellation targets
+that ID and transitions the shared lifecycle through its cooperative
+cancellation state. Point events carry scalar summaries only. The terminal
+event contains a flat list of point summaries, including NotStarted entries;
+nested ExperimentResult objects are never serialized through IPC. The
+frontend shares the active-compute lock state with Optimization Workspace.
