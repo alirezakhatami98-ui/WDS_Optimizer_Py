@@ -437,6 +437,8 @@ def run_batch_sweep(
                         if experiment.cancelled or has_incomplete_runs
                         else "Success"
                     )
+                elif any(run.status == "Failed" for run in runs):
+                    point.status = "Failed"
                 elif experiment.cancelled or any(
                     run.status in {"Cancelled", "NotStarted"} for run in runs
                 ):
