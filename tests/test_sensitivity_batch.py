@@ -502,3 +502,26 @@ def test_batch_retains_all_unstarted_values_and_rows_after_cancellation(monkeypa
     assert result.points_done == 1
     assert [p.status for p in result.params[0].points] == ["Partial", "NotStarted"]
     assert [p.status for p in result.params[1].points] == ["NotStarted"]
+
+
+def test_batch_mixed_failed_and_cancelled_runs_remain_failed(monkeypatch):
+    from types import SimpleNamespace
+    import wds_optimizer.sensitivity.batch as batch_module
+
+    monkeypatch.setattr(
+        batch_module,
+        "run_experiment",
+        lambda *args, **kwargs: SimpleNamespace(
+            runs={"GA": [
+                SimpleNamespace(status="Failed", feasible=False, score=float("nan"), error_message="worker error"),
+                SimpleNamespace(status="Cancelled", feasible=False, score=float("nan"), error_message="cancelled"),
+            ]},
+            cancelled=True,
+        ),
+    )
+    result = run_batch_sweep(
+        _problem(), _cfg(),
+        rows=[PlanRow("GA.ga_pc", "GA", [0.6])],
+        n_runs=2, experiment_seed=42,
+    )
+    assert result.params[0].points[0].status == "Failed"
