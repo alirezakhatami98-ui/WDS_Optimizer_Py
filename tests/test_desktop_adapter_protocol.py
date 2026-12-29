@@ -709,14 +709,27 @@ def test_desktop_result_dto_rejects_excessive_run_collection():
 
 
 def test_history_list_request_returns_bounded_metadata(monkeypatch):
+    from wds_optimizer.persistence import desktop_sensitivity_archive
+
     adapter = Adapter()
     emitted = []
 
     class Store:
+        database_path = "test-history.sqlite3"
+
         def list_archives(self, **kwargs):
             assert kwargs == {"query": "Hanoi", "status": None, "limit": 25, "offset": 0}
             return [{"id": "exp-1", "name": "Hanoi"}]
 
+    class SensitivityStore:
+        def __init__(self, database_path):
+            assert database_path == Store.database_path
+
+        def list_batches(self, **kwargs):
+            assert kwargs == {"query": "Hanoi", "status": None, "limit": 25, "offset": 0}
+            return []
+
+    monkeypatch.setattr(desktop_sensitivity_archive, "SensitivityBatchArchiveStore", SensitivityStore)
     monkeypatch.setattr(adapter, "_archive_store", lambda: Store())
     adapter.emit = lambda kind, request_id, payload: emitted.append((kind, request_id, payload))
     adapter._dispatch({
