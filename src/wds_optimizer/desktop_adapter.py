@@ -1464,7 +1464,7 @@ class Adapter:
                     "feasible_pct": point.feasible_pct,
                     "elapsed_seconds": point.mean_time,
                     "error": point.error[:1000],
-                    "diagnostics": point.diagnostics,
+                    "diagnostics": getattr(point, "diagnostics", {}),
                 })
         return {
             "operation": "sensitivity_completed",
