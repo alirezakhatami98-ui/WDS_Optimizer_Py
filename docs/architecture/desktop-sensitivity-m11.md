@@ -1,0 +1,306 @@
+# M11 — Sensitivity & Advanced Analysis (Desktop)
+
+**Status:** M11.1 architecture and repository audit complete; implementation not started  
+**Branch:** `feature/tauri-python-m11-sensitivity-analysis`  
+**Baseline:** `298d72f7388208eaa792ebcc45eee7266ff36b81`  
+**Scope:** Desktop migration of the existing algorithm-parameter sensitivity workflow. This is an engineering milestone, not a release milestone.
+
+## 1. Purpose and scope boundary
+
+M11 transfers the existing Batch Sweep / Sensitivity Analysis workflow into the Tauri desktop application. The target is functional parity with the current Streamlit workflow, with improved desktop interaction, execution lifecycle, result inspection, and persistence.
+
+The existing project contains three scientifically distinct analysis areas. They must not be conflated:
+
+1. **Algorithm-parameter sensitivity:** sweeps optimizer configuration values and compares optimization outcomes. This is the current `wds_optimizer.sensitivity` workflow and is the primary M11 migration target.
+2. **Hydraulic-model sensitivity:** perturbs physical network inputs and evaluates hydraulic responses for a fixed design. This exists separately under `wds_optimizer.hydraulics.sensitivity`.
+3. **Optimal-design sensitivity:** studies how physical scenario changes affect fixed-design performance and re-optimized designs. This exists separately under `wds_optimizer.experiments.optimal_design_sensitivity` and has its own experimental protocol.
+
+M11 must not rename an algorithm-parameter sweep as a hydraulic sensitivity study, or imply that a Batch Sweep computes global sensitivity indices. The OAT hydraulic and optimal-design workstreams remain distinct. Any future integration of those capabilities requires a separately reviewed scope and result model.
+
+## 2. Repository audit
+
+The audit was performed against the M10.5 baseline commit above.
+
+### 2.1 Existing Python algorithm-sensitivity implementation
+
+| Area | Current implementation | M11 direction |
+|---|---|---|
+| Parameter catalogue | `sensitivity/config.py` | Reuse as the source of parameter metadata and defaults |
+| Single-parameter sweep | `sensitivity/runner.py` | Preserve public behavior; use as existing lower-level operation |
+| Multi-parameter plan and batch | `sensitivity/batch.py` | Reuse `PlanRow`, `validate_plan`, `run_batch_sweep` |
+| Reports | `reporting/sensitivity.py` | Reuse Markdown and CSV report generation |
+| Underlying optimizer execution | `experiments/runner.py` | Keep algorithm execution and run semantics in Python |
+| Background job in Streamlit | `app/jobs.py` | Do not reuse the Streamlit-specific job object as the desktop execution service |
+
+The parameter catalogue is built dynamically from `ALGORITHM_REGISTRY`. It includes global settings (NS, MaxGen, number of runs, seed, constraint policy, and constraint thresholds) plus parameters declared by registered algorithms. Algorithm-specific parameters are namespaced as `ALGORITHM.parameter`; legacy parameter names are normalized for compatibility. Plugin-provided parameter metadata and `sensitivity_defaults` are supported by the catalogue.
+
+The runner clones the base algorithm configuration and deep-copies the constraints for each sweep point. Constraint values entered in display units are converted to SI before execution. Algorithm-specific plugin values are routed through `AlgorithmConfig.extra` where appropriate.
+
+The batch runner is a sequential orchestration layer over `run_experiment`: each enabled plan row/value pair becomes a point, and each point executes the selected algorithm for the configured number of runs. It reports point-level status, best/mean/std feasible score, feasibility percentage, elapsed time, and an advisory recommendation.
+
+### 2.2 Existing Streamlit workflow
+
+The existing UI exposes a Sensitivity Analysis dialog from the sidebar after an input network is loaded.
+
+The dialog supports:
+
+- selecting one or more algorithms;
+- filtering the parameter catalogue to global parameters and parameters belonging to the selected algorithms;
+- setting runs per point (1–50);
+- editing a multi-row Plan;
+- enabling/disabling rows;
+- selecting a parameter and its candidate values;
+- adding and deleting rows;
+- resetting the plan to defaults;
+- validation of values and parameter ownership;
+- a rough run-count estimate before execution.
+
+A parameter may appear only once in the plan. Changing a parameter resets its values to that parameter's declared defaults. Choice and Boolean parameters are presented using their declared options; numeric values are parsed and checked against declared bounds.
+
+The run is started as a background job. Progress includes point-level and parameter-level completion, and the user can request cooperative cancellation. Completed points are retained when a batch is cancelled. Finalization stores the batch in the current Streamlit session, creates one History entry per point with a shared sweep-group identifier, and exposes the results in the Sensitivity report tab.
+
+The report view supports selecting a completed batch, showing run metadata and point results, displaying recommendations/annotations, and exporting Markdown and CSV reports. The Python report module is the authoritative report formatting source.
+
+### 2.3 Existing desktop baseline
+
+The Tauri application already has:
+
+- Dockview-based workspace and persistent panel layout;
+- Python sidecar IPC protocol v1 over JSONL;
+- a Python adapter with request dispatch, progress/result events, and cancellation for optimization;
+- typed frontend request names in `desktop/src/services/pythonBridge.ts`;
+- shared React application state in `desktop/src/state/AppState.tsx`;
+- Optimization Workspace, Results & Analysis, History, Algorithm Manager, Network Explorer, and network map panels.
+
+At the M10.5 baseline, there are no sensitivity-specific adapter request types or sensitivity-specific frontend panels/state models. The existing IPC event allowlist also has no sensitivity batch lifecycle events. Sensitivity must therefore be introduced as an explicit adapter workflow rather than hidden inside the ordinary `run_optimization` request.
+
+### 2.4 Existing tests and evidence
+
+The repository has focused tests for:
+
+- dynamic sensitivity parameter catalogues and parsing;
+- single-sweep parameter application and isolation;
+- batch plan validation and execution;
+- report generation and sensitivity pipeline behavior.
+
+These tests protect the Python engine. M11 must add desktop-adapter protocol tests and frontend tests without weakening or replacing existing Python tests.
+
+The repository also contains separate hydraulic-sensitivity and optimal-design-sensitivity suites. They are not substitutes for algorithm-sensitivity UI/IPC tests.
+
+## 3. M11 architecture decisions
+
+### 3.1 Python remains the scientific and orchestration authority
+
+React is responsible for plan editing, display, user interaction, and rendering. Rust remains the thin Tauri shell. Python owns:
+
+- authoritative parameter catalogue construction;
+- parameter and plan validation;
+- configuration cloning and parameter application;
+- batch execution and optimizer invocation;
+- point status and statistical aggregation;
+- recommendation and report generation.
+
+Do not reimplement optimizer configuration mutation, statistical summaries, or sensitivity calculations in TypeScript or Rust.
+
+### 3.2 Add a dedicated sensitivity job lifecycle
+
+Do not overload the existing optimization request with batch semantics. Introduce a dedicated sensitivity batch start/cancel lifecycle, with explicit request and event types.
+
+The adapter should enforce one active computational job at a time unless a future concurrency design explicitly proves that simultaneous optimization and sensitivity execution are safe. A sensitivity batch must not mutate the loaded network, the active optimization workspace, or the base configuration.
+
+The adapter should:
+- validate the complete request before starting work;
+- construct typed `PlanRow` instances from validated JSON;
+- snapshot the current network and optimization inputs needed by the batch;
+- run `run_batch_sweep` in a controlled background execution context;
+- stream progress and point-completion events;
+- support cooperative cancellation;
+- return a structured final result, including partial results when cancelled;
+- report failures without losing already completed points.
+
+Do not pass arbitrary Python objects over IPC. Use versioned JSON-compatible request and event payloads. Large result payloads may require a separate bounded retrieval/export path rather than a single unbounded IPC message.
+
+### 3.3 Request and event contract
+
+The final schema is to be frozen during M11.2. The minimum logical contract is:
+
+**Start request**
+- loaded network/session identity or a validated reference to the current problem;
+- selected algorithm IDs;
+- enabled plan rows: stable row ID, canonical parameter key, owning algorithm, typed values;
+- runs per point;
+- experiment seed;
+- optional user-facing batch name.
+
+**Progress event**
+- batch/job ID;
+- phase;
+- completed and total point counts;
+- current row/parameter and current value when available;
+- algorithm and run-level progress fields when available;
+- elapsed time and cancellation state.
+
+**Point result**
+- row ID, canonical parameter, algorithm, tested value;
+- point status and bounded error information;
+- best/mean/std feasible score, feasibility percentage, elapsed time;
+- enough experiment metadata to create or retrieve the corresponding History record.
+
+**Final result**
+- batch ID and batch status;
+- all completed point results;
+- cancelled flag;
+- points completed / total;
+- total elapsed time;
+- recommendations and report/export capability.
+
+Event payloads must be validated on both sides. Unknown protocol versions, malformed values, invalid row IDs, and inconsistent counts must fail safely.
+
+### 3.4 Plan identity and validation
+
+The frontend should preserve stable row IDs while the user edits the plan. The Python side must treat the submitted plan as untrusted input and call the existing `validate_plan` after constructing typed rows.
+
+Validation must include:
+- at least one enabled row;
+- selected algorithm exists;
+- parameter exists in the current dynamic catalogue;
+- algorithm ownership matches the parameter;
+- values are non-empty and type-correct;
+- numeric values satisfy declared bounds;
+- choice/Boolean values are declared;
+- global settings are handled consistently;
+- duplicate parameter rows are rejected (matching current UI behavior).
+
+The adapter must not trust a frontend-provided display label or metadata as authoritative.
+
+### 3.5 Cancellation and partial results
+
+Cancellation is cooperative and must not corrupt the current point. A request to cancel should stop at the next safe cancellation check in the existing experiment runner. Completed points remain available; the current point may return partial/Cancelled semantics according to the existing runner result.
+
+The desktop UI must distinguish:
+- queued/not started;
+- running;
+- completed successfully;
+- completed with all runs infeasible;
+- failed point;
+- partially completed/cancelled batch.
+
+Do not present an infeasible optimization result as an execution failure. Do not silently drop failed or not-started points from denominators or status summaries.
+
+### 3.6 Persistence and History
+
+The batch should be a first-class persistent desktop artifact, not transient React state. It should integrate with the existing desktop persistence/history architecture only after a stable batch result schema is defined.
+
+Preserve the existing conceptual relationship: each point may produce a History entry, and all entries from one batch share a stable group/batch identifier. Reopening the application must not lose a completed batch or its point-to-history associations.
+
+Avoid storing the full nested `ExperimentResult` in every IPC event. Store the durable result once and use IDs/references for later retrieval.
+
+### 3.7 Reporting
+
+Reuse `batch_report_markdown` and `batch_report_csv` from `reporting/sensitivity.py`. Do not create a second report implementation in React.
+
+M11 reporting should expose:
+- batch metadata and input identity;
+- selected algorithms, plan rows, values, runs per point, and seed;
+- per-point status, best/mean/std score, feasibility percentage, and elapsed time;
+- recommendation and its reason;
+- warnings, failures, cancellation, and incomplete-point information.
+
+Existing recommendation logic is heuristic (lowest mean among successful feasible points, flat-line threshold, and variance annotations). It must be labelled advisory, not a formal statistical significance test or a global sensitivity index. The current report's statistical annotations must not be upgraded to inferential claims without a separately reviewed statistical design.
+
+### 3.8 Security and local-first behavior
+
+Sensitivity execution uses the same local Python engine and trusted algorithm execution rules as the existing optimizer. Custom algorithms must continue to be executed through the established Worker sandbox integration; no new Host-side source import or execution path may be introduced.
+
+No cloud service, telemetry, automatic package installation, or network dependency is required. Batch artifacts remain local.
+
+## 4. Proposed milestone breakdown
+
+### M11.1 — Architecture & Repository Audit
+**Status: Complete**
+
+- [x] Inspect existing Python sensitivity catalogue, single-sweep and batch runners.
+- [x] Inspect Streamlit Plan editor, validation, execution, cancellation, History integration, and report workflow.
+- [x] Inspect desktop IPC, state, panels, and existing persistence boundaries.
+- [x] Separate algorithm-parameter sensitivity from hydraulic and optimal-design sensitivity.
+- [x] Record architecture and compatibility decisions.
+
+### M11.2 — Plan Model & IPC Contract
+- Define versioned JSON request/event/result schemas.
+- Add Python adapter request validation and sensitivity job state.
+- Add dynamic parameter-catalogue retrieval for the desktop UI.
+- Add plan validation and request-size/point-count safeguards.
+- Add protocol and malformed-request tests.
+- No full batch UI yet.
+
+### M11.3 — Sensitivity Plan UI
+- Add a dedicated Sensitivity Analysis Dockview panel.
+- Algorithm selection and dynamic parameter catalogue.
+- Editable plan rows with enable, add, delete, reset, and value editing.
+- Type-aware controls and validation feedback.
+- Runs-per-point and seed settings.
+- Accurate point/run estimate and preflight warnings.
+- No execution until the user explicitly starts the batch.
+
+### M11.4 — Batch Execution & Progress
+- Start/cancel lifecycle.
+- Point-level and algorithm-run progress.
+- Live completed-point table and clear statuses.
+- Safe cancellation with partial results.
+- Busy-state integration with Optimization Workspace and other computational jobs.
+- Test that no shared configuration/network state leaks across points.
+
+### M11.5 — Results, History & Persistence
+- Durable batch record and stable batch ID.
+- Per-point History integration and grouping.
+- Restore after app restart.
+- Reopen a batch and inspect all point results.
+- Preserve failed, infeasible, cancelled, and not-started statuses.
+
+### M11.6 — Reports & Export
+- Reuse Python Markdown and CSV report generators.
+- Export through the existing desktop local-file export patterns.
+- Verify report content, filenames, units, and incomplete-run disclosure.
+
+### M11.7 — Integration & Stabilization
+- Full Python, adapter, and frontend regression suites.
+- Manual Windows acceptance with Hanoi and Two-loop.
+- Built-in and trusted custom algorithm sweeps.
+- Cancellation, partial failure, restart persistence, and report export.
+- No public-release or distribution work is implied.
+
+## 5. M11.1 acceptance
+
+M11.1 is accepted when:
+- the existing algorithm-sensitivity workflow and its boundaries are documented;
+- the desktop integration point and IPC lifecycle are defined;
+- existing Python behavior is identified for reuse;
+- persistence, History, cancellation, and report requirements are explicit;
+- implementation can proceed without changing the existing optimizer's scientific behavior or public API contracts.
+
+## 6. Open implementation questions
+
+These are intentionally deferred to M11.2/M11.3 and must be resolved before code is written:
+
+1. **Batch persistence format:** whether the desktop archive stores a normalized batch manifest plus point records, or a versioned serialized representation of the existing result model. Prefer explicit JSON-safe records and stable references over Python pickle.
+2. **Progress granularity:** how much per-generation progress to forward while preserving responsive UI and bounded IPC traffic. Coalesce progress events; never coalesce away point-completion or terminal events.
+3. **Batch size guard:** choose and document a maximum planned point count and a warning threshold based on actual runtime/memory measurements. Do not arbitrarily copy a Streamlit display estimate as a hard execution limit.
+4. **Custom algorithm availability:** define how the dynamic catalogue reports trusted/available algorithms and how it refreshes if the Algorithm Manager changes.
+5. **History semantics:** decide whether point History entries are materialized at point completion or batch finalization, while ensuring a cancelled batch retains all completed points.
+
+## 7. Explicit non-goals
+
+M11 does not:
+- merge algorithm, hydraulic, and optimal-design sensitivity into one ambiguous feature;
+- introduce Morris, Sobol, Monte Carlo uncertainty attribution, or new global sensitivity mathematics;
+- alter the scientific behavior of GA, PSO, DE, SADE, or custom algorithms;
+- change the public optimization API without a separate compatibility review;
+- execute custom algorithm source in the desktop Host;
+- add cloud execution, telemetry, online dependencies, or automatic package installation;
+- perform signing, public release, or distribution work.
+
+## 8. Audit conclusion
+
+The repository already has a usable Python algorithm-parameter sensitivity engine and a functioning Streamlit workflow. The principal M11 work is therefore desktop orchestration and product integration: a dedicated IPC lifecycle, plan editor, progress/cancellation, durable batch results, History grouping, and report export.
+
+The strongest implementation path is to preserve the existing Python catalogue, validation, batch runner, and report generators, while adding a desktop-specific adapter boundary and React presentation. This minimizes scientific regression risk and avoids duplicating the sensitivity logic across languages.
