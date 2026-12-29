@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 ARCHIVE_SCHEMA_VERSION = 1
-DATABASE_SCHEMA_VERSION = 2
+DATABASE_SCHEMA_VERSION = 3
 MAX_ARCHIVE_JSON_BYTES = 64 * 1024 * 1024
 MAX_NAME_CHARS = 256
 MAX_QUERY_CHARS = 256
@@ -708,6 +708,61 @@ class DesktopArchiveStore:
                         )
                     connection.execute(
                         "INSERT INTO app_metadata(key, value) VALUES('schema_version', '2') "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                    )
+                    current = 2
+                if current < 3:
+                    connection.execute(
+                        """CREATE TABLE IF NOT EXISTS sensitivity_batches (
+                            id TEXT PRIMARY KEY,
+                            name TEXT NOT NULL,
+                            created_at TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            network_name TEXT NOT NULL,
+                            points_done INTEGER NOT NULL,
+                            total_points INTEGER NOT NULL,
+                            n_runs INTEGER NOT NULL,
+                            elapsed_seconds REAL NOT NULL,
+                            input_fingerprints_json TEXT NOT NULL,
+                            manifest_json TEXT NOT NULL,
+                            batch_schema_version INTEGER NOT NULL
+                        )"""
+                    )
+                    connection.execute(
+                        """CREATE TABLE IF NOT EXISTS sensitivity_batch_points (
+                            id TEXT PRIMARY KEY,
+                            batch_id TEXT NOT NULL,
+                            point_index INTEGER NOT NULL,
+                            row_id TEXT NOT NULL,
+                            parameter TEXT NOT NULL,
+                            algorithm TEXT NOT NULL,
+                            value_json TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            best_score_json TEXT NOT NULL,
+                            mean_score_json TEXT NOT NULL,
+                            std_score_json TEXT NOT NULL,
+                            feasible_pct_json TEXT NOT NULL,
+                            elapsed_seconds REAL,
+                            error TEXT NOT NULL,
+                            optimization_archive_id TEXT,
+                            UNIQUE(batch_id, point_index),
+                            FOREIGN KEY(batch_id) REFERENCES sensitivity_batches(id)
+                        )"""
+                    )
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_sensitivity_batches_created "
+                        "ON sensitivity_batches(created_at DESC, id)"
+                    )
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_sensitivity_batches_status "
+                        "ON sensitivity_batches(status, created_at DESC)"
+                    )
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_sensitivity_points_batch "
+                        "ON sensitivity_batch_points(batch_id, point_index)"
+                    )
+                    connection.execute(
+                        "INSERT INTO app_metadata(key, value) VALUES('schema_version', '3') "
                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
                     )
                 connection.execute("COMMIT")
