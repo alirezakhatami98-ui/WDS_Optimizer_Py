@@ -155,8 +155,11 @@ export default function HistoryPanel() {
       } else if (message.type === "history_item" && message.request_id === itemRequestRef.current) {
         itemRequestRef.current = null;
         const value = message.payload.archive;
-        if (isRecord(value)) setArchive(value as unknown as HistoryArchive);
-        else setError("Python returned an invalid history archive.");
+        if (isRecord(value)) {
+          const loaded = value as unknown as HistoryArchive;
+          setArchive(loaded);
+          setBatchPointsOffset(loaded.kind === "sensitivity_batch" ? loaded.points.length : 0);
+        } else setError("Python returned an invalid history archive.");
       } else if (message.type === "history_batch_points" && message.request_id === batchPointsRequestRef.current) {
         batchPointsRequestRef.current = null;
         setBatchPointsLoading(false);
@@ -164,7 +167,7 @@ export default function HistoryPanel() {
         const requestedOffset = Number(message.payload.offset ?? 0);
         setArchive(current => current?.kind === "sensitivity_batch"
           ? { ...current, points: requestedOffset > 0 ? [...current.points, ...rows] : rows,
-              has_more_points: rows.length === PAGE_SIZE }
+              has_more_points: message.payload.has_more_points === true }
           : current);
         setBatchPointsOffset(requestedOffset + rows.length);
       } else if (message.type === "history_result" && message.request_id === openResultRequestRef.current) {
@@ -284,6 +287,7 @@ export default function HistoryPanel() {
     selectedIdRef.current = id;
     setSelectedId(id);
     setArchive(null);
+    setBatchPointsOffset(0);
     setError(null);
     const requestId = crypto.randomUUID();
     itemRequestRef.current = requestId;
