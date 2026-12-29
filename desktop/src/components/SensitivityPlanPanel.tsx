@@ -35,7 +35,7 @@ export default function SensitivityPlanPanel(){
    if(activeJobId.current&&message.request_id===activeJobId.current){
     const jobId=activeJobId.current;
     if(message.type==="accepted"&&message.payload.operation==="start_sensitivity_batch"){
-     dispatch({type:"sensitivity/accepted",jobId,totalPoints:Number(message.payload.total_points??validation?.total_points??0)});
+     dispatch({type:"sensitivity/accepted",jobId,totalPoints:Number(message.payload.total_points??0)});
      setNotice("Sensitivity batch accepted by Python.");return;
     }
     if(message.type==="sensitivity_progress"){
@@ -83,7 +83,7 @@ export default function SensitivityPlanPanel(){
    void sendAdapterMessage("list_sensitivity_parameters",{},id).catch(reason=>{if(pending.current?.id!==id)return;pending.current=null;setBusy(null);setCatalogueStatus("error");setError(reason instanceof Error?reason.message:"Could not request the sensitivity catalogue.");});
   }).catch(reason=>{if(active){setCatalogueStatus("error");setError(reason instanceof Error?reason.message:"Could not subscribe to sensitivity events.");}});
   return()=>{active=false;unlisten?.();};
- },[connected,reloadToken,dispatch,validation?.total_points]);
+ },[connected,reloadToken,dispatch]);
 
  const parameters=catalogue?.parameters??[],visible=parameters.filter(p=>p.algorithm===null||selectedAlgorithms.includes(p.algorithm));
  const blocked=busy!==null||optimizationBusy||sensitivityBusy||!connected;
