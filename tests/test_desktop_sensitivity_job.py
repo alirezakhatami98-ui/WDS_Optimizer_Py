@@ -91,9 +91,14 @@ def test_job_lifecycle_rejects_illegal_transitions():
     job = SensitivityJobLifecycle("batch-6", 2)
     with pytest.raises(ValueError, match="Cannot finish"):
         job.finish(0)
+
+    # A rejected transition must leave the accepted job usable.
+    job.mark_running()
     with pytest.raises(ValueError, match="Cannot start"):
         job.mark_running()
-    job.mark_running()
+
     job.finish(1)
     with pytest.raises(ValueError, match="Cannot finish"):
         job.finish(2)
+    with pytest.raises(ValueError, match="Cannot start"):
+        job.mark_running()
