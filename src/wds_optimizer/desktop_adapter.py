@@ -35,7 +35,7 @@ SUPPORTED_REQUESTS = {
     "cancel", "shutdown", "list_history", "get_history_item",
     "rename_history_item", "delete_history_item", "open_history_result",
     "export_history_snapshot", "import_history_snapshot", "export_result",
-    "export_report", "get_report_capability",
+    "export_report", "get_report_capability", "list_sensitivity_batch_points",
     "list_sensitivity_parameters", "validate_sensitivity_plan",
     "start_sensitivity_batch", "cancel_sensitivity_batch",
 }
@@ -2308,7 +2308,7 @@ class Adapter:
             "list_history", "get_history_item",
             "rename_history_item", "delete_history_item", "open_history_result",
             "export_history_snapshot", "import_history_snapshot", "export_result",
-            "export_report",
+            "export_report", "list_sensitivity_batch_points",
         }:
             self._dispatch_history(request_id, kind, payload)
             return
