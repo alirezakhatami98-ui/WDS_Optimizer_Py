@@ -11,3 +11,13 @@
 .sensitivity-notice{margin:10px 0;padding:9px 11px;border-left:3px solid #3e9b86;background:rgba(62,155,134,.09);color:#c3d9d4;font-size:10px}.sensitivity-warning{margin-top:10px;padding:9px 11px;border:1px solid #695a3b;border-radius:5px;background:#302b20;color:#e7d4a9;font-size:10px}@media(max-width:760px){.sensitivity-plan-header{flex-direction:column}.sensitivity-algorithm-grid{grid-template-columns:1fr}.sensitivity-run-settings{grid-template-columns:1fr}.sensitivity-run-settings label{max-width:240px}}
 
 .sensitivity-fixed-algorithm{display:inline-block;padding:7px 4px;color:#aabbd0;font:11px Consolas,monospace}
+
+.sensitivity-job-status .sensitivity-progress-track{height:7px;margin-top:10px;overflow:hidden;border-radius:5px;background:#0b1420}
+.sensitivity-job-status .sensitivity-progress-track>div{height:100%;background:#4d9bd6;transition:width .15s ease}
+.sensitivity-results-table{width:100%;border-collapse:collapse;min-width:760px;font-variant-numeric:tabular-nums}
+.sensitivity-results-table th,.sensitivity-results-table td{padding:8px;text-align:left;vertical-align:top;border-bottom:1px solid #293d53}
+.sensitivity-results-table th{color:#91a2b8;font-size:10px}.sensitivity-results-table td{color:#dce6f2;font-size:10px}
+.sensitivity-results-table small{display:block;max-width:230px;margin-top:4px;color:#91a2b8;overflow-wrap:anywhere}
+.sensitivity-point-status{font-weight:650}.sensitivity-point-status.status-success{color:#9bd7b5}
+.sensitivity-point-status.status-allinfeasible{color:#e6c27f}.sensitivity-point-status.status-failed,.sensitivity-point-status.status-cancelled{color:#e8a4a4}
+.sensitivity-point-status.status-notstarted{color:#91a2b8}.sensitivity-point-status.status-partial{color:#e4c28a}
