@@ -93,7 +93,7 @@ def build_sensitivity_catalogue_payload() -> dict:
     return {
         "contract_version": SENSITIVITY_CONTRACT_VERSION,
         "catalogue_revision": revision,
-        "algorithms": algorithms[:MAX_SELECTED_ALGORITHMS],
+        "algorithms": algorithms,
         "parameters": parameters,
         "limits": {
             "max_plan_rows": MAX_PLAN_ROWS,
@@ -198,7 +198,7 @@ def validate_sensitivity_plan_payload(payload: dict) -> dict:
         raise ValueError(f"experiment_seed must be an integer between 0 and {2**31 - 1}.")
 
     row_ids: set[str] = set()
-    enabled_params: set[str] = set()
+    seen_params: set[str] = set()
     plan_rows: list[PlanRow] = []
     total_points = 0
     estimated_runs = 0
@@ -233,18 +233,18 @@ def validate_sensitivity_plan_payload(payload: dict) -> dict:
                 f"{MAX_VALUES_PER_ROW} values."
             )
 
+        canonical = normalize_param_name(parameter)
+        if canonical not in catalogue:
+            raise ValueError(f"Unknown sensitivity parameter {parameter!r}.")
+        if canonical in seen_params:
+            raise ValueError(f"Parameter {canonical!r} appears more than once in the plan.")
+        seen_params.add(canonical)
         if not enabled:
             continue
         if algorithm not in selected:
             raise ValueError(
                 f"Enabled row {row_id!r} uses {algorithm!r}, which is not selected."
             )
-        canonical = normalize_param_name(parameter)
-        if canonical not in catalogue:
-            raise ValueError(f"Unknown sensitivity parameter {parameter!r}.")
-        if canonical in enabled_params:
-            raise ValueError(f"Parameter {canonical!r} appears more than once in the enabled plan.")
-        enabled_params.add(canonical)
         info = catalogue[canonical]
         owner = info.get("algorithm")
         if owner is not None and owner != algorithm:

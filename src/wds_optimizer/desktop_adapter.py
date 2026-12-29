@@ -1874,7 +1874,12 @@ class Adapter:
                     response["operation"] = "sensitivity_plan_validation"
                 self.emit("result", request_id, response)
             except ValueError as exc:
-                self._error(request_id, "INVALID_SENSITIVITY_PLAN", str(exc))
+                code = (
+                    "SENSITIVITY_CATALOG_FAILED"
+                    if kind == "list_sensitivity_parameters"
+                    else "INVALID_SENSITIVITY_PLAN"
+                )
+                self._error(request_id, code, str(exc))
             except Exception as exc:
                 code = (
                     "SENSITIVITY_CATALOG_FAILED"

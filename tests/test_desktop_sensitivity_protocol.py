@@ -1,6 +1,8 @@
 import pytest
 
-from wds_optimizer.desktop_adapter import Adapter, PROTOCOL_VERSION, decode_frame, encode_frame
+from wds_optimizer.desktop_adapter import (
+    Adapter, PROTOCOL_VERSION, decode_frame, encode_frame,
+)
 from wds_optimizer.desktop_sensitivity import (
     SENSITIVITY_CONTRACT_VERSION,
     build_sensitivity_catalogue_payload,
@@ -168,7 +170,7 @@ def test_protocol_decoder_accepts_sensitivity_contract_requests():
             "request_id": "sensitivity-request",
             "type": request_type,
             "payload": {},
-        }).rstrip(b"\\n"))
+        }).rstrip(b"\n"))
         assert decoded["type"] == request_type
 
 
@@ -251,3 +253,13 @@ def test_adapter_blocks_sensitivity_preflight_while_optimization_is_active():
     assert len(emitted) == 1
     assert emitted[0][0:2] == ("error", "validate-busy")
     assert emitted[0][2]["code"] == "BUSY"
+
+
+
+def test_duplicate_parameter_is_rejected_even_when_one_row_is_disabled():
+    payload = valid_payload(rows=[
+        {"row_id": "enabled", "parameter": "NS", "algorithm": "GA", "values": [10], "enabled": True},
+        {"row_id": "disabled", "parameter": "NS", "algorithm": "GA", "values": [], "enabled": False},
+    ])
+    with pytest.raises(ValueError, match="appears more than once in the plan"):
+        validate_sensitivity_plan_payload(payload)
