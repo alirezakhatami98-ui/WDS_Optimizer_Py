@@ -234,7 +234,7 @@ No cloud service, telemetry, automatic package installation, or network dependen
 - [x] Validate row identity, selected algorithms, parameter ownership, exact value types, bounds, choices, duplicates, run count, seed, and stale catalogue revisions.
 - [x] Return point count and estimated optimizer-run count without starting scientific work.
 - [ ] Add the dedicated sensitivity execution/cancellation job state with M11.4; no batch execution is exposed by M11.2.
-- [ ] Add protocol and malformed-request adapter tests.
+- [x] Add protocol decoder, adapter dispatch, stale-catalogue, malformed-plan, and busy-state tests.
 - No full batch UI yet.
 
 **M11.2 contract details:** request types are `list_sensitivity_parameters` and `validate_sensitivity_plan`. Both use the existing IPC envelope protocol v1; the sensitivity payload itself carries `contract_version: 1`. Catalogue responses include a SHA-256 `catalogue_revision`, canonical parameter keys, type/bounds/choices/defaults, active algorithm IDs, and explicit input limits. Validation requests must echo the catalogue revision, so a registry change between catalogue retrieval and preflight fails closed. The preflight response includes enabled row count, total point count, and estimated optimizer-run count. It does not launch a batch or mutate the active optimization configuration.

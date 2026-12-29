@@ -1,5 +1,6 @@
 import pytest
 
+from wds_optimizer.desktop_adapter import Adapter, PROTOCOL_VERSION, decode_frame, encode_frame
 from wds_optimizer.desktop_sensitivity import (
     SENSITIVITY_CONTRACT_VERSION,
     build_sensitivity_catalogue_payload,
@@ -157,3 +158,96 @@ def test_n_runs_parameter_is_accounted_for_in_run_estimate():
     result = validate_sensitivity_plan_payload(payload)
     assert result["total_points"] == 3
     assert result["estimated_optimizer_runs"] == 9
+
+
+
+def test_protocol_decoder_accepts_sensitivity_contract_requests():
+    for request_type in ("list_sensitivity_parameters", "validate_sensitivity_plan"):
+        decoded = decode_frame(encode_frame({
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": "sensitivity-request",
+            "type": request_type,
+            "payload": {},
+        }).rstrip(b"\\n"))
+        assert decoded["type"] == request_type
+
+
+def test_adapter_dispatch_returns_dynamic_sensitivity_catalogue():
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._dispatch({
+        "request_id": "catalogue-1",
+        "type": "list_sensitivity_parameters",
+        "payload": {},
+    })
+
+    assert len(emitted) == 1
+    kind, request_id, payload = emitted[0]
+    assert (kind, request_id) == ("result", "catalogue-1")
+    assert payload["operation"] == "sensitivity_catalogue"
+    assert payload["contract_version"] == 1
+    assert payload["parameters"]
+
+
+def test_adapter_dispatch_validates_plan_and_returns_estimates():
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._dispatch({
+        "request_id": "validate-1",
+        "type": "validate_sensitivity_plan",
+        "payload": valid_payload(),
+    })
+
+    assert len(emitted) == 1
+    kind, request_id, payload = emitted[0]
+    assert (kind, request_id) == ("result", "validate-1")
+    assert payload["operation"] == "sensitivity_plan_validation"
+    assert payload["validated"] is True
+    assert payload["total_points"] == 2
+
+
+def test_adapter_dispatch_returns_structured_error_for_invalid_plan():
+    adapter = Adapter()
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._dispatch({
+        "request_id": "validate-invalid",
+        "type": "validate_sensitivity_plan",
+        "payload": valid_payload(catalogue_revision="f" * 64),
+    })
+
+    assert len(emitted) == 1
+    kind, request_id, payload = emitted[0]
+    assert (kind, request_id) == ("error", "validate-invalid")
+    assert payload["code"] == "INVALID_SENSITIVITY_PLAN"
+    assert "catalogue has changed" in payload["message"]
+
+
+def test_adapter_blocks_sensitivity_preflight_while_optimization_is_active():
+    adapter = Adapter()
+    adapter._active_request_id = "optimization-1"
+    emitted = []
+    adapter.emit = lambda kind, request_id, payload: emitted.append(
+        (kind, request_id, payload)
+    )
+
+    adapter._dispatch({
+        "request_id": "validate-busy",
+        "type": "list_sensitivity_parameters",
+        "payload": {},
+    })
+
+    assert len(emitted) == 1
+    assert emitted[0][0:2] == ("error", "validate-busy")
+    assert emitted[0][2]["code"] == "BUSY"
