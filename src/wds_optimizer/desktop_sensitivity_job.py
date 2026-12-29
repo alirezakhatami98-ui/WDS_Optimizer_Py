@@ -1,0 +1,112 @@
+"""Backend state contract for a future desktop sensitivity batch job.
+
+This module defines lifecycle transitions only. It deliberately does not
+start threads, execute a batch, or expose IPC start/cancel requests; those
+belong to M11.4 after the execution contract is finalized.
+"""
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+
+SENSITIVITY_JOB_STATE_VERSION = 1
+SENSITIVITY_JOB_STATES = frozenset({
+    "accepted", "running", "cancelling", "completed", "cancelled", "failed",
+})
+_TERMINAL_STATES = frozenset({"completed", "cancelled", "failed"})
+_MAX_JOB_ID_CHARS = 128
+_MAX_ERROR_CHARS = 4000
+_MAX_TOTAL_POINTS = 10_000
+
+
+class SensitivityJobLifecycle:
+    """Thread-safe state machine for one accepted sensitivity batch.
+
+    The state machine is intentionally independent from Adapter and the
+    scientific runner. M11.4 will own the active instance and connect its
+    transitions to actual batch execution and IPC events.
+    """
+
+    def __init__(self, job_id: str, total_points: int) -> None:
+        if (
+            not isinstance(job_id, str)
+            or not job_id.strip()
+            or len(job_id) > _MAX_JOB_ID_CHARS
+            or any(ord(char) < 32 for char in job_id)
+        ):
+            raise ValueError("job_id must be a non-empty printable string of at most 128 characters.")
+        if type(total_points) is not int or not 1 <= total_points <= _MAX_TOTAL_POINTS:
+            raise ValueError(f"total_points must be an integer between 1 and {_MAX_TOTAL_POINTS}.")
+
+        self.job_id = job_id
+        self.total_points = total_points
+        self._status = "accepted"
+        self._points_done = 0
+        self._error = ""
+        self._lock = threading.Lock()
+
+    @property
+    def status(self) -> str:
+        with self._lock:
+            return self._status
+
+    def mark_running(self) -> None:
+        """Transition accepted -> running exactly once."""
+        with self._lock:
+            if self._status != "accepted":
+                raise ValueError(f"Cannot start a sensitivity job in state {self._status!r}.")
+            self._status = "running"
+
+    def request_cancel(self) -> bool:
+        """Request cooperative cancellation; return whether state changed."""
+        with self._lock:
+            if self._status == "accepted":
+                # A job not yet started can be cancelled without a worker.
+                self._status = "cancelled"
+                return True
+            if self._status == "running":
+                self._status = "cancelling"
+                return True
+            return False
+
+    def finish(self, points_done: int) -> str:
+        """Record normal completion or completion after a cancel request."""
+        with self._lock:
+            if self._status not in {"running", "cancelling"}:
+                raise ValueError(f"Cannot finish a sensitivity job in state {self._status!r}.")
+            self._validate_points_done(points_done)
+            self._points_done = points_done
+            self._status = "cancelled" if self._status == "cancelling" else "completed"
+            return self._status
+
+    def fail(self, error: str, points_done: int) -> None:
+        """Record a terminal failure while retaining completed-point count."""
+        with self._lock:
+            if self._status in _TERMINAL_STATES:
+                raise ValueError(f"Cannot fail a terminal sensitivity job in state {self._status!r}.")
+            self._validate_points_done(points_done)
+            if not isinstance(error, str) or not error.strip():
+                raise ValueError("A failed sensitivity job requires a non-empty error message.")
+            self._points_done = points_done
+            self._error = error[:_MAX_ERROR_CHARS]
+            self._status = "failed"
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return a stable JSON-compatible lifecycle snapshot."""
+        with self._lock:
+            return {
+                "state_version": SENSITIVITY_JOB_STATE_VERSION,
+                "job_id": self.job_id,
+                "status": self._status,
+                "points_done": self._points_done,
+                "total_points": self.total_points,
+                "cancel_requested": self._status == "cancelling",
+                "error": self._error,
+            }
+
+    def _validate_points_done(self, points_done: int) -> None:
+        if type(points_done) is not int or not 0 <= points_done <= self.total_points:
+            raise ValueError(
+                f"points_done must be an integer between 0 and {self.total_points}."
+            )
