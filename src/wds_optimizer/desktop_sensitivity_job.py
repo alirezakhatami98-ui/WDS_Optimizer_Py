@@ -75,14 +75,16 @@ class SensitivityJobLifecycle:
                 raise ValueError("points_done must increase monotonically.")
             self._points_done = points_done
 
-    def finish(self, points_done: int) -> str:
-        """Record normal completion or completion after a cancel request."""
+    def finish(self, points_done: int, *, cancelled: bool | None = None) -> str:
+        """Record completion, honoring whether cancellation interrupted the batch."""
         with self._lock:
             if self._status not in {"running", "cancelling"}:
                 raise ValueError(f"Cannot finish a sensitivity job in state {self._status!r}.")
             self._validate_points_done(points_done)
             self._points_done = points_done
-            self._status = "cancelled" if self._status == "cancelling" else "completed"
+            was_cancelled = self._status == "cancelling"
+            should_cancel = was_cancelled if cancelled is None else bool(cancelled)
+            self._status = "cancelled" if should_cancel else "completed"
             return self._status
 
     def fail(self, error: str, points_done: int) -> None:

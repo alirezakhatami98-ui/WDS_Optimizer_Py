@@ -1552,7 +1552,7 @@ class Adapter:
             )
             if self._file_digest(inp_path) != loaded_digest:
                 raise ProtocolError("The INP file changed during sensitivity analysis; reload the network.")
-            final_status = lifecycle.finish(batch.points_done)
+            final_status = lifecycle.finish(batch.points_done, cancelled=batch.cancelled)
             response = self._sensitivity_result_payload(request_id, batch, row_ids)
             response["status"] = final_status
             response["job"] = lifecycle.snapshot()

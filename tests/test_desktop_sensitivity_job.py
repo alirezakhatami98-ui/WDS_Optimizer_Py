@@ -26,6 +26,16 @@ def test_job_lifecycle_starts_and_finishes():
     assert job.request_cancel() is False
 
 
+def test_finish_can_resolve_a_late_cancel_after_all_points_completed():
+    job = SensitivityJobLifecycle("batch-late-cancel", 2)
+    job.mark_running()
+    job.record_point_completed(1)
+    job.record_point_completed(2)
+    assert job.request_cancel() is True
+    assert job.finish(2, cancelled=False) == "completed"
+    assert job.snapshot()["cancel_requested"] is True
+
+
 def test_running_job_cancel_is_cooperative_and_terminal_after_finish():
     job = SensitivityJobLifecycle("batch-2", 5)
     job.mark_running()

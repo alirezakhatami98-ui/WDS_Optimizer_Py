@@ -559,3 +559,33 @@ def test_batch_points_receive_isolated_config_and_problem_copies(monkeypatch):
     assert observed == [(0.4, original_constraint), (0.8, original_constraint)]
     assert problem["Constraints"]["Pmin"]["value"] == original_constraint
     assert base_config.GA.Pc == original_pc
+
+
+def test_cancel_arriving_after_the_last_completed_point_does_not_cancel_batch(monkeypatch):
+    from types import SimpleNamespace
+    import wds_optimizer.sensitivity.batch as batch_module
+
+    calls = [0]
+    def cancel_after_point():
+        calls[0] += 1
+        return calls[0] > 1
+
+    monkeypatch.setattr(
+        batch_module,
+        "run_experiment",
+        lambda *args, **kwargs: SimpleNamespace(
+            runs={"GA": [
+                SimpleNamespace(status="Success", feasible=True, score=12.0, error_message=""),
+            ]},
+            cancelled=False,
+        ),
+    )
+    result = run_batch_sweep(
+        _problem(), _cfg(),
+        rows=[PlanRow("GA.ga_pc", "GA", [0.6])],
+        n_runs=1, experiment_seed=42,
+        cancel_callback=cancel_after_point,
+    )
+    assert result.points_done == 1
+    assert result.cancelled is False
+    assert result.params[0].points[0].status == "Success"

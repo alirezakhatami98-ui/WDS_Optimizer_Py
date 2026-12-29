@@ -487,7 +487,11 @@ def run_batch_sweep(
 
             # run_experiment may return a cancelled partial result. Do not
             # start another point after that safe cancellation boundary.
-            if cancel_callback is not None and cancel_callback():
+            if (
+                cancel_callback is not None
+                and point_index < total_points
+                and cancel_callback()
+            ):
                 result.cancelled = True
                 break
 
