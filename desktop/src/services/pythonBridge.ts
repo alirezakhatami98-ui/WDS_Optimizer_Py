@@ -21,6 +21,9 @@ const ADAPTER_EVENT_TYPES = new Set([
   "report_exported",
   "plugin_source_inspected",
   "plugin_source_registered",
+  "sensitivity_progress",
+  "sensitivity_point",
+  "sensitivity_completed",
 ]);
 
 export type AdapterMessage = {
@@ -30,7 +33,7 @@ export type AdapterMessage = {
   payload: Record<string, unknown>;
 };
 
-export type AdapterRequestType = "list_algorithms" | "list_algorithm_manager" | "inspect_plugin_source" | "register_inspected_plugin" | "trust_registered_plugin" | "refresh_registered_plugin" | "revoke_registered_plugin" | "remove_registered_plugin" | "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown" | "list_history" | "get_history_item" | "rename_history_item" | "delete_history_item" | "open_history_result" | "export_history_snapshot" | "import_history_snapshot" | "export_result" | "export_report" | "get_report_capability" | "list_sensitivity_parameters" | "validate_sensitivity_plan";
+export type AdapterRequestType = "list_algorithms" | "list_algorithm_manager" | "inspect_plugin_source" | "register_inspected_plugin" | "trust_registered_plugin" | "refresh_registered_plugin" | "revoke_registered_plugin" | "remove_registered_plugin" | "load_network" | "unload_network" | "run_optimization" | "cancel" | "shutdown" | "list_history" | "get_history_item" | "rename_history_item" | "delete_history_item" | "open_history_result" | "export_history_snapshot" | "import_history_snapshot" | "export_result" | "export_report" | "get_report_capability" | "list_sensitivity_parameters" | "validate_sensitivity_plan" | "start_sensitivity_batch" | "cancel_sensitivity_batch";
 
 function protocolError(message: string): AdapterMessage {
   return {

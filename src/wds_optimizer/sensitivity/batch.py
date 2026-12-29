@@ -474,6 +474,11 @@ def run_batch_sweep(
                         "ParameterValue": value,
                         "Status": point.status,
                         "Error": point.error,
+                        "BestScore": point.best_score,
+                        "MeanScore": point.mean_score,
+                        "StdScore": point.std_score,
+                        "FeasiblePct": point.feasible_pct,
+                        "ElapsedSeconds": point.mean_time,
                     })
                 except Exception:
                     pass

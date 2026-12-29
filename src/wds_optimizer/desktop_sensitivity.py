@@ -286,5 +286,17 @@ def validate_sensitivity_plan_payload(payload: dict) -> dict:
         "n_runs": n_runs,
         "experiment_seed": seed,
         "estimated_optimizer_runs": estimated_runs,
+        "plan_rows": [
+            {
+                "row_id": raw["row_id"],
+                "parameter": row.param,
+                "algorithm": row.algorithm,
+                "values": list(row.values),
+            }
+            for raw, row in zip(
+                (item for item in rows if item.get("enabled") is True),
+                plan_rows,
+            )
+        ],
         "validated": True,
     }

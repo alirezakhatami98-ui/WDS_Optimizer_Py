@@ -53,6 +53,18 @@ def test_accepted_job_can_be_cancelled_before_worker_starts():
         job.mark_running()
 
 
+def test_job_progress_count_advances_monotonically():
+    job = SensitivityJobLifecycle("batch-progress", 4)
+    job.mark_running()
+    job.record_point_completed(1)
+    job.record_point_completed(2)
+    assert job.snapshot()["points_done"] == 2
+    with pytest.raises(ValueError, match="monotonically"):
+        job.record_point_completed(2)
+    with pytest.raises(ValueError, match="monotonically"):
+        job.record_point_completed(1)
+
+
 def test_job_failure_preserves_completed_point_count():
     job = SensitivityJobLifecycle("batch-4", 6)
     job.mark_running()

@@ -36,6 +36,7 @@ SUPPORTED_REQUESTS = {
     "export_history_snapshot", "import_history_snapshot", "export_result",
     "export_report", "get_report_capability",
     "list_sensitivity_parameters", "validate_sensitivity_plan",
+    "start_sensitivity_batch", "cancel_sensitivity_batch",
 }
 
 
@@ -778,6 +779,7 @@ class Adapter:
         # Inspection capabilities are process-local, short-lived, and bound
         # to the exact path and digest inspected by the Worker.
         self._manager_inspections: dict[str, dict] = {}
+        self._sensitivity_job = None
 
     def emit(self, message_type: str, request_id: str | None, payload: dict) -> None:
         envelope = {
@@ -1330,6 +1332,255 @@ class Adapter:
         if not path.is_file():
             raise ProtocolError(f"Input file does not exist: {path}")
         return str(path)
+
+    def _sensitivity_result_payload(self, job_id: str, batch, row_ids: dict[str, str]) -> dict:
+        """Build a bounded JSON-safe summary without nested ExperimentResult objects."""
+        points = []
+        for param_result in batch.params:
+            row_id = row_ids.get(param_result.param, "")
+            for point in param_result.points:
+                points.append({
+                    "row_id": row_id,
+                    "parameter": point.param,
+                    "algorithm": point.algorithm,
+                    "value": point.value,
+                    "status": point.status,
+                    "best_score": point.best_score,
+                    "mean_score": point.mean_score,
+                    "std_score": point.std_score,
+                    "feasible_pct": point.feasible_pct,
+                    "elapsed_seconds": point.mean_time,
+                    "error": point.error[:1000],
+                })
+        return {
+            "operation": "sensitivity_completed",
+            "job_id": job_id,
+            "status": "cancelled" if batch.cancelled else "completed",
+            "cancelled": bool(batch.cancelled),
+            "points_done": batch.points_done,
+            "total_points": batch.total_points,
+            "elapsed_seconds": batch.total_time_seconds,
+            "n_runs": batch.n_runs,
+            "experiment_seed": batch.experiment_seed,
+            "params": [
+                {
+                    "parameter": item.param,
+                    "algorithm": item.algorithm,
+                    "values": item.values,
+                    "recommended_value": item.recommended_value,
+                    "recommended_mean": item.recommended_mean,
+                    "reason": item.reason,
+                }
+                for item in batch.params
+            ],
+            "points": points,
+        }
+
+    def _run_sensitivity_batch(
+        self, request_id: str, payload: dict, validated: dict,
+        cancel_event: threading.Event, lifecycle,
+    ) -> None:
+        """Execute one validated sensitivity plan in the shared compute slot."""
+        batch = None
+        try:
+            if lifecycle.status == "cancelled":
+                self.emit("sensitivity_completed", request_id, {
+                    "operation": "sensitivity_completed",
+                    "job_id": request_id,
+                    "status": "cancelled",
+                    "cancelled": True,
+                    "points_done": 0,
+                    "total_points": validated["total_points"],
+                    "points": [
+                        {
+                            "row_id": row["row_id"],
+                            "parameter": row["parameter"],
+                            "algorithm": row["algorithm"],
+                            "value": value,
+                            "status": "NotStarted",
+                            "error": "",
+                        }
+                        for row in validated["plan_rows"]
+                        for value in row["values"]
+                    ],
+                })
+                return
+
+            lifecycle.mark_running()
+            from wds_optimizer.api import (
+                OptimizationRequest, _build_algorithm_config, build_problem,
+                _validate_constraints, load_network_isolated,
+            )
+            from wds_optimizer.hydraulics.units import (
+                detect_network_units, pressure_to_si, velocity_to_si,
+            )
+            from wds_optimizer.sensitivity.batch import PlanRow, run_batch_sweep
+
+            optimization = payload.get("optimization")
+            if not isinstance(optimization, dict):
+                raise ProtocolError("optimization must be an object containing the active desktop inputs.")
+
+            inp_path = self._required_path(optimization, "inp_path")
+            with self._state_lock:
+                loaded_path = self._loaded_network_path
+                loaded_digest = self._loaded_network_digest
+            if loaded_path is None or loaded_digest is None:
+                raise ProtocolError("Load a valid network before running sensitivity analysis.")
+            if os.path.normcase(os.path.normpath(inp_path)) != os.path.normcase(os.path.normpath(loaded_path)):
+                raise ProtocolError("The sensitivity INP path differs from the currently loaded network.")
+            if self._file_digest(inp_path) != loaded_digest:
+                raise ProtocolError("The INP file changed after it was loaded. Reload the network before sensitivity analysis.")
+
+            d_path = self._required_path(optimization, "d_path")
+            cost_path = self._required_path(optimization, "cost_path")
+            diameter_unit = optimization.get("diam_unit", "mm")
+            selected_algorithms = validated["selected_algorithms"]
+            constraints = optimization.get("constraints")
+            if not isinstance(constraints, dict):
+                raise ProtocolError("optimization.constraints must be an object.")
+            constraints = {
+                key: {"enabled": value.get("enabled"), "value": value.get("value")}
+                for key, value in constraints.items()
+                if isinstance(value, dict)
+            }
+            try:
+                _validate_constraints(constraints)
+            except (TypeError, ValueError) as exc:
+                raise ProtocolError(str(exc)) from exc
+
+            network = load_network_isolated(inp_path)
+            pipe_names = list(network.pipe_name_list)
+            fixed_pipe_ids = optimization.get("fixed_pipe_ids", [])
+            fixed_indices = _resolve_fixed_pipe_ids(pipe_names, fixed_pipe_ids)
+            if len(fixed_indices) >= len(pipe_names):
+                raise ProtocolError("At least one pipe must remain variable.")
+            units = detect_network_units(network)
+            constraints = {
+                key: dict(value) for key, value in constraints.items()
+            }
+            for key in ("Pmin", "Pmax"):
+                if constraints[key]["enabled"]:
+                    constraints[key]["value"] = pressure_to_si(constraints[key]["value"], units)
+            for key in ("Vmin", "Vmax"):
+                if constraints[key]["enabled"]:
+                    constraints[key]["value"] = velocity_to_si(constraints[key]["value"], units)
+
+            def integer(name: str, minimum: int) -> int:
+                value = optimization.get(name)
+                if type(value) is not int or value < minimum:
+                    raise ProtocolError(f"optimization.{name} must be an integer >= {minimum}.")
+                return value
+
+            request = OptimizationRequest(
+                inp_path=inp_path,
+                d_path=d_path,
+                cost_path=cost_path,
+                diam_unit=diameter_unit,
+                algorithms=tuple(selected_algorithms),
+                n_runs=validated["n_runs"],
+                seed=validated["experiment_seed"],
+                ns=integer("ns", 4),
+                max_gen=integer("max_gen", 5),
+                constraints=constraints,
+                fixed_pipes=fixed_indices,
+                constraint_policy=optimization.get("constraint_policy", "deb_prefers"),
+                algorithm_params=optimization.get("algorithm_params", {}),
+            )
+            request.validate()
+            _validate_desktop_plugin_selection(selected_algorithms)
+            problem, _units, _wn = build_problem(
+                inp_path=inp_path,
+                d_path=d_path,
+                cost_path=cost_path,
+                diam_unit=diameter_unit,
+                constraints=constraints,
+                fixed_pipes=fixed_indices,
+            )
+            base_config = _build_algorithm_config(request)
+            rows = [
+                PlanRow(
+                    param=row["parameter"],
+                    algorithm=row["algorithm"],
+                    values=list(row["values"]),
+                    enabled=True,
+                )
+                for row in validated["plan_rows"]
+            ]
+            row_ids = {row["parameter"]: row["row_id"] for row in validated["plan_rows"]}
+
+            def progress(info: dict) -> None:
+                if cancel_event.is_set() and "Phase" not in info:
+                    return
+                if info.get("Phase") == "PointDone":
+                    lifecycle.record_point_completed(int(info["PointIndex"]))
+                    self.emit("sensitivity_point", request_id, {
+                        "job_id": request_id,
+                        "row_id": row_ids.get(info.get("ParameterName"), ""),
+                        "point_index": info.get("PointIndex"),
+                        "total_points": info.get("TotalPoints"),
+                        "parameter": info.get("ParameterName"),
+                        "algorithm": info.get("Algorithm"),
+                        "value": info.get("ParameterValue"),
+                        "status": info.get("Status"),
+                        "best_score": info.get("BestScore"),
+                        "mean_score": info.get("MeanScore"),
+                        "std_score": info.get("StdScore"),
+                        "feasible_pct": info.get("FeasiblePct"),
+                        "elapsed_seconds": info.get("ElapsedSeconds"),
+                        "error": str(info.get("Error", ""))[:1000],
+                    })
+                else:
+                    self.emit("sensitivity_progress", request_id, {
+                        "job_id": request_id,
+                        "progress": info,
+                        "points_done": lifecycle.snapshot()["points_done"],
+                        "total_points": validated["total_points"],
+                        "cancel_requested": cancel_event.is_set(),
+                    })
+
+            batch = run_batch_sweep(
+                problem,
+                base_config,
+                rows=rows,
+                n_runs=validated["n_runs"],
+                experiment_seed=validated["experiment_seed"],
+                progress_callback=progress,
+                cancel_callback=cancel_event.is_set,
+            )
+            if self._file_digest(inp_path) != loaded_digest:
+                raise ProtocolError("The INP file changed during sensitivity analysis; reload the network.")
+            final_status = lifecycle.finish(batch.points_done)
+            response = self._sensitivity_result_payload(request_id, batch, row_ids)
+            response["status"] = final_status
+            response["job"] = lifecycle.snapshot()
+            self.emit("sensitivity_completed", request_id, response)
+        except Exception as exc:
+            snapshot = lifecycle.snapshot()
+            if snapshot["status"] not in {"completed", "cancelled", "failed"}:
+                lifecycle.fail(str(exc), snapshot["points_done"])
+            self.emit("sensitivity_completed", request_id, {
+                "operation": "sensitivity_completed",
+                "job_id": request_id,
+                "status": "failed",
+                "cancelled": False,
+                "points_done": lifecycle.snapshot()["points_done"],
+                "total_points": validated["total_points"],
+                "error": str(exc)[:MAX_ERROR_CHARS],
+                "job": lifecycle.snapshot(),
+                "points": self._sensitivity_result_payload(
+                    request_id, batch, {
+                        row["parameter"]: row["row_id"]
+                        for row in validated["plan_rows"]
+                    }
+                )["points"] if batch is not None else [],
+            })
+        finally:
+            with self._state_lock:
+                if self._active_request_id == request_id:
+                    self._active_request_id = None
+                    self._cancel_event = None
+                    self._worker = None
+                    self._sensitivity_job = None
 
     def _run_optimization(self, request_id: str, payload: dict,
                           cancel_event: threading.Event) -> None:
@@ -1887,6 +2138,62 @@ class Adapter:
                     else "SENSITIVITY_VALIDATION_FAILED"
                 )
                 self._error(request_id, code, str(exc))
+            return
+
+        if kind == "start_sensitivity_batch":
+            try:
+                from wds_optimizer.desktop_sensitivity import validate_sensitivity_plan_payload
+                validated = validate_sensitivity_plan_payload(payload)
+                total_points = validated["total_points"]
+                if total_points > 10_000:
+                    raise ProtocolError("Sensitivity batch exceeds the 10,000-point desktop limit.")
+                from wds_optimizer.desktop_sensitivity_job import SensitivityJobLifecycle
+                lifecycle = SensitivityJobLifecycle(request_id, total_points)
+            except (TypeError, ValueError, ProtocolError) as exc:
+                self._error(request_id, "INVALID_SENSITIVITY_PLAN", str(exc))
+                return
+            with self._state_lock:
+                if self._active_request_id is not None:
+                    self._error(request_id, "BUSY", "Another computational job is active.")
+                    return
+                self._active_request_id = request_id
+                self._cancel_event = threading.Event()
+                self._sensitivity_job = lifecycle
+                worker = threading.Thread(
+                    target=self._run_sensitivity_batch,
+                    args=(request_id, payload, validated, self._cancel_event, lifecycle),
+                    name=f"wds-sensitivity-{request_id[:8]}",
+                    daemon=True,
+                )
+                self._worker = worker
+                self.emit("accepted", request_id, {
+                    "operation": "start_sensitivity_batch",
+                    "job_id": request_id,
+                    "total_points": total_points,
+                })
+                worker.start()
+            return
+
+        if kind == "cancel_sensitivity_batch":
+            target_job_id = payload.get("target_job_id")
+            with self._state_lock:
+                lifecycle = self._sensitivity_job
+                cancel_event = self._cancel_event
+                if (
+                    lifecycle is not None
+                    and lifecycle.job_id == target_job_id
+                    and self._active_request_id == target_job_id
+                    and cancel_event is not None
+                ):
+                    changed = lifecycle.request_cancel()
+                    cancel_event.set()
+                    self.emit("ack", request_id, {
+                        "operation": "cancel_sensitivity_batch",
+                        "job_id": target_job_id,
+                        "cancel_requested": changed,
+                    })
+                else:
+                    self._error(request_id, "NOT_RUNNING", "No matching active sensitivity batch.")
             return
 
         if kind == "list_algorithms":

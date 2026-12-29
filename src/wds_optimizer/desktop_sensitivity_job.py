@@ -1,9 +1,4 @@
-"""Backend state contract for a future desktop sensitivity batch job.
-
-This module defines lifecycle transitions only. It deliberately does not
-start threads, execute a batch, or expose IPC start/cancel requests; those
-belong to M11.4 after the execution contract is finalized.
-"""
+"""Thread-safe lifecycle state for desktop sensitivity batch execution."""
 from __future__ import annotations
 
 import threading
@@ -21,12 +16,7 @@ _MAX_TOTAL_POINTS = 10_000
 
 
 class SensitivityJobLifecycle:
-    """Thread-safe state machine for one accepted sensitivity batch.
-
-    The state machine is intentionally independent from Adapter and the
-    scientific runner. M11.4 will own the active instance and connect its
-    transitions to actual batch execution and IPC events.
-    """
+    """Thread-safe state machine owned by one active desktop sensitivity batch."""
 
     def __init__(self, job_id: str, total_points: int) -> None:
         if (
@@ -72,6 +62,18 @@ class SensitivityJobLifecycle:
                 self._status = "cancelling"
                 return True
             return False
+
+    def record_point_completed(self, points_done: int) -> None:
+        """Advance the completed-point count monotonically during execution."""
+        with self._lock:
+            if self._status not in {"running", "cancelling"}:
+                raise ValueError(
+                    f"Cannot record progress for a sensitivity job in state {self._status!r}."
+                )
+            self._validate_points_done(points_done)
+            if points_done <= self._points_done:
+                raise ValueError("points_done must increase monotonically.")
+            self._points_done = points_done
 
     def finish(self, points_done: int) -> str:
         """Record normal completion or completion after a cancel request."""
