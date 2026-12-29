@@ -35,6 +35,7 @@ SUPPORTED_REQUESTS = {
     "rename_history_item", "delete_history_item", "open_history_result",
     "export_history_snapshot", "import_history_snapshot", "export_result",
     "export_report", "get_report_capability",
+    "list_sensitivity_parameters", "validate_sensitivity_plan",
 }
 
 
@@ -1850,6 +1851,37 @@ class Adapter:
                 self._algorithm_manager_catalog(request_id)
             except Exception as exc:
                 self._error(request_id, "MANAGER_CATALOG_FAILED", str(exc))
+            return
+
+        if kind in {"list_sensitivity_parameters", "validate_sensitivity_plan"}:
+            with self._state_lock:
+                if self._active_request_id is not None:
+                    self._error(
+                        request_id, "BUSY",
+                        "Sensitivity catalogue and plan validation are unavailable while a computational job is running.",
+                    )
+                    return
+            try:
+                from wds_optimizer.desktop_sensitivity import (
+                    build_sensitivity_catalogue_payload,
+                    validate_sensitivity_plan_payload,
+                )
+                if kind == "list_sensitivity_parameters":
+                    response = build_sensitivity_catalogue_payload()
+                    response["operation"] = "sensitivity_catalogue"
+                else:
+                    response = validate_sensitivity_plan_payload(payload)
+                    response["operation"] = "sensitivity_plan_validation"
+                self.emit("result", request_id, response)
+            except ValueError as exc:
+                self._error(request_id, "INVALID_SENSITIVITY_PLAN", str(exc))
+            except Exception as exc:
+                code = (
+                    "SENSITIVITY_CATALOG_FAILED"
+                    if kind == "list_sensitivity_parameters"
+                    else "SENSITIVITY_VALIDATION_FAILED"
+                )
+                self._error(request_id, code, str(exc))
             return
 
         if kind == "list_algorithms":

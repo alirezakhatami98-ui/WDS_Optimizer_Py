@@ -1,6 +1,6 @@
 # M11 — Sensitivity & Advanced Analysis (Desktop)
 
-**Status:** M11.1 architecture and repository audit complete; implementation not started  
+**Status:** M11.1 complete; M11.2 plan/IPC contract implementation in progress  
 **Branch:** `feature/tauri-python-m11-sensitivity-analysis`  
 **Baseline:** `298d72f7388208eaa792ebcc45eee7266ff36b81`  
 **Scope:** Desktop migration of the existing algorithm-parameter sensitivity workflow. This is an engineering milestone, not a release milestone.
@@ -226,12 +226,18 @@ No cloud service, telemetry, automatic package installation, or network dependen
 - [x] Record architecture and compatibility decisions.
 
 ### M11.2 — Plan Model & IPC Contract
-- Define versioned JSON request/event/result schemas.
-- Add Python adapter request validation and sensitivity job state.
-- Add dynamic parameter-catalogue retrieval for the desktop UI.
-- Add plan validation and request-size/point-count safeguards.
-- Add protocol and malformed-request tests.
+**Status: In progress — catalogue and plan-preflight contract implemented; execution lifecycle remains M11.4.**
+
+- [x] Define versioned JSON catalogue and plan-validation request/response contracts.
+- [x] Add Python adapter request dispatch for catalogue retrieval and plan preflight.
+- [x] Add dynamic parameter-catalogue retrieval from the active Python algorithm registry.
+- [x] Validate row identity, selected algorithms, parameter ownership, exact value types, bounds, choices, duplicates, run count, seed, and stale catalogue revisions.
+- [x] Return point count and estimated optimizer-run count without starting scientific work.
+- [ ] Add the dedicated sensitivity execution/cancellation job state with M11.4; no batch execution is exposed by M11.2.
+- [ ] Add protocol and malformed-request adapter tests.
 - No full batch UI yet.
+
+**M11.2 contract details:** request types are `list_sensitivity_parameters` and `validate_sensitivity_plan`. Both use the existing IPC envelope protocol v1; the sensitivity payload itself carries `contract_version: 1`. Catalogue responses include a SHA-256 `catalogue_revision`, canonical parameter keys, type/bounds/choices/defaults, active algorithm IDs, and explicit input limits. Validation requests must echo the catalogue revision, so a registry change between catalogue retrieval and preflight fails closed. The preflight response includes enabled row count, total point count, and estimated optimizer-run count. It does not launch a batch or mutate the active optimization configuration.
 
 ### M11.3 — Sensitivity Plan UI
 - Add a dedicated Sensitivity Analysis Dockview panel.
