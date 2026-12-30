@@ -712,3 +712,48 @@ def test_batch_ga_sweeps_reach_real_api_v2_execution():
     assert base_config.GA.Pc == base_pc
     assert base_config.GA.Pm == base_pm
     assert base_config.extra == base_extra
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "parameter", "base_value", "sweep_value"),
+    [
+        ("GA", "ga_pc", 0.8, 0.45),
+        ("PSO", "pso_w", 0.7, 0.95),
+        ("DE", "de_f", 0.5, 0.75),
+        ("SADE", "sade_fmin", 0.1, 0.2),
+    ],
+)
+def test_batch_mapped_parameters_reach_each_builtin_api_v2(
+    monkeypatch, algorithm, parameter, base_value, sweep_value,
+):
+    """Exercise the real batch -> experiment -> API-v2 -> algorithm path."""
+    import wds_optimizer.experiments.runner as experiment_runner
+
+    observed = []
+    original_builder = experiment_runner._build_api_v2_config
+
+    def capture_api_config(meta, config, seed):
+        api_config = original_builder(meta, config, seed)
+        if meta["short_id"] == algorithm:
+            observed.append(api_config.params[parameter])
+        return api_config
+
+    monkeypatch.setattr(
+        experiment_runner, "_build_api_v2_config", capture_api_config
+    )
+    base_config = _cfg()
+    base_config.extra[algorithm] = {parameter: base_value}
+
+    result = run_batch_sweep(
+        _problem(),
+        base_config,
+        rows=[PlanRow(f"{algorithm}.{parameter}", algorithm, [sweep_value])],
+        n_runs=1,
+        experiment_seed=42,
+    )
+
+    assert observed == [sweep_value]
+    assert result.total_points == 1
+    assert result.points_done == 1
+    assert result.params[0].points[0].status not in {"Failed", "NotStarted"}
+    assert base_config.extra[algorithm][parameter] == base_value
