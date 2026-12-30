@@ -471,12 +471,13 @@ def test_sample_plugin_runs_unchanged_in_sandbox(
         assert result.status == "loaded", result.error
         run = ALGORITHM_REGISTRY["MyRandomSearch"]["run"]
         assert getattr(run, "_wds_sandboxed", False)
+        config.extra["MyRandomSearch"] = {"my_iters": 7}
         meta = {}
         score, pos, conv, feasible = run(problem, config, meta=meta)
         idx = index_of(problem, pos)
         exp_cost, _, _ = fake_evaluate(idx.reshape(-1, 1), problem, {})
         assert score == pytest.approx(float(exp_cost[0]))
-        assert meta["nfe"] == config.NS * config.MaxGen
+        assert meta["nfe"] == 7 * config.MaxGen
     finally:
         plugins_mod._reset_for_tests()
 
