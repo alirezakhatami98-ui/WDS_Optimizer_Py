@@ -59,6 +59,7 @@ def test_apply_maps_to_family_field():
     p = {"key": "ga_pc", "maps_to": ("GA", "Pc")}
     _apply_param_to_config(cfg, "GA", p, 0.55)
     assert cfg.GA.Pc == 0.55
+    assert cfg.extra["GA"]["ga_pc"] == 0.55
 
 
 def test_apply_maps_to_api_v2_dotted_path():
@@ -66,6 +67,7 @@ def test_apply_maps_to_api_v2_dotted_path():
     p = {"key": "ga_tournament_size", "maps_to": "GA.TournamentSize"}
     _apply_param_to_config(cfg, "GA", p, 5)
     assert cfg.GA.TournamentSize == 5
+    assert cfg.extra["GA"]["ga_tournament_size"] == 5
 
 
 def test_apply_stores_in_extra_when_no_maps_to():
@@ -147,3 +149,42 @@ def test_build_base_cfg_only_selected_algorithms(fake_state):
     assert cfg.GA.Pc == 0.55
     # cfg.SADE.Fmin should remain the class default (0.1), not 0.99.
     assert cfg.SADE.Fmin == 0.1
+
+@pytest.mark.parametrize("short_id", ["GA", "PSO", "DE", "SADE"])
+def test_all_builtin_api_v2_parameters_are_synchronized(short_id):
+    """Every built-in maps_to value reaches the API-v2 parameter source."""
+    from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
+    from wds_optimizer.experiments.runner import _build_api_v2_config
+
+    cfg = build_algorithm_config(NS=10, MaxGen=10)
+    meta = ALGORITHM_REGISTRY[short_id]["meta"]
+    expected = {}
+
+    for param_meta in meta["params"]:
+        default = param_meta["default"]
+        kind = param_meta["type"]
+        if kind == "bool":
+            value = not default
+        elif kind == "choice":
+            value = next(
+                choice for choice in param_meta["choices"] if choice != default
+            )
+        elif kind == "int":
+            value = min(
+                param_meta.get("max", default + 1),
+                max(param_meta.get("min", default - 1), default + 1),
+            )
+        elif kind == "float":
+            value = min(
+                param_meta.get("max", default + 0.1),
+                max(param_meta.get("min", default - 0.1), default + 0.1),
+            )
+        else:
+            value = default
+
+        _apply_param_to_config(cfg, short_id, param_meta, value)
+        expected[param_meta["key"]] = value
+
+    assert cfg.extra[short_id] == expected
+    api_config = _build_api_v2_config(meta, cfg, seed=123)
+    assert api_config.params == expected
