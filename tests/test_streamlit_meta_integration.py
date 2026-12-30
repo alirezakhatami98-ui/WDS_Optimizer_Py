@@ -187,4 +187,6 @@ def test_all_builtin_api_v2_parameters_are_synchronized(short_id):
 
     assert cfg.extra[short_id] == expected
     api_config = _build_api_v2_config(meta, cfg, seed=123)
-    assert api_config.params == expected
+    # API v2 exposes an immutable Mapping, not a dict. Compare its
+    # contents explicitly rather than relying on cross-type equality.
+    assert dict(api_config.params) == expected
