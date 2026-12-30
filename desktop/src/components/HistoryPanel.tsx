@@ -195,13 +195,15 @@ export default function HistoryPanel() {
       } else if (message.type === "report_capability" && message.request_id === reportCapabilityRequestRef.current) {
         reportCapabilityRequestRef.current = null;
         setReportAvailable(message.payload.available === true);
-      } else if ((message.type === "result_exported" || message.type === "report_exported") && message.request_id === exportRequestRef.current) {
+      } else if ((message.type === "result_exported" || message.type === "report_exported" || message.type === "sensitivity_report_exported") && message.request_id === exportRequestRef.current) {
         exportRequestRef.current = null;
         setExportBusy(false);
         setError(null);
         setNotice(message.type === "report_exported"
           ? `ZIP report exported: ${String(message.payload.file_name ?? "file")}`
-          : `${String(message.payload.format ?? "File").toUpperCase()} exported: ${String(message.payload.file_name ?? "file")}`);
+          : message.type === "sensitivity_report_exported"
+            ? `Sensitivity ${String(message.payload.format ?? "report")} exported: ${String(message.payload.file_name ?? "file")}`
+            : `${String(message.payload.format ?? "File").toUpperCase()} exported: ${String(message.payload.file_name ?? "file")}`);
       } else if (message.type === "history_snapshot_imported" && message.request_id === snapshotRequestRef.current) {
         snapshotRequestRef.current = null;
         setSnapshotBusy(false);
@@ -438,6 +440,38 @@ export default function HistoryPanel() {
     }
   };
 
+  const exportSensitivityBatch = async (
+    entry: SensitivityHistoryArchive,
+    format: "csv" | "markdown",
+  ) => {
+    if (!connected || exportBusy) return;
+    const safeName = entry.name.replace(/[<>:"\\/|?*]/g, "-").trim().slice(0, 100) || "sensitivity-batch";
+    const extension = format === "markdown" ? "md" : "csv";
+    try {
+      const destination = await saveDialog({
+        title: format === "markdown" ? "Export sensitivity Markdown report" : "Export sensitivity CSV data",
+        defaultPath: `${safeName}.${extension}`,
+        filters: [{ name: format === "markdown" ? "Markdown report" : "CSV data", extensions: [extension] }],
+      });
+      if (!destination) return;
+      const requestId = crypto.randomUUID();
+      exportRequestRef.current = requestId;
+      setExportBusy(true);
+      setError(null);
+      setNotice(null);
+      await sendAdapterMessage("export_sensitivity_batch", {
+        batch_id: entry.id,
+        format,
+        path: destination,
+        overwrite_confirmed: true,
+      }, requestId);
+    } catch (reason) {
+      exportRequestRef.current = null;
+      setExportBusy(false);
+      setError(reason instanceof Error ? reason.message : "Could not export sensitivity batch report.");
+    }
+  };
+
   const renameItem = async (entry: HistoryEntry) => {
     const id = entry.id;
     const name = renameValue.trim();
@@ -575,6 +609,12 @@ export default function HistoryPanel() {
             </details>}</div>
             {archive.has_more_points && <button type="button" className="history-load-more" disabled={batchPointsLoading}
               onClick={() => void loadMoreBatchPoints(archive)}>{batchPointsLoading ? "Loading points…" : "Load more points"}</button>}
+            <div className="history-export-actions">
+              <button type="button" onClick={() => void exportSensitivityBatch(archive, "markdown")}
+                disabled={exportBusy || !connected}>{exportBusy ? "Exporting…" : "Export report · Markdown"}</button>
+              <button type="button" onClick={() => void exportSensitivityBatch(archive, "csv")}
+                disabled={exportBusy || !connected}>Export data · CSV</button>
+            </div>
             <h4>Source input fingerprints</h4>
             {(["inp", "diameter", "cost"] as const).map(key => <div className="history-fingerprint" key={key}>
               <span>{key === "inp" ? "INP" : key === "diameter" ? "Diameter" : "Cost"}</span>

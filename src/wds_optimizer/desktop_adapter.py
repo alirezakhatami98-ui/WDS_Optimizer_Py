@@ -36,6 +36,7 @@ SUPPORTED_REQUESTS = {
     "rename_history_item", "delete_history_item", "open_history_result",
     "export_history_snapshot", "import_history_snapshot", "export_result",
     "export_report", "get_report_capability", "list_sensitivity_batch_points",
+    "export_sensitivity_batch",
     "list_sensitivity_parameters", "validate_sensitivity_plan",
     "start_sensitivity_batch", "cancel_sensitivity_batch",
 }
@@ -609,7 +610,7 @@ def _atomic_save_export(
     if len(destination) > 4096:
         raise ProtocolError("The selected export path is too long.")
     path = Path(destination).expanduser().resolve()
-    if expected_suffix not in {".csv", ".xlsx", ".zip"}:
+    if expected_suffix not in {".csv", ".xlsx", ".zip", ".md"}:
         raise ProtocolError("Unsupported export file type.")
     if path.suffix.casefold() != expected_suffix:
         raise ProtocolError(f"Choose a destination ending in {expected_suffix}.")
@@ -2245,6 +2246,52 @@ class Adapter:
                 self.emit("report_exported", request_id, {
                     "file_name": saved.name, "archive_id": archive_id,
                 })
+            elif kind == "export_sensitivity_batch":
+                from wds_optimizer.persistence.desktop_sensitivity_archive import (
+                    SensitivityBatchArchiveStore,
+                )
+                from wds_optimizer.reporting.desktop_sensitivity import (
+                    desktop_batch_report_csv, desktop_batch_report_markdown,
+                )
+                batch_id = payload.get("batch_id")
+                if not isinstance(batch_id, str) or not batch_id or len(batch_id) > 128:
+                    raise ProtocolError("batch_id must be a valid sensitivity history identifier.")
+                export_format = payload.get("format")
+                suffix_by_format = {"csv": ".csv", "markdown": ".md"}
+                if export_format not in suffix_by_format:
+                    raise ProtocolError("Sensitivity export format must be 'csv' or 'markdown'.")
+                overwrite_confirmed = payload.get("overwrite_confirmed")
+                if not isinstance(overwrite_confirmed, bool):
+                    raise ProtocolError("overwrite_confirmed must be a boolean from the native save dialog.")
+                sensitivity_store = SensitivityBatchArchiveStore(store.database_path)
+                archive = sensitivity_store.get_batch(batch_id)
+                total_points = archive.get("total_points")
+                if type(total_points) is not int or not 1 <= total_points <= 10000:
+                    raise ProtocolError("Stored sensitivity batch has an invalid point count.")
+                points = []
+                page_size = 500
+                for offset in range(0, total_points, page_size):
+                    page = sensitivity_store.list_points(
+                        batch_id, limit=min(page_size, total_points - offset), offset=offset,
+                    )
+                    if not page:
+                        raise ProtocolError("Sensitivity batch archive is incomplete; export was cancelled.")
+                    points.extend(page)
+                if len(points) != total_points:
+                    raise ProtocolError("Sensitivity batch archive point count is inconsistent.")
+                data = (
+                    desktop_batch_report_csv(archive, points)
+                    if export_format == "csv"
+                    else desktop_batch_report_markdown(archive, points).encode("utf-8")
+                )
+                saved = _atomic_save_export(
+                    data, payload.get("path"), suffix_by_format[export_format],
+                    overwrite_confirmed=overwrite_confirmed,
+                )
+                self.emit("sensitivity_report_exported", request_id, {
+                    "batch_id": batch_id, "format": export_format,
+                    "file_name": saved.name, "point_count": total_points,
+                })
             elif kind == "export_history_snapshot":
                 from wds_optimizer.persistence.desktop_archive import (
                     portable_snapshot_from_archive, save_portable_snapshot,
@@ -2333,6 +2380,7 @@ class Adapter:
             "rename_history_item", "delete_history_item", "open_history_result",
             "export_history_snapshot", "import_history_snapshot", "export_result",
             "export_report", "list_sensitivity_batch_points",
+            "export_sensitivity_batch",
         }:
             self._dispatch_history(request_id, kind, payload)
             return

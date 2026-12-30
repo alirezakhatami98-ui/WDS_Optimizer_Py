@@ -51,7 +51,7 @@ def test_decode_rejects_unknown_request_type():
 
 
 def test_decode_accepts_portable_snapshot_requests():
-    for request_type in ("export_history_snapshot", "import_history_snapshot", "export_result", "export_report", "get_report_capability", "start_sensitivity_batch", "cancel_sensitivity_batch", "list_sensitivity_batch_points"):
+    for request_type in ("export_history_snapshot", "import_history_snapshot", "export_result", "export_report", "export_sensitivity_batch", "get_report_capability", "start_sensitivity_batch", "cancel_sensitivity_batch", "list_sensitivity_batch_points"):
         decoded = decode_frame(json.dumps(envelope(type=request_type)).encode())
         assert decoded["type"] == request_type
 
