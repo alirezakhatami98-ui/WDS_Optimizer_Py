@@ -5,6 +5,12 @@ import io
 
 import pytest
 
+from wds_optimizer.desktop_adapter import Adapter
+from wds_optimizer.persistence.desktop_archive import DesktopArchiveStore
+from wds_optimizer.persistence.desktop_sensitivity_archive import (
+    SENSITIVITY_BATCH_SCHEMA_VERSION, SensitivityBatchArchiveStore,
+)
+
 from wds_optimizer.reporting.desktop_sensitivity import (
     batch_from_desktop_archive,
     desktop_batch_report_csv,
@@ -108,3 +114,103 @@ def test_invalid_archive_is_rejected(mutate, message):
     mutate(archive, points)
     with pytest.raises(ValueError, match=message):
         batch_from_desktop_archive(archive, points)
+
+
+
+@pytest.mark.parametrize("export_format, suffix", [("csv", ".csv"), ("markdown", ".md")])
+def test_adapter_exports_complete_archived_batch(tmp_path, monkeypatch, export_format, suffix):
+    database = tmp_path / "history.sqlite3"
+    archive = _archive()
+    archive.update({
+        "batch_schema_version": SENSITIVITY_BATCH_SCHEMA_VERSION,
+        "input_fingerprints": {"inp": "a" * 64, "diameter": None, "cost": None},
+        "manifest": {
+            "manifest_schema_version": 1,
+            "contract_version": 1,
+            "catalogue_revision": "d" * 64,
+            "selected_algorithms": ["GA"],
+            "plan_rows": [{
+                "row_id": "row-1", "parameter": "GA.ga_pc",
+                "algorithm": "GA", "values": [0.2, 0.6, 1.0],
+            }],
+            "n_runs": 4,
+            "experiment_seed": 123,
+            "optimization": {"ns": 10, "max_gen": 5},
+        },
+        "points": [
+            {
+                **point,
+                "id": f"batch-001-point-{point['point_index']}",
+                "optimization_archive_id": None,
+            }
+            for point in _points()
+        ],
+    })
+    SensitivityBatchArchiveStore(str(database)).insert_batch(archive)
+    adapter = Adapter()
+    monkeypatch.setattr(adapter, "_archive_store", lambda: DesktopArchiveStore(database))
+    messages = []
+    adapter.emit = lambda kind, request_id, payload: messages.append((kind, request_id, payload))
+    destination = tmp_path / f"export{suffix}"
+
+    adapter._dispatch_history("export-1", "export_sensitivity_batch", {
+        "batch_id": "batch-001",
+        "format": export_format,
+        "path": str(destination),
+        "overwrite_confirmed": False,
+    })
+
+    assert messages[-1][0] == "sensitivity_report_exported"
+    assert messages[-1][1] == "export-1"
+    assert messages[-1][2]["point_count"] == 3
+    assert destination.exists()
+    if export_format == "csv":
+        assert destination.read_bytes().startswith(b"\\xef\\xbb\\xbf")
+    else:
+        text = destination.read_text(encoding="utf-8")
+        assert "Incomplete batch" in text
+        assert "worker failed" in text
+
+
+def test_adapter_rejects_unconfirmed_overwrite_for_sensitivity_export(tmp_path, monkeypatch):
+    from wds_optimizer.desktop_adapter import ProtocolError
+
+    destination = tmp_path / "existing.md"
+    destination.write_text("keep this", encoding="utf-8")
+    database = tmp_path / "history.sqlite3"
+    archive = _archive()
+    archive.update({
+        "batch_schema_version": SENSITIVITY_BATCH_SCHEMA_VERSION,
+        "input_fingerprints": {"inp": "a" * 64, "diameter": None, "cost": None},
+        "manifest": {
+            "manifest_schema_version": 1, "contract_version": 1,
+            "catalogue_revision": "d" * 64, "selected_algorithms": ["GA"],
+            "plan_rows": [{
+                "row_id": "row-1", "parameter": "GA.ga_pc",
+                "algorithm": "GA", "values": [0.2, 0.6, 1.0],
+            }],
+            "n_runs": 4, "experiment_seed": 123,
+            "optimization": {"ns": 10, "max_gen": 5},
+        },
+        "points": [
+            {
+                **point,
+                "id": f"batch-001-point-{point['point_index']}",
+                "optimization_archive_id": None,
+            }
+            for point in _points()
+        ],
+    })
+    SensitivityBatchArchiveStore(str(database)).insert_batch(archive)
+    adapter = Adapter()
+    monkeypatch.setattr(adapter, "_archive_store", lambda: DesktopArchiveStore(database))
+    messages = []
+    adapter.emit = lambda kind, request_id, payload: messages.append((kind, request_id, payload))
+
+    adapter._dispatch_history("export-2", "export_sensitivity_batch", {
+        "batch_id": "batch-001", "format": "markdown",
+        "path": str(destination), "overwrite_confirmed": False,
+    })
+
+    assert messages[-1][0] == "error"
+    assert destination.read_text(encoding="utf-8") == "keep this"
