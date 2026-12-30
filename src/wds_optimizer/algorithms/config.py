@@ -60,11 +60,13 @@ class AlgorithmConfig:
     DE: DEConfig = field(default_factory=DEConfig)
     SADE: SADEConfig = field(default_factory=SADEConfig)
     Parallel: ParallelConfig = field(default_factory=ParallelConfig)
-    # Plugin-only params: ``extra[short_id][param_key] = value``.
-    # Built-in algorithms map their params into the typed fields above
-    # (via ALGORITHM_META["params"][*]["maps_to"]); plugin algorithms
-    # whose params don't map to a typed field land here.  Algorithms
-    # read their own extra values as they wish.
+    # API v2 parameter values are mirrored here under
+    # extra[short_id][param_key], including built-in parameters with
+    # maps_to fields. This is intentional: API v2 resolves explicit extra
+    # values before falling back to the mapped typed field. Keeping both
+    # representations synchronized prevents UI and sweep overrides from
+    # being masked by stale values. Plugin parameters without maps_to also
+    # use this mapping.
     extra: dict[str, dict] = field(default_factory=dict)
     # Global constraint-handling policy for this run.
     # Must be a key of optimization.policies.CONSTRAINT_POLICIES.
