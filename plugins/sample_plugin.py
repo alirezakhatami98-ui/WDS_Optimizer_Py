@@ -113,16 +113,18 @@ def run(problem, config, *, progress_callback=None,
            if config.Seed is not None
            else np.random.default_rng())
 
-    NP = config.NS
+    # Read and validate the plugin-specific number of designs per generation.
+    my_iters = int(
+        config.extra.get("MyRandomSearch", {}).get("my_iters", 100)
+    )
+    if not 1 <= my_iters <= 10000:
+        raise ValueError("MyRandomSearch.my_iters must be between 1 and 10000")
+
+    NP = my_iters
     MaxGen = config.MaxGen
     NVar = len(problem["VariablePipes"])
     ND = len(problem["D"])
     policy = get_policy(config.constraint_policy)
-
-    # Read plugin params.
-    my_iters = int(
-        config.extra.get("MyRandomSearch", {}).get("my_iters", 100)
-    )
 
     cache = config.Cache if config.Cache is not None else {}
     n_evals = 0
