@@ -173,8 +173,6 @@ def test_adapter_exports_complete_archived_batch(tmp_path, monkeypatch, export_f
 
 
 def test_adapter_rejects_unconfirmed_overwrite_for_sensitivity_export(tmp_path, monkeypatch):
-    from wds_optimizer.desktop_adapter import ProtocolError
-
     destination = tmp_path / "existing.md"
     destination.write_text("keep this", encoding="utf-8")
     database = tmp_path / "history.sqlite3"
