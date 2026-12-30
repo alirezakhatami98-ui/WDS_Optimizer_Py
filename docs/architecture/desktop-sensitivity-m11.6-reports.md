@@ -106,3 +106,25 @@ unchanged.
 
 M11.6 does not add charts, PDF, ZIP bundles, per-run optimization snapshots,
 new statistical methods, or report editing. These require separate contracts.
+
+
+## Acceptance record
+
+Accepted on 2026-12-30 after local Windows validation.
+
+- Python regression group: 121 passed (`tests/test_desktop_sensitivity_reports.py`, `tests/test_desktop_sensitivity_archive.py`, `tests/test_desktop_adapter_protocol.py`, and `tests/test_sensitivity_batch.py`).
+- Desktop Results frontend tests: 24 passed.
+- Desktop Sensitivity frontend tests: 4 passed.
+- TypeScript project check and Vite production build: successful.
+- Tauri development application launch: successful.
+- Manual Windows acceptance: user-confirmed successful for the M11.6 report/export workflow.
+- GitHub Actions for implementation commit `ebdf8fe`: `lint` and `tests` both successful.
+
+The Vite build continues to report large JavaScript chunks (the main bundle is
+above 500 kB minified). This is a non-blocking frontend optimization item and
+does not invalidate the successful build or M11.6 acceptance.
+
+M11.6 is complete. M11.7 integration and stabilization remains a separate
+milestone; acceptance here does not imply that cross-milestone integration,
+full-suite regression, packaged-installer validation, or release readiness has
+already been established.
