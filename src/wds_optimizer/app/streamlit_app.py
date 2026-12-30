@@ -40,7 +40,9 @@ import plotly.graph_objects as go
 import streamlit as st
 import wntr
 
-from wds_optimizer.algorithms.config import build_algorithm_config
+from wds_optimizer.algorithms.config import (
+    build_algorithm_config, set_algorithm_parameter,
+)
 from wds_optimizer.algorithms.registry import (
     ALGORITHM_REGISTRY, list_algorithms,
 )
@@ -2926,42 +2928,8 @@ def _sync_sidebar_state(with_n_runs: bool = True):
 def _apply_param_to_config(
     cfg, short_id: str, param_meta: dict, value,
 ) -> None:
-    """Map a META param value onto the config object.
-
-    If the param declares ``maps_to``, set the corresponding field on
-    the family's dataclass (e.g. ``cfg.GA.Pc``).  Otherwise store the
-    value under ``cfg.extra[short_id][param_key]`` for the algorithm
-    to read as it likes (this is the plugin path).
-    """
-    maps_to = param_meta.get("maps_to")
-    if maps_to is not None:
-        if isinstance(maps_to, str):
-            parts = maps_to.split(".")
-            if len(parts) != 2 or not all(parts):
-                raise ValueError(
-                    f"META param {param_meta['key']!r} has invalid "
-                    f"maps_to value {maps_to!r}; expected 'Family.Field'."
-                )
-            family, field_name = parts
-        else:
-            try:
-                family, field_name = maps_to
-            except (TypeError, ValueError):
-                raise ValueError(
-                    f"META param {param_meta['key']!r} has invalid "
-                    f"maps_to value {maps_to!r}."
-                ) from None
-        family_cfg = getattr(cfg, family, None)
-        if family_cfg is None or not hasattr(family_cfg, field_name):
-            raise ValueError(
-                f"META param {param_meta['key']!r} maps to "
-                f"{family}.{field_name}, which does not exist on "
-                f"AlgorithmConfig.  This is a bug in the algorithm's "
-                f"ALGORITHM_META."
-            )
-        setattr(family_cfg, field_name, value)
-    else:
-        cfg.extra.setdefault(short_id, {})[param_meta["key"]] = value
+    """Apply one META parameter using the shared configuration mapper."""
+    set_algorithm_parameter(cfg, short_id, param_meta, value)
 
 
 def _build_base_cfg(selected_algos=None):

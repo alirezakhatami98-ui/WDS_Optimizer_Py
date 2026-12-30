@@ -16,7 +16,9 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
-from ..algorithms.config import AlgorithmConfig, build_algorithm_config
+from ..algorithms.config import (
+    AlgorithmConfig, build_algorithm_config, set_algorithm_parameter,
+)
 from ..experiments.runner import ExperimentResult, run_experiment
 from ..hydraulics.units import pressure_to_si, velocity_to_si
 from .config import build_sensitivity_parameters, normalize_param_name
@@ -123,34 +125,15 @@ def _apply_sensitivity_param(
             return
         from ..algorithms.registry import ALGORITHM_REGISTRY
         meta = ALGORITHM_REGISTRY[family]["meta"]
-        maps_to = None
-        for p in meta["params"]:
-            if p["key"] == param_key:
-                maps_to = p.get("maps_to")
-                break
-        if maps_to is not None:
-            if isinstance(maps_to, str):
-                path_parts = maps_to.split(".")
-            else:
-                path_parts = list(maps_to)
-            if len(path_parts) != 2:
-                raise ValueError(
-                    f"invalid maps_to path {maps_to!r} for sensitivity {key}"
-                )
-            fam_field, field_name = path_parts
-            fam_cfg = getattr(cfg, fam_field, None)
-            if fam_cfg is None or not hasattr(fam_cfg, field_name):
-                raise ValueError(
-                    f"cannot set {fam_field}.{field_name} for "
-                    f"sensitivity {key}: config field missing"
-                )
-            setattr(fam_cfg, field_name, value)
-            # API v2 resolves explicit values from cfg.extra before maps_to.
-            # Keep both representations synchronized so a sweep overrides
-            # any previously supplied desktop/UI parameter value.
-            cfg.extra.setdefault(family, {})[param_key] = value
-        else:
-            cfg.extra.setdefault(family, {})[param_key] = value
+        param_meta = next(
+            (item for item in meta["params"] if item["key"] == param_key),
+            None,
+        )
+        if param_meta is None:
+            raise ValueError(
+                f"unknown algorithm parameter {param_key!r} for {family!r}"
+            )
+        set_algorithm_parameter(cfg, family, param_meta, value)
         return
 
     raise ValueError(f"cannot apply sensitivity value for {key!r}")

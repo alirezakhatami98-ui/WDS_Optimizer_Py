@@ -590,3 +590,27 @@ optimization snapshots. It does not duplicate optimization snapshots,
 change the optimizer runner, or add cross-record cascade deletion. A future
 requirement for reopening full hydraulic run details must add an explicit
 per-point snapshot contract and size budget.
+
+
+### M11.5.5 — Shared algorithm parameter mapping
+
+A shared `set_algorithm_parameter` function now applies registry metadata to
+both representations consumed by API v2: the typed AlgorithmConfig family
+field declared by `maps_to`, and `extra[short_id][param_key]`. This avoids
+stale UI values in `extra` masking newer values assigned by a sensitivity
+sweep or another configuration path.
+
+The Streamlit parameter builder and sensitivity runner both delegate to this
+shared function. Plugin parameters without a `maps_to` field continue to be
+stored only in their namespaced `extra` mapping. No algorithm implementation,
+random-number sequence, evaluation, or scientific operator logic is changed.
+
+Automated coverage includes every registered parameter for GA, PSO, DE, and
+SADE at the API-v2 configuration boundary, plus real batch-to-experiment-to-
+API-v2 execution coverage for one mapped parameter per built-in algorithm.
+The existing real GA operator-diagnostics integration test remains the
+strongest end-to-end behavioural check for crossover and mutation.
+
+**Acceptance still requires local execution** of the focused Streamlit,
+sensitivity, and API-v2 regression suites, followed by manual checks of the
+four built-in algorithms in the Streamlit and Desktop workflows.

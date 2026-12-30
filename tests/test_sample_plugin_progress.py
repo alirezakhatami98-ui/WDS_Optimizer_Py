@@ -41,7 +41,7 @@ def test_random_search_reports_periodic_finite_infeasible_progress(monkeypatch):
         NS=1,
         MaxGen=500,
         constraint_policy="deb_prefers",
-        extra={},
+        extra={"MyRandomSearch": {"my_iters": 1}},
         Cache={},
     )
     problem = {
