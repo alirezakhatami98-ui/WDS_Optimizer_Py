@@ -75,7 +75,8 @@ def test_rebuild_preserves_typed_values_statuses_and_order():
     assert [point.status for point in batch.params[0].points] == [
         "Success", "NotStarted", "Failed",
     ]
-    assert batch.params[0].recommended_value == 0.2
+    # Only one point has a finite successful score; recommendation is intentionally withheld.
+    assert batch.params[0].recommended_value is None
 
 
 def test_markdown_discloses_cancelled_batch_and_point_errors():
@@ -165,7 +166,7 @@ def test_adapter_exports_complete_archived_batch(tmp_path, monkeypatch, export_f
     assert messages[-1][2]["point_count"] == 3
     assert destination.exists()
     if export_format == "csv":
-        assert destination.read_bytes().startswith(b"\\xef\\xbb\\xbf")
+        assert destination.read_bytes().startswith(b"\xef\xbb\xbf")
     else:
         text = destination.read_text(encoding="utf-8")
         assert "Incomplete batch" in text
