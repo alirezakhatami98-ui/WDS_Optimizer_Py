@@ -1,7 +1,7 @@
 """Configuration objects, matching buildAlgorithmConfig.m."""
 
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 
 @dataclass
@@ -76,3 +76,67 @@ class AlgorithmConfig:
 
 def build_algorithm_config(NS: int, MaxGen: int) -> AlgorithmConfig:
     return AlgorithmConfig(NS=NS, MaxGen=MaxGen)
+
+
+def set_algorithm_parameter(
+    config: AlgorithmConfig,
+    short_id: str,
+    param_meta: dict,
+    value: Any,
+) -> None:
+    """Apply one registry parameter to every config representation it uses.
+
+    API v2 resolves explicit values from config.extra before consulting
+    maps_to. Keep that value synchronized with the typed dataclass field
+    so UI, sensitivity, and other configuration paths cannot disagree.
+    """
+    key = param_meta.get("key")
+    if not isinstance(key, str) or not key:
+        raise ValueError("Algorithm parameter metadata must contain a non-empty key")
+
+    maps_to = param_meta.get("maps_to")
+    if maps_to is None:
+        family_values = config.extra.get(short_id)
+        if family_values is None:
+            family_values = {}
+            config.extra[short_id] = family_values
+        if not isinstance(family_values, dict):
+            raise ValueError(
+                f"Algorithm parameters for {short_id!r} must be a mapping"
+            )
+        family_values[key] = value
+        return
+
+    if isinstance(maps_to, str):
+        parts = maps_to.split(".")
+    else:
+        try:
+            parts = list(maps_to)
+        except TypeError:
+            parts = []
+
+    if len(parts) != 2 or not all(isinstance(part, str) and part for part in parts):
+        raise ValueError(
+            f"Parameter {key!r} has invalid maps_to value {maps_to!r}; "
+            "expected 'Family.Field'."
+        )
+
+    family, field_name = parts
+    family_config = getattr(config, family, None)
+    if family_config is None or not hasattr(family_config, field_name):
+        raise ValueError(
+            f"Parameter {key!r} maps to {family}.{field_name}, which does not "
+            "exist on AlgorithmConfig."
+        )
+
+    family_values = config.extra.get(short_id)
+    if family_values is not None and not isinstance(family_values, dict):
+        raise ValueError(
+            f"Algorithm parameters for {short_id!r} must be a mapping"
+        )
+
+    setattr(family_config, field_name, value)
+    if family_values is None:
+        family_values = {}
+        config.extra[short_id] = family_values
+    family_values[key] = value
