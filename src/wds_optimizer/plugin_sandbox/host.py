@@ -13,6 +13,7 @@ import math
 import os
 import queue
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -33,9 +34,22 @@ _WORKER_SCRIPT = Path(__file__).with_name("worker_main.py")
 _POLL_S = 0.05
 _ENV_ALLOWLIST = (
     "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
-    "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA",
     "LANG", "LC_ALL", "TZ",
 )
+# Point at the private run folder, not at the user's profile.
+_PROFILE_VARS = ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA")
+
+
+def _needs_user_site() -> bool:
+    """True when NumPy was installed with ``pip --user``; the worker then
+    needs the real profile location to import it."""
+    if getattr(sys, "frozen", False):
+        return False
+    try:
+        user_site = os.path.normcase(site.getusersitepackages())
+    except (AttributeError, OSError):
+        return False
+    return os.path.normcase(np.__file__).startswith(user_site + os.sep)
 
 
 # ---------------------------------------------------------------------
@@ -113,6 +127,11 @@ def _public_problem(problem: dict) -> dict:
 def _clean_env(workdir: str) -> dict:
     env = {k: os.environ[k] for k in _ENV_ALLOWLIST if k in os.environ}
     env["TEMP"] = env["TMP"] = env["TMPDIR"] = workdir
+    for name in _PROFILE_VARS:
+        if not _needs_user_site():
+            env[name] = workdir
+        elif name in os.environ:
+            env[name] = os.environ[name]
     env["PYTHONIOENCODING"] = "utf-8"
     return env
 
@@ -126,7 +145,10 @@ def _default_command() -> list[str]:
         script = (base / "wds_optimizer" / "plugin_sandbox"
                   / "worker_main.py")
         return [sys.executable, "--plugin-worker", str(script)]
-    return [sys.executable, "-E", str(_WORKER_SCRIPT)]
+    # -I: ignore PYTHON* variables, user site-packages and unsafe sys.path
+    # entries. -E only when NumPy itself lives in the user site.
+    isolation = "-E" if _needs_user_site() else "-I"
+    return [sys.executable, isolation, str(_WORKER_SCRIPT)]
 
 
 def _full_position(problem: dict, idx_col) -> np.ndarray:

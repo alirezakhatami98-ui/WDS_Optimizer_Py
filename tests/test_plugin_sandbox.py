@@ -1109,3 +1109,20 @@ def test_plugin_code_runs_only_after_the_process_lock(
                          limits=SandboxLimits(guard_enabled=False))
     assert seen == {"imported_before_lock": False}
     assert marker.exists()
+
+
+def test_worker_does_not_receive_the_user_profile_paths(tmp_path, monkeypatch):
+    for name in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path / "real-profile"))
+    monkeypatch.setattr(host_mod, "_needs_user_site", lambda: False)
+    env = host_mod._clean_env(str(tmp_path / "work"))
+    for name in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA"):
+        assert env[name] == str(tmp_path / "work")
+    assert "-I" in host_mod._default_command()
+
+
+def test_user_site_install_keeps_the_profile(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", "x")
+    monkeypatch.setattr(host_mod, "_needs_user_site", lambda: True)
+    assert host_mod._clean_env(str(tmp_path))["APPDATA"] == "x"
+    assert "-E" in host_mod._default_command()

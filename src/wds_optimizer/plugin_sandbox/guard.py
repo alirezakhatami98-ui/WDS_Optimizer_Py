@@ -19,7 +19,8 @@ import sys
 
 # Refused outright.
 _ALWAYS_BLOCKED = frozenset({
-    "subprocess.Popen", "os.system", "os.startfile",
+    "subprocess.Popen", "os.system", "os.startfile", "os.startfile/2",
+    "_winapi.CreateProcess",
     "os.exec", "os.fork", "os.forkpty", "os.posix_spawn", "os.spawn",
     "socket.connect", "socket.bind", "socket.sendto", "socket.sendmsg",
     "socket.getaddrinfo", "socket.gethostbyname",

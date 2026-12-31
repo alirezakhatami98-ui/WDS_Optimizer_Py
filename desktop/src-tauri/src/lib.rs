@@ -60,10 +60,9 @@ fn python_executable(root: &PathBuf) -> String {
 }
 
 fn adapter_launch_spec(app: &tauri::AppHandle) -> Result<LaunchSpec, String> {
-    let override_python = std::env::var("WDS_DESKTOP_PYTHON")
-        .ok()
-        .filter(|value| !value.trim().is_empty());
-    let use_source_runtime = override_python.is_some() || cfg!(debug_assertions);
+    // Release builds always run the bundled runtime: an environment variable
+    // must not be able to choose which program the application executes.
+    let use_source_runtime = cfg!(debug_assertions);
     let app_data = app
         .path()
         .app_data_dir()
@@ -77,7 +76,7 @@ fn adapter_launch_spec(app: &tauri::AppHandle) -> Result<LaunchSpec, String> {
     );
     if use_source_runtime {
         let root = repository_root()?;
-        let executable = override_python.unwrap_or_else(|| python_executable(&root));
+        let executable = python_executable(&root);
         let source = root.join("src");
         let python_path = match std::env::var_os("PYTHONPATH") {
             Some(existing) => {
