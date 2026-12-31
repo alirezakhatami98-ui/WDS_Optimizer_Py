@@ -1,0 +1,18 @@
+[package]
+name = "wds-process"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94"
+publish = false
+description = "Process containment and bounded shutdown for the desktop shell"
+
+# Kept free of Tauri so that its tests run as plain executables: binaries that
+# link the dialog plugin need a Common Controls v6 manifest to start on Windows.
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+] }

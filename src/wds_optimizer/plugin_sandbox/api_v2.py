@@ -143,7 +143,7 @@ def make_sandboxed_api_v2_run(
                 if message == "hello":
                     if set(header) != {"t"}:
                         raise SandboxProtocolError("malformed worker hello")
-                    session.lock_children()
+                    session.release_after_hello()
                     continue
 
                 if message == "evaluate_v2":
@@ -381,7 +381,7 @@ def inspect_sandboxed_api_v2_plugin(
                 raise SandboxCrash(session.crash_message())
             message = header.get("t")
             if message == "hello":
-                session.lock_children()
+                session.release_after_hello()
                 continue
             if message == "inspect_v2_result":
                 info = loads_model(blob, max_bytes=active_limits.max_frame_bytes)

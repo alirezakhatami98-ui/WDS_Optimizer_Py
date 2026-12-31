@@ -2604,6 +2604,12 @@ class Adapter:
 
 
 def main() -> int:
+    try:
+        from wds_optimizer.plugin_sandbox.workdirs import sweep_stale_workdirs
+
+        sweep_stale_workdirs()
+    except Exception:
+        traceback.print_exc(file=sys.stderr)  # cleanup must not block startup
     adapter = Adapter()
     try:
         return adapter.run()

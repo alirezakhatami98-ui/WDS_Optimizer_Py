@@ -7,7 +7,6 @@ candidate designs; it is never trusted to report a result.
 """
 from __future__ import annotations
 
-import collections
 import dataclasses
 import functools
 import math
@@ -26,7 +25,7 @@ import numpy as np
 
 from ..optimization.evaluate import evaluate_population
 from ..optimization.policies import get_policy
-from . import jobobject, protocol
+from . import jobobject, protocol, workdirs
 from .config import SandboxLimits
 from .consent import file_sha256
 
@@ -61,6 +60,16 @@ class SandboxProtocolError(SandboxError):
 
 class SandboxCrash(SandboxError):
     """The worker process died unexpectedly."""
+
+
+class SandboxContainmentError(SandboxError):
+    """Windows process limits could not be applied, so nothing was run."""
+
+
+def _containment_error(what: str, exc: BaseException):
+    return SandboxContainmentError(
+        f"Could not {what} ({exc}). The plugin was stopped because it cannot "
+        "run without Windows process limits.")
 
 
 class PluginRuntimeError(SandboxError):
@@ -234,7 +243,7 @@ class _WorkerSession:
                  warnings: list[str]):
         self.limits = limits
         self.warnings = warnings
-        self.workdir = tempfile.mkdtemp(prefix="wds_plugin_")
+        self.workdir = tempfile.mkdtemp(prefix=workdirs.current_prefix())
         self.stop = threading.Event()
         self.stderr_tail = bytearray()
         self.threads: list[threading.Thread] = []
@@ -255,8 +264,7 @@ class _WorkerSession:
                 self.job = jobobject.create_job(
                     memory_limit_bytes=limits.memory_limit_bytes)
             except Exception as exc:
-                self.job = None
-                self._no_limits(exc)
+                raise _containment_error("create a Job Object", exc) from exc
         popen_kwargs = dict(
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, cwd=self.workdir,
@@ -269,15 +277,19 @@ class _WorkerSession:
                 | (jobobject.CREATE_SUSPENDED if suspended else 0))
         self.proc = subprocess.Popen(cmd, **popen_kwargs)
 
+        # Fail closed: on any error the caller's close() kills the process,
+        # which is still suspended and has not run any code.
         if self.job is not None:
             try:
                 self.job.assign(self.proc.pid)
             except Exception as exc:
-                self.job.close()
-                self.job = None
-                self._no_limits(exc)
+                raise _containment_error(
+                    "add the worker to its Job Object", exc) from exc
         if suspended:
-            jobobject.resume_process(self.proc.pid)  # even without a job
+            try:
+                jobobject.resume_process(self.proc.pid)
+            except Exception as exc:
+                raise _containment_error("resume the worker", exc) from exc
 
         for target, args in (
             (_stdout_reader, (self.proc.stdout, self.inbox, self.stop,
@@ -289,11 +301,6 @@ class _WorkerSession:
             t.start()
             self.threads.append(t)
 
-    def _no_limits(self, exc):
-        self.warnings.append(
-            f"process limits unavailable ({exc}); the plugin runs "
-            "without memory and child-process limits")
-
     def send(self, header, blob=b""):
         try:
             protocol.write_frame(self.proc.stdin, header, blob,
@@ -301,15 +308,20 @@ class _WorkerSession:
         except (BrokenPipeError, OSError, ValueError):
             pass  # the reader thread will report EOF
 
-    def lock_children(self):
-        """After the worker's hello: no process beyond those now alive."""
-        if self.job is None or self.job_locked:
-            return
-        self.job_locked = True
-        try:
-            self.job.limit_active_processes(self.job.active_processes())
-        except Exception as exc:
-            self.warnings.append(f"could not limit child processes ({exc})")
+    def release_after_hello(self):
+        """Lock the process count, then let the worker load plugin code.
+
+        The worker waits for ``start``, so no plugin statement runs before
+        the limit is in place.
+        """
+        if self.job is not None and not self.job_locked:
+            try:
+                self.job.limit_active_processes(self.job.active_processes())
+            except Exception as exc:
+                raise _containment_error(
+                    "limit the worker's child processes", exc) from exc
+            self.job_locked = True
+        self.send({"t": "start"})
 
     def memory_exceeded(self) -> bool:
         limit = self.limits.memory_limit_bytes
@@ -421,7 +433,7 @@ def inspect_plugin(plugin_path, *, limits: Optional[SandboxLimits] = None,
                 raise SandboxCrash(session.crash_message())
             msg = header.get("t")
             if msg == "hello":
-                session.lock_children()
+                session.release_after_hello()
             elif msg == "inspect_result":
                 run_info = header.get("run_info")
                 return {
@@ -589,7 +601,7 @@ def run_plugin_sandboxed(
             msg = header.get("t")
 
             if msg == "hello":
-                session.lock_children()
+                session.release_after_hello()
                 continue
 
             if msg == "evaluate":

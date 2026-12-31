@@ -12,6 +12,7 @@ from .config import SandboxLimits
 from .host import (
     PluginRuntimeError,
     SandboxCancelled,
+    SandboxContainmentError,
     SandboxCrash,
     SandboxError,
     SandboxLimitError,
@@ -28,6 +29,7 @@ __all__ = [
     "SandboxTimeout",
     "SandboxLimitError",
     "SandboxProtocolError",
+    "SandboxContainmentError",
     "SandboxCrash",
     "SandboxCancelled",
     "PluginRuntimeError",

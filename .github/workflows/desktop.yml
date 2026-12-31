@@ -60,7 +60,10 @@ jobs:
         run: cargo check --locked --all-targets
       - name: cargo test
         working-directory: desktop/src-tauri
-        run: cargo test --locked
+        env:
+          # Enables the test that drives the real adapter through the launcher.
+          WDS_TEST_PYTHON: python
+        run: cargo test --locked -p wds-process -- --nocapture
 
   packaged-sidecar:
     name: packaged Python sidecar smoke (Windows)

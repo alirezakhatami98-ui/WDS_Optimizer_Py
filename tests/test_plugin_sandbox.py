@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from wds_optimizer.plugin_sandbox.host import SandboxContainmentError
+
 from wds_optimizer import plugins as plugins_mod
 from wds_optimizer.algorithms.config import AlgorithmConfig
 from wds_optimizer.algorithms.registry import ALGORITHM_REGISTRY
@@ -586,16 +588,31 @@ def test_job_is_cleaned_up_after_failures(tmp_path, problem, config, fake_job):
     assert job.terminated and job.closed
 
 
-def test_job_assign_failure_degrades_with_warning(
-        tmp_path, problem, config, fake_job):
-    job = fake_job(fail_assign=True)
-    path = write_plugin(tmp_path, HONEST)
-    meta = {}
-    run_plugin_sandboxed(path, problem, config, meta=meta)
-    sb = meta["extra"]["sandbox"]
-    assert sb["process_limits"] == "none"
-    assert any("process limits unavailable" in w for w in sb["warnings"])
-    assert job.closed
+@pytest.mark.parametrize("failing", [
+    "create", "assign", "active_processes", "limit_active_processes"])
+def test_job_failure_stops_before_plugin_code_runs(
+        tmp_path, problem, config, fake_job, monkeypatch, failing):
+    """M12 D3: no Job Object limits means no plugin execution."""
+    def boom(*_a, **_k):
+        raise OSError("access denied (fake)")
+
+    job = fake_job()
+    if failing == "create":
+        monkeypatch.setattr(jobobject, "create_job", boom)
+    else:
+        monkeypatch.setattr(job, failing, boom)
+    marker = tmp_path / "imported.txt"
+    path = write_plugin(tmp_path, f"""
+    open(r"{marker}", "w").write("x")
+    def run(problem, config, **kw):
+        pass
+    """)
+    with pytest.raises(SandboxContainmentError, match="access denied"):
+        run_plugin_sandboxed(path, problem, config,
+                             limits=SandboxLimits(guard_enabled=False))
+    assert not marker.exists()
+    if failing != "create":
+        assert job.closed
 
 
 def test_memory_error_under_cap_is_reported_as_limit(
@@ -1072,3 +1089,23 @@ def test_restore_never_executes_unapproved_plugin_in_host(
     assert report.loaded == []
     assert len(report.pending) == 1
     assert "Probe" not in ALGORITHM_REGISTRY
+
+
+def test_plugin_code_runs_only_after_the_process_lock(
+        tmp_path, problem, config, fake_job, monkeypatch):
+    job = fake_job()
+    marker = tmp_path / "imported.txt"
+    seen = {}
+
+    def lock(n):
+        time.sleep(0.5)  # ample time for an unsynchronised worker to import
+        seen["imported_before_lock"] = marker.exists()
+
+    monkeypatch.setattr(job, "limit_active_processes", lock)
+    path = write_plugin(tmp_path, HONEST)
+    path.write_text(f'open(r"{marker}", "w").write("x")\n'
+                    + path.read_text(encoding="utf-8"), encoding="utf-8")
+    run_plugin_sandboxed(path, problem, config,
+                         limits=SandboxLimits(guard_enabled=False))
+    assert seen == {"imported_before_lock": False}
+    assert marker.exists()

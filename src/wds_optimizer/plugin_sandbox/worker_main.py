@@ -88,6 +88,14 @@ class _Channel:
         self.max_progress_bytes = 256 * 1024
         self.results: "queue.Queue" = queue.Queue()
         self.cancel = threading.Event()
+        self.started = threading.Event()
+        self.host_gone = False
+
+    def wait_for_start(self):
+        """Block until the host has applied its process limits."""
+        self.started.wait()
+        if self.host_gone:
+            raise _HostGone()
 
     def read_init(self):
         frame = proto.read_frame(self._in, max_bytes=self.max_bytes)
@@ -110,13 +118,18 @@ class _Channel:
                     break
                 header, blob = frame
                 kind = header.get("t")
-                if kind in ("result", "evaluation_v2"):
+                if kind == "start":
+                    self.started.set()
+                elif kind in ("result", "evaluation_v2"):
                     self.results.put((header, blob))
                 elif kind == "cancel":
                     self.cancel.set()
                     self.results.put(None)
         except Exception:
             pass
+        if not self.started.is_set():
+            self.host_gone = True
+            self.started.set()
         self.cancel.set()
         self.results.put(None)  # wakes a waiting evaluate()
 
@@ -364,9 +377,10 @@ def _run(chan: _Channel):
     chan.max_progress_bytes = int(
         limits.get("max_progress_bytes", chan.max_progress_bytes))
     chan.start_reader()
-    # Tell the host the process tree is up (before any plugin code runs)
-    # so it can lock the Job Object's active-process limit.
+    # Tell the host the process tree is up, then wait until it has locked
+    # the Job Object's active-process limit before loading plugin code.
     chan.send({"t": "hello"})
+    chan.wait_for_start()
 
     if init.get("mode") in ("api_v2", "inspect_v2"):
         # API v2 plugins may import only the public, data-only API modules.
