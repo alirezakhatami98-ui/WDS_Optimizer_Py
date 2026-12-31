@@ -1,0 +1,3 @@
+# Advisories accepted for a limited time. CI fails once "expires" has passed.
+# <id> <expires YYYY-MM-DD> <reason>
+CVE-2026-137940 2027-01-31 Pillow ImageMath crash. No fixed release yet (13.0.0 is newest); the app and its direct libraries do not use ImageMath.

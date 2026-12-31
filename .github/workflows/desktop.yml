@@ -77,7 +77,8 @@ jobs:
           cache: pip
       - name: Build sidecar
         run: |
-          python -m pip install -e ".[desktop-build]"
+          python -m pip install --require-hashes -r requirements/dev.lock
+          python -m pip install --no-deps -e .
           python -m PyInstaller --clean --noconfirm WDS_Desktop.spec --distpath desktop/python-runtime/dist --workpath build/pyinstaller-desktop
       - name: Adapter starts and shuts down
         shell: pwsh
