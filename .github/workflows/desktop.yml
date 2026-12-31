@@ -1,0 +1,89 @@
+# Windows CI for the Tauri desktop stack. The Python suite itself runs in
+# tests.yml (Ubuntu and Windows); this workflow covers what that one does not.
+name: desktop
+on:
+  push:
+    branches: [main, "feature/**", "fix/**", "ci/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  frontend-rust:
+    name: frontend and Rust (Windows, Rust ${{ matrix.rust }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # 1.94.0 is rust-version in Cargo.toml; keep the two equal.
+        rust: ["1.94.0", "stable"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Python package
+        run: python -m pip install -e .
+      - name: Install Rust
+        run: |
+          rustup toolchain install ${{ matrix.rust }} --profile minimal
+          rustup default ${{ matrix.rust }}
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Frontend tests
+        working-directory: desktop
+        run: |
+          npm run test:results
+          npm run test:sensitivity
+      - name: Frontend build
+        working-directory: desktop
+        run: npm run build
+      - name: Placeholder for the bundled runtime resource
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/python-runtime/dist/wds-python-runtime | Out-Null
+          New-Item -ItemType File -Force desktop/python-runtime/dist/wds-python-runtime/placeholder | Out-Null
+      - name: cargo check
+        working-directory: desktop/src-tauri
+        run: cargo check --locked --all-targets
+      - name: cargo test
+        working-directory: desktop/src-tauri
+        run: cargo test --locked
+
+  packaged-sidecar:
+    name: packaged Python sidecar smoke (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Build sidecar
+        run: |
+          python -m pip install -e ".[desktop-build]"
+          python -m PyInstaller --clean --noconfirm WDS_Desktop.spec --distpath desktop/python-runtime/dist --workpath build/pyinstaller-desktop
+      - name: Adapter starts and shuts down
+        shell: pwsh
+        run: |
+          $env:WDS_DESKTOP_DATA_DIR = Join-Path $env:RUNNER_TEMP "desktop-data"
+          $env:WDS_OPTIMIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP "plugin-data"
+          $msg = '{"protocol_version":1,"request_id":"ci","type":"shutdown","payload":{}}'
+          $out = $msg | ./desktop/python-runtime/dist/wds-python-runtime/wds-python-runtime.exe --desktop-adapter
+          if ($LASTEXITCODE -ne 0) { throw "adapter exited with $LASTEXITCODE" }
+          $out = $out -join "`n"
+          if ($out -notmatch '"type":"ready"') { throw "no ready message: $out" }
+          if ($out -notmatch '"shutting_down":true') { throw "no shutdown ack: $out" }

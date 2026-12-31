@@ -5,7 +5,7 @@ This directory contains the isolated Tauri 2 + React + TypeScript desktop protot
 ## Prerequisites (Windows)
 
 - Node.js 22.12 or newer.
-- Rust stable with the MSVC target.
+- Rust 1.94 or newer (the minimum is set by the locked Tauri plugin crates and checked in CI) with the MSVC target.
 - Microsoft C++ Build Tools with **Desktop development with C++**.
 - Microsoft Edge WebView2 Runtime.
 
