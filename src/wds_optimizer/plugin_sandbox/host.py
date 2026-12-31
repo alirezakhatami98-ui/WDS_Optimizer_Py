@@ -86,12 +86,6 @@ class SandboxCancelled(SandboxError):
 #  Helpers
 # ---------------------------------------------------------------------
 
-def sandbox_enabled() -> bool:
-    """On by default since M3; ``WDS_PLUGIN_SANDBOX=0`` turns it off."""
-    return os.environ.get("WDS_PLUGIN_SANDBOX", "1").strip().lower() \
-        not in ("0", "false", "off", "no")
-
-
 def _public_problem(problem: dict) -> dict:
     """Reduced problem for the plugin: no WNTR network, no handles."""
     out = {

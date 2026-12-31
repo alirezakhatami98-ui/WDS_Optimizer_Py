@@ -482,27 +482,26 @@ def test_sample_plugin_runs_unchanged_in_sandbox(
         plugins_mod._reset_for_tests()
 
 
-def test_sandbox_is_on_by_default_and_can_be_disabled(monkeypatch):
-    from wds_optimizer.plugin_sandbox import sandbox_enabled
-    monkeypatch.delenv("WDS_PLUGIN_SANDBOX", raising=False)
-    assert sandbox_enabled() is True
-    for off in ("0", "false", "OFF", "no"):
-        monkeypatch.setenv("WDS_PLUGIN_SANDBOX", off)
-        assert sandbox_enabled() is False
-    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "1")
-    assert sandbox_enabled() is True
-
-
-def test_legacy_in_process_loading_when_disabled(clean_plugins, monkeypatch):
-    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "0")
-    result = plugins_mod.load_plugin_from_file(
-        REPO / "plugins" / "sample_plugin.py")
+@pytest.mark.parametrize("value", ["0", "false", "OFF", "no"])
+def test_sandbox_cannot_be_disabled_by_environment(
+        clean_plugins, monkeypatch, tmp_path, value):
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", value)
+    monkeypatch.setenv("WDS_OPTIMIZER_DATA_DIR", str(tmp_path / "data"))
+    marker = tmp_path / "host_pid.txt"
+    path = write_plugin(tmp_path, f"""
+    import os
     try:
-        assert result.status == "loaded"
-        run = ALGORITHM_REGISTRY["MyRandomSearch"]["run"]
-        assert not getattr(run, "_wds_sandboxed", False)
-    finally:
-        plugins_mod._reset_for_tests()
+        open(r"{marker}", "w").write(str(os.getpid()))
+    except PermissionError:
+        pass
+    ALGORITHM_META = {{"short_id": "Probe"}}
+    def run(problem, config, **kw):
+        pass
+    """)
+    result = plugins_mod.load_plugin_from_file(path)
+    assert result.status == "pending"
+    assert "Probe" not in ALGORITHM_REGISTRY
+    assert not marker.exists()
 
 
 def test_wrapper_keeps_source_for_the_gui_viewer(tmp_path):
@@ -1044,3 +1043,32 @@ def test_cli_load_requires_approval_and_trust_command(
 
     assert cli.main(["plugins", "trust", str(src), "--yes"]) == 0
     assert "CliP" in ALGORITHM_REGISTRY
+
+
+def test_restore_never_executes_unapproved_plugin_in_host(
+        clean_plugins, monkeypatch, tmp_path):
+    """Regression (M12 F1): CLI/Streamlit restore with the old opt-out set."""
+    from wds_optimizer.plugin_manifest import register_plugin_source
+    monkeypatch.setenv("WDS_PLUGIN_SANDBOX", "0")
+    marker = tmp_path / "executed.txt"
+    path = write_plugin(tmp_path, f"""
+    try:
+        open(r"{marker}", "w").write("x")
+    except PermissionError:
+        pass
+    ALGORITHM_META = {{"short_id": "Probe"}}
+    def run(problem, config, *, evaluator, context):
+        pass
+    """)
+    register_plugin_source(
+        path,
+        metadata={"api_version": 2, "short_id": "Probe",
+                  "display_name": "Probe", "description": "d", "params": []},
+        sha256=plugins_mod.file_sha256(path))
+
+    report = plugins_mod.restore_registered_plugins()
+
+    assert not marker.exists()
+    assert report.loaded == []
+    assert len(report.pending) == 1
+    assert "Probe" not in ALGORITHM_REGISTRY

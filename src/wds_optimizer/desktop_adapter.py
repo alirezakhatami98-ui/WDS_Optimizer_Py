@@ -60,16 +60,7 @@ def _sensitivity_batch_failed(batch, point_summaries: list[dict]) -> bool:
 
 
 def _restore_desktop_plugins() -> list[str]:
-    """Restore desktop plugins only when process isolation is enabled."""
-    from wds_optimizer.plugin_sandbox import sandbox_enabled
-
-    if not sandbox_enabled():
-        return [
-            "Custom plugins were not restored because desktop execution "
-            "requires the Worker sandbox. Remove WDS_PLUGIN_SANDBOX=0 "
-            "from the environment and restart the desktop app."
-        ]
-
+    """Restore approved plugins; their code only ever runs in the Worker."""
     from wds_optimizer.plugins import restore_registered_plugins
 
     report = restore_registered_plugins(verbose=False)
@@ -89,7 +80,6 @@ def _validate_desktop_plugin_selection(algorithms: list[str]) -> None:
     from wds_optimizer.plugin_manifest import (
         get_registered_plugin, user_data_dir,
     )
-    from wds_optimizer.plugin_sandbox import sandbox_enabled
     from wds_optimizer.plugin_sandbox.consent import ConsentStore, file_sha256
     from wds_optimizer.plugins import plugins_enabled
 
@@ -97,12 +87,6 @@ def _validate_desktop_plugin_selection(algorithms: list[str]) -> None:
     custom_ids = [item for item in algorithms if item not in builtin_ids]
     if not custom_ids:
         return
-    if not sandbox_enabled():
-        raise ProtocolError(
-            "Custom algorithms cannot run in the desktop app because "
-            "Worker sandbox execution is disabled. Remove "
-            "WDS_PLUGIN_SANDBOX=0 and restart the app."
-        )
     if not plugins_enabled():
         raise ProtocolError(
             "Custom plugin loading is disabled. Enable custom plugins "
@@ -1091,7 +1075,6 @@ class Adapter:
             approve_registered_plugin, refresh_registered_plugin,
             remove_registered_plugin, revoke_registered_plugin,
         )
-        from wds_optimizer.plugin_sandbox import sandbox_enabled
 
         short_id = payload.get("id")
         expected_sha = payload.get("sha256")
@@ -1104,14 +1087,6 @@ class Adapter:
             self._error(
                 request_id, "INVALID_PLUGIN_REVISION",
                 "A custom algorithm ID and its full registered SHA-256 are required.",
-            )
-            return
-
-        if kind == "trust_registered_plugin" and not sandbox_enabled():
-            self._error(
-                request_id, "PLUGIN_SANDBOX_REQUIRED",
-                "Desktop trust approval requires Worker sandbox execution. "
-                "Remove WDS_PLUGIN_SANDBOX=0 and restart the app.",
             )
             return
 
@@ -1193,7 +1168,6 @@ class Adapter:
         from wds_optimizer.plugins import (
             get_plugin_short_ids, plugins_enabled,
         )
-        from wds_optimizer.plugin_sandbox import sandbox_enabled
         from wds_optimizer.plugin_sandbox.consent import (
             ConsentStore, file_sha256,
         )
@@ -1228,7 +1202,6 @@ class Adapter:
         consent = ConsentStore(user_data_dir())
         active_plugin_ids = get_plugin_short_ids()
         enabled = plugins_enabled()
-        worker_enabled = sandbox_enabled()
         for registered in registered_entries[:max_entries]:
             short_id = registered["short_id"]
             source = Path(registered["source_path"])
@@ -1252,12 +1225,6 @@ class Adapter:
                 elif type(snapshot.get("api_version", 1)) is not int or snapshot.get("api_version", 1) not in (1, 2):
                     status = "invalid"
                     error = "Registered metadata declares an unsupported API version."
-                elif not worker_enabled:
-                    status = "unavailable"
-                    error = (
-                        "Desktop custom algorithms require Worker sandbox "
-                        "execution; WDS_PLUGIN_SANDBOX=0 is not supported."
-                    )
                 elif not enabled:
                     status = "unavailable"
                     error = "Custom plugin loading is disabled."

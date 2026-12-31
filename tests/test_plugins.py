@@ -97,7 +97,7 @@ def test_plugins_disabled_via_env(monkeypatch):
 
 def test_load_valid_plugin(isolated_plugins):
     p = _write(isolated_plugins, "test_algo.py", VALID_PLUGIN)
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "loaded"
     assert result.short_id == "TestAlgo"
     assert "TestAlgo" in list_algorithms()
@@ -106,14 +106,14 @@ def test_load_valid_plugin(isolated_plugins):
 
 def test_syntax_error_returns_failed(isolated_plugins):
     p = _write(isolated_plugins, "bad.py", "def broken(:\n  pass\n")
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "failed"
     assert "Syntax error" in result.error
 
 
 def test_missing_meta_returns_failed(isolated_plugins):
     p = _write(isolated_plugins, "nom.py", "def run(): pass\n")
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "failed"
     assert "ALGORITHM_META" in result.error
 
@@ -126,7 +126,7 @@ def test_missing_run_returns_failed(isolated_plugins):
         "",
     )
     p = _write(isolated_plugins, "norun.py", src)
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "failed"
     assert "run" in result.error
 
@@ -134,7 +134,7 @@ def test_missing_run_returns_failed(isolated_plugins):
 def test_missing_api_version_returns_failed(isolated_plugins):
     src = VALID_PLUGIN.replace('"api_version": 1,', "")
     p = _write(isolated_plugins, "noapi.py", src)
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "failed"
     assert "api_version" in result.error
 
@@ -142,7 +142,7 @@ def test_missing_api_version_returns_failed(isolated_plugins):
 def test_wrong_api_version_skipped(isolated_plugins):
     src = VALID_PLUGIN.replace('"api_version": 1,', '"api_version": 99,')
     p = _write(isolated_plugins, "v99.py", src)
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "skipped"
     assert "api_version=99" in result.error
 
@@ -151,7 +151,7 @@ def test_short_id_collision_skipped(isolated_plugins):
     src = VALID_PLUGIN.replace('"short_id": "TestAlgo",',
                                 '"short_id": "GA",')
     p = _write(isolated_plugins, "collide.py", src)
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "skipped"
     assert "collides" in result.error
 
@@ -160,7 +160,7 @@ def test_maps_to_not_none_rejected(isolated_plugins):
     src = VALID_PLUGIN.replace('"maps_to": None,',
                                 '"maps_to": ("GA", "Pc"),')
     p = _write(isolated_plugins, "badmap.py", src)
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "failed"
     assert "maps_to" in result.error
 
@@ -173,7 +173,7 @@ def test_bad_run_signature_rejected(isolated_plugins):
         "def run(problem):\n    return 0.0, None, None, True",
     )
     p = _write(isolated_plugins, "badsig.py", src)
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "failed"
     assert "run()" in result.error
 
@@ -219,7 +219,7 @@ def test_discover_does_not_import_or_execute_legacy_files(
 
 def test_reset_for_tests(isolated_plugins):
     p = _write(isolated_plugins, "a.py", VALID_PLUGIN)
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "loaded"
     assert "TestAlgo" in ALGORITHM_REGISTRY
 

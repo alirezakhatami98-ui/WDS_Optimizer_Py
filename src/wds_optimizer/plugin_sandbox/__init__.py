@@ -20,7 +20,6 @@ from .host import (
     inspect_plugin,
     make_sandboxed_run,
     run_plugin_sandboxed,
-    sandbox_enabled,
 )
 
 __all__ = [
@@ -35,5 +34,4 @@ __all__ = [
     "run_plugin_sandboxed",
     "inspect_plugin",
     "make_sandboxed_run",
-    "sandbox_enabled",
 ]

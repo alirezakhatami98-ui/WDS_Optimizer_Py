@@ -85,7 +85,7 @@ The final result's best evaluation must come from the Host. A bounded Host-owned
 - A plugin's API version selects exactly one execution path; there is no silent fallback from v2 to v1.
 - The accepted API v2 metadata validator and `AlgorithmRegistry` are reused.
 - Plugin source is never imported in the Host when sandboxing is enabled.
-- `WDS_PLUGIN_SANDBOX=0` remains an explicit legacy/development opt-out and must be clearly separated from the default sandboxed path.
+- The former `WDS_PLUGIN_SANDBOX=0` opt-out was removed in M12; no in-process execution path exists.
 - P3 does not migrate GA, PSO, DE, or SADE; that remains B1.
 - P3 does not implement GUI dialogs or source editing; G1–G3 remain on hold.
 

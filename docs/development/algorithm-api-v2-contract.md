@@ -2229,7 +2229,7 @@ This section supersedes earlier roadmap status statements in this document. Hist
 | G2 | **COMPLETED** | Constraint Handling dialog for the three built-in policies; global experiment scope and existing configuration/runner semantics preserved. |
 | G3 | **COMPLETED** | Read-only source viewer, source search, original-path refresh, Worker re-inspection, SHA-256 change detection, validation diagnostics, and explicit approval of changed revisions. |
 
-P2 sandbox execution is enabled by default; `WDS_PLUGIN_SANDBOX=0` is the explicit opt-out. The sandbox is a defense-in-depth boundary, not a claim that arbitrary Python code is absolutely contained.
+Custom plugins always execute in the Worker sandbox. The former `WDS_PLUGIN_SANDBOX=0` opt-out was removed in M12 and the variable is ignored. The sandbox is a defense-in-depth boundary, not a claim that arbitrary Python code is absolutely contained.
 
 ### 19.2 Remaining Work Packages
 

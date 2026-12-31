@@ -78,7 +78,7 @@ def test_algo_label_builtin():
 def test_algo_label_plugin(isolated_plugins):
     p = isolated_plugins / "gui.py"
     p.write_text(VALID_PLUGIN, encoding="utf-8")
-    result = load_plugin_from_file(p)
+    result = load_plugin_from_file(p, trust=True)
     assert result.status == "loaded"
 
     label = _algo_display_label("GuiTestAlgo")

@@ -38,19 +38,15 @@ The explicit registration flow has two distinct operations:
   results; the Host evaluates every candidate itself.
 
 The Worker uses resource limits and a soft audit-hook guard. This is
-defense in depth, not a hard OS security boundary. Setting
-WDS_PLUGIN_SANDBOX=0 explicitly opts out of process isolation for legacy
-compatibility; it should not be used with untrusted plugins.
+defense in depth, not a hard OS security boundary. There is no in-process
+loading mode: the Host never imports plugin source.
 
 Malformed or failing plugins are reported without crashing the app.
 """
 from __future__ import annotations
 
-import importlib.util
-import inspect
 import os
 import sys
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -62,7 +58,7 @@ from .algorithms.registry import (
 )
 from .algorithm_api.metadata import validate_algorithm_metadata
 from .plugin_sandbox import (
-    SandboxError, make_sandboxed_run, sandbox_enabled,
+    SandboxError, make_sandboxed_run,
 )
 from .plugin_sandbox.api_v2 import (
     inspect_sandboxed_api_v2_plugin,
@@ -139,59 +135,8 @@ def last_report() -> PluginLoadReport:
 
 
 # ---------------------------------------------------------------------
-#  Import helper
-# ---------------------------------------------------------------------
-
-def _import_module_from_path(path: Path):
-    """Import a .py file as a fresh module.  Safe against name collisions."""
-    module_name = f"_wds_plugin_{path.stem}_{uuid.uuid4().hex[:8]}"
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load {path}: not a valid Python file")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    try:
-        spec.loader.exec_module(module)
-    except BaseException:
-        # Do not leave a half-initialised module in sys.modules.
-        sys.modules.pop(module_name, None)
-        raise
-    return module
-
-
-# ---------------------------------------------------------------------
 #  Validation helpers
 # ---------------------------------------------------------------------
-
-def _check_run_signature(run_callable) -> None:
-    """Raise ValueError if run() cannot accept the runner's kwargs."""
-    try:
-        sig = inspect.signature(run_callable)
-    except (ValueError, TypeError):
-        # Cannot introspect (e.g. C extension).  Trust the user.
-        return
-    params = sig.parameters
-    has_var_kw = any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-    )
-    positional = [
-        p for p in params.values()
-        if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
-                      inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    ]
-    if len(positional) < 2:
-        raise ValueError(
-            "run() must accept at least (problem, config) as the first "
-            "two positional arguments"
-        )
-    if not has_var_kw:
-        missing = [k for k in _REQUIRED_RUN_KWARGS if k not in params]
-        if missing:
-            raise ValueError(
-                f"run() is missing keyword arguments {missing}; add them "
-                f"or accept **kwargs"
-            )
-
 
 def _check_param_maps_to(meta: dict) -> None:
     """Plugins must not map params onto built-in family fields.
@@ -220,7 +165,7 @@ def _note(name: str, msg: str, verbose: bool) -> None:
 
 
 def _check_run_info(info: Optional[dict]) -> None:
-    """Same rules as ``_check_run_signature``, from the worker's report."""
+    """Validate the legacy run() signature from the worker's report."""
     if not info or not info.get("introspectable", False):
         return  # cannot introspect: trust the user
     if int(info.get("positional", 0)) < 2:
@@ -255,43 +200,6 @@ def _check_run_info_v2(info: Optional[dict]) -> None:
         name for name in ("evaluator", "context")
         if name not in names or name in positional_only
     ]
-    if missing:
-        raise ValueError(
-            "API v2 run() must accept keyword arguments "
-            f"{missing}, or accept **kwargs"
-        )
-
-
-def _check_run_signature_v2(run_callable) -> None:
-    """Validate a local API v2 entrypoint before registering it."""
-    try:
-        signature = inspect.signature(run_callable)
-    except (ValueError, TypeError):
-        return
-    parameters = signature.parameters
-    positional = [
-        p for p in parameters.values()
-        if p.kind in (
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        )
-    ]
-    if len(positional) < 2:
-        raise ValueError(
-            "API v2 run() must accept (problem, config) as its first "
-            "two positional arguments"
-        )
-    has_var_kw = any(
-        p.kind == inspect.Parameter.VAR_KEYWORD
-        for p in parameters.values()
-    )
-    if has_var_kw:
-        return
-    missing = []
-    for name in ("evaluator", "context"):
-        parameter = parameters.get(name)
-        if parameter is None or parameter.kind == inspect.Parameter.POSITIONAL_ONLY:
-            missing.append(name)
     if missing:
         raise ValueError(
             "API v2 run() must accept keyword arguments "
@@ -680,6 +588,12 @@ def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
     if not report.enabled:
         _LAST_REPORT = report
         return report
+    if os.environ.get("WDS_PLUGIN_SANDBOX", "").strip().lower() in (
+            "0", "false", "off", "no"):
+        report.warnings.append(
+            "WDS_PLUGIN_SANDBOX is no longer supported and was ignored: "
+            "custom plugins always run in the Worker process."
+        )
     try:
         entries = list_registered_plugins()
     except PluginManifestError as exc:
@@ -790,18 +704,14 @@ def load_plugin_from_file(
 ) -> LoadResult:
     """Load, validate, and register one plugin file.
 
-    When expected_sha256 is supplied, loading is restricted to that exact
-    inspected revision. With the sandbox enabled (default), an unapproved
-    file is pending and is not imported.
+    Plugin code only ever runs in the Worker process. An unapproved file is
+    reported as pending and is not executed. When expected_sha256 is supplied,
+    loading is restricted to that exact inspected revision.
     """
     path = Path(path)
-    if sandbox_enabled():
-        return _load_sandboxed(
-            path, verbose=verbose, trust=trust,
-            expected_sha256=expected_sha256,
-        )
-    return _load_in_process(
-        path, verbose=verbose, expected_sha256=expected_sha256
+    return _load_sandboxed(
+        path, verbose=verbose, trust=trust,
+        expected_sha256=expected_sha256,
     )
 
 
@@ -917,58 +827,6 @@ def _load_sandboxed(
     result = _register(name, meta["short_id"], run_fn, meta, verbose)
     result.sha256 = sha
     return result
-
-
-def _load_in_process(
-    path: Path, *, verbose: bool,
-    expected_sha256: Optional[str] = None,
-) -> LoadResult:
-    """Legacy opt-out path: import in this process."""
-    name = path.name
-    if expected_sha256 is not None:
-        try:
-            if file_sha256(path) != expected_sha256:
-                return LoadResult(
-                    "pending",
-                    error="source SHA-256 does not match the registered inspection digest",
-                )
-        except OSError as exc:
-            return LoadResult("failed", error=f"{type(exc).__name__}: {exc}")
-    try:
-        module = _import_module_from_path(path)
-    except SyntaxError as e:
-        msg = f"Syntax error at line {e.lineno}: {e.msg}"
-        _note(name, msg, verbose)
-        return LoadResult("failed", error=msg)
-    except Exception as e:
-        msg = f"{type(e).__name__}: {e}"
-        _note(name, msg, verbose)
-        return LoadResult("failed", error=msg)
-
-    if not hasattr(module, "ALGORITHM_META"):
-        msg = "missing ALGORITHM_META dictionary"
-        _note(name, msg, verbose)
-        return LoadResult("failed", error=msg)
-    meta = module.ALGORITHM_META
-
-    version = meta.get("api_version") if isinstance(meta, dict) else None
-    signature_check = (
-        (lambda: _check_run_signature_v2(module.run))
-        if version == 2
-        else (lambda: _check_run_signature(module.run))
-    )
-    problem = _validate_loaded(
-        name, meta, hasattr(module, "run") and callable(module.run),
-        signature_check, verbose)
-    if problem is not None:
-        return problem
-
-    run_fn = module.run
-    if version == 2:
-        run_fn._wds_api_version = 2
-        run_fn._wds_sandboxed = False
-        run_fn._wds_plugin_path = str(path.resolve())
-    return _register(name, meta["short_id"], run_fn, meta, verbose)
 
 
 # ---------------------------------------------------------------------
