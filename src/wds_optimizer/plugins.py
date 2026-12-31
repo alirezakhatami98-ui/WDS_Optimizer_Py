@@ -45,6 +45,7 @@ Malformed or failing plugins are reported without crashing the app.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 from dataclasses import dataclass, field
@@ -66,6 +67,7 @@ from .plugin_sandbox.api_v2 import (
 )
 from .plugin_sandbox.consent import ConsentStore, InspectCache, file_sha256
 from .plugin_sandbox.host import inspect_plugin
+from .plugin_sandbox.static_inspect import static_inspect
 from .plugin_manifest import (
     PluginManifestError, get_registered_plugin, list_registered_plugins,
     register_plugin_source, unregister_plugin_source,
@@ -87,6 +89,7 @@ class LoadResult:
     error: str = ""
     sha256: str = ""         # inspected or loaded source digest
     metadata: Optional[dict] = None  # validated worker metadata, if available
+    executed: bool = False  # inspection ran the module's top level
 
 
 @dataclass
@@ -303,12 +306,15 @@ def _state_dir() -> Path:
 def inspect_plugin_file(
     path: str | Path, *, verbose: bool = False,
     allow_existing_short_id: Optional[str] = None,
+    allow_execution: bool = False,
 ) -> LoadResult:
-    """Inspect and validate a source file in the Worker without trusting it.
+    """Inspect and validate a source file without trusting it.
 
-    Import-time module code runs only in the restricted inspection Worker.
-    The algorithm entrypoint is never called. This operation does not grant
-    execution consent and does not register the algorithm in the runtime.
+    The file is read statically and nothing is executed. Only when that
+    cannot determine the metadata does the result ask for inspection consent
+    (``needs_inspection_consent``); with ``allow_execution=True`` the module
+    top level then runs in the restricted inspection Worker. run() is never
+    called, and neither path grants execution trust.
     """
     source = Path(path).expanduser().resolve()
     name = source.name
@@ -325,39 +331,55 @@ def inspect_plugin_file(
         return LoadResult("failed", error=f"{type(exc).__name__}: {exc}")
 
     try:
-        info = inspect_plugin(source, expected_sha256=sha)
-        if not isinstance(info, dict):
+        raw = source.read_bytes()
+    except OSError as exc:
+        return LoadResult("failed", error=f"{type(exc).__name__}: {exc}")
+    if hashlib.sha256(raw).hexdigest() != sha:
+        return LoadResult("failed", error="Source changed during inspection",
+                          sha256=sha)
+    info = static_inspect(raw, str(source))
+    executed = info is None
+    if executed:
+        if not allow_execution:
             return LoadResult(
-                "failed", error="Worker returned malformed inspection data",
+                "needs_inspection_consent", sha256=sha,
+                error=("The metadata cannot be read without running the "
+                       "file's top-level code."),
+            )
+        try:
+            info = inspect_plugin(source, expected_sha256=sha)
+            if not isinstance(info, dict):
+                return LoadResult(
+                    "failed", error="Worker returned malformed inspection data",
+                    sha256=sha,
+                )
+            if (
+                not info.get("ok")
+                and "wds_optimizer.algorithm_api" in str(info.get("error", ""))
+            ):
+                info = inspect_sandboxed_api_v2_plugin(
+                    source, expected_sha256=sha
+                )
+            elif (
+                info.get("ok")
+                and isinstance(info.get("meta"), dict)
+                and info["meta"].get("api_version") == 2
+                and info.get("inspection_api_version") != 2
+            ):
+                info = inspect_sandboxed_api_v2_plugin(
+                    source, expected_sha256=sha
+                )
+        except SandboxError as exc:
+            return LoadResult(
+                "failed", error=f"could not inspect in the sandbox: {exc}",
                 sha256=sha,
             )
-        if (
-            not info.get("ok")
-            and "wds_optimizer.algorithm_api" in str(info.get("error", ""))
-        ):
-            info = inspect_sandboxed_api_v2_plugin(
-                source, expected_sha256=sha
+        except Exception as exc:
+            return LoadResult(
+                "failed",
+                error=f"inspection failed: {type(exc).__name__}: {exc}",
+                sha256=sha,
             )
-        elif (
-            info.get("ok")
-            and isinstance(info.get("meta"), dict)
-            and info["meta"].get("api_version") == 2
-            and info.get("inspection_api_version") != 2
-        ):
-            info = inspect_sandboxed_api_v2_plugin(
-                source, expected_sha256=sha
-            )
-    except SandboxError as exc:
-        return LoadResult(
-            "failed", error=f"could not inspect in the sandbox: {exc}",
-            sha256=sha,
-        )
-    except Exception as exc:
-        return LoadResult(
-            "failed",
-            error=f"inspection failed: {type(exc).__name__}: {exc}",
-            sha256=sha,
-        )
 
     if not info.get("ok"):
         return LoadResult(
@@ -386,16 +408,21 @@ def inspect_plugin_file(
         problem.sha256 = sha
         return problem
 
-    InspectCache(_state_dir()).put(sha, info)
+    if executed:  # only real module inspections may be reused when loading
+        InspectCache(_state_dir()).put(sha, info)
     return LoadResult(
         "inspected", short_id=meta["short_id"], sha256=sha,
-        metadata=meta,
+        metadata=meta, executed=executed,
     )
 
 
-def register_plugin(path: str | Path, *, verbose: bool = False) -> LoadResult:
+def register_plugin(
+    path: str | Path, *, verbose: bool = False,
+    allow_inspection_execution: bool = False,
+) -> LoadResult:
     """Inspect and persist an original source path without granting trust."""
-    inspected = inspect_plugin_file(path, verbose=verbose)
+    inspected = inspect_plugin_file(
+        path, verbose=verbose, allow_execution=allow_inspection_execution)
     if inspected.status != "inspected":
         return inspected
     try:
@@ -432,6 +459,7 @@ def _unload_registered_plugin(short_id: str) -> None:
 def refresh_registered_plugin(
     path: str | Path, *, verbose: bool = False,
     expected_sha256: Optional[str] = None,
+    allow_inspection_execution: bool = False,
 ) -> LoadResult:
     """Re-inspect a changed registered source without granting execution trust.
 
@@ -478,8 +506,12 @@ def refresh_registered_plugin(
     _unload_registered_plugin(short_id)
 
     inspected = inspect_plugin_file(
-        source, verbose=verbose, allow_existing_short_id=short_id
+        source, verbose=verbose, allow_existing_short_id=short_id,
+        allow_execution=allow_inspection_execution,
     )
+    if inspected.status == "needs_inspection_consent":
+        inspected.short_id = short_id
+        return inspected
     if inspected.status != "inspected":
         if inspected.short_id and inspected.short_id != short_id:
             return LoadResult(
@@ -531,6 +563,18 @@ def refresh_registered_plugin(
     )
 
 
+def _require_registered_identity(entry: dict, result: LoadResult) -> LoadResult:
+    """A module may not load under another id than the one the user saw."""
+    if result.status != "loaded" or result.short_id == entry.get("short_id"):
+        return result
+    _unload_registered_plugin(result.short_id)
+    return LoadResult(
+        "failed", short_id=entry.get("short_id", ""), sha256=result.sha256,
+        error=(f"The module declares short_id {result.short_id!r} but was "
+               f"registered as {entry.get('short_id')!r}."),
+    )
+
+
 def approve_registered_plugin(
     path: str | Path, *, verbose: bool = False,
     expected_sha256: Optional[str] = None,
@@ -572,10 +616,10 @@ def approve_registered_plugin(
             "pending", short_id=entry.get("short_id", ""),
             error=f"Source changed before approval could be recorded: {exc}",
         )
-    return load_plugin_from_file(
+    return _require_registered_identity(entry, load_plugin_from_file(
         source, verbose=verbose, trust=False,
         expected_sha256=entry["sha256"],
-    )
+    ))
 
 
 def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
@@ -607,10 +651,10 @@ def restore_registered_plugins(*, verbose: bool = False) -> PluginLoadReport:
         if short_id in _PLUGIN_SHORT_IDS:
             report.loaded.append(short_id)
             continue
-        result = load_plugin_from_file(
+        result = _require_registered_identity(entry, load_plugin_from_file(
             source, verbose=verbose, trust=False,
             expected_sha256=entry["sha256"],
-        )
+        ))
         if result.status == "loaded":
             report.loaded.append(result.short_id)
         elif result.status == "pending":

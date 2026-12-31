@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { sendAdapterMessage, subscribeAdapter } from "../services/pythonBridge";
+import { sendAdapterMessage, subscribeAdapter, type AdapterRequestType } from "../services/pythonBridge";
 import { useAppState, type AlgorithmManagerStatus } from "../state/AppState";
 import CodeEditor from "./CodeEditor";
 import "./AlgorithmManagerPanel.css";
@@ -47,6 +47,8 @@ export default function AlgorithmManagerPanel() {
     (item.source_path ?? "").replace(/\\/g, "/").toLowerCase() === normalizedSelectedPath
   );
   const requestRef = useRef<string | null>(null);
+  // The last request, so it can be repeated once the user consents to run it.
+  const lastRequestRef = useRef<{ type: AdapterRequestType; payload: Record<string, unknown> } | null>(null);
 
   const counts = useMemo(() => ({
     builtin: entries.filter(item => item.kind === "builtin").length,
@@ -90,7 +92,9 @@ export default function AlgorithmManagerPanel() {
         setInspection({ inspectionId, sourcePath, sha256, metadata });
         setSourceText(code);
         setError(null);
-        setNotice("Worker inspection succeeded. The algorithm run() entrypoint was not called.");
+        setNotice(message.payload.executed === true
+          ? "Worker inspection succeeded. Module-level code ran; run() was not called."
+          : "Inspection succeeded. The file was read without running any of its code.");
       } else if (message.type === "plugin_source_registered") {
         requestRef.current = null;
         setBusy(null);
@@ -103,6 +107,28 @@ export default function AlgorithmManagerPanel() {
             ? message.payload.message
             : "Registration saved. Execution still requires explicit trust."
         );
+      } else if (message.type === "error" && message.payload.code === "INSPECTION_CONSENT_REQUIRED") {
+        requestRef.current = null;
+        setBusy(null);
+        const previous = lastRequestRef.current;
+        if (previous && window.confirm(
+          "This file's details cannot be read without running its top-level code.\n\n" +
+          "Run it now in the restricted Worker, as your Windows user, for inspection only?\n\n" +
+          "This does not approve the algorithm for optimization runs."
+        )) {
+          const requestId = crypto.randomUUID();
+          requestRef.current = requestId;
+          setBusy("inspect");
+          setError(null);
+          void sendAdapterMessage(previous.type, { ...previous.payload, allow_execution: true }, requestId)
+            .catch(reason => {
+              requestRef.current = null;
+              setBusy(null);
+              setError(reason instanceof Error ? reason.message : "Could not request Worker inspection.");
+            });
+        } else {
+          setError("Inspection cancelled. None of the file's code was run.");
+        }
       } else if (message.type === "error") {
         requestRef.current = null;
         setBusy(null);
@@ -151,6 +177,7 @@ export default function AlgorithmManagerPanel() {
     setError(null);
     setNotice(null);
     try {
+      lastRequestRef.current = { type: "inspect_plugin_source", payload: { path: selectedPath } };
       await sendAdapterMessage("inspect_plugin_source", { path: selectedPath }, requestId);
     } catch (reason) {
       requestRef.current = null;
@@ -193,7 +220,7 @@ export default function AlgorithmManagerPanel() {
       trust_registered_plugin:
         `Approve this exact Python revision for future optimization runs?\n\n${identity}\n\nModule-level code may execute during Worker validation/loading. The algorithm run() entrypoint is not called until an optimization starts. Plugin code runs as your current Windows user; the Worker is defense in depth, not a hard OS security boundary.`,
       refresh_registered_plugin:
-        `Re-check this registered source? If its bytes changed, the module will be imported in the restricted Worker for inspection.\n\n${identity}`,
+        `Re-check this registered source? If its bytes changed, the file is read without running it; you will be asked first if that is not possible.\n\n${identity}`,
       revoke_registered_plugin:
         `Revoke trust for this exact registered revision and unload it immediately?\n\n${identity}`,
       remove_registered_plugin:
@@ -206,6 +233,7 @@ export default function AlgorithmManagerPanel() {
     setError(null);
     setNotice(null);
     try {
+      lastRequestRef.current = { type: action, payload: { id: item.id, sha256: item.sha256 } };
       await sendAdapterMessage(action, { id: item.id, sha256: item.sha256 }, requestId);
     } catch (reason) {
       requestRef.current = null;

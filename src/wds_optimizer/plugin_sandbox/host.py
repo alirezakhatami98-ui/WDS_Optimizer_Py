@@ -248,6 +248,9 @@ class _WorkerSession:
         self.stderr_tail = bytearray()
         self.threads: list[threading.Thread] = []
         self.inbox: "queue.Queue" = queue.Queue(maxsize=64)
+        # The protocol is request/reply, so only a few messages can be due.
+        self.outbox: "queue.Queue" = queue.Queue(maxsize=8)
+        self.writer: Optional[threading.Thread] = None
         self.job = None
         self.job_locked = False
         self.proc = None
@@ -300,13 +303,29 @@ class _WorkerSession:
             t = threading.Thread(target=target, args=args, daemon=True)
             t.start()
             self.threads.append(t)
+        self.writer = threading.Thread(target=self._write_loop, daemon=True)
+        self.writer.start()
 
     def send(self, header, blob=b""):
+        """Queue a message. Never blocks, so time limits and cancel keep
+        working when a worker stops reading."""
         try:
-            protocol.write_frame(self.proc.stdin, header, blob,
-                                 max_bytes=self.limits.max_frame_bytes)
-        except (BrokenPipeError, OSError, ValueError):
-            pass  # the reader thread will report EOF
+            self.outbox.put_nowait((header, blob))
+        except queue.Full:
+            raise SandboxProtocolError(
+                "worker is not reading the host's replies") from None
+
+    def _write_loop(self):
+        while not self.stop.is_set():
+            try:
+                header, blob = self.outbox.get(timeout=_POLL_S)
+            except queue.Empty:
+                continue
+            try:
+                protocol.write_frame(self.proc.stdin, header, blob,
+                                     max_bytes=self.limits.max_frame_bytes)
+            except (BrokenPipeError, OSError, ValueError):
+                return  # the reader thread will report EOF
 
     def release_after_hello(self):
         """Lock the process count, then let the worker load plugin code.
@@ -366,7 +385,13 @@ class _WorkerSession:
                 proc.kill()
             except OSError:
                 pass
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
+            # Killing the process ends a blocked write. If something still
+            # holds the pipe, leave stdin alone: close() would block on it.
+            if self.writer is not None:
+                self.writer.join(timeout=2.0)
+            blocked = self.writer is not None and self.writer.is_alive()
+            for stream in (None if blocked else proc.stdin,
+                           proc.stdout, proc.stderr):
                 try:
                     stream.close()
                 except Exception:

@@ -932,13 +932,21 @@ def _algorithm_manager_dialog() -> None:
                 placeholder="Or paste the absolute path to a .py file",
             )
 
+        allow_run = st.checkbox(
+            "If needed, run the file's top-level code to inspect it",
+            key="plugin_allow_inspection_execution",
+            help=("Only needed when the metadata cannot be read from the text. "
+                  "The code runs in the restricted Worker. This does not "
+                  "approve the algorithm for optimization runs."),
+        )
         if candidate and st.button(
             "Inspect and register source",
             key="plugin_inspect_register",
             type="primary",
             width="stretch",
         ):
-            result = register_plugin(candidate, verbose=False)
+            result = register_plugin(
+                candidate, verbose=False, allow_inspection_execution=allow_run)
             if result.status in ("pending", "loaded"):
                 if result.status == "loaded":
                     st.success(
@@ -1048,7 +1056,9 @@ def _algorithm_manager_dialog() -> None:
                     key=f"plugin_refresh_{index}",
                     width="stretch",
                 ):
-                    result = refresh_registered_plugin(source, verbose=False)
+                    result = refresh_registered_plugin(source, verbose=False,
+                        allow_inspection_execution=st.session_state.get(
+                            "plugin_allow_inspection_execution", False))
                     st.session_state[refresh_state_key] = {
                         "status": result.status,
                         "sha256": result.sha256,

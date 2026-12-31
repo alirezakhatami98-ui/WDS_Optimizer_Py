@@ -713,7 +713,15 @@ def cmd_plugins_load(args) -> int:
     if not source.is_file():
         print(f"Error: source file not found: {source}", file=sys.stderr)
         return EXIT_INVALID_INPUT
-    result = register_plugin(source, verbose=True)
+    result = register_plugin(
+        source, verbose=True,
+        allow_inspection_execution=args.allow_inspection_execution)
+    if result.status == "needs_inspection_consent":
+        print(result.error, file=sys.stderr)
+        print("Nothing was executed. To run its top-level code in the Worker "
+              "for inspection only, add --allow-inspection-execution.",
+              file=sys.stderr)
+        return EXIT_INVALID_INPUT
     if result.status == "loaded":
         print(f"Registered and loaded {result.short_id!r} from {source}")
         print("An existing approval for this exact SHA-256 was reused.")
@@ -1063,6 +1071,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "load", help="Inspect and register a .py file at its original path.",
     )
     p_pl_load.add_argument("path", help="Absolute or relative path to a .py file.")
+    p_pl_load.add_argument(
+        "--allow-inspection-execution", action="store_true",
+        help="If the file cannot be read statically, run its top-level code "
+             "in the Worker to inspect it. Does not approve execution.",
+    )
     p_pl_load.set_defaults(func=cmd_plugins_load)
 
     p_pl_trust = pl_sub.add_parser(

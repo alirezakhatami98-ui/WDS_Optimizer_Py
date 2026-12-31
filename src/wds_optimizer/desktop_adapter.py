@@ -217,7 +217,7 @@ def decode_frame(data: bytes) -> dict:
         raise ProtocolError("IPC frame exceeds the configured size limit.")
     try:
         message = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ProtocolError(f"Invalid JSON frame: {exc}") from exc
     if not isinstance(message, dict):
         raise ProtocolError("IPC message must be a JSON object.")
@@ -949,7 +949,12 @@ class Adapter:
             self._error(request_id, "PLUGIN_SOURCE_UNAVAILABLE", str(exc))
             return
 
-        inspected = inspect_plugin_file(source)
+        # Only an explicit JSON true is consent to run top-level code.
+        inspected = inspect_plugin_file(
+            source, allow_execution=payload.get("allow_execution") is True)
+        if inspected.status == "needs_inspection_consent":
+            self._error(request_id, "INSPECTION_CONSENT_REQUIRED", inspected.error)
+            return
         if inspected.status != "inspected" or not inspected.metadata:
             self._error(
                 request_id, "PLUGIN_INSPECTION_FAILED",
@@ -985,6 +990,7 @@ class Adapter:
             "source_path": str(source)[:4096],
             "sha256": digest,
             "metadata": inspected.metadata,
+            "executed": bool(getattr(inspected, "executed", False)),
             "source_text": source_text,
             "source_bytes": len(raw),
         })
@@ -1114,9 +1120,15 @@ class Adapter:
                 )
             elif kind == "refresh_registered_plugin":
                 result = refresh_registered_plugin(
-                    source, expected_sha256=expected_sha
+                    source, expected_sha256=expected_sha,
+                    allow_inspection_execution=(
+                        payload.get("allow_execution") is True),
                 )
                 status = result.status
+                if status == "needs_inspection_consent":
+                    self._error(
+                        request_id, "INSPECTION_CONSENT_REQUIRED", result.error)
+                    return
                 message = result.error or (
                     "Source is unchanged; the registered revision remains current."
                     if status == "unchanged"

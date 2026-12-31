@@ -101,7 +101,7 @@ def read_frame(stream: BinaryIO, *, max_bytes: int):
         raise ProtocolError("invalid header length")
     try:
         header = json.loads(payload[4:4 + h].decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ProtocolError(f"header is not valid JSON: {exc}") from None
     if not isinstance(header, dict) or not isinstance(header.get("t"), str):
         raise ProtocolError("header must be an object with a string 't'")

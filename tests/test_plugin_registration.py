@@ -272,7 +272,7 @@ def test_refresh_invalid_revision_unloads_old_plugin_and_keeps_old_manifest(
     assert plugins.approve_registered_plugin(source).status == "loaded"
     old_sha = plugins.list_registered_plugins()[0]["sha256"]
 
-    source.write_text("INVALID_SOURCE\n", encoding="utf-8")
+    source.write_text("def broken(:  # INVALID_SOURCE\n", encoding="utf-8")
     result = plugins.refresh_registered_plugin(source)
 
     assert result.status == "failed"
@@ -289,7 +289,9 @@ def test_refresh_identity_change_requires_explicit_reregistration(
     assert plugins.register_plugin(source).status == "pending"
     old_sha = plugins.list_registered_plugins()[0]["sha256"]
 
-    source.write_text(SOURCE + "\n# CHANGED_IDENTITY\n", encoding="utf-8")
+    source.write_text(
+        SOURCE.replace("RegisteredAlgo", "DifferentRegisteredAlgo")
+        + "\n# CHANGED_IDENTITY\n", encoding="utf-8")
     result = plugins.refresh_registered_plugin(source)
 
     assert result.status == "identity_changed"

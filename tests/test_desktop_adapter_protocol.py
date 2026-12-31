@@ -982,7 +982,7 @@ def test_manager_inspection_runs_worker_and_returns_revision_pinned_source(
     calls = []
     monkeypatch.setattr(
         plugins, "inspect_plugin_file",
-        lambda path: calls.append(str(path)) or SimpleNamespace(
+        lambda path, **_kw: calls.append(str(path)) or SimpleNamespace(
             status="inspected", error="", sha256=digest, metadata=metadata,
         ),
     )
@@ -1024,7 +1024,7 @@ def test_manager_registration_requires_unchanged_inspected_revision(
     }
     monkeypatch.setattr(
         plugins, "inspect_plugin_file",
-        lambda path: SimpleNamespace(
+        lambda path, **_kw: SimpleNamespace(
             status="inspected", error="", sha256=digest, metadata=metadata,
         ),
     )
@@ -1070,7 +1070,7 @@ def test_manager_registration_uses_worker_metadata_without_reinspection(
     calls = []
     monkeypatch.setattr(
         plugins, "inspect_plugin_file",
-        lambda path: calls.append(str(path)) or SimpleNamespace(
+        lambda path, **_kw: calls.append(str(path)) or SimpleNamespace(
             status="inspected", error="", sha256=digest, metadata=metadata,
         ),
     )
@@ -1131,7 +1131,7 @@ def test_manager_registration_updates_existing_path_to_new_revision(
     }
     monkeypatch.setattr(
         plugins, "inspect_plugin_file",
-        lambda path: SimpleNamespace(
+        lambda path, **_kw: SimpleNamespace(
             status="inspected", error="", sha256=new_digest,
             metadata=updated_metadata,
         ),
@@ -1186,7 +1186,7 @@ def test_manager_registration_same_revision_is_idempotent(
     original = register_plugin_source(source, metadata=metadata, sha256=digest)
     monkeypatch.setattr(
         plugins, "inspect_plugin_file",
-        lambda path: SimpleNamespace(
+        lambda path, **_kw: SimpleNamespace(
             status="inspected", error="", sha256=digest, metadata=metadata,
         ),
     )
@@ -1553,3 +1553,12 @@ def test_sensitivity_result_payload_is_flat_and_keeps_not_started_points():
     assert payload["points"][0]["status"] == "Success"
     assert payload["points"][1]["status"] == "NotStarted"
     assert "experiment" not in payload["points"][0]
+
+
+def test_deeply_nested_frame_is_a_protocol_error():
+    from wds_optimizer import desktop_adapter
+
+    frame = (b'{"protocol_version":1,"request_id":"a","type":"cancel",'
+             b'"payload":{"x":' + b"[" * 100000 + b"]" * 100000 + b"}}")
+    with pytest.raises(desktop_adapter.ProtocolError):
+        desktop_adapter.decode_frame(frame)

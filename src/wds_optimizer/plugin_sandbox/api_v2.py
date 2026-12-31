@@ -26,6 +26,7 @@ from ..algorithm_api.wire import (
 from . import protocol
 from .config import SandboxLimits
 from .consent import file_sha256
+from .host_record import HostRecord
 from .host import (
     PluginRuntimeError,
     SandboxCrash,
@@ -95,6 +96,7 @@ def make_sandboxed_api_v2_run(
             cancel_deadline = 0.0
             # Keep a bounded set of Host-produced evaluations so the final
             # result can reuse a trusted score without inflating NFE.
+            record = HostRecord()
             host_evaluations = OrderedDict()
             max_saved_evaluations = 4096
 
@@ -226,6 +228,7 @@ def make_sandboxed_api_v2_run(
                             feasible=item.feasible,
                             converged=item.converged,
                         )
+                        record.add(item.cost, item.violation, item.feasible)
                         host_evaluations.move_to_end(key)
                         while len(host_evaluations) > max_saved_evaluations:
                             host_evaluations.popitem(last=False)
@@ -269,7 +272,8 @@ def make_sandboxed_api_v2_run(
                         context.report_progress(
                             generation=info["generation"],
                             max_generations=info["max_generations"],
-                            metrics=info["metrics"],
+                            metrics=record.filter_progress(
+                                info["metrics"], evaluator.nfe),
                         )
                     except (TypeError, ValueError) as exc:
                         raise SandboxProtocolError(
@@ -301,6 +305,19 @@ def make_sandboxed_api_v2_run(
                             authoritative = evaluator.evaluate(
                                 result.best_candidate
                             )
+                        record.add(authoritative.cost,
+                                   authoritative.violation,
+                                   authoritative.feasible)
+                    row = record.first_unsupported_row(result.convergence)
+                    if row is not None:
+                        raise PluginRuntimeError(
+                            f"convergence row {row + 1} (best_cost="
+                            f"{float(result.convergence.best_cost[row])!r}) "
+                            "does not match any design the Host evaluated in "
+                            "this run. best_cost, best_violation and "
+                            "best_feasible must describe an evaluated "
+                            "incumbent.", ""
+                        )
                     # Sandbox telemetry is Host-owned and must not be
                     # injected into algorithm_specific diagnostics, which
                     # are reserved for values reported by the algorithm.
