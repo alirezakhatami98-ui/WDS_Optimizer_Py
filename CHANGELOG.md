@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (M12)
+- **Breaking:** `WDS_PLUGIN_SANDBOX=0` was removed; plugins only run in the
+  Worker and need approval.
+- **Breaking:** API v2 convergence rows must match designs the Host evaluated.
+- Plugin inspection no longer runs plugin code unless you consent to it.
+- The Windows desktop app contains the adapter in a Job Object; the worker
+  refuses to run without its process limits.
+- Release builds ignore `WDS_DESKTOP_PYTHON`.
+- Added hashed Python lockfiles, dependency audits, an SBOM and desktop CI.
+
 ### Removed
 - Removed the shared Restart-on-stagnation feature from built-in
   algorithms, the public configuration/API, GUI, experiment results,

@@ -1,7 +1,8 @@
 """First-run consent (by file hash) and a cache of inspection results.
 
-A plugin file only runs, and is only even *imported*, after the user
-approved that exact file.  Approval is the SHA-256 of the file content,
+A plugin's run() only executes after the user approved that exact file.
+Before approval the file is read without running it; running its top level
+to inspect it needs a separate, explicit consent.  Approval is the SHA-256 of the file content,
 so editing the file asks again.  Both stores are small JSON files next
 to the plugins folder; they are written atomically and a corrupt file
 is treated as empty (never a crash).

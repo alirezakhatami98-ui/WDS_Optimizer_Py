@@ -160,3 +160,11 @@ The schema-v1 map payload now contains two related projections:
 - `inventory.nodes` and `inventory.links` are the complete WNTR model inventory. They include every supported junction, reservoir, tank, and pipe regardless of whether it can be drawn. Node coordinates are represented as a nullable pair; a pipe's geometry is null when either endpoint lacks valid coordinates. Model properties, endpoint identities, and available run values remain inspectable.
 
 The Network Explorer and Inspector use the complete inventory. The map renderer continues to consume only the drawable projection. Selecting an inventory-only element therefore keeps its identity and properties available without fabricating coordinates or drawing geometry. Coordinate diagnostics continue to explain why an element is absent from the map.
+
+## 10. Inspection consent (M12)
+
+`inspect_plugin_source` and `refresh_registered_plugin` accept an optional
+boolean `allow_execution`. When metadata cannot be read statically and it is
+not `true`, the adapter replies `error` with code
+`INSPECTION_CONSENT_REQUIRED` and runs nothing. `plugin_source_inspected`
+carries `executed`, telling whether module-level code ran.

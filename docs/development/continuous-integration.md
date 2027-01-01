@@ -33,3 +33,11 @@ The test job has a 45-minute timeout. Superseded runs for the same branch are
 cancelled. CI runs on GitHub-hosted virtual machines; it does not replace
 manual validation on a developer's physical Windows machine when desktop- or
 hardware-specific behavior is involved.
+
+## Desktop and dependency workflows (M12)
+
+`tests.yml` (Python on Ubuntu and Windows) and `lint.yml` (ASCII guard) existed
+before M12. `desktop.yml` adds frontend tests and build, `cargo check` and
+`cargo test` on the MSRV and stable, and a packaged sidecar smoke test, all on
+Windows. `dependencies.yml` checks lock freshness and advisories and builds an
+SBOM.

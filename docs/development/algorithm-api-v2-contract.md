@@ -332,6 +332,14 @@ Pickle round-trip must preserve immutability.
 
 ---
 
+### Host verification of convergence (M12)
+
+For sandboxed plugins each `(best_cost, best_violation, best_feasible)` row
+must match one evaluation the Host returned in that run (relative tolerance
+1e-6), or be `+inf` and not feasible. Row count, order and the choice of
+incumbent belong to the algorithm. See
+`docs/architecture/desktop-hardening-m12.md`.
+
 ## 5. Algorithm Context
 
 **Status: IMPLEMENTED**

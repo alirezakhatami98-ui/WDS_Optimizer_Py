@@ -139,3 +139,9 @@
 ## ۱۵. چه چیزی از شاخه‌ی `work/p2-windows-sandbox` حذف می‌شود
 
 ماژول‌های `service_*`، `service_action_v3_*`، `linux_bwrap/cgroup/seccomp/quota`، `security_evidence`، `run_coordinator` و `run_supervisor` به‌شکل فعلی، و همه‌ی اسناد `p2-sandbox-*` (به `docs/archive/` یا فقط تاریخچه‌ی گیت). تنها ایده‌هایی که حفظ می‌شوند: `evaluator_rpc` (در قالب سبک‌تر)، قرارداد API نسخه‌ی ۲ و منطق رضایت پلاگین.
+
+---
+
+**M12:** see `docs/architecture/desktop-hardening-m12.md` for the current
+behaviour of inspection, consent, process containment and convergence checks.
+Where this document differs, that one applies.
